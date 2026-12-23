@@ -1,0 +1,321 @@
+using PnP.Core.Model.SharePoint;
+using SharePoint.Lists.Gateway;
+using SharePoint.Lists.Modeling;
+using SharePoint.Lists.Tests;
+
+namespace SharePoint.Lists.Scaffolding.Tests;
+
+/// <summary>Lookup columns: a navigation where their List is scaffolded too, a field value and a warning where it is not.</summary>
+public sealed class LookupTests
+{
+    private const string Site = "https://contoso.sharepoint.com/sites/customer-1";
+
+    private static readonly ScaffoldOptions Options = new("PortalContext", "Contoso.Portal");
+
+    private static readonly SelectedList Customers =
+        Selected.List("CustomerSite", "Lists/Customers", [new ColumnSchema("Title", "Title", "Text")], Guid.NewGuid()) with { EntityName = "Customer" };
+
+    [Fact]
+    public async Task A_lookup_to_a_scaffolded_List_is_a_navigation_that_Include_follows_and_an_id_that_is_written()
+    {
+        var orders = Orders(new ColumnSchema("Sold_x0020_to", "Sold to", "Lookup") { LookupList = Customers.Schema.Id, Required = true });
+        var gateway = new FakeSharePointGateway();
+        gateway.AddList(Site, Customers.Schema);
+        gateway.AddList(Site, orders.Schema).Rows.Add(new SharePointRow(1, new Dictionary<string, object?>
+        {
+            ["Sold_x0020_to"] = new FieldLookupValue(7),
+            ["SoldTo_Title"] = new Projected(7, "Contoso"),
+        }));
+        var code = CodeGenerator.Generate([orders, Customers], Options);
+        var assembly = GeneratedAssembly.Compile(code.Files, """
+            using System.Threading.Tasks;
+            using Contoso.Portal;
+            using SharePoint.Lists;
+
+            internal static class Program
+            {
+                public static async Task<object> RunAsync(PortalContext context)
+                {
+                    Order order = (await context.Orders.Include(o => o.SoldTo).ToListAsync())[0];
+                    Customer? customer = order.SoldTo;
+                    int? id = order.SoldToId;
+                    context.Orders.Add(new Order { SoldToId = 8 });
+                    await context.SaveChangesAsync();
+                    return (id, customer?.Id, customer?.Title);
+                }
+            }
+            """);
+        await using var context = ContextOn(gateway, assembly);
+
+        await context.ValidateModelAsync();
+        Assert.Equal(((int?)7, (int?)7, "Contoso"), await assembly.RunAsync(context));
+        Assert.Contains("\"Sold_x0020_toId\":8", Assert.Single(Assert.Single(gateway.WriteBatches).Requests).Body);
+        Assert.Empty(code.Warnings);
+    }
+
+    [Fact]
+    public async Task A_multi_value_lookup_to_a_scaffolded_List_is_a_collection_that_Include_follows_and_ids_that_are_written()
+    {
+        var orders = Orders(new ColumnSchema("Buyers", "Buyers", "LookupMulti") { LookupList = Customers.Schema.Id });
+        var gateway = new FakeSharePointGateway();
+        var customers = gateway.AddList(Site, Customers.Schema);
+        customers.Rows.Add(new SharePointRow(7, new Dictionary<string, object?> { ["Title"] = "Contoso" }));
+        customers.Rows.Add(new SharePointRow(8, new Dictionary<string, object?> { ["Title"] = "Fabrikam" }));
+        gateway.AddList(Site, orders.Schema).Rows.Add(new SharePointRow(1, new Dictionary<string, object?>
+        {
+            ["Buyers"] = new FieldValueCollection(new[] { 8, 7 }.Select(id => new FieldLookupValue(id))),
+        }));
+        var code = CodeGenerator.Generate([orders, Customers], Options);
+        var assembly = GeneratedAssembly.Compile(code.Files, """
+            using System.Collections.Generic;
+            using System.Linq;
+            using System.Threading.Tasks;
+            using Contoso.Portal;
+            using SharePoint.Lists;
+
+            internal static class Program
+            {
+                public static async Task<object> RunAsync(PortalContext context)
+                {
+                    Order order = (await context.Orders.Include(o => o.Buyers).ToListAsync())[0];
+                    IReadOnlyList<Customer>? buyers = order.Buyers;
+                    IReadOnlyList<int>? ids = order.BuyersIds;
+                    context.Orders.Add(new Order { BuyersIds = new[] { 9, 10 } });
+                    await context.SaveChangesAsync();
+                    return string.Join(", ", buyers!.Zip(ids!, (buyer, id) => $"{id} {buyer.Title}"));
+                }
+            }
+            """);
+        await using var context = ContextOn(gateway, assembly);
+
+        await context.ValidateModelAsync();
+        Assert.Equal("8 Fabrikam, 7 Contoso", await assembly.RunAsync(context));
+        Assert.Contains("\"BuyersId\":[9,10]", Assert.Single(Assert.Single(gateway.WriteBatches).Requests).Body);
+        Assert.Empty(code.Warnings);
+    }
+
+    [Fact]
+    public async Task A_lookup_to_the_List_itself_and_two_lookups_to_one_List_are_navigations_of_their_own()
+    {
+        var id = Guid.NewGuid();
+        ColumnSchema[] columns =
+        [
+            new("Previous", "Previous", "Lookup") { LookupList = id },
+            new("Buyer", "Buyer", "Lookup") { LookupList = Customers.Schema.Id },
+            new("Payer", "Payer", "Lookup") { LookupList = Customers.Schema.Id },
+        ];
+        var orders = Selected.List("CustomerSite", "Lists/Orders", columns, id) with { EntityName = "Order" };
+        var gateway = new FakeSharePointGateway();
+        gateway.AddList(Site, Customers.Schema);
+        gateway.AddList(Site, orders.Schema).Rows.AddRange(
+        [
+            new SharePointRow(2, new Dictionary<string, object?>
+            {
+                ["Previous"] = new FieldLookupValue(1), ["Buyer"] = new FieldLookupValue(7), ["Payer"] = new FieldLookupValue(8),
+                ["Buyer_Title"] = new Projected(7, "Contoso"), ["Payer_Title"] = new Projected(8, "Fabrikam"),
+            }),
+            new SharePointRow(1, new Dictionary<string, object?> { ["Buyer"] = new FieldLookupValue(7) }),
+        ]);
+        var code = CodeGenerator.Generate([orders, Customers], Options);
+        var assembly = GeneratedAssembly.Compile(code.Files, """
+            using System.Threading.Tasks;
+            using Contoso.Portal;
+            using SharePoint.Lists;
+
+            internal static class Program
+            {
+                public static async Task<object> RunAsync(PortalContext context)
+                {
+                    var order = (await context.Orders.Include(o => o.Buyer).Include(o => o.Payer).Include(o => o.Previous).ToListAsync())[0];
+                    Order? previous = order.Previous;
+                    return (order.PreviousId, previous?.Id, order.Buyer?.Title, order.Payer?.Title);
+                }
+            }
+            """);
+        await using var context = ContextOn(gateway, assembly);
+
+        await context.ValidateModelAsync();
+        Assert.Equal(((int?)1, (int?)1, "Contoso", "Fabrikam"), await assembly.RunAsync(context));
+        Assert.Empty(code.Warnings);
+    }
+
+    [Fact]
+    public void Navigations_and_ids_whose_names_are_taken_get_a_number_and_a_column_named_like_one_keeps_its_name()
+    {
+        ColumnSchema[] columns =
+        [
+            // Named like the Entity, which no property can be.
+            new("Order", "Order", "Lookup") { LookupList = Customers.Schema.Id },
+            new("Customer", "Customer", "Lookup") { LookupList = Customers.Schema.Id },
+            new("CustomerId", "Customer id", "Integer"),
+            new("customer_x0020_", "customer", "LookupMulti") { LookupList = Customers.Schema.Id },
+        ];
+
+        foreach (var order in new[] { columns, [.. Enumerable.Reverse(columns)] })
+        {
+            var code = CodeGenerator.Generate([Orders(order), Customers], Options);
+
+            var assembly = GeneratedAssembly.Compile(code.Files);
+            using var context = ContextOn(new FakeSharePointGateway(), assembly);
+            var entity = context.Model.GetEntity(assembly.Type("Contoso.Portal.Order"));
+            Assert.Equal(
+                ["Customer Customer CustomerId2", "Order Order2 OrderId"],
+                entity.Relationships.OfType<SingleLookupRelationship>().Select(r => $"{r.LookupColumn} {r.Navigation.Name} {r.IdProperty!.Name}").Order(StringComparer.Ordinal));
+            var several = Assert.Single(entity.Relationships.OfType<MultiLookupRelationship>());
+            Assert.Equal(("customer_x0020_", "Customer2", "CustomerIds"), (several.LookupColumn, several.Navigation.Name, several.IdProperty!.Name));
+            Assert.Equal(("CustomerId", "CustomerId"), entity.Columns.Select(c => (c.ColumnName, c.Property.Name)).Single());
+        }
+    }
+
+    [Fact]
+    public void A_navigation_and_its_id_are_written_together_with_the_column_s_comment()
+    {
+        var code = CodeGenerator.Generate(
+            [
+                Orders(
+                    new ColumnSchema("Sold_x0020_to", "Sold to", "Lookup") { LookupList = Customers.Schema.Id, Required = true },
+                    new ColumnSchema("Buyers", "Buyers", "LookupMulti") { LookupList = Customers.Schema.Id }),
+                Customers,
+            ],
+            Options);
+
+        Assert.Contains(
+            """
+            using System.Collections.Generic;
+
+            namespace Contoso.Portal;
+
+            /// <summary>An item of the List <c>Lists/Orders</c>.</summary>
+            public partial class Order
+            {
+                /// <summary>The item's id.</summary>
+                public int Id { get; set; }
+
+                /// <summary>Sold to: the item's id, which is what is saved.</summary>
+                /// <remarks>Required.</remarks>
+                public int? SoldToId { get; set; }
+
+                /// <summary>Sold to: the item itself, which <c>Include</c> fills. SharePoint joins it.</summary>
+                /// <remarks>Required.</remarks>
+                public Customer? SoldTo { get; set; }
+
+                /// <summary>Buyers: the items' ids, which are what is saved.</summary>
+                public IReadOnlyList<int>? BuyersIds { get; set; }
+
+                /// <summary>Buyers: the items themselves, which <c>Include</c> fills. They are fetched separately, since SharePoint cannot join through a lookup with several values.</summary>
+                public IReadOnlyList<Customer>? Buyers { get; set; }
+            }
+
+            """.ReplaceLineEndings("\n"),
+            code.Files[0].Content);
+        Assert.Contains(
+            """
+                    model.Entity<Order>()
+                        .ToList("Lists/Orders")
+                        .InSiteRole("CustomerSite")
+                        .HasOne(e => e.SoldTo).ViaLookup("Sold_x0020_to", e => e.SoldToId)
+                        .HasMany(e => e.Buyers).ViaLookup("Buyers", e => e.BuyersIds);
+
+            """.ReplaceLineEndings("\n"),
+            code.Files[2].Content);
+    }
+
+    /// <summary>
+    /// The scaffolding knows by itself which columns come with a join, since it does not use the library (ADR 0006). Here what it writes is held against the
+    /// requests that the library plans.
+    /// </summary>
+    [Theory]
+    [InlineData("Text", true)]
+    [InlineData("Note", false)]
+    [InlineData("Choice", false)]
+    [InlineData("MultiChoice", false)]
+    [InlineData("Number", true)]
+    [InlineData("Currency", true)]
+    [InlineData("Integer", false)]
+    [InlineData("Boolean", false)]
+    [InlineData("DateTime", true)]
+    [InlineData("User", false)]
+    [InlineData("UserMulti", false)]
+    [InlineData("URL", false)]
+    [InlineData("TaxonomyFieldType", false)]
+    [InlineData("TaxonomyFieldTypeMulti", false)]
+    [InlineData("Lookup", false)]
+    [InlineData("LookupMulti", false)]
+    public async Task The_comment_of_a_navigation_tells_of_the_request_that_Include_takes_for_what_a_join_does_not_bring(string columnType, bool comesWithJoin)
+    {
+        // The second is a navigation of the customer's own, if the type is a lookup's.
+        foreach (var points in new[] { (Guid?)null, Customers.Schema.Id })
+        {
+            var customers = Customers with
+            {
+                Schema = Customers.Schema with { Columns = [new("Title", "Title", "Text"), new("Value", "Value", columnType) { LookupList = columnType.StartsWith("Lookup") ? points : null }] },
+            };
+            var orders = Orders(new ColumnSchema("Customer", "Customer", "Lookup") { LookupList = customers.Schema.Id });
+            var gateway = new FakeSharePointGateway();
+            gateway.AddList(Site, customers.Schema);
+            gateway.AddList(Site, orders.Schema);
+            var code = CodeGenerator.Generate([orders, customers], Options);
+            var assembly = GeneratedAssembly.Compile(code.Files, """
+                using System.Linq;
+                using System.Threading.Tasks;
+                using Contoso.Portal;
+                using SharePoint.Lists;
+
+                internal static class Program
+                {
+                    public static async Task<object> RunAsync(PortalContext context) =>
+                        string.Join(", ", (await context.Orders.Include(o => o.Customer).ToQueryPlanAsync()).Steps.Select(step => step.Kind));
+                }
+                """);
+            await using var context = ContextOn(gateway, assembly);
+
+            Assert.Equal(comesWithJoin ? "Query" : "Query, FollowUpFetch", await assembly.RunAsync(context));
+            Assert.Contains(
+                "/// <summary>Customer: the item itself, which <c>Include</c> fills. SharePoint joins it" +
+                (comesWithJoin ? ".</summary>" : ", but columns such as choices, people and lookups are fetched separately.</summary>"),
+                code.Files[0].Content);
+        }
+    }
+
+    [Fact]
+    public void A_lookup_to_a_List_that_is_not_scaffolded_is_a_field_value_and_the_warning_names_the_List_to_add()
+    {
+        var invoices = new SiteList(Guid.NewGuid(), "Lists/Old invoices");
+        var files = new SiteList(Guid.NewGuid(), "Shared Documents") { IsDocumentLibrary = true };
+        var elsewhere = Guid.NewGuid();
+        ColumnSchema[] columns =
+        [
+            new("Customer", "Customer", "Lookup") { LookupList = Customers.Schema.Id },
+            new("Invoice", "Invoice", "Lookup") { LookupList = invoices.Id },
+            new("Files", "Files", "LookupMulti") { LookupList = files.Id },
+            new("Elsewhere", "Elsewhere", "Lookup") { LookupList = elsewhere },
+        ];
+        var orders = Orders(columns) with { SiteLists = [invoices, files] };
+
+        // A List on another Site has the same id, as in Sites made from one template.
+        var code = CodeGenerator.Generate([orders, Customers, Selected.List("Hub", "Lists/Invoices", [], invoices.Id) with { EntityName = "HubInvoice" }], Options);
+
+        var order = GeneratedAssembly.Compile(code.Files).Type("Contoso.Portal.Order");
+        Assert.Equal(
+            [("CustomerId", typeof(int?)), ("Invoice", typeof(IFieldLookupValue)), ("Files", typeof(IFieldValueCollection)), ("Elsewhere", typeof(IFieldLookupValue))],
+            order.GetProperties().Where(p => p.Name is not ("Id" or "Customer")).Select(p => (p.Name, p.PropertyType)));
+        Assert.Equal(
+            [
+                "Entity Order (List Lists/Orders in Site Role CustomerSite) cannot be added, nor updated without naming the properties to write, since the " +
+                "library does not write Invoice (a lookup read as a field value), Files (a lookup read as a field value) and Elsewhere (a lookup read as a field value). " +
+                "To do either, mark each as only read with HasReadOnlyColumn(e => e.Invoice), HasReadOnlyColumn(e => e.Files) and HasReadOnlyColumn(e => e.Elsewhere), or scaffold the List Invoice points at too.",
+                "Order.Invoice is a field value and no navigation, since its List, Lists/Old invoices in Site Role CustomerSite, is not scaffolded: scaffold it too, with --list \"CustomerSite:Lists/Old invoices\".",
+                "Order.Files is a field value and no navigation, since its List, Shared Documents in Site Role CustomerSite, is a document library, which cannot be scaffolded.",
+                $"Order.Elsewhere is a field value and no navigation, since its List was not found on the Site in Site Role CustomerSite: it is on another Site, was deleted, or you have no access to it. All that is known of it is its id, {elsewhere}.",
+            ],
+            code.Warnings);
+    }
+
+    private static SelectedList Orders(params ColumnSchema[] columns) =>
+        Selected.List("CustomerSite", "Lists/Orders", columns, Guid.NewGuid()) with { EntityName = "Order" };
+
+    private static ListContext ContextOn(FakeSharePointGateway gateway, GeneratedAssembly assembly) =>
+        assembly.CreateContext(
+            "Contoso.Portal.PortalContext",
+            new ListContextOptions().BindSiteRole("CustomerSite", new Uri(Site)).UseGateway(gateway));
+}

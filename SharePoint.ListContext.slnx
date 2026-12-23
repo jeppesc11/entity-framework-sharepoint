@@ -1,0 +1,16 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/SharePoint.ListContext/SharePoint.ListContext.csproj" />
+    <Project Path="src/SharePoint.ListContext.Scaffolding/SharePoint.ListContext.Scaffolding.csproj" />
+    <Project Path="src/SharePoint.ListContext.Tool/SharePoint.ListContext.Tool.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/SharePoint.ListContext.Tests/SharePoint.ListContext.Tests.csproj" />
+    <Project Path="tests/SharePoint.ListContext.Scaffolding.Tests/SharePoint.ListContext.Scaffolding.Tests.csproj" />
+    <Project Path="tests/SharePoint.ListContext.IntegrationTests/SharePoint.ListContext.IntegrationTests.csproj" />
+    <Project Path="tests/SharePoint.ListContext.Benchmarks/SharePoint.ListContext.Benchmarks.csproj" />
+  </Folder>
+  <Folder Name="/samples/">
+    <Project Path="samples/SharePoint.ListContext.Playground/SharePoint.ListContext.Playground.csproj" />
+  </Folder>
+</Solution>

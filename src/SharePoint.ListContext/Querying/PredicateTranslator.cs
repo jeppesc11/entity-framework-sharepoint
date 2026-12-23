@@ -1,0 +1,849 @@
+using System.Collections;
+using System.Globalization;
+using System.Linq.Expressions;
+using System.Reflection;
+using SharePoint.Lists.Modeling;
+
+namespace SharePoint.Lists.Querying;
+
+/// <summary>
+/// Turns a <c>Where</c> predicate on an Entity's own columns, its lookup ids, and the columns of the Entities its
+/// Relationships reference into a <see cref="Filter"/>. Anything CAML cannot express
+/// throws: a predicate is never evaluated in memory (ADR 0002).
+/// </summary>
+internal sealed class PredicateTranslator
+{
+    private readonly EntityModel _entity;
+    private readonly LambdaExpression _predicate;
+    private readonly ParameterExpression _parameter;
+
+    private PredicateTranslator(EntityModel entity, LambdaExpression predicate)
+    {
+        _entity = entity;
+        _predicate = predicate;
+        _parameter = predicate.Parameters[0];
+    }
+
+    /// <summary>The filter that a predicate means; <c>null</c> for one that every item meets.</summary>
+    public static Filter? Translate(EntityModel entity, LambdaExpression predicate)
+    {
+        var translator = new PredicateTranslator(entity, predicate);
+        new MultiLookupFinder(translator).Visit(predicate.Body);
+        var filter = translator.Translate(predicate.Body, negate: false);
+        return filter == Everything ? null : filter;
+    }
+
+    /// <summary>
+    /// The error for a filter that reads a collection navigation over a multi-value lookup in a way SharePoint cannot be asked: otherwise than
+    /// <see cref="HoldsAny"/> and <see cref="LeadsToOne"/> do, or of an Entity that the filtered one references.
+    /// </summary>
+    /// <param name="multiLookup">The multi-value lookup.</param>
+    /// <param name="before">The navigations that the filter follows to the Entity it is of; none if that is the filtered one.</param>
+    private NotSupportedException ThroughMultiLookup(MultiLookupRelationship multiLookup, IReadOnlyList<Relationship> before)
+    {
+        var (navigation, referencing) = (multiLookup.Navigation.Name, multiLookup.Referencing.Name);
+        return new($"The filter '{_predicate}' on Entity '{_entity.Name}' reads '{multiLookup}', which follows multi-value lookup " +
+            $"column '{multiLookup.LookupColumn}'. " +
+            (before.Count == 0
+                ? $"SharePoint can only be asked whether it references any item, with {navigation}.Any(), or one that meets a condition, as in " +
+                  $"{navigation}.Any(i => i.{multiLookup.Referenced.IdProperty.Name} == id). "
+                : $"SharePoint can only be asked for the items that the lookups of '{_entity.Name}' itself reference. " +
+                  (multiLookup.IdProperty is { } ids
+                      ? $"Filter on the ids it holds, as in {string.Join(".", before.Select(step => step.Navigation.Name))}.{ids.Name}.Contains(id), or query "
+                      : "Query ") +
+                  $"{referencing} first, and filter on the ids found. ") +
+            "Filters are never evaluated in memory.");
+    }
+
+    /// <summary>Finds any member chain from the parameter that passes through a multi-value lookup's navigation where no filter can use it.</summary>
+    private sealed class MultiLookupFinder(PredicateTranslator translator) : ExpressionVisitor
+    {
+        protected override Expression VisitMember(MemberExpression node)
+        {
+            var navigations = translator.NavigationsIn(node).ToList();
+            return navigations.OfType<MultiLookupRelationship>().FirstOrDefault() is { } multiLookup
+                ? throw translator.ThroughMultiLookup(multiLookup, navigations[..navigations.IndexOf(multiLookup)])
+                : base.VisitMember(node);
+        }
+
+        /// <summary>The one way to use it: <see cref="HoldsAny"/> and <see cref="LeadsToOne"/> translate these.</summary>
+        protected override Expression VisitMethodCall(MethodCallExpression node) =>
+            AnyIn(node) is { } any && translator.NavigationOf(any.Source) is MultiLookupRelationship ? node : base.VisitMethodCall(node);
+    }
+
+    /// <summary>
+    /// Translates a boolean expression, or its negation when <paramref name="negate"/> is set: CAML has no <c>Not</c>,
+    /// so negation is pushed down to the leaves (De Morgan, inverted comparisons, IsNull/IsNotNull).
+    /// </summary>
+    private Filter Translate(Expression expression, bool negate) =>
+        expression switch
+        {
+            UnaryExpression { NodeType: ExpressionType.Not } not when not.Type == typeof(bool) => Translate(not.Operand, !negate),
+            BinaryExpression { NodeType: ExpressionType.AndAlso or ExpressionType.OrElse } logical => Logical(logical, negate),
+            BinaryExpression binary when Comparisons.ContainsKey(binary.NodeType) => Comparison(binary, negate),
+            MemberExpression { Member.Name: nameof(Nullable<int>.HasValue) } hasValue
+                when hasValue.Expression is { } nullable && Nullable.GetUnderlyingType(nullable.Type) is not null
+                && ColumnOf(nullable) is { } column =>
+                new NullFilter(column, IsNull: negate),
+            _ when ColumnOf(expression) is { Kind: ValueKind.Boolean } column => new ComparisonFilter(ComparisonOperator.Eq, column, !negate),
+            MethodCallExpression call => Method(call, negate),
+            _ => throw Untranslatable(expression, "CAML has no equivalent"),
+        };
+
+    /// <summary>A method call, by the first of these that recognises it.</summary>
+    private Filter Method(MethodCallExpression call, bool negate) =>
+        TextMatch(call, negate)
+        ?? HoldsOne(call, negate)
+        ?? HoldsAny(call, negate)
+        ?? LeadsToOne(call, negate)
+        ?? HoldsOneOf(call, negate)
+        ?? OneOf(call, negate)
+        ?? throw Untranslatable(call, "CAML has no equivalent");
+
+    /// <summary><c>t.Title.Contains("a")</c> or <c>t.Title.StartsWith("a")</c>; <c>null</c> for any other call.</summary>
+    private ComparisonFilter? TextMatch(MethodCallExpression call, bool negate)
+    {
+        if (call.Method.DeclaringType != typeof(string)
+            || call.Method.Name is not (nameof(string.Contains) or nameof(string.StartsWith))
+            || call is not { Object: { } target, Arguments: [var argument] }
+            || argument.Type != typeof(string)
+            || ColumnOf(target) is not { } column)
+        {
+            return null;
+        }
+
+        if (negate)
+        {
+            throw Untranslatable(call, "CAML cannot negate Contains or BeginsWith");
+        }
+
+        if (!TryEvaluate(argument, out var text) || text is null)
+        {
+            throw Untranslatable(call, "the text to look for must be a value known before the query runs, not null");
+        }
+
+        if (call.Method.Name == nameof(string.StartsWith))
+        {
+            return new ComparisonFilter(ComparisonOperator.BeginsWith, column, text);
+        }
+
+        return column.ColumnName == EntityModel.ContentTypeColumnName
+            ? throw Untranslatable(call, "SharePoint refuses Contains on a content type; use StartsWith, or == with the id it has on the List")
+            : new ComparisonFilter(ComparisonOperator.Contains, column, text);
+    }
+
+    /// <summary><c>t.TagIds.Contains(id)</c>: whether a column holding several values holds one. <c>null</c> for any other call.</summary>
+    private Filter? HoldsOne(MethodCallExpression call, bool negate)
+    {
+        if (ContainsIn(call) is not { } contains || ColumnOf(contains.Source) is not { HoldsSeveral: true } column)
+        {
+            return null;
+        }
+
+        return TryEvaluate(contains.Item, out var one) && one is not null
+            ? Holds(column, [one], negate)
+            : throw Untranslatable(call, "the value to look for must be known before the query runs, not null");
+    }
+
+    /// <summary><c>t.TagIds.Any()</c> or <c>t.Tags.Any()</c>: whether a column holding several values holds any. <c>null</c> for any other call.</summary>
+    private NullFilter? HoldsAny(MethodCallExpression call, bool negate)
+    {
+        if (AnyIn(call) is not { Condition: null } any)
+        {
+            return null;
+        }
+
+        var column = NavigationOf(any.Source) is MultiLookupRelationship lookup ? FilterColumn.LookupIdsOf(lookup) : ColumnOf(any.Source);
+        return column is { HoldsSeveral: true } ? new NullFilter(column, IsNull: negate) : null;
+    }
+
+    /// <summary>
+    /// <c>t.Tags.Any(tag => tag.Title == "a")</c>: whether a multi-value lookup references an item that meets a condition. One on the item's id
+    /// alone is asked of the ids that the lookup holds. <c>null</c> for any other call.
+    /// </summary>
+    private Filter? LeadsToOne(MethodCallExpression call, bool negate)
+    {
+        if (AnyIn(call) is not { Condition: { } condition } any || NavigationOf(any.Source) is not MultiLookupRelationship lookup)
+        {
+            return null;
+        }
+
+        var ids = FilterColumn.LookupIdsOf(lookup);
+        if (Translate(lookup.Referenced, condition) is not { } onItem)
+        {
+            return new NullFilter(ids, IsNull: negate);
+        }
+
+        if (IdsIn(onItem) is { } known)
+        {
+            return Holds(ids, known, negate);
+        }
+
+        if (negate)
+        {
+            throw Untranslatable(call,
+                "SharePoint cannot be asked for the items that lead to none; find the ids of those that meet the condition first, and use " +
+                $"!{lookup.Navigation.Name}.Any(i => ids.Contains(i.{lookup.Referenced.IdProperty.Name}))");
+        }
+
+        return onItem.Columns.Any(column => column.Via is not null)
+            ? throw Untranslatable(call, OverSeveralRelationships)
+            : new AnyItemFilter(lookup, onItem.MapColumns(column => column with { Via = lookup }));
+    }
+
+    /// <summary>The ids that a condition on an item asks it to have one of; <c>null</c> if it asks for anything else.</summary>
+    private static IReadOnlyList<object>? IdsIn(Filter condition) =>
+        condition switch
+        {
+            OrFilter or => IdsIn(or.Left) is { } left && IdsIn(or.Right) is { } right ? [.. left.Union(right)] : null,
+            ComparisonFilter { Operator: ComparisonOperator.Eq } one when one.Column == FilterColumn.Id => [one.Value],
+            InFilter some when some.Column == FilterColumn.Id => some.Values,
+            _ => condition == Nothing ? [] : null,
+        };
+
+    /// <summary>
+    /// <c>t.TagIds.Any(id => ids.Contains(id))</c> or <c>ids.Any(id => t.TagIds.Contains(id))</c>: whether a column holding several values
+    /// holds one of some known before the query runs. <c>null</c> for any other call.
+    /// </summary>
+    private Filter? HoldsOneOf(MethodCallExpression call, bool negate)
+    {
+        if (AnyIn(call) is not { Condition: { Parameters: [var one] } condition } any)
+        {
+            return null;
+        }
+
+        if (ColumnOf(any.Source) is { HoldsSeveral: true } column)
+        {
+            return ValuesFor(one, condition.Body) is { } values
+                ? Holds(column, values, negate)
+                : throw Untranslatable(call,
+                    $"column '{column.ColumnName}' holds several values, and SharePoint can only be asked whether it holds one of some, " +
+                    $"as in Any({one.Name} => values.Contains({one.Name}))");
+        }
+
+        return condition.Body is MethodCallExpression held
+            && ContainsIn(held) is { } contains
+            && StripConversions(contains.Item) == one
+            && ColumnOf(contains.Source) is { HoldsSeveral: true } asked
+            && KnownValues(any.Source) is { } known
+                ? Holds(asked, known, negate)
+                : null;
+    }
+
+    /// <summary>The values that a condition asks one value of a column to be one of; <c>null</c> if it asks for anything else.</summary>
+    private static IReadOnlyList<object>? ValuesFor(ParameterExpression one, Expression condition) =>
+        condition switch
+        {
+            BinaryExpression { NodeType: ExpressionType.OrElse } or =>
+                ValuesFor(one, or.Left) is { } left && ValuesFor(one, or.Right) is { } right ? [.. left.Union(right)] : null,
+            BinaryExpression { NodeType: ExpressionType.Equal } equal when StripConversions(equal.Left) == one => KnownValue(equal.Right),
+            BinaryExpression { NodeType: ExpressionType.Equal } equal when StripConversions(equal.Right) == one => KnownValue(equal.Left),
+            MethodCallExpression call when ContainsIn(call) is { } contains && StripConversions(contains.Item) == one => KnownValues(contains.Source),
+            _ => null,
+        };
+
+    /// <summary>A value known before the query runs, or none for <c>null</c>, which no column holds; <c>null</c> for any other expression.</summary>
+    private static IReadOnlyList<object>? KnownValue(Expression expression)
+    {
+        if (!TryEvaluate(expression, out var value))
+        {
+            return null;
+        }
+
+        return value is null ? [] : [value];
+    }
+
+    /// <summary>The different values, but for <c>null</c>, of a collection known before the query runs; <c>null</c> for any other expression.</summary>
+    private static IReadOnlyList<object>? KnownValues(Expression expression) =>
+        TryEvaluate(expression, out var collection) && collection is IEnumerable values ? [.. values.OfType<object>().Distinct()] : null;
+
+    /// <summary>The condition that a column holding several values holds one of those given or, negated, none of them.</summary>
+    private static Filter Holds(FilterColumn column, IReadOnlyList<object> values, bool negate)
+    {
+        if (values.Count == 0)
+        {
+            return negate ? Everything : Nothing;
+        }
+
+        return negate
+            ? Filter.AllOf([.. values.Select(value => new ComparisonFilter(ComparisonOperator.Neq, column, value))])
+            : new InFilter(column, values);
+    }
+
+    /// <summary>
+    /// The collection of <c>source.Any()</c>, and the condition of <c>source.Any(item => ...)</c>. <c>null</c> for any other call, also for one
+    /// whose condition is a delegate, which does not tell what it asks.
+    /// </summary>
+    private static (Expression Source, LambdaExpression? Condition)? AnyIn(MethodCallExpression call)
+    {
+        if (call.Method.DeclaringType != typeof(Enumerable) || call.Method.Name != nameof(Enumerable.Any))
+        {
+            return null;
+        }
+
+        return call.Arguments switch
+        {
+            [var source] => (source, null),
+            [var source, LambdaExpression condition] => (source, condition),
+            _ => null,
+        };
+    }
+
+    /// <summary><c>ids.Contains(t.Id)</c>: whether a column holds one of the values known before the query runs. <c>null</c> for any other call.</summary>
+    private Filter? OneOf(MethodCallExpression call, bool negate)
+    {
+        if (ContainsIn(call) is not { } contains
+            || !TryEvaluate(contains.Source, out var collection)
+            || collection is not IEnumerable values
+            || ColumnOf(contains.Item) is not { } column)
+        {
+            return null;
+        }
+
+        return negate ? throw Untranslatable(call, "CAML cannot negate In") : In(column, values.Cast<object?>().ToList(), call);
+    }
+
+    /// <summary>
+    /// The collection and the item of <c>source.Contains(item)</c>, whichever method the compiler bound it to: an instance
+    /// <c>Contains</c>, <c>Enumerable.Contains</c>, or <c>MemoryExtensions.Contains</c>, which C# 14 binds for arrays. <c>null</c>
+    /// for any other call.
+    /// </summary>
+    private static (Expression Source, Expression Item)? ContainsIn(MethodCallExpression call)
+    {
+        if (call.Method.Name != nameof(Enumerable.Contains))
+        {
+            return null;
+        }
+
+        if (call is { Object: { } instance, Arguments: [var instanceItem] } && TakesAnItem(call.Method, instance.Type))
+        {
+            return (instance, instanceItem);
+        }
+
+        if (call.Method.DeclaringType == typeof(Enumerable) && call.Arguments is [var enumerable, var enumerableItem])
+        {
+            return (enumerable, enumerableItem);
+        }
+
+        if (call.Method.DeclaringType == typeof(MemoryExtensions)
+            && call.Arguments is [var span, var spanItem, ..] rest
+            && (rest.Count == 2 || (TryEvaluate(rest[2], out var comparer) && comparer is null)))
+        {
+            return (UnwrapSpan(span), spanItem);
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Whether the <c>Contains</c> of a collection takes one of its items. That of an <c>ILookup</c>, a <c>KeyedCollection</c> or
+    /// an <c>IDictionary</c> takes a key, and to send their items for the keys would find nothing, without an error.
+    /// </summary>
+    private static bool TakesAnItem(MethodInfo contains, Type collection)
+    {
+        if (collection == typeof(string) || typeof(IDictionary).IsAssignableFrom(collection))
+        {
+            return false;
+        }
+
+        // A collection whose type does not say what its items are, such as an ArrayList, takes one all the same.
+        var items = collection.GetInterfaces().Append(collection)
+            .Where(type => type.IsGenericType && type.GetGenericTypeDefinition() == typeof(IEnumerable<>))
+            .Select(type => type.GetGenericArguments()[0])
+            .ToList();
+        return items.Count == 0 || items.Contains(contains.GetParameters()[0].ParameterType);
+    }
+
+    /// <summary>The array behind an implicit conversion to a span; a span itself cannot be evaluated.</summary>
+    private static Expression UnwrapSpan(Expression span) =>
+        span switch
+        {
+            MethodCallExpression { Method.Name: "op_Implicit", Arguments: [var array] } => array,
+            UnaryExpression { NodeType: ExpressionType.Convert, Method.Name: "op_Implicit" } convert => convert.Operand,
+            _ => span,
+        };
+
+    /// <summary>What no item meets, as every one has an id: the condition that an empty collection holds a column.</summary>
+    private static readonly Filter Nothing = new NullFilter(FilterColumn.Id, IsNull: true);
+
+    /// <summary>What every item meets: the condition that a column holds none of the values in an empty collection.</summary>
+    private static readonly Filter Everything = new NullFilter(FilterColumn.Id, IsNull: false);
+
+    private const string OverSeveralRelationships = "filters over more than one Relationship are not supported yet";
+
+    private Filter In(FilterColumn column, IReadOnlyList<object?> values, Expression expression)
+    {
+        if ((column.HoldsSeveral || column.Kind == ValueKind.Presence) && values.Any(v => v is not null))
+        {
+            throw Untranslatable(expression, $"column '{column.ColumnName}' {(column.HoldsSeveral ? "holds several values" : "can only be compared with null")}");
+        }
+
+        var present = values.Where(v => v is not null).Select(v => ChoiceOrValue(column, v!, expression)).ToList();
+        var hasNull = present.Count < values.Count;
+
+        if (present.Count == 0)
+        {
+            return hasNull ? new NullFilter(column, IsNull: true) : Nothing;
+        }
+
+        var @in = new InFilter(column, present);
+        return hasNull ? new OrFilter(new NullFilter(column, IsNull: true), @in) : @in;
+    }
+
+    private Filter Logical(BinaryExpression logical, bool negate)
+    {
+        var left = Translate(logical.Left, negate);
+        var right = Translate(logical.Right, negate);
+
+        // De Morgan: !(a && b) is !a || !b, and !(a || b) is !a && !b.
+        return (logical.NodeType == ExpressionType.AndAlso) != negate ? Both(left, right) : Either(left, right);
+    }
+
+    /// <summary>
+    /// What two conditions both match. One that matches nothing, or everything, is not kept: it would be a condition on the query's own List,
+    /// beside which one that needs a Reverse Walk is refused.
+    /// </summary>
+    private static Filter Both(Filter left, Filter right)
+    {
+        if (left == Nothing || right == Nothing)
+        {
+            return Nothing;
+        }
+
+        if (left == Everything)
+        {
+            return right;
+        }
+
+        return right == Everything ? left : new AndFilter(left, right);
+    }
+
+    /// <summary>
+    /// What either of two conditions matches. Two on the same multi-value lookup become one: past the list view threshold SharePoint answers whether
+    /// it holds one of some ids, but refuses an <c>Or</c> (verified on a tenant), and one Reverse Walk finds the items that meet either.
+    /// </summary>
+    private static Filter Either(Filter left, Filter right)
+    {
+        if (left == Everything || right == Everything)
+        {
+            return Everything;
+        }
+
+        if (left == Nothing)
+        {
+            return right;
+        }
+
+        if (right == Nothing)
+        {
+            return left;
+        }
+
+        return (left, right) switch
+        {
+            (InFilter one, InFilter other) when one.Column.HoldsSeveral && one.Column == other.Column =>
+                one with { Values = [.. one.Values.Union(other.Values)] },
+            (AnyItemFilter one, AnyItemFilter other) when one.Lookup == other.Lookup =>
+                one with { Condition = new OrFilter(one.Condition, other.Condition) },
+            _ => new OrFilter(left, right),
+        };
+    }
+
+    private static readonly Dictionary<ExpressionType, ComparisonOperator> Comparisons = new()
+    {
+        [ExpressionType.Equal] = ComparisonOperator.Eq,
+        [ExpressionType.NotEqual] = ComparisonOperator.Neq,
+        [ExpressionType.LessThan] = ComparisonOperator.Lt,
+        [ExpressionType.LessThanOrEqual] = ComparisonOperator.Leq,
+        [ExpressionType.GreaterThan] = ComparisonOperator.Gt,
+        [ExpressionType.GreaterThanOrEqual] = ComparisonOperator.Geq,
+    };
+
+    private Filter Comparison(BinaryExpression binary, bool negate)
+    {
+        var op = Comparisons[binary.NodeType];
+        if (negate)
+        {
+            op = Invert(op);
+        }
+
+        if ((NavigationOf(binary.Left) ?? NavigationOf(binary.Right)) is { } navigation)
+        {
+            return NavigationComparison(binary, op, navigation);
+        }
+
+        if (ColumnOf(binary.Left) is { } left && TryEvaluate(binary.Right, out var value))
+        {
+            return Compare(op, left, value, binary, negate);
+        }
+
+        if (ColumnOf(binary.Right) is { } right && TryEvaluate(binary.Left, out value))
+        {
+            return Compare(Flip(op), right, value, binary, negate);
+        }
+
+        throw Untranslatable(binary, "CAML can only compare a column of the Entity, or of an Entity it references, with a value");
+    }
+
+    /// <summary>The Relationship behind a navigation of the Entity being filtered, such as <c>r.Customer</c>; <c>null</c> for any other expression.</summary>
+    private Relationship? NavigationOf(Expression expression) =>
+        StripConversions(expression) is MemberExpression { Member: PropertyInfo navigation } member && member.Expression == _parameter
+            ? _entity.FindRelationship(navigation.Name)
+            : null;
+
+    /// <summary>
+    /// <c>r.Customer == null</c>: whether the lookup leads to an item, as an <c>Include</c> of it would. Nothing else compares with a
+    /// navigation.
+    /// </summary>
+    private Filter NavigationComparison(BinaryExpression binary, ComparisonOperator op, Relationship navigation)
+    {
+        var other = NavigationOf(binary.Left) is null ? binary.Left : binary.Right;
+        if (op is not (ComparisonOperator.Eq or ComparisonOperator.Neq) || !TryEvaluate(other, out var value) || value is not null)
+        {
+            throw Untranslatable(binary,
+                $"a navigation can only be compared with null; compare its id instead, e.g. r.{navigation.Navigation.Name}.{navigation.Referenced.IdProperty.Name} == id");
+        }
+
+        return navigation is SingleLookupRelationship lookup
+            ? new NullFilter(FilterColumn.ItemOf(lookup), IsNull: op == ComparisonOperator.Eq)
+            : throw Untranslatable(binary,
+                $"SharePoint cannot tell whether an item has the key that Logical Relationship '{navigation}' follows; a condition on one of its " +
+                $"columns, e.g. r.{navigation.Navigation.Name}!.Title == \"...\", finds only items that lead to one");
+    }
+
+    private Filter Compare(ComparisonOperator op, FilterColumn column, object? value, Expression expression, bool negated)
+    {
+        if (value is null)
+        {
+            return op switch
+            {
+                ComparisonOperator.Eq => new NullFilter(column, IsNull: true),
+                ComparisonOperator.Neq => new NullFilter(column, IsNull: false),
+                _ => throw Untranslatable(expression, "a column cannot be ordered against null"),
+            };
+        }
+
+        if (column.HoldsSeveral)
+        {
+            throw Untranslatable(expression, $"column '{column.ColumnName}' holds several values; ask whether it holds one with Contains(value), or any with Any()");
+        }
+
+        if (column.Kind == ValueKind.Presence)
+        {
+            throw Untranslatable(expression, $"column '{column.ColumnName}' can only be compared with null, which tells whether it is empty");
+        }
+
+        if (column.Kind == ValueKind.Choice && op is not (ComparisonOperator.Eq or ComparisonOperator.Neq))
+        {
+            throw Untranslatable(expression,
+                $"SharePoint compares the choices of column '{column.ColumnName}' as text, not in the order of enum {column.EnumType!.Name}'s members; " +
+                "compare with == or !=, or use Contains on a local collection of the members you want");
+        }
+
+        var comparison = new ComparisonFilter(op, column, ChoiceOrValue(column, value, expression));
+
+        // In C# 'x != v' and a negated '<', '>' etc. are true for null, but few CAML comparisons match an empty column.
+        var leavesOutEmpty = op == ComparisonOperator.Neq ? !column.NeqFindsEmpty : negated && op is not ComparisonOperator.Eq;
+        return column.IsNullable && leavesOutEmpty
+            ? new OrFilter(comparison, new NullFilter(column, IsNull: true))
+            : comparison;
+    }
+
+    /// <summary>
+    /// The value a column is compared with: for a Choice column, the name of the enum member, which the materializer maps
+    /// the choice of that name to. The C# compiler compares enums as their underlying numbers, so the value may arrive as
+    /// one; a number that is no member's matches no choice, so it throws rather than sending a number. A
+    /// <see cref="DateTime"/> that does not say which instant it is throws too, as a save refuses it.
+    /// </summary>
+    private object ChoiceOrValue(FilterColumn column, object value, Expression expression)
+    {
+        if (value is DateTime { Kind: DateTimeKind.Unspecified } date)
+        {
+            throw Untranslatable(expression,
+                $"the Kind of {date.ToString("s", CultureInfo.InvariantCulture)} is DateTimeKind.Unspecified, so it could be any of several instants and is " +
+                "never guessed at; give it Kind Utc or Local, e.g. with DateTime.SpecifyKind, or map a date-only column to a DateOnly");
+        }
+
+        if (column.Kind != ValueKind.Choice)
+        {
+            return value;
+        }
+
+        var enumType = column.EnumType!;
+        var member = Enum.ToObject(enumType, value);
+        return Enum.IsDefined(enumType, member)
+            ? Enum.GetName(enumType, member)!
+            : throw Untranslatable(expression, $"'{value}' is not a member of enum {enumType.Name}, so it matches no choice of column '{column.ColumnName}'");
+    }
+
+    private static ComparisonOperator Invert(ComparisonOperator op) =>
+        op switch
+        {
+            ComparisonOperator.Eq => ComparisonOperator.Neq,
+            ComparisonOperator.Neq => ComparisonOperator.Eq,
+            ComparisonOperator.Lt => ComparisonOperator.Geq,
+            ComparisonOperator.Leq => ComparisonOperator.Gt,
+            ComparisonOperator.Gt => ComparisonOperator.Leq,
+            ComparisonOperator.Geq => ComparisonOperator.Lt,
+            _ => throw new InvalidOperationException($"{op} has no inverse."),
+        };
+
+    private static ComparisonOperator Flip(ComparisonOperator op) =>
+        op switch
+        {
+            ComparisonOperator.Lt => ComparisonOperator.Gt,
+            ComparisonOperator.Leq => ComparisonOperator.Geq,
+            ComparisonOperator.Gt => ComparisonOperator.Lt,
+            ComparisonOperator.Geq => ComparisonOperator.Leq,
+            _ => op,
+        };
+
+    /// <summary>
+    /// The column behind a mapped property of the Entity being filtered, or of one it references, type conversions aside;
+    /// <c>null</c> for any other expression.
+    /// </summary>
+    private FilterColumn? ColumnOf(Expression expression)
+    {
+        expression = StripConversions(expression);
+        if (expression is MemberExpression { Member: PropertyInfo property } member && member.Expression == _parameter)
+        {
+            return Column(property);
+        }
+
+        // r.Cost.Value is the column itself.
+        if (expression is MemberExpression { Member.Name: nameof(Nullable<int>.Value), Expression: { } nullable }
+            && Nullable.GetUnderlyingType(nullable.Type) is not null)
+        {
+            return ColumnOf(nullable);
+        }
+
+        // r.Customer.Title: a column of the Entity a navigation references.
+        if (expression is MemberExpression { Member: PropertyInfo related, Expression: MemberExpression { Member: PropertyInfo navigation } path }
+            && path.Expression == _parameter
+            && _entity.FindRelationship(navigation.Name) is { } relationship)
+        {
+            return RelatedColumn(relationship, related);
+        }
+
+        return NavigationsIn(expression).Count() > 1
+            ? throw Untranslatable(expression, OverSeveralRelationships)
+            : null;
+    }
+
+    /// <summary>The navigations a member chain such as <c>r.Account.Region.Title</c> follows from the Entity being filtered, in order.</summary>
+    private IEnumerable<Relationship> NavigationsIn(Expression expression)
+    {
+        var entity = _entity;
+        foreach (var member in MemberPath.From(expression, _parameter) ?? [])
+        {
+            if (entity.FindRelationship(member.Name) is not { } relationship)
+            {
+                yield break;
+            }
+
+            yield return relationship;
+            entity = relationship.Referenced;
+        }
+    }
+
+    /// <summary>
+    /// A column of the Entity a navigation of the filtered Entity references. Over a Lookup Relationship its id is the one the
+    /// lookup column holds. Any other column the planner either resolves to the field a Server Join projects it as, or
+    /// filters in a Reverse Walk on the Referenced List. Through a LEFT join the column is empty when nothing is
+    /// referenced, so it is always nullable.
+    /// </summary>
+    private FilterColumn RelatedColumn(Relationship relationship, PropertyInfo property)
+    {
+        var referenced = relationship.Referenced;
+        var name = $"{referenced.Name}.{property.Name}";
+        if (property.Name == referenced.IdProperty.Name)
+        {
+            return relationship is SingleLookupRelationship lookup ? FilterColumn.LookupIdOf(lookup, isNullable: true) : FilterColumn.ItemOf(relationship);
+        }
+
+        // The id of one of the Referenced Entity's own lookups: no Server Join projects it.
+        if (referenced.FindLookupByIdProperty(property.Name) is { } relatedLookup)
+        {
+            return FilterColumn.LookupIdOf(relatedLookup, isNullable: true) with { Via = relationship };
+        }
+
+        if (referenced.FindMultiLookupByIdProperty(property.Name) is { } relatedLookups)
+        {
+            return FilterColumn.LookupIdsOf(relatedLookups) with { Via = relationship };
+        }
+
+        var mapping = referenced.FindMapping(property.Name)
+            ?? throw new NotSupportedException(
+                $"The filter '{_predicate}' on Entity '{_entity.Name}' uses property '{name}', which is not mapped to a column of List {referenced.List}.");
+
+        return MappedColumn(mapping, name, isNullable: true) with { Via = relationship, RelatedColumn = mapping };
+    }
+
+    private FilterColumn Column(PropertyInfo property)
+    {
+        if (property.Name == _entity.IdProperty.Name)
+        {
+            return FilterColumn.Id;
+        }
+
+        if (_entity.FindLookupByIdProperty(property.Name) is { IdProperty: { } id } lookup)
+        {
+            // By the Entity's property, not the one read here: an interface may show its int? as an int.
+            return FilterColumn.LookupIdOf(lookup, isNullable: PropertyTypes.CanBeNull(id.PropertyType));
+        }
+
+        if (_entity.FindMultiLookupByIdProperty(property.Name) is { } lookups)
+        {
+            return FilterColumn.LookupIdsOf(lookups);
+        }
+
+        var mapping = _entity.FindMapping(property.Name)
+            ?? throw new NotSupportedException(
+                $"The filter '{_predicate}' on Entity '{_entity.Name}' uses property '{_entity.Name}.{property.Name}', which is not mapped to a column of List {_entity.List}.");
+
+        return MappedColumn(mapping, $"{_entity.Name}.{property.Name}", isNullable: PropertyTypes.CanBeNull(mapping.Property.PropertyType));
+    }
+
+    /// <summary>A mapped column, typed for CAML by its property's type: an enum property's column is a Choice column.</summary>
+    private FilterColumn MappedColumn(ColumnMapping mapping, string name, bool isNullable)
+    {
+        var type = mapping.Property.PropertyType;
+        var underlying = PropertyTypes.WithoutNull(type);
+        if (underlying.IsEnum)
+        {
+            return new FilterColumn(mapping.ColumnName, ValueKind.Choice, isNullable) { EnumType = underlying };
+        }
+
+        // People by user id, compared as lookups are, and choices, compared as text.
+        if (PropertyTypes.IsIdList(type))
+        {
+            return new FilterColumn(mapping.ColumnName, ValueKind.Lookup, isNullable) { LookupId = true, HoldsSeveral = true };
+        }
+
+        if (PropertyTypes.IsTextList(type))
+        {
+            return new FilterColumn(mapping.ColumnName, ValueKind.Text, isNullable) { HoldsSeveral = true };
+        }
+
+        if (PropertyTypes.IsFieldValue(type))
+        {
+            return new FilterColumn(mapping.ColumnName, ValueKind.Presence, isNullable) { MayBeLookup = PropertyTypes.CanHoldLookupValue(type) };
+        }
+
+        var kind = KindOf(underlying)
+            ?? throw new NotSupportedException(
+                $"The filter '{_predicate}' on Entity '{_entity.Name}' filters on property '{name}' of type {type.Name}, " +
+                "which cannot be compared in CAML.");
+        return new FilterColumn(mapping.ColumnName, kind, isNullable) { MayBeUserId = underlying == typeof(int) };
+    }
+
+    private static ValueKind? KindOf(Type type) =>
+        Type.GetTypeCode(type) switch
+        {
+            TypeCode.String => ValueKind.Text,
+            TypeCode.Boolean => ValueKind.Boolean,
+            TypeCode.DateTime => ValueKind.DateTime,
+            _ when PropertyTypes.IsNumber(type) => ValueKind.Number,
+            _ when type == typeof(DateTimeOffset) => ValueKind.DateTime,
+            _ when type == typeof(DateOnly) => ValueKind.Day,
+            _ => null,
+        };
+
+    /// <summary>
+    /// Removes conversions that keep every value intact (nullable lifting, implicit numeric widening), so the column
+    /// is compared as stored. A narrowing cast such as <c>(int)r.Cost</c> changes which items match, so it stays and
+    /// the predicate fails to translate.
+    /// </summary>
+    internal static Expression StripConversions(Expression expression)
+    {
+        while (expression is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked } convert
+            && IsLossless(convert.Operand.Type, convert.Type))
+        {
+            expression = convert.Operand;
+        }
+
+        return expression;
+    }
+
+    private static bool IsLossless(Type from, Type to)
+    {
+        from = PropertyTypes.WithoutNull(from);
+        to = PropertyTypes.WithoutNull(to);
+        if (from == to)
+        {
+            return true;
+        }
+
+        // An enum compared as its underlying number, as the C# compiler compares enums: the value is mapped back to the member.
+        if (from.IsEnum)
+        {
+            return to == Enum.GetUnderlyingType(from);
+        }
+
+        if (to.IsEnum)
+        {
+            return false;
+        }
+
+        // The C# implicit numeric conversions.
+        return (Type.GetTypeCode(from), Type.GetTypeCode(to)) switch
+        {
+            (TypeCode.SByte, TypeCode.Int16 or TypeCode.Int32 or TypeCode.Int64) => true,
+            (TypeCode.Byte, TypeCode.Int16 or TypeCode.UInt16 or TypeCode.Int32 or TypeCode.UInt32 or TypeCode.Int64 or TypeCode.UInt64) => true,
+            (TypeCode.Int16, TypeCode.Int32 or TypeCode.Int64) => true,
+            (TypeCode.UInt16, TypeCode.Int32 or TypeCode.UInt32 or TypeCode.Int64 or TypeCode.UInt64) => true,
+            (TypeCode.Int32, TypeCode.Int64) => true,
+            (TypeCode.UInt32, TypeCode.Int64 or TypeCode.UInt64) => true,
+            (_, TypeCode.Single or TypeCode.Double or TypeCode.Decimal) when PropertyTypes.IsWholeNumber(from) => true,
+            (TypeCode.Single, TypeCode.Double) => true,
+            _ => false,
+        };
+    }
+
+    /// <summary>Evaluates a part of the predicate that does not depend on the Entity, or on an item it leads to, such as a captured variable.</summary>
+    private static bool TryEvaluate(Expression expression, out object? value)
+    {
+        if (ParameterFinder.IsIn(expression))
+        {
+            value = null;
+            return false;
+        }
+
+        value = expression is ConstantExpression constant
+            ? constant.Value
+            : Expression.Lambda<Func<object?>>(Expression.Convert(expression, typeof(object))).Compile(preferInterpretation: true)();
+        return true;
+    }
+
+    private NotSupportedException Untranslatable(Expression part, string reason) =>
+        new($"The filter '{_predicate}' on Entity '{_entity.Name}' cannot be translated to a SharePoint query: " +
+            $"'{part}' cannot be translated ({reason}). Filters are never evaluated in memory; rewrite the filter " +
+            "using comparisons, null checks, string Contains/StartsWith and Contains on a local collection.");
+
+    /// <summary>Finds a parameter of a lambda around an expression, whose value only the items tell.</summary>
+    private sealed class ParameterFinder : ExpressionVisitor
+    {
+        /// <summary>The parameters of the lambdas in the expression itself.</summary>
+        private readonly HashSet<ParameterExpression> _own = [];
+        private bool _found;
+
+        public static bool IsIn(Expression expression)
+        {
+            var finder = new ParameterFinder();
+            finder.Visit(expression);
+            return finder._found;
+        }
+
+        protected override Expression VisitLambda<T>(Expression<T> node)
+        {
+            _own.UnionWith(node.Parameters);
+            return base.VisitLambda(node);
+        }
+
+        protected override Expression VisitParameter(ParameterExpression node)
+        {
+            _found |= !_own.Contains(node);
+            return node;
+        }
+    }
+}

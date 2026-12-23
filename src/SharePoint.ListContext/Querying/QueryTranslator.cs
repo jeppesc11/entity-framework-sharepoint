@@ -1,0 +1,341 @@
+using System.Linq.Expressions;
+using SharePoint.Lists.Modeling;
+
+namespace SharePoint.Lists.Querying;
+
+/// <summary>The logical query a LINQ expression tree describes, before any strategy is chosen.</summary>
+internal sealed record LogicalQuery(EntityModel Root)
+{
+    /// <summary>
+    /// The filter on the root Entity's columns and on the columns of the Entities it references, or <c>null</c> for none.
+    /// </summary>
+    public Filter? Filter { get; init; }
+
+    /// <summary>The sort keys, most significant first.</summary>
+    public IReadOnlyList<Ordering> Orderings { get; init; } = [];
+
+    /// <summary>The most rows the query returns, or <c>null</c> for no limit.</summary>
+    public int? RowLimit { get; init; }
+
+    /// <summary>
+    /// Whether the query allows incremental results, as set by <c>AllowIncrementalResults()</c> or
+    /// <c>WithoutIncrementalResults()</c>, or <c>null</c> to use the List Context's default.
+    /// </summary>
+    public bool? AllowIncrementalResults { get; init; }
+
+    /// <summary>What it reads of its own items: everything, unless a <c>Select</c> reads less.</summary>
+    public Selection Selection { get; init; } = Selection.Whole(Root);
+
+    /// <summary>The navigations to load along with each item: a tree, as <c>ThenInclude</c> continues from an included Entity.</summary>
+    public IReadOnlyList<IncludeNode> Includes { get; init; } = [];
+
+    /// <summary>
+    /// The <c>Select</c> selector, run on each materialized item once its navigations are filled, and the ids of the root's
+    /// <see cref="Selection.NavigationIds"/> in its row, or <c>null</c> to return the items themselves. Reading a member of a
+    /// navigation that is <c>null</c> yields <c>null</c>.
+    /// </summary>
+    public LambdaExpression? Projection { get; init; }
+}
+
+/// <summary>One included navigation, and the navigations included from its Entity in turn.</summary>
+internal sealed record IncludeNode(Relationship Relationship)
+{
+    /// <summary>What the query reads of the items it leads to: everything, unless a <c>Select</c> reads less by this navigation.</summary>
+    public Selection Selection { get; init; } = Selection.Whole(Relationship.Referenced);
+
+    public IReadOnlyList<IncludeNode> Children { get; init; } = [];
+}
+
+/// <summary>One sort key: a column, by internal name, and its direction.</summary>
+internal sealed record Ordering(string ColumnName, bool Descending);
+
+/// <summary>Turns a LINQ expression tree into a <see cref="LogicalQuery"/>. Anything it does not recognise throws.</summary>
+internal static class QueryTranslator
+{
+    public static LogicalQuery Translate(ListModel model, Expression expression) =>
+        expression switch
+        {
+            ConstantExpression { Value: IQueryable root } when IsListSet(root) =>
+                new LogicalQuery(model.GetEntity(root.ElementType)),
+            MethodCallExpression call when call.Method.DeclaringType == typeof(Queryable) =>
+                TranslateOperator(model, call),
+            MethodCallExpression call when IsIncrementalResultsOption(call, out var allow) =>
+                TranslateIncrementalResultsOption(model, call, allow),
+            MethodCallExpression call when IsInclude(call) => TranslateInclude(model, call).Query,
+            MethodCallExpression call => throw Untranslatable(call),
+            _ => throw new NotSupportedException(
+                $"The expression '{expression}' cannot be translated to a SharePoint query."),
+        };
+
+    private static LogicalQuery TranslateOperator(ListModel model, MethodCallExpression call)
+    {
+        switch (call.Method.Name)
+        {
+            case nameof(Queryable.OrderBy) or nameof(Queryable.OrderByDescending) when call.Arguments.Count == 2:
+            {
+                // Like Entity Framework, a later OrderBy replaces any earlier ordering.
+                var source = Source(model, call);
+                return source with { Orderings = [OrderingOf(source, call)] };
+            }
+
+            case nameof(Queryable.ThenBy) or nameof(Queryable.ThenByDescending) when call.Arguments.Count == 2:
+            {
+                var source = Source(model, call);
+                return source with { Orderings = [.. source.Orderings, OrderingOf(source, call)] };
+            }
+
+            case nameof(Queryable.Take) when call.Arguments[1].Type == typeof(int):
+            {
+                var source = Source(model, call);
+                var count = Math.Max(0, Evaluate<int>(call.Arguments[1]));
+                return source with { RowLimit = source.RowLimit is { } limit ? Math.Min(limit, count) : count };
+            }
+
+            // The overload whose predicate also takes the index has no CAML equivalent.
+            case nameof(Queryable.Where) when StripQuotes(call.Arguments[1]) is LambdaExpression { Parameters.Count: 1 } predicate:
+            {
+                // Source() also rejects a Where after Take: filtering the first n rows has no CAML equivalent.
+                var source = Source(model, call);
+                var filter = PredicateTranslator.Translate(source.Root, predicate);
+                return source with { Filter = source.Filter is null || filter is null ? source.Filter ?? filter : new AndFilter(source.Filter, filter) };
+            }
+
+            // The overload whose selector also takes the index has no meaning for SharePoint items.
+            case nameof(Queryable.Select) when StripQuotes(call.Arguments[1]) is LambdaExpression { Parameters.Count: 1 } selector:
+            {
+                var source = Source(model, call);
+                if (source.Projection is not null)
+                {
+                    throw new NotSupportedException(
+                        $"A second 'Select' on Entity '{source.Root.Name}' cannot be translated to a SharePoint query. " +
+                        "Project everything the query returns in one Select.");
+                }
+
+                return ProjectionTranslator.Translate(source, selector);
+            }
+
+            default:
+                throw Untranslatable(call);
+        }
+    }
+
+    private static bool IsIncrementalResultsOption(MethodCallExpression call, out bool allow)
+    {
+        var method = call.Method.IsGenericMethod ? call.Method.GetGenericMethodDefinition() : call.Method;
+        allow = method == QueryMarkers.AllowIncrementalResultsMethod;
+        return allow || method == QueryMarkers.WithoutIncrementalResultsMethod;
+    }
+
+    /// <summary>
+    /// <c>AllowIncrementalResults()</c> and <c>WithoutIncrementalResults()</c> apply to the whole query wherever they
+    /// appear, so unlike operators they may follow <c>Take</c>. The outermost one wins.
+    /// </summary>
+    private static LogicalQuery TranslateIncrementalResultsOption(ListModel model, MethodCallExpression call, bool allow) =>
+        Translate(model, call.Arguments[0]) with { AllowIncrementalResults = allow };
+
+    /// <summary>
+    /// Adds the navigation path an <c>Include</c> or <c>ThenInclude</c> ends in to the include tree, and returns that path
+    /// so a following <c>ThenInclude</c> continues from it. Including a path twice includes it once.
+    /// </summary>
+    private static (LogicalQuery Query, IReadOnlyList<Relationship> Path) TranslateInclude(ListModel model, MethodCallExpression call)
+    {
+        var selector = (LambdaExpression)StripQuotes(call.Arguments[1]);
+        var (source, parentPath) = IncludedFrom(model, call);
+        var entity = parentPath.Count == 0 ? source.Root : parentPath[^1].Referenced;
+        var relationship = NavigationOf(entity, selector)
+            ?? throw new NotSupportedException(
+                $"'{selector}' in '{call.Method.Name}' on Entity '{entity.Name}' is not a navigation property of '{entity.Name}'. " +
+                $"{call.Method.Name} a navigation declared with HasOne(...).ViaLookup(...), HasOne(...).ViaKey(...) or HasMany(...).ViaLookup(...), " +
+                "e.g. Include(e => e.Customer).");
+
+        IReadOnlyList<Relationship> path = [.. parentPath, relationship];
+        return (source with { Includes = WithPath(source.Includes, path) }, path);
+    }
+
+    /// <summary>The query an <c>Include</c> or <c>ThenInclude</c> adds to, and the path it continues, which is empty for an <c>Include</c>.</summary>
+    private static (LogicalQuery Query, IReadOnlyList<Relationship> Path) IncludedFrom(ListModel model, MethodCallExpression call)
+    {
+        if (call.Method.Name == nameof(QueryMarkers.Include))
+        {
+            // Include neither filters nor orders, so unlike other operators it may follow Take.
+            var source = Translate(model, call.Arguments[0]);
+            return source.Projection is null ? (source, []) : throw AfterSelect(call.Method.Name, source);
+        }
+
+        return call.Arguments[0] is MethodCallExpression previous && IsInclude(previous)
+            ? TranslateInclude(model, previous)
+            : throw new NotSupportedException($"'ThenInclude' must directly follow 'Include' or 'ThenInclude', not '{call.Arguments[0]}'.");
+    }
+
+    private static bool IsInclude(MethodCallExpression call) =>
+        call.Method.DeclaringType == typeof(QueryMarkers) && call.Method.Name is nameof(QueryMarkers.Include) or nameof(QueryMarkers.ThenInclude);
+
+    /// <summary>The include tree with a navigation path added, sharing the nodes it already has.</summary>
+    private static IReadOnlyList<IncludeNode> WithPath(IReadOnlyList<IncludeNode> nodes, IReadOnlyList<Relationship> path)
+    {
+        if (path.Count == 0)
+        {
+            return nodes;
+        }
+
+        var rest = path.Skip(1).ToList();
+        var existing = nodes.FirstOrDefault(n => n.Relationship == path[0]);
+        return existing is null
+            ? [.. nodes, new IncludeNode(path[0]) { Children = WithPath([], rest) }]
+            : nodes.Select(n => n == existing ? n with { Children = WithPath(n.Children, rest) } : n).ToList();
+    }
+
+    /// <summary>The Relationship behind a selector such as <c>r => r.Customer</c>, or <c>null</c> if it selects anything else.</summary>
+    private static Relationship? NavigationOf(EntityModel entity, LambdaExpression selector) =>
+        selector.Body is MemberExpression { Expression: ParameterExpression parameter } member && parameter == selector.Parameters[0]
+            ? entity.FindRelationship(member.Member.Name)
+            : null;
+
+    /// <summary>Translates the operator's source and checks that the operator may follow it in one CAML query.</summary>
+    private static LogicalQuery Source(ListModel model, MethodCallExpression call)
+    {
+        var source = Translate(model, call.Arguments[0]);
+        if (source.Projection is not null && call.Method.Name is not (nameof(Queryable.Take) or nameof(Queryable.Select)))
+        {
+            throw AfterSelect(call.Method.Name, source);
+        }
+
+        // Select neither filters nor orders, so it may follow Take.
+        if (source.RowLimit is not null && call.Method.Name is not (nameof(Queryable.Take) or nameof(Queryable.Select)))
+        {
+            throw new NotSupportedException(
+                $"The LINQ operator '{call.Method.Name}' after 'Take' on Entity '{source.Root.Name}' cannot be translated to a SharePoint query, " +
+                $"because SharePoint applies the row limit last. Move '{call.Method.Name}' before 'Take'.");
+        }
+
+        return source;
+    }
+
+    /// <summary>
+    /// An operator after <c>Select</c> works on the projected values, which SharePoint never sees: only <c>Take</c> may
+    /// follow it.
+    /// </summary>
+    private static NotSupportedException AfterSelect(string @operator, LogicalQuery source) =>
+        new($"The LINQ operator '{@operator}' after 'Select' on Entity '{source.Root.Name}' cannot be translated to a SharePoint query, " +
+            $"because it would work on the projected values rather than on the List's items. Move '{@operator}' before 'Select'.");
+
+    private static Ordering OrderingOf(LogicalQuery source, MethodCallExpression call)
+    {
+        var keySelector = (LambdaExpression)StripQuotes(call.Arguments[1]);
+        var column = ColumnOf(source.Root, keySelector)
+            ?? throw new NotSupportedException(
+                $"The key '{keySelector}' of '{call.Method.Name}' on Entity '{source.Root.Name}' cannot be translated to a SharePoint query. " +
+                "Order by a mapped property of the Entity.");
+
+        var descending = call.Method.Name is nameof(Queryable.OrderByDescending) or nameof(Queryable.ThenByDescending);
+        return new Ordering(column, descending);
+    }
+
+    /// <summary>
+    /// The internal column name a key selector such as <c>r => r.Title</c> reads, or <c>null</c> if it reads anything else, such as
+    /// a cast that changes values, <c>(int)r.Cost</c>, which SharePoint cannot order by.
+    /// </summary>
+    private static string? ColumnOf(EntityModel entity, LambdaExpression selector)
+    {
+        // Boxing, as in a key selector typed Func<T, object>, orders as the value itself does.
+        var body = selector.Body is UnaryExpression { NodeType: ExpressionType.Convert } boxed && boxed.Type == typeof(object)
+            ? boxed.Operand
+            : selector.Body;
+        body = PredicateTranslator.StripConversions(body);
+
+        if (body is not MemberExpression { Expression: ParameterExpression parameter } member || parameter != selector.Parameters[0])
+        {
+            return null;
+        }
+
+        if (member.Member.Name == entity.IdProperty.Name)
+        {
+            return EntityModel.KeyColumnName;
+        }
+
+        if (entity.FindMapping(member.Member.Name) is not { } column)
+        {
+            return null;
+        }
+
+        return OrderingRefusal(entity, column) is { } refusal ? throw refusal : column.ColumnName;
+    }
+
+    /// <summary>
+    /// The refusal of an ordering SharePoint would do otherwise than by the property's values, or that no one has verified: it is
+    /// never silently wrong (ADR 0002). <c>null</c> for a column to order by.
+    /// </summary>
+    private static NotSupportedException? OrderingRefusal(EntityModel entity, ColumnMapping column)
+    {
+        if (PropertyTypes.IsIdList(column.Property.PropertyType))
+        {
+            return PersonOrdering(entity, column);
+        }
+
+        if (column.ColumnName == EntityModel.ContentTypeColumnName)
+        {
+            // How SharePoint orders content types is not verified.
+            return Unorderable(entity, column, ", a content type,", why: "");
+        }
+
+        if (PropertyTypes.IsTextList(column.Property.PropertyType))
+        {
+            // How SharePoint orders several choices is not verified.
+            return Unorderable(entity, column, $", the choices of MultiChoice column '{column.ColumnName}',", why: ": a list of choices has no order");
+        }
+
+        var type = PropertyTypes.WithoutNull(column.Property.PropertyType);
+        return type.IsEnum
+            ? Unorderable(entity, column, $" of enum type {type.Name}",
+                why: $": SharePoint sorts column '{column.ColumnName}' by its choice text, not in the order of the enum's members")
+            : null;
+    }
+
+    /// <summary>The refusal to order by user ids: SharePoint sorts a Person column by the people's display names.</summary>
+    public static NotSupportedException PersonOrdering(EntityModel entity, ColumnMapping column) =>
+        Unorderable(entity, column, "", why: $": SharePoint sorts Person column '{column.ColumnName}' by display name, not by user id");
+
+    /// <summary>The refusal to order by a column with multiple lines of text.</summary>
+    public static NotSupportedException LinesOrdering(EntityModel entity, ColumnMapping column) =>
+        Unorderable(entity, column, "", why: $": SharePoint does not sort by column '{column.ColumnName}', which holds multiple lines of text");
+
+    /// <param name="entity">The Entity.</param>
+    /// <param name="column">The column ordered by.</param>
+    /// <param name="what">What the property holds, to go after its name.</param>
+    /// <param name="why">Why it cannot be ordered by, to end the sentence.</param>
+    private static NotSupportedException Unorderable(EntityModel entity, ColumnMapping column, string what, string why) =>
+        new($"Ordering by '{entity.Name}.{column.Property.Name}'{what} cannot be translated to a SharePoint query{why}. " +
+            "Order the items in memory once the query has run, e.g. (await query.ToListAsync()).OrderBy(...).");
+
+    private static T Evaluate<T>(Expression expression) =>
+        expression is ConstantExpression { Value: T value }
+            ? value
+            : Expression.Lambda<Func<T>>(expression).Compile()();
+
+    private static Expression StripQuotes(Expression expression)
+    {
+        while (expression is UnaryExpression { NodeType: ExpressionType.Quote } quote)
+        {
+            expression = quote.Operand;
+        }
+
+        return expression;
+    }
+
+    private static NotSupportedException Untranslatable(MethodCallExpression call) =>
+        new($"The LINQ operator '{call.Method.Name}' on Entity '{EntityName(call)}' cannot be translated to a SharePoint query.");
+
+    private static bool IsListSet(IQueryable queryable) =>
+        queryable.GetType().IsGenericType && queryable.GetType().GetGenericTypeDefinition() == typeof(ListSet<>);
+
+    private static string EntityName(MethodCallExpression call)
+    {
+        Expression? source = call;
+        while (source is MethodCallExpression { Arguments.Count: > 0 } inner)
+        {
+            source = inner.Arguments[0];
+        }
+
+        return source?.Type is { IsGenericType: true } type ? type.GetGenericArguments()[0].Name : call.Type.Name;
+    }
+}

@@ -1,0 +1,15 @@
+{
+  "$schema": "https://raw.githubusercontent.com/dotnet/dev-proxy/main/schemas/v3.3.0/rc.schema.json",
+  "plugins": [
+    { "name": "MockResponsePlugin", "enabled": true, "pluginPath": "~appFolder/plugins/DevProxy.Plugins.dll", "configSection": "mocks" }
+  ],
+  "urlsToWatch": [ "https://*.sharepoint.com/*" ],
+  "mocks": {
+    "$schema": "https://raw.githubusercontent.com/dotnet/dev-proxy/main/schemas/v3.3.0/mockresponseplugin.schema.json",
+    "mocksFile": "write-504-mocks.json"
+  },
+  "logLevel": "information",
+  "newVersionNotification": "none",
+  "showSkipMessages": false,
+  "validateSchemas": true
+}

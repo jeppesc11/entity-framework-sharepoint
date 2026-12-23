@@ -1,0 +1,154 @@
+# Signing in
+
+The scaffolding tool and your application each sign in to SharePoint through an app registration in Microsoft Entra ID. They can use the same one.
+
+There are two ways to do it:
+
+| | In the browser | With a certificate |
+|---|---|---|
+| Who reads and writes | You: only what you have access to yourself | The app itself |
+| Good for | Scaffolding, and trying things out | An application that nobody signs in to |
+| Kind of permission | Delegated | Application |
+| Who consents | You, or an administrator | An administrator |
+
+## In the browser
+
+This [PnP PowerShell](https://pnp.github.io/powershell/) command makes an app registration for it. It has you sign in, asks for your consent, and prints
+the client id:
+
+```powershell
+Register-PnPEntraIDAppForInteractiveLogin `
+  -ApplicationName "SharePoint.ListContext" `
+  -Tenant contoso.onmicrosoft.com `
+  -SharePointDelegatePermissions AllSites.Read
+```
+
+Keep the last parameter: without it, the app also asks for full control of every Site, and more.
+
+To make one by hand, go to the [Microsoft Entra admin center](https://entra.microsoft.com):
+
+1. Under **App registrations**, make a **New registration**. Give it any name, and leave the rest as it is.
+2. Under **Authentication**, add the platform **Mobile and desktop applications**, with the redirect URI `http://localhost`.
+3. Under **API permissions**, add **SharePoint**, **Delegated permissions**, `AllSites.Read`. You consent to it when you sign in, or an administrator does
+   it there for everybody.
+4. Copy the **Application (client) ID** from the overview.
+
+**The tool** finds the client id in the environment variable `ENTRAID_APP_ID` or `ENTRAID_CLIENT_ID`, which PnP PowerShell uses too. It gets the tenant from the
+address of your Site: `contoso.onmicrosoft.com` for `contoso.sharepoint.com`. It says which it uses before the browser opens. To use others, give `--client-id` and
+`--tenant-id`.
+
+**Your application** signs in with this. The rest is as with [a certificate](#with-a-certificate):
+
+```csharp
+using PnP.Core.Auth;
+
+var signIn = new InteractiveAuthenticationProvider(
+    clientId: Environment.GetEnvironmentVariable("ENTRAID_APP_ID"),
+    tenantId: "contoso.onmicrosoft.com",
+    redirectUri: new Uri("http://localhost"));
+```
+
+## With a certificate
+
+This PnP PowerShell command, on Windows, makes an app registration and a certificate, and puts the certificate in your certificate store.
+[Its documentation](https://pnp.github.io/powershell/cmdlets/Register-PnPEntraIDApp.html) has more:
+
+```powershell
+Register-PnPEntraIDApp `
+  -ApplicationName "Contoso.Sales" `
+  -Tenant contoso.onmicrosoft.com `
+  -Store CurrentUser `
+  -SharePointApplicationPermissions Sites.ReadWrite.All
+```
+
+**The tool** uses it if you give its thumbprint, together with the tenant and the client id. It looks for the certificate, with its private key, in your personal
+certificate store and the machine's:
+
+```sh
+dotnet listcontext scaffold \
+  --site Sales=https://contoso.sharepoint.com/sites/sales-denmark \
+  --namespace Contoso.Sales --output Model \
+  --tenant-id contoso.onmicrosoft.com \
+  --client-id 00000000-0000-0000-0000-000000000000 \
+  --certificate-thumbprint 0000000000000000000000000000000000000000
+```
+
+**Your application** gives the certificate to PnP.Core, whose default authentication provider the library uses:
+
+```csharp
+using System.Security.Cryptography.X509Certificates;
+using Contoso.Sales;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using PnP.Core.Auth;
+using SharePoint.Lists;
+
+var builder = Host.CreateApplicationBuilder(args);
+builder.Logging.SetMinimumLevel(LogLevel.Warning); // Otherwise every request is written to the console.
+
+var settings = builder.Configuration.GetSection("SignIn");
+var signIn = new X509CertificateAuthenticationProvider(
+    settings["ClientId"], settings["TenantId"], StoreName.My, StoreLocation.CurrentUser, settings["CertificateThumbprint"]);
+builder.Services.AddPnPCore(options => options.DefaultAuthenticationProvider = signIn);
+builder.Services.AddListContext<SalesContext>();
+
+using var host = builder.Build();
+var factory = host.Services.GetRequiredService<IListContextFactory<SalesContext>>();
+await using var context = factory.Create();
+
+// Tells at once whether the app gets in, and whether the Lists still fit the model.
+await context.ValidateModelAsync();
+```
+
+This is its `appsettings.json`, which holds no secret: the private key stays in the certificate store. It is read from the folder that the program is started in, which with
+`dotnet run` is the project's:
+
+```json
+{
+  "SignIn": {
+    "TenantId": "contoso.onmicrosoft.com",
+    "ClientId": "00000000-0000-0000-0000-000000000000",
+    "CertificateThumbprint": "0000000000000000000000000000000000000000"
+  }
+}
+```
+
+A client secret does not work: SharePoint refuses an app that signs in with one.
+
+## In other ways
+
+PnP.Core has more authentication providers, which your application can use in the same place. Among them are `OnBehalfOfAuthenticationProvider`, for a web API that
+acts for the user who calls it, and `ExternalAuthenticationProvider`, for a token that you get yourself. [PnP.Core's list of samples](https://github.com/pnp/pnpcore/tree/dev/samples)
+has an example of each, and you can [write a provider of your own](https://pnp.github.io/pnpcore/using-the-sdk/custom-authentication-provider.html).
+
+## Two more settings
+
+Both go in `AddPnPCore`, next to the default authentication provider:
+
+- `options.HttpRequests.UserAgent = "NONISV|Contoso|Sales/1.0"` names your application to SharePoint, as
+  [Microsoft asks for](https://learn.microsoft.com/sharepoint/dev/general-development/how-to-avoid-getting-throttled-or-blocked-in-sharepoint-online): when SharePoint is
+  busy, traffic with a name goes before traffic without.
+- `options.DisableTelemetry = true` stops PnP.Core from sending usage data to its makers, which it does otherwise. This library sends nothing to anybody, and the tool has
+  PnP.Core's turned off.
+
+## Which permission
+
+These are SharePoint's own permissions, not Microsoft Graph's:
+
+| To | Delegated | Application |
+|---|---|---|
+| Scaffold and query | `AllSites.Read` | `Sites.Read.All`, or `Sites.Selected` for the Sites you choose |
+| Save | `AllSites.Write` | `Sites.ReadWrite.All`, or `Sites.Selected` for the Sites you choose |
+
+With a delegated permission, the user who signs in needs access to the Site as well. With `Sites.Selected`, the app has access to no Site until it is given it, one Site at
+a time. [PnP PowerShell's guide to permissions](https://pnp.github.io/powershell/articles/determinepermissions.html) shows how.
+
+**Not all of this is tested.** The table goes by that guide, which says what PnP PowerShell needs for the same. What has been tried here, on a real tenant and from
+Windows, is signing in to the tool in the browser, and signing in with a certificate for an app that has full control of every Site. If a smaller permission turns out not
+to be enough, [please say so](https://github.com/jeppesc11/entity-framework-sharepoint/issues).
+
+## What the tool keeps
+
+Nothing. It only reads from SharePoint, takes no password or client secret, and keeps no token when it ends.

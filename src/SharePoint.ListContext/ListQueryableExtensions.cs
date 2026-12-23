@@ -1,0 +1,363 @@
+using System.Linq.Expressions;
+using System.Reflection;
+using SharePoint.Lists.Querying;
+
+namespace SharePoint.Lists;
+
+/// <summary>
+/// The operators of queries over a <see cref="ListSet{TEntity}"/>: those of LINQ that SharePoint can carry out, <c>Include</c>, the
+/// terminal operators that run a query, and plan inspection. A terminal operator's predicate is translated exactly like <c>Where</c>, and its row limit is sent to SharePoint.
+/// </summary>
+public static class ListQueryableExtensions
+{
+    /// <summary>
+    /// Filters the query in SharePoint. A condition it cannot carry out throws a <see cref="NotSupportedException"/> when the query
+    /// runs; none is evaluated in memory.
+    /// </summary>
+    /// <remarks>
+    /// A condition on a lookup's id, <c>r.CustomerId</c> or <c>r.Customer.Id</c>, goes by the id the lookup holds, which it keeps when the
+    /// item is deleted or in the recycle bin. <c>r => r.Customer == null</c> goes by the item: it finds what <c>Include</c> gives no
+    /// customer for.
+    /// <para>
+    /// A column that holds several values is asked whether it holds any, with <c>p => p.TopicIds.Any()</c>, one, with
+    /// <c>p.TopicIds.Contains(id)</c>, or one of some, with <c>p.TopicIds.Any(id => ids.Contains(id))</c>. Through the navigation of a
+    /// multi-value lookup, <c>p => p.Topics.Any(t => t.Title == "AI")</c> asks for an item that meets a condition.
+    /// </para>
+    /// </remarks>
+    /// <param name="source">The query.</param>
+    /// <param name="predicate">The condition, e.g. <c>r => r.Budget > 1000</c>.</param>
+    public static IListQueryable<TEntity> Where<TEntity>(this IListQueryable<TEntity> source, Expression<Func<TEntity, bool>> predicate) =>
+        ListQuery(Queryable.Where(source, predicate));
+
+    /// <summary>
+    /// Orders the query by a column of the List itself, lowest first, and the items where it is empty before those. It replaces any earlier
+    /// ordering. SharePoint does not sort by a related column, a lookup's id, a person, multiple lines of text or several values as meant, so
+    /// ordering by one is refused.
+    /// </summary>
+    /// <param name="source">The query.</param>
+    /// <param name="keySelector">The column, e.g. <c>r => r.Deadline</c>.</param>
+    public static IOrderedListQueryable<TEntity> OrderBy<TEntity, TKey>(this IListQueryable<TEntity> source, Expression<Func<TEntity, TKey>> keySelector) =>
+        Ordered(Queryable.OrderBy(source, keySelector));
+
+    /// <summary>Orders the query by a column, highest first. It replaces any earlier ordering.</summary>
+    /// <param name="source">The query.</param>
+    /// <param name="keySelector">The column, e.g. <c>r => r.Deadline</c>.</param>
+    public static IOrderedListQueryable<TEntity> OrderByDescending<TEntity, TKey>(this IListQueryable<TEntity> source, Expression<Func<TEntity, TKey>> keySelector) =>
+        Ordered(Queryable.OrderByDescending(source, keySelector));
+
+    /// <summary>Orders items that are equal so far by a further column, lowest first.</summary>
+    /// <param name="source">The query, ending in an ordering.</param>
+    /// <param name="keySelector">The column, e.g. <c>r => r.Title</c>.</param>
+    public static IOrderedListQueryable<TEntity> ThenBy<TEntity, TKey>(this IOrderedListQueryable<TEntity> source, Expression<Func<TEntity, TKey>> keySelector) =>
+        Ordered(Queryable.ThenBy(source, keySelector));
+
+    /// <summary>Orders items that are equal so far by a further column, highest first.</summary>
+    /// <param name="source">The query, ending in an ordering.</param>
+    /// <param name="keySelector">The column, e.g. <c>r => r.Title</c>.</param>
+    public static IOrderedListQueryable<TEntity> ThenByDescending<TEntity, TKey>(this IOrderedListQueryable<TEntity> source, Expression<Func<TEntity, TKey>> keySelector) =>
+        Ordered(Queryable.ThenByDescending(source, keySelector));
+
+    /// <summary>Returns at most the first <paramref name="count"/> items; SharePoint is asked for no more.</summary>
+    /// <param name="source">The query.</param>
+    /// <param name="count">The most items to return.</param>
+    public static IListQueryable<TEntity> Take<TEntity>(this IListQueryable<TEntity> source, int count) =>
+        ListQuery(Queryable.Take(source, count));
+
+    /// <summary>Makes something of each item, and reads only the columns that takes, also through navigations.</summary>
+    /// <param name="source">The query.</param>
+    /// <param name="selector">What to make of an item, e.g. <c>r => new { r.Title, r.Customer!.City }</c>.</param>
+    public static IListQueryable<TResult> Select<TEntity, TResult>(this IListQueryable<TEntity> source, Expression<Func<TEntity, TResult>> selector) =>
+        ListQuery(Queryable.Select(source, selector));
+
+    /// <summary>
+    /// A query over a <see cref="ListSet{TEntity}"/> that is held as a plain <see cref="IQueryable{T}"/>, e.g. by code that composes
+    /// queries of any library, as the <see cref="IListQueryable{TEntity}"/> it is, so it can be run.
+    /// </summary>
+    /// <param name="source">The query.</param>
+    /// <exception cref="InvalidOperationException">The query does not start from a <see cref="ListSet{TEntity}"/>.</exception>
+    public static IListQueryable<TEntity> AsListQueryable<TEntity>(this IQueryable<TEntity> source)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        return source as IListQueryable<TEntity>
+            ?? throw new InvalidOperationException(
+                $"The query of {typeof(TEntity).Name} does not start from a ListSet<{typeof(TEntity).Name}>, so this library cannot run it. " +
+                "Use the operators of the library it comes from; PnP.Core's are in the namespace PnP.Core.QueryModel.");
+    }
+
+    /// <summary>Runs the query and returns its Entities.</summary>
+    public static Task<List<TEntity>> ToListAsync<TEntity>(
+        this IListQueryable<TEntity> source,
+        CancellationToken cancellationToken = default) =>
+        ProviderOf(source).ToListAsync<TEntity>(source.Expression, cancellationToken);
+
+    /// <summary>Runs the query with a row limit of 1 and returns the first Entity, or <c>default</c> if there is none.</summary>
+    public static Task<TEntity?> FirstOrDefaultAsync<TEntity>(
+        this IListQueryable<TEntity> source,
+        CancellationToken cancellationToken = default) =>
+        FirstOrDefaultAsync(source, predicate: null, cancellationToken);
+
+    /// <summary>Runs the query, filtered by <paramref name="predicate"/>, with a row limit of 1 and returns the first Entity, or <c>default</c> if there is none.</summary>
+    public static async Task<TEntity?> FirstOrDefaultAsync<TEntity>(
+        this IListQueryable<TEntity> source,
+        Expression<Func<TEntity, bool>>? predicate,
+        CancellationToken cancellationToken = default)
+    {
+        var result = await RunAsync(source, predicate, rowLimit: 1, cancellationToken).ConfigureAwait(false);
+        return result.Entities.FirstOrDefault();
+    }
+
+    /// <summary>Runs the query with a row limit of 1 and returns the first Entity; throws if there is none.</summary>
+    public static Task<TEntity> FirstAsync<TEntity>(
+        this IListQueryable<TEntity> source,
+        CancellationToken cancellationToken = default) =>
+        FirstAsync(source, predicate: null, cancellationToken);
+
+    /// <summary>Runs the query, filtered by <paramref name="predicate"/>, with a row limit of 1 and returns the first Entity; throws if there is none.</summary>
+    public static async Task<TEntity> FirstAsync<TEntity>(
+        this IListQueryable<TEntity> source,
+        Expression<Func<TEntity, bool>>? predicate,
+        CancellationToken cancellationToken = default)
+    {
+        var result = await RunAsync(source, predicate, rowLimit: 1, cancellationToken).ConfigureAwait(false);
+        return result.Entities.Count > 0 ? result.Entities[0] : throw NoItems(result.Plan);
+    }
+
+    /// <summary>
+    /// Runs the query with a row limit of 2 and returns the only Entity, or <c>default</c> if there is none; throws if there is more than one.
+    /// </summary>
+    public static Task<TEntity?> SingleOrDefaultAsync<TEntity>(
+        this IListQueryable<TEntity> source,
+        CancellationToken cancellationToken = default) =>
+        SingleOrDefaultAsync(source, predicate: null, cancellationToken);
+
+    /// <summary>
+    /// Runs the query, filtered by <paramref name="predicate"/>, with a row limit of 2 and returns the only Entity,
+    /// or <c>default</c> if there is none; throws if there is more than one.
+    /// </summary>
+    public static async Task<TEntity?> SingleOrDefaultAsync<TEntity>(
+        this IListQueryable<TEntity> source,
+        Expression<Func<TEntity, bool>>? predicate,
+        CancellationToken cancellationToken = default)
+    {
+        var result = await RunAsync(source, predicate, rowLimit: 2, cancellationToken).ConfigureAwait(false);
+        return result.Entities.Count switch
+        {
+            0 => default,
+            1 => result.Entities[0],
+            _ => throw MoreThanOneItem(result.Plan),
+        };
+    }
+
+    /// <summary>Runs the query with a row limit of 2 and returns the only Entity; throws if there is none or more than one.</summary>
+    public static Task<TEntity> SingleAsync<TEntity>(
+        this IListQueryable<TEntity> source,
+        CancellationToken cancellationToken = default) =>
+        SingleAsync(source, predicate: null, cancellationToken);
+
+    /// <summary>
+    /// Runs the query, filtered by <paramref name="predicate"/>, with a row limit of 2 and returns the only Entity;
+    /// throws if there is none or more than one.
+    /// </summary>
+    public static async Task<TEntity> SingleAsync<TEntity>(
+        this IListQueryable<TEntity> source,
+        Expression<Func<TEntity, bool>>? predicate,
+        CancellationToken cancellationToken = default)
+    {
+        var result = await RunAsync(source, predicate, rowLimit: 2, cancellationToken).ConfigureAwait(false);
+        return result.Entities.Count switch
+        {
+            0 => throw NoItems(result.Plan),
+            1 => result.Entities[0],
+            _ => throw MoreThanOneItem(result.Plan),
+        };
+    }
+
+    /// <summary>Runs the query with a row limit of 1 and tells whether it returns any item.</summary>
+    public static Task<bool> AnyAsync<TEntity>(
+        this IListQueryable<TEntity> source,
+        CancellationToken cancellationToken = default) =>
+        AnyAsync(source, predicate: null, cancellationToken);
+
+    /// <summary>Runs the query, filtered by <paramref name="predicate"/>, with a row limit of 1 and tells whether it returns any item.</summary>
+    public static async Task<bool> AnyAsync<TEntity>(
+        this IListQueryable<TEntity> source,
+        Expression<Func<TEntity, bool>>? predicate,
+        CancellationToken cancellationToken = default)
+    {
+        var result = await RunAsync(source, predicate, rowLimit: 1, cancellationToken).ConfigureAwait(false);
+        return result.Entities.Count > 0;
+    }
+
+    /// <summary>
+    /// Runs the query and streams its Entities page by page. The next page is requested only after the previous page's
+    /// Entities have been consumed, so memory does not grow with the size of the List. Pass a cancellation token with
+    /// <c>WithCancellation</c>.
+    /// <para>
+    /// Entities may be changed and saved while the query streams. An item that a later page reaches again, through a navigation, is
+    /// the same instance, and keeps what it holds.
+    /// </para>
+    /// </summary>
+    public static IAsyncEnumerable<TEntity> AsAsyncEnumerable<TEntity>(this IListQueryable<TEntity> source) =>
+        ProviderOf(source).AsAsyncEnumerable<TEntity>(source.Expression);
+
+    /// <summary>
+    /// Sets the flag <c>AllowIncrementalResults</c> that SharePoint has for a query, which is meant for Lists over the list view threshold
+    /// (5,000 items). Overrides the List Context's default for this query; the last of <c>AllowIncrementalResults</c> and
+    /// <see cref="WithoutIncrementalResults{TEntity}"/> in a query wins.
+    /// </summary>
+    /// <remarks>It made no difference to any query it was tried on, on a List of 10,000 items. <see cref="ListViewThresholdException"/> says what does.</remarks>
+    public static IListQueryable<TEntity> AllowIncrementalResults<TEntity>(this IListQueryable<TEntity> source) =>
+        WithQueryOption(source, QueryMarkers.AllowIncrementalResultsMethod.MakeGenericMethod(typeof(TEntity)));
+
+    /// <summary>
+    /// Runs the query without incremental results even when the List Context allows them by default
+    /// (<see cref="ListContextOptions.AllowIncrementalResultsByDefault"/>).
+    /// </summary>
+    public static IListQueryable<TEntity> WithoutIncrementalResults<TEntity>(this IListQueryable<TEntity> source) =>
+        WithQueryOption(source, QueryMarkers.WithoutIncrementalResultsMethod.MakeGenericMethod(typeof(TEntity)));
+
+    /// <summary>
+    /// Loads the Entity a navigation property points at along with each item, like Entity Framework's <c>Include</c>.
+    /// A navigation of a Lookup Relationship runs as a Server Join: one CAML query that joins the Referenced List and
+    /// projects its columns. The navigation is <c>null</c> where the item references nothing, or an item that is deleted or in
+    /// the recycle bin, and an item referenced by many rows is one instance within the query result. Text, Number, Currency
+    /// and DateTime columns travel through a Server Join (Projectable Columns); the included Entity's other columns are fetched
+    /// by id from the Referenced List in a follow-up step,
+    /// in chunks of at most 500 ids, and merged into the same instances before they are returned. A navigation of a
+    /// Logical Relationship runs as an In-Memory Join: the Referenced List, possibly on another Site, is fetched by the
+    /// items' key values in chunks of at most 500, and each item gets the referenced item holding its key, or
+    /// <c>null</c> if none does. A key held by more than one referenced item fails the query.
+    /// A collection navigation over a multi-value lookup (declared with <c>HasMany</c>) always runs as an In-Memory Join, since SharePoint
+    /// refuses a join through one: once a page's items are known, the items they reference are fetched by id from the Referenced List in
+    /// chunks of at most 500 ids, and each collection is filled in the order of the item's lookup values (empty where it references nothing).
+    /// <para>
+    /// A <c>Select</c> needs no <c>Include</c>: it follows the navigations it reads the same way, and fetches by each only the
+    /// columns it reads by that one, e.g. <c>Select(r => new { r.User.Email, r.Customer.Title })</c>. A member read through a
+    /// navigation that is <c>null</c> projects as <c>null</c>, except <c>r.Customer.Id</c>, which is the id the lookup holds,
+    /// also that of a deleted item. <c>Include</c> before a <c>Select</c> only loads navigations of an Entity the projection
+    /// returns whole, as in Entity Framework.
+    /// </para>
+    /// <para>
+    /// What a query came to is told in the log once it has run, at Information level in the category <c>SharePoint.Lists.Query</c>: how many requests
+    /// it took, what SharePoint joined, and what was fetched separately, and why.
+    /// </para>
+    /// </summary>
+    /// <param name="source">The query.</param>
+    /// <param name="navigationPropertyPath">The navigation property, e.g. <c>r => r.Customer</c>.</param>
+    public static IIncludableQueryable<TEntity, TProperty> Include<TEntity, TProperty>(
+        this IListQueryable<TEntity> source,
+        Expression<Func<TEntity, TProperty>> navigationPropertyPath)
+        where TEntity : class
+    {
+        var provider = ProviderOf(source);
+        ArgumentNullException.ThrowIfNull(navigationPropertyPath);
+        var include = Expression.Call(
+            QueryMarkers.IncludeMethod.MakeGenericMethod(typeof(TEntity), typeof(TProperty)),
+            source.Expression,
+            Expression.Quote(navigationPropertyPath));
+        return new IncludableQueryable<TEntity, TProperty>(provider.CreateQuery<TEntity>(include));
+    }
+
+    /// <summary>
+    /// Continues an <c>Include</c> across a further Relationship of the Entity included last, like Entity Framework's
+    /// <c>ThenInclude</c>, e.g. <c>Include(e => e.Employee).ThenInclude(s => s!.Office).ThenInclude(o => o!.Country)</c>.
+    /// A chain of Lookup Relationships on one Site runs as one Server Join: every join and projected field is in the
+    /// same CAML query. A navigation is <c>null</c> at any level whose item is missing, and an item reached on many rows
+    /// or at many levels is one instance within the query result.
+    /// <para>
+    /// Where a level has no item, the item before it is fetched by id as well, if its Entity has an id property for the lookup. Only
+    /// the item itself tells whether its lookup is empty, or keeps the id of an item that is deleted.
+    /// </para>
+    /// </summary>
+    /// <param name="source">The query, ending in <c>Include</c> or <c>ThenInclude</c>.</param>
+    /// <param name="navigationPropertyPath">The navigation property of the Entity included last, e.g. <c>s => s!.Office</c>.</param>
+    public static IIncludableQueryable<TEntity, TProperty> ThenInclude<TEntity, TPreviousProperty, TProperty>(
+        this IIncludableQueryable<TEntity, TPreviousProperty> source,
+        Expression<Func<TPreviousProperty, TProperty>> navigationPropertyPath)
+        where TEntity : class =>
+        Continued<TEntity, TPreviousProperty, TProperty>(source, navigationPropertyPath);
+
+    /// <summary>
+    /// Continues an <c>Include</c> of a collection across a further Relationship of its items, like Entity Framework's <c>ThenInclude</c>,
+    /// e.g. <c>Include(p => p.Topics).ThenInclude(t => t.Area)</c>. The items of the collection are fetched by id, and SharePoint joins
+    /// what a lookup of theirs references in the same request.
+    /// </summary>
+    /// <param name="source">The query, ending in an <c>Include</c> or <c>ThenInclude</c> of a collection.</param>
+    /// <param name="navigationPropertyPath">The navigation property of the collection's items, e.g. <c>t => t.Area</c>.</param>
+    public static IIncludableQueryable<TEntity, TProperty> ThenInclude<TEntity, TPreviousProperty, TProperty>(
+        this IIncludableQueryable<TEntity, IEnumerable<TPreviousProperty>?> source,
+        Expression<Func<TPreviousProperty, TProperty>> navigationPropertyPath)
+        where TEntity : class =>
+        Continued<TEntity, TPreviousProperty, TProperty>(source, navigationPropertyPath);
+
+    /// <summary>A query whose last <c>Include</c> or <c>ThenInclude</c> is continued across a Relationship of the Entity it leads to, or of each of several.</summary>
+    private static IncludableQueryable<TEntity, TProperty> Continued<TEntity, TPreviousProperty, TProperty>(
+        IListQueryable<TEntity> source, Expression<Func<TPreviousProperty, TProperty>> navigationPropertyPath)
+        where TEntity : class
+    {
+        var provider = ProviderOf(source);
+        ArgumentNullException.ThrowIfNull(navigationPropertyPath);
+        var thenInclude = Expression.Call(
+            QueryMarkers.ThenIncludeMethod.MakeGenericMethod(typeof(TEntity), typeof(TPreviousProperty), typeof(TProperty)),
+            source.Expression,
+            Expression.Quote(navigationPropertyPath));
+        return new IncludableQueryable<TEntity, TProperty>(provider.CreateQuery<TEntity>(thenInclude));
+    }
+
+    /// <summary>
+    /// Returns the Query Plan for the query without running it. Planning reads what it needs to choose the strategy from
+    /// SharePoint: it may connect to the query's Sites and load List ids and schemas, through the same process-wide cache
+    /// queries use, but it never fetches items. Steps whose size depends on the data, such as a follow-up fetch, report
+    /// their chunk count, and the plan its expected request count, as determined at run time.
+    /// </summary>
+    /// <param name="source">The query.</param>
+    /// <param name="cancellationToken">Cancels the metadata requests planning may send.</param>
+    public static Task<QueryPlan> ToQueryPlanAsync<TEntity>(this IListQueryable<TEntity> source, CancellationToken cancellationToken = default) =>
+        ProviderOf(source).PlanAsync(source.Expression, cancellationToken);
+
+    /// <summary>
+    /// Runs the query narrowed by an optional predicate, composed as <c>Where</c> so it is translated exactly like one,
+    /// and by a row limit, composed as <c>Take</c> so a smaller earlier <c>Take</c> still wins.
+    /// </summary>
+    private static async Task<(List<TEntity> Entities, QueryPlan Plan)> RunAsync<TEntity>(
+        IListQueryable<TEntity> source,
+        Expression<Func<TEntity, bool>>? predicate,
+        int rowLimit,
+        CancellationToken cancellationToken)
+    {
+        var provider = ProviderOf(source);
+        var query = predicate is null ? source : source.Where(predicate);
+        var plan = await provider.PlanAsync(query.Take(rowLimit).Expression, cancellationToken).ConfigureAwait(false);
+        var entities = await provider.ToListAsync<TEntity>(plan, cancellationToken).ConfigureAwait(false);
+        return (entities, plan);
+    }
+
+    private static InvalidOperationException NoItems(QueryPlan plan) =>
+        new($"The query on {Describe(plan)} returned no items.");
+
+    private static InvalidOperationException MoreThanOneItem(QueryPlan plan) =>
+        new($"The query on {Describe(plan)} returned more than one item, but at most one was expected.");
+
+    /// <summary>The Entity the query starts from, not the type a <c>Select</c> projects it to, and its List and Site.</summary>
+    private static string Describe(QueryPlan plan) =>
+        plan.Query is { } query
+            ? $"Entity '{plan.Root.Name}' (List {query.List} on Site {query.Site})"
+            : $"Entity '{plan.Root.Name}' (List {plan.Root.List})";
+
+    /// <summary>Records a query option as a call in the expression tree, where the translator reads it.</summary>
+    private static IListQueryable<TEntity> WithQueryOption<TEntity>(IListQueryable<TEntity> source, MethodInfo option) =>
+        ListQuery(ProviderOf(source).CreateQuery<TEntity>(Expression.Call(null, option, source.Expression)));
+
+    /// <summary>What <see cref="Queryable"/> composed: the source's provider makes every query, and makes them all this type.</summary>
+    private static IListQueryable<TEntity> ListQuery<TEntity>(IQueryable<TEntity> query) => query.AsListQueryable();
+
+    private static IOrderedListQueryable<TEntity> Ordered<TEntity>(IOrderedQueryable<TEntity> query) => (IOrderedListQueryable<TEntity>)query.AsListQueryable();
+
+    private static ListQueryProvider ProviderOf<TEntity>(IQueryable<TEntity> source)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        return source.Provider as ListQueryProvider
+            ?? throw new InvalidOperationException(
+                $"This operator only works on queries that start from a ListSet<{typeof(TEntity).Name}>.");
+    }
+}

@@ -1,0 +1,13 @@
+{
+  "profiles": {
+    "Playground": {
+      "commandName": "Project"
+    },
+    "Playground through Dev Proxy": {
+      "commandName": "Project",
+      "environmentVariables": {
+        "HTTPS_PROXY": "http://127.0.0.1:8000"
+      }
+    }
+  }
+}

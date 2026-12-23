@@ -1,0 +1,70 @@
+name: Release
+
+# A release tag on main, such as v0.1.0, becomes packages on NuGet: at once if what it is on has been merged already, and otherwise when it is.
+on:
+  push:
+    branches: [main]
+    tags: ['v[0-9]*']
+
+permissions:
+  contents: read
+
+jobs:
+  find:
+    name: Find the release tags
+    runs-on: ubuntu-latest
+    outputs:
+      tags: ${{ steps.find.outputs.tags }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - id: find
+        name: Find the release tags that are new on main
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            tags=$(git tag --list "$GITHUB_REF_NAME" --merged origin/main)
+          elif git cat-file -e "$BEFORE^{commit}" 2> /dev/null; then
+            tags=$(git tag --list 'v[0-9]*' --merged HEAD --no-merged "$BEFORE")
+          else
+            # What main was before is gone, as after a force push. Those that NuGet has already are left out when they are published.
+            tags=$(git tag --list 'v[0-9]*' --merged HEAD)
+          fi
+          echo "New release tags on main: ${tags:-none}" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "tags=$(jq -Rnc '[inputs | select(length > 0)]' <<< "$tags")" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: find
+    if: needs.find.outputs.tags != '[]'
+    strategy:
+      matrix:
+        tag: ${{ fromJSON(needs.find.outputs.tags) }}
+    uses: ./.github/workflows/build.yml
+    with:
+      tag: ${{ matrix.tag }}
+
+  publish:
+    name: Publish to NuGet
+    needs: [find, build]
+    strategy:
+      matrix:
+        tag: ${{ fromJSON(needs.find.outputs.tags) }}
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write # Lets nuget.org see that it is this workflow, so that no key has to be kept here.
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: packages-${{ matrix.tag }}
+
+      - id: login
+        uses: NuGet/login@v1
+        with:
+          user: ${{ vars.NUGET_USER }}
+
+      - run: dotnet nuget push '*.nupkg' --api-key "$KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate
+        env:
+          KEY: ${{ steps.login.outputs.NUGET_API_KEY }}

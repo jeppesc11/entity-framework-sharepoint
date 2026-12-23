@@ -1,0 +1,58 @@
+name: Build
+
+# Builds, tests and packs: every change to dev, every pull request, and, for release.yml, what a release tag is on.
+on:
+  push:
+    branches: [dev]
+  pull_request:
+  workflow_call:
+    inputs:
+      tag:
+        description: The release tag to build, such as v0.1.0. Without one, the packages are for trying out only.
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    env:
+      TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag }}
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+
+      # Given to the build already, so that what is tested is what is packed. Not called VERSION: MSBuild takes that for the version itself.
+      - name: Take the version from the tag
+        run: |
+          if [ -n "$TAG" ]; then set_version="Version=${TAG#v}"; else set_version="VersionSuffix=ci.$GITHUB_RUN_NUMBER"; fi
+          echo "SET_VERSION=$set_version" >> "$GITHUB_ENV"
+
+      - name: Build
+        run: dotnet build --configuration Release --warnaserror "-p:$SET_VERSION"
+
+      - name: Test
+        run: dotnet test --configuration Release --no-build
+
+      # NuGet shows the README, but knows nothing of the files it links to.
+      - name: Pack
+        run: |
+          perl -pi -e "s{\]\((?!https?:|#)}{](https://github.com/$GITHUB_REPOSITORY/blob/${TAG:-dev}/}g" README.md
+          dotnet pack --configuration Release --no-build "-p:$SET_VERSION" --output packages
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: packages-${{ inputs.tag || github.run_number }}
+          path: packages
+          if-no-files-found: error

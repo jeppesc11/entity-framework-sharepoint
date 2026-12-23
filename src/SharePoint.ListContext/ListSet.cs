@@ -1,0 +1,267 @@
+using System.Collections;
+using System.Linq.Expressions;
+using SharePoint.Lists.Modeling;
+
+namespace SharePoint.Lists;
+
+/// <summary>
+/// The items of one List, queryable with LINQ (ADR 0002). End a query with an async terminal operator such as
+/// <see cref="ListQueryableExtensions.ToListAsync{TEntity}"/>, or inspect it with <see cref="ListQueryableExtensions.ToQueryPlanAsync{TEntity}"/>.
+/// </summary>
+/// <typeparam name="TEntity">The Entity the List's items are read as.</typeparam>
+public sealed class ListSet<TEntity> : IListQueryable<TEntity>
+    where TEntity : class
+{
+    private readonly ListContext _context;
+
+    internal ListSet(ListContext context)
+    {
+        _context = context;
+        Expression = Expression.Constant(this);
+    }
+
+    /// <inheritdoc />
+    public Type ElementType => typeof(TEntity);
+
+    /// <inheritdoc />
+    public Expression Expression { get; }
+
+    /// <inheritdoc />
+    public IQueryProvider Provider => _context.Provider;
+
+    /// <summary>
+    /// Reads the item with this id, or returns <c>null</c> if the List has none. Unlike Entity Framework's, it always asks
+    /// SharePoint, also for an item this List Context has read before: Entities are not tracked. To read its related items too,
+    /// use <c>Include</c> with <c>SingleOrDefaultAsync(e => e.Id == id)</c>. To read many items by id, do not call this for each:
+    /// <c>Where(e => ids.Contains(e.Id))</c> reads them in one query.
+    /// </summary>
+    /// <param name="id">The item's id.</param>
+    /// <param name="cancellationToken">Cancels the query.</param>
+    public Task<TEntity?> FindAsync(int id, CancellationToken cancellationToken = default)
+    {
+        var entity = Expression.Parameter(typeof(TEntity), "e");
+        var hasId = Expression.Equal(Expression.Property(entity, _context.Model.GetEntity(typeof(TEntity)).IdProperty), Expression.Constant(id));
+        return this.FirstOrDefaultAsync(Expression.Lambda<Func<TEntity, bool>>(hasId, entity), cancellationToken);
+    }
+
+    /// <summary>
+    /// Whether the List has the Optional Column a property maps to, on the Site bound to its Site Role: it tells a column that
+    /// is not there from one that is empty, both of which a query reads as <c>null</c>. The List's schema is kept for a while
+    /// (<see cref="ListContextOptions.KeepListSchemasFor"/>), but the Site is always asked again before the answer is <c>false</c>.
+    /// </summary>
+    /// <param name="property">A property whose column is marked with <see cref="EntityTypeBuilder{TEntity}.HasOptionalColumn"/>, e.g. <c>l => l.Contact</c>.</param>
+    /// <param name="cancellationToken">Cancels the request, if one is needed.</param>
+    /// <exception cref="ArgumentException">The property's column is not an Optional Column: every other must exist on every Site.</exception>
+    public Task<bool> HasColumnAsync<TProperty>(Expression<Func<TEntity, TProperty>> property, CancellationToken cancellationToken = default)
+    {
+        var name = PropertySelector.PropertyOf(property).Name;
+        var entity = _context.Model.GetEntity(typeof(TEntity));
+        var column = entity.ColumnNameOf(name);
+        return column is not null && entity.OptionalColumns.Contains(column)
+            ? _context.HasColumnAsync(entity, column, cancellationToken)
+            : throw new ArgumentException(
+                $"'{typeof(TEntity).Name}.{name}' does not map to an Optional Column. Mark it with HasOptionalColumn(e => e.{name}); any other " +
+                "mapped column must exist on every Site.",
+                nameof(property));
+    }
+
+    /// <summary>
+    /// Registers a Pending Change that adds <paramref name="entity"/> as a new item of the List. Nothing is sent until
+    /// <see cref="ListContext.SaveChangesAsync"/>, which sends every writable mapped column's value as it is then (leaving out
+    /// the columns SharePoint sets itself, such as <c>Created</c>, or computes), and gives the Entity its new <c>Id</c>.
+    /// </summary>
+    /// <param name="entity">The Entity to add.</param>
+    public void Add(TEntity entity)
+    {
+        ArgumentNullException.ThrowIfNull(entity);
+        _context.Register(ChangeKind.Add, typeof(TEntity), entity);
+    }
+
+    /// <summary>
+    /// Registers a Pending Change that adds <paramref name="entity"/> as a new item, and sends only the named columns, e.g.
+    /// <c>Add(task, t => new { t.Title, t.Amount })</c>. SharePoint gives a column that is not sent its default value, where
+    /// <see cref="Add(TEntity)"/> sends an empty property as empty. A required column without a default must be named.
+    /// </summary>
+    /// <remarks>
+    /// The Entity is not filled with the defaults, so an <see cref="Update(TEntity)"/> of the same instance is refused, as it would
+    /// empty those columns: name the columns to update, or read the item first.
+    /// </remarks>
+    /// <param name="entity">The Entity to add.</param>
+    /// <param name="columns">The mapped properties to send, e.g. <c>t => new { t.Title, t.Amount }</c>.</param>
+    /// <exception cref="ArgumentException"><paramref name="columns"/> names anything but mapped columns.</exception>
+    public void Add(TEntity entity, Expression<Func<TEntity, object?>> columns)
+    {
+        ArgumentNullException.ThrowIfNull(entity);
+        ArgumentNullException.ThrowIfNull(columns);
+        _context.Register(ChangeKind.Add, typeof(TEntity), entity, columns);
+    }
+
+    /// <summary>Registers an <see cref="Add(TEntity)"/> for each Entity, in order. If one is <c>null</c>, none is registered.</summary>
+    /// <param name="entities">The Entities to add.</param>
+    public void AddRange(IEnumerable<TEntity> entities)
+    {
+        foreach (var entity in All(entities))
+        {
+            Add(entity);
+        }
+    }
+
+    /// <summary>
+    /// Registers an <see cref="Add(TEntity, Expression{Func{TEntity, object}})"/> of the named columns for each Entity, in order.
+    /// If one is <c>null</c>, none is registered.
+    /// </summary>
+    /// <param name="entities">The Entities to add.</param>
+    /// <param name="columns">The mapped properties to send, e.g. <c>t => new { t.Title, t.Amount }</c>.</param>
+    /// <exception cref="ArgumentException"><paramref name="columns"/> names anything but mapped columns.</exception>
+    public void AddRange(IEnumerable<TEntity> entities, Expression<Func<TEntity, object?>> columns)
+    {
+        ArgumentNullException.ThrowIfNull(columns);
+        foreach (var entity in All(entities))
+        {
+            Add(entity, columns);
+        }
+    }
+
+    /// <summary>
+    /// Registers a Pending Change that writes every writable mapped column of <paramref name="entity"/> to its item (leaving
+    /// out the columns SharePoint sets itself, such as <c>Modified</c>, or computes). Nothing is sent until
+    /// <see cref="ListContext.SaveChangesAsync"/>, which sends the values as they are then, with the item's Item Version:
+    /// SharePoint refuses the Update as a Version Conflict if the item changed since it was read, and nothing is
+    /// overwritten. The save fails before sending anything if the Item Version is unknown (the Entity was neither read
+    /// through this List Context nor carries one in a version property mapped with <c>HasVersion</c>), or if this List
+    /// Context read the Entity only partly, through a <c>Select</c>: name the columns to send with
+    /// <see cref="Update(TEntity, Expression{Func{TEntity, object}}, bool)"/> instead.
+    /// <para>
+    /// A multi-value lookup whose ids are as this List Context read them is left out too. SharePoint may have left items out of them
+    /// (<see cref="CollectionNavigationBuilder{TEntity, TRelated}.ViaLookup(string)"/> says which), and writing them back would remove
+    /// those from the lookup. Name the ids property to write them all the same.
+    /// </para>
+    /// </summary>
+    /// <param name="entity">The Entity to update. Its <c>Id</c> says which item.</param>
+    public void Update(TEntity entity)
+    {
+        ArgumentNullException.ThrowIfNull(entity);
+        _context.Register(ChangeKind.Update, typeof(TEntity), entity);
+    }
+
+    /// <summary>
+    /// Registers a Pending Change that writes only the named columns of <paramref name="entity"/> to its item, e.g. from a
+    /// web form that edits some of them: <c>Update(task, t => new { t.Title, t.Amount })</c>, or <c>Update(task, t => t.Title)</c>.
+    /// The item's other columns are left as they are. Like <see cref="Update(TEntity)"/>, it sends the values as they are at
+    /// <see cref="ListContext.SaveChangesAsync"/>, with the item's Item Version, and is refused as a Version Conflict if the
+    /// item changed since it was read, whichever columns changed.
+    /// <para>
+    /// With <paramref name="overwrite"/> it needs no Item Version, so the item need not be read first:
+    /// <c>Update(new Order { Id = 5, Stage = "Closed" }, o => o.Stage, overwrite: true)</c>. The last writer wins: what somebody
+    /// else wrote to the same columns in the meantime is lost, without an error. The new Item Version is not known afterwards, so
+    /// another Update of the instance must overwrite too, or read the item first.
+    /// </para>
+    /// </summary>
+    /// <param name="entity">The Entity to update. Its <c>Id</c> says which item.</param>
+    /// <param name="columns">The mapped properties to send, e.g. <c>t => new { t.Title, t.Amount }</c>.</param>
+    /// <param name="overwrite">
+    /// <c>true</c> to write the columns whatever the item holds by now; <c>false</c> (the default) to have the Update refused if
+    /// the item changed since it was read.
+    /// </param>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="columns"/> names anything but mapped columns, such as the <c>Id</c>, the version property, a
+    /// navigation (name its id property instead) or a computed value.
+    /// </exception>
+    public void Update(TEntity entity, Expression<Func<TEntity, object?>> columns, bool overwrite = false)
+    {
+        ArgumentNullException.ThrowIfNull(entity);
+        ArgumentNullException.ThrowIfNull(columns);
+        _context.Register(ChangeKind.Update, typeof(TEntity), entity, columns, overwrite);
+    }
+
+    /// <summary>
+    /// Registers an <see cref="Update(TEntity)"/> for each Entity, in order. If one is <c>null</c>, none is registered.
+    /// </summary>
+    /// <param name="entities">The Entities to update.</param>
+    public void UpdateRange(IEnumerable<TEntity> entities)
+    {
+        foreach (var entity in All(entities))
+        {
+            Update(entity);
+        }
+    }
+
+    /// <summary>
+    /// Registers an <see cref="Update(TEntity, Expression{Func{TEntity, object}}, bool)"/> of the named columns for each Entity, in
+    /// order. If one is <c>null</c>, none is registered.
+    /// </summary>
+    /// <param name="entities">The Entities to update.</param>
+    /// <param name="columns">The mapped properties to send, e.g. <c>t => new { t.Title, t.Amount }</c>.</param>
+    /// <param name="overwrite"><c>true</c> to write the columns whatever the items hold by now, without a version check.</param>
+    /// <exception cref="ArgumentException"><paramref name="columns"/> names anything but mapped columns.</exception>
+    public void UpdateRange(IEnumerable<TEntity> entities, Expression<Func<TEntity, object?>> columns, bool overwrite = false)
+    {
+        ArgumentNullException.ThrowIfNull(columns);
+        foreach (var entity in All(entities))
+        {
+            Update(entity, columns, overwrite);
+        }
+    }
+
+    /// <summary>
+    /// Registers a Pending Change that removes the item of <paramref name="entity"/>. Nothing is sent until
+    /// <see cref="ListContext.SaveChangesAsync"/>. No column value is sent: only the Entity's <c>Id</c> says which item.
+    /// <para>
+    /// By default the item is recycled: moved to the Site's recycle bin, from where it can be restored. <b>Recycling is
+    /// not version-checked</b>: SharePoint cannot check the Item Version of a recycle, so the item is recycled even if
+    /// someone changed it since it was read, their change included (it is in the recycle bin with the item). Recycling
+    /// needs only the <c>Id</c>, not an Item Version.
+    /// </para>
+    /// <para>
+    /// With <paramref name="permanently"/> the item is deleted for good, not to the recycle bin. <b>Permanent deletion is
+    /// version-checked</b>, like an Update: it is sent with the item's Item Version, and SharePoint refuses it as a
+    /// Version Conflict (<see cref="ChangeResult.IsVersionConflict"/>) if the item changed since it was read, deleting
+    /// nothing. The save fails before sending anything if the Item Version is unknown (the Entity was neither read
+    /// through this List Context nor carries one in a version property mapped with <c>HasVersion</c>).
+    /// </para>
+    /// <para>
+    /// Once removed, the Entity keeps its <c>Id</c>, which names the removed item (a recycled one keeps it in the recycle
+    /// bin), but no longer has an Item Version: the List Context forgets it and a version property mapped with
+    /// <c>HasVersion</c> is cleared. An Update or a permanent delete of the Entity then fails before anything is sent,
+    /// rather than reach SharePoint for an item that is gone; read the item again if it was restored.
+    /// </para>
+    /// </summary>
+    /// <param name="entity">The Entity to remove. Its <c>Id</c> says which item.</param>
+    /// <param name="permanently">
+    /// <c>true</c> to delete the item for good, version-checked; <c>false</c> (the default) to recycle it, which can be
+    /// undone but is not version-checked.
+    /// </param>
+    public void Remove(TEntity entity, bool permanently = false)
+    {
+        ArgumentNullException.ThrowIfNull(entity);
+        _context.Register(permanently ? ChangeKind.Delete : ChangeKind.Recycle, typeof(TEntity), entity);
+    }
+
+    /// <summary>Registers a <see cref="Remove"/> for each Entity, in order. If one is <c>null</c>, none is registered.</summary>
+    /// <param name="entities">The Entities to remove.</param>
+    /// <param name="permanently">
+    /// <c>true</c> to delete the items for good, version-checked; <c>false</c> (the default) to recycle them, which can be undone
+    /// but is not version-checked.
+    /// </param>
+    public void RemoveRange(IEnumerable<TEntity> entities, bool permanently = false)
+    {
+        foreach (var entity in All(entities))
+        {
+            Remove(entity, permanently);
+        }
+    }
+
+    /// <summary>The Entities, enumerated once and checked before any of them is registered.</summary>
+    private static List<TEntity> All(IEnumerable<TEntity> entities)
+    {
+        ArgumentNullException.ThrowIfNull(entities);
+        var all = entities.ToList();
+        return all.Exists(entity => entity is null) ? throw new ArgumentException("One of the Entities is null. None was registered.", nameof(entities)) : all;
+    }
+
+    /// <summary>Not supported: SharePoint is only queried asynchronously. Use <c>ToListAsync</c>.</summary>
+    public IEnumerator<TEntity> GetEnumerator() =>
+        throw Querying.ListQueryProvider.SynchronousExecutionNotSupported();
+
+    IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+}

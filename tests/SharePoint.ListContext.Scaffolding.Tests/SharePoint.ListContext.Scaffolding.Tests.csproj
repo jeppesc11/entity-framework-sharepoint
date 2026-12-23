@@ -1,0 +1,36 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFrameworks>net8.0;net10.0</TargetFrameworks>
+    <RootNamespace>SharePoint.Lists.Scaffolding.Tests</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="5.0.0" />
+    <PackageReference Include="Microsoft.Extensions.Hosting" Version="8.0.1" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\SharePoint.ListContext\SharePoint.ListContext.csproj" />
+    <ProjectReference Include="..\..\src\SharePoint.ListContext.Scaffolding\SharePoint.ListContext.Scaffolding.csproj" />
+    <ProjectReference Include="..\..\src\SharePoint.ListContext.Tool\SharePoint.ListContext.Tool.csproj" />
+  </ItemGroup>
+
+  <!-- The generated model runs against the same fake SharePoint as the library's own tests. -->
+  <ItemGroup>
+    <Compile Include="..\SharePoint.ListContext.Tests\FakeSharePointGateway.cs" Link="FakeSharePointGateway.cs" />
+    <Compile Include="..\SharePoint.ListContext.Tests\RecordingLoggerProvider.cs" Link="RecordingLoggerProvider.cs" />
+    <Compile Include="..\SharePoint.ListContext.Tests\SharePointLookups.cs" Link="SharePointLookups.cs" />
+    <Compile Include="..\SharePoint.ListContext.Tests\StubFieldValues.cs" Link="StubFieldValues.cs" />
+    <Compile Include="..\SharePoint.ListContext.Tests\WriteRequests.cs" Link="WriteRequests.cs" />
+  </ItemGroup>
+
+</Project>

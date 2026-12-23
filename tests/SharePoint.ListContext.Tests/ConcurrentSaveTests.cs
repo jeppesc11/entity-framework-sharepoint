@@ -1,0 +1,65 @@
+namespace SharePoint.Lists.Tests;
+
+/// <summary>
+/// A List Context is not thread-safe, but a save never sends a change twice (ADR 0005): a second save while one is
+/// running is refused, and a change registered meanwhile waits for the next save.
+/// </summary>
+public sealed class ConcurrentSaveTests
+{
+    [Fact]
+    public async Task A_second_save_while_one_is_running_is_refused_and_each_change_is_sent_once()
+    {
+        var (gateway, list) = Notes.Fake();
+        gateway.Latency = TimeSpan.FromMilliseconds(50);
+        await using var context = Notes.Context(gateway);
+        context.Notes.Add(new Note { Title = "Once" });
+
+        var first = context.SaveChangesAsync();
+        var second = await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+
+        Assert.Contains("SaveChangesAsync", second.Message);
+        Assert.Contains("running", second.Message);
+        Assert.Equal(1, await first);
+        Assert.Equal(["Once"], list.Rows.Select(r => r.Values["Title"]));
+        Assert.Single(gateway.WriteBatches);
+    }
+
+    [Fact]
+    public async Task A_change_registered_while_a_save_runs_is_sent_by_the_next_save()
+    {
+        var (gateway, list) = Notes.Fake();
+        await using var context = Notes.Context(gateway);
+        var late = new Note { Title = "Late" };
+        gateway.OnWriteBatch = _ =>
+        {
+            gateway.OnWriteBatch = null;
+            context.Notes.Add(late);
+        };
+        context.Notes.Add(new Note { Title = "Early" });
+
+        Assert.Equal(1, await context.SaveChangesAsync());
+        Assert.Equal(0, late.Id);
+
+        Assert.Equal(1, await context.SaveChangesAsync());
+        Assert.Equal(["Early", "Late"], list.Rows.Select(r => r.Values["Title"]));
+    }
+
+    [Fact]
+    public async Task A_save_after_one_that_was_refused_or_failed_runs()
+    {
+        var (gateway, list) = Notes.Fake();
+        list.RefusesAdd = values => (string?)values["Title"] == "Refused" ? new SharePointError(400, null, "Refused.") : null;
+        await using var context = Notes.Context(gateway);
+        var invalid = new Note { Id = 3, Title = "Has an id" };
+        context.Notes.Add(invalid);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+
+        context.DiscardPendingChange(invalid);
+        var refused = new Note { Title = "Refused" };
+        context.Notes.Add(refused);
+        await Assert.ThrowsAsync<SaveChangesException>(() => context.SaveChangesAsync());
+
+        refused.Title = "Fixed";
+        Assert.Equal(1, await context.SaveChangesAsync());
+    }
+}

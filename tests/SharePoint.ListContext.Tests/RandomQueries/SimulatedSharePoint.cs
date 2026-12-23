@@ -1,0 +1,137 @@
+using System.Globalization;
+using PnP.Core.Model.SharePoint;
+using SharePoint.Lists.Gateway;
+using SharePoint.Lists.Modeling;
+
+namespace SharePoint.Lists.Tests.RandomQueries;
+
+/// <summary>
+/// A SharePoint that answers the CAML it is sent from the items it holds, so that what a query returns can be held against them,
+/// however it was planned. <see cref="FakeSharePointGateway"/> returns the rows a test gives it, whatever the CAML says.
+/// </summary>
+internal sealed class SimulatedSharePoint : ISharePointGateway
+{
+    private readonly List<SimulatedList> _lists = [];
+
+    /// <summary>The most items it answers with at a time; <c>null</c> for as many as a view asks for.</summary>
+    public int? PageSize { get; init; }
+
+    /// <summary>How many requests for items it has had.</summary>
+    public int Requests { get; private set; }
+
+    public object MetadataScope => _lists;
+
+    /// <summary>Makes a List for each Entity of a model, on the Site of its Site Role, that holds its random items.</summary>
+    public void Hold(RandomItems items, ListModel model, Func<string, Uri> siteFor)
+    {
+        var lists = model.Entities.ToDictionary(entity => entity, entity => new SimulatedList(siteFor(entity.SiteRole), entity.List));
+        foreach (var (entity, list) in lists)
+        {
+            foreach (var column in RandomItems.OwnColumnsOf(entity))
+            {
+                list.AddColumn(column.ColumnName, RandomItems.TypeOf(column));
+            }
+
+            foreach (var lookup in entity.Lookups)
+            {
+                list.AddLookup(lookup, lists[lookup.Referenced]);
+            }
+
+            list.Items.AddRange(items.Of(entity).Select(instance => ItemOf(entity, instance, items)));
+            _lists.Add(list);
+        }
+    }
+
+    public Task<IDisposable> ConnectAsync(Uri site, CancellationToken cancellationToken) =>
+        Task.FromResult<IDisposable>(new FakeSharePointGateway.FakeConnection(site));
+
+    public Task<IReadOnlyList<ResolvedList>> ResolveListsAsync(Uri site, IReadOnlyList<ListIdentity> lists, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<ResolvedList>>(
+            _lists.Where(list => list.Site == site && lists.Contains(list.Identity)).Select(list => new ResolvedList(list.Id, list.Identity)).ToList());
+
+    public Task<ListSchema> LoadSchemaAsync(Uri site, ResolvedList list, bool again, CancellationToken cancellationToken) =>
+        Task.FromResult(new ListSchema(ListWith(list.Id).Columns));
+
+    public Task<SiteTimeZone> GetTimeZoneAsync(Uri site, CancellationToken cancellationToken) =>
+        Task.FromResult(new SiteTimeZone(site, 93, () => TimeZoneInfo.Utc));
+
+    public Task<CamlQueryPage> ExecuteCamlQueryAsync(CamlQueryRequest request, CancellationToken cancellationToken)
+    {
+        Requests++;
+        var view = new SimulatedView(ListWith(request.ListId), request.ViewXml);
+        var rows = view.Rows();
+        var size = Math.Min(view.RowLimit, PageSize ?? int.MaxValue);
+
+        // Its paging info is the place of the next row. SharePoint gives one also where the view's row limit is met.
+        var start = int.Parse(request.PagingInfo ?? "0", CultureInfo.InvariantCulture);
+        var next = start + size < rows.Count ? (start + size).ToString(CultureInfo.InvariantCulture) : null;
+        return Task.FromResult(new CamlQueryPage(rows.Skip(start).Take(size).ToList(), next));
+    }
+
+    public Task<IReadOnlyList<int?>> EnsureUsersAsync(Uri site, IReadOnlyList<string> names, CancellationToken cancellationToken) => throw OnlyReads();
+
+    public Task<IReadOnlyList<WriteResponse>> SendWriteBatchAsync(Uri site, IReadOnlyList<WriteRequest> requests, CancellationToken cancellationToken) =>
+        throw OnlyReads();
+
+    private static SimulatedItem ItemOf(EntityModel entity, object instance, RandomItems items)
+    {
+        var values = RandomItems.OwnColumnsOf(entity).ToDictionary(column => column.ColumnName, column => Stored(column.Property.GetValue(instance), RandomItems.TypeOf(column)));
+        foreach (var lookup in entity.Lookups)
+        {
+            values.Add(lookup.LookupColumn, lookup is SingleLookupRelationship single ? items.IdIn(instance, single) : items.IdsIn(instance, lookup).ToArray());
+        }
+
+        return new SimulatedItem(entity.IdOf(instance), items.VersionOf(entity, instance), values);
+    }
+
+    /// <summary>A property's value as a column of a type holds it.</summary>
+    private static object? Stored(object? value, FieldType type) =>
+        (type, value) switch
+        {
+            (_, null) => null,
+            (FieldType.Number or FieldType.Currency, _) => Convert.ToDouble(value, CultureInfo.InvariantCulture),
+            (FieldType.Choice, _) => value.ToString(),
+            _ => value,
+        };
+
+    private SimulatedList ListWith(Guid id) => _lists.Single(list => list.Id == id);
+
+    private static InvalidOperationException OnlyReads() => new("The simulated SharePoint only answers queries.");
+}
+
+internal sealed class SimulatedList(Uri site, ListIdentity identity)
+{
+    private readonly List<ColumnSchema> _columns = [];
+
+    public Guid Id { get; } = Guid.NewGuid();
+
+    public Uri Site { get; } = site;
+
+    public ListIdentity Identity { get; } = identity;
+
+    public IReadOnlyList<ColumnSchema> Columns => _columns;
+
+    /// <summary>The List each lookup column points at, by the column's name.</summary>
+    public Dictionary<string, SimulatedList> LookupTargets { get; } = [];
+
+    public List<SimulatedItem> Items { get; } = [];
+
+    public void AddColumn(string name, FieldType type) => _columns.Add(new ColumnSchema(name, type));
+
+    public void AddLookup(LookupRelationship lookup, SimulatedList target)
+    {
+        _columns.Add(new ColumnSchema(lookup.LookupColumn, FieldType.Lookup, lookup.HoldsSeveral));
+        LookupTargets.Add(lookup.LookupColumn, target);
+    }
+
+    public ColumnSchema Column(string name) => _columns.Single(column => column.InternalName == name);
+
+    /// <summary>Where the database keeps a column that holds an id: among those of its List, in the order they were made, so as another List's of the same number.</summary>
+    public object PlaceOf(string name) => _columns.Where(column => column.IsLookedUp).ToList().FindIndex(column => column.InternalName == name);
+}
+
+/// <summary>
+/// An item, with the value of each column by its name: a number as a <c>double</c>, a lookup or a person by id, several of them as an
+/// <c>int[]</c>, and an empty one as <c>null</c>.
+/// </summary>
+internal sealed record SimulatedItem(int Id, int Version, IReadOnlyDictionary<string, object?> Values);

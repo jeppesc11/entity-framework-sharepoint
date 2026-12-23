@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFrameworks>net8.0;net10.0</TargetFrameworks>
+    <RootNamespace>SharePoint.Lists.Tool</RootNamespace>
+    <!-- No one programs against a tool, so its package leaves the documentation file out. -->
+    <PublishDocumentationFile>false</PublishDocumentationFile>
+
+    <PackAsTool>true</PackAsTool>
+    <ToolCommandName>dotnet-listcontext</ToolCommandName>
+    <PackageId>SharePoint.ListContext.Tool</PackageId>
+    <Description>Scaffolds the Entities and the List Context of SharePoint.ListContext from existing SharePoint lists.</Description>
+    <PackageTags>SharePoint;PnP;scaffolding</PackageTags>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="PnP.Core.Auth" Version="1.18.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\SharePoint.ListContext.Scaffolding\SharePoint.ListContext.Scaffolding.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="SharePoint.ListContext.Scaffolding.Tests" />
+    <InternalsVisibleTo Include="SharePoint.ListContext.IntegrationTests" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,217 @@
+using System.Collections;
+using System.Globalization;
+using PnP.Core.Model.SharePoint;
+using SharePoint.Lists.Modeling;
+using IList = System.Collections.IList;
+
+namespace SharePoint.Lists.Tests.RandomQueries;
+
+/// <summary>
+/// Entities made at random for a model, their navigations filled. Once a SharePoint holds them as items, what a query on it returns
+/// can be held against them.
+/// </summary>
+internal sealed class RandomItems
+{
+    /// <summary>How many there are of each Entity, with the ids from 1.</summary>
+    public const int Each = 12;
+
+    /// <summary>How many more there have been of each, with the ids after those, that are gone.</summary>
+    public const int Gone = 3;
+
+    private readonly Random _random;
+    private readonly Func<RandomItems, EntityModel, object, int> _versionOf;
+    private readonly bool _someAreGone;
+    private readonly Dictionary<EntityModel, IReadOnlyList<object>> _entities;
+
+    /// <summary>The ids that lookups keep of items that are gone.</summary>
+    private readonly Dictionary<(object Entity, SingleLookupRelationship Lookup), int> _gone = [];
+
+    /// <param name="model">The model.</param>
+    /// <param name="random">What they are made from.</param>
+    /// <param name="versionOf">The Item Version the item made of an Entity will have.</param>
+    /// <param name="someAreGone">Whether some lookups keep the id of an item that is gone.</param>
+    public RandomItems(ListModel model, Random random, Func<RandomItems, EntityModel, object, int> versionOf, bool someAreGone = false)
+    {
+        _random = random;
+        _versionOf = versionOf;
+        _someAreGone = someAreGone;
+        _entities = model.Entities.ToDictionary(entity => entity, entity => (IReadOnlyList<object>)Enumerable.Range(1, Each).Select(entity.NewInstance).ToList());
+        ForEach((entity, instance) =>
+        {
+            foreach (var column in OwnColumnsOf(entity))
+            {
+                column.Property.SetValue(instance, ValueFor(column));
+            }
+        });
+
+        // A key that a Logical Relationship matches by is one item's alone.
+        var keys = model.Entities.SelectMany(entity => entity.Relationships).OfType<LogicalRelationship>().ToLookup(logical => logical.Referenced, logical => logical.ReferencedKey);
+        ForEach((entity, instance) =>
+        {
+            foreach (var key in keys[entity])
+            {
+                var id = entity.IdOf(instance);
+                key.Property.SetValue(instance, key.Property.PropertyType == typeof(string) ? $"{entity.Name} {id}" : 100 + id);
+            }
+        });
+
+        ForEach((entity, instance) =>
+        {
+            foreach (var relationship in entity.Relationships)
+            {
+                Relate(instance, relationship);
+            }
+
+            foreach (var shown in entity.Columns.Except(OwnColumnsOf(entity)))
+            {
+                var lookup = entity.Lookups.OfType<SingleLookupRelationship>().Single(lookup => lookup.LookupColumn == shown.ColumnName);
+                shown.Property.SetValue(instance, IdIn(instance, lookup) is { } id ? new Projected(id, TitleOf(lookup.Navigation.GetValue(instance), lookup.Referenced)) : null);
+            }
+
+            entity.VersionProperty?.SetValue(instance, VersionOf(entity, instance));
+        });
+    }
+
+    /// <summary>The Item Version of the item made of an Entity.</summary>
+    public int VersionOf(EntityModel entity, object original) => _versionOf(this, entity, original);
+
+    /// <summary>The Entities of a class, by id.</summary>
+    public IReadOnlyList<object> Of(EntityModel entity) => _entities[entity];
+
+    /// <summary>The Entity an item was made of.</summary>
+    public object Find(EntityModel entity, int id) => _entities[entity][id - 1];
+
+    /// <summary>The id that a lookup of an Entity's item holds: of the item its navigation leads to, or of one that is gone.</summary>
+    public int? IdIn(object entity, SingleLookupRelationship lookup) =>
+        lookup.Navigation.GetValue(entity) is { } related ? lookup.Referenced.IdOf(related) : _gone.TryGetValue((entity, lookup), out var gone) ? gone : null;
+
+    /// <summary>The ids that a lookup of an Entity's item holds, whether of one item or of several.</summary>
+    public IReadOnlyList<int> IdsIn(object entity, LookupRelationship lookup) =>
+        lookup is SingleLookupRelationship single
+            ? IdIn(entity, single) is { } id ? [id] : []
+            : [.. ((IEnumerable)lookup.Navigation.GetValue(entity)!).Cast<object>().Select(lookup.Referenced.IdOf)];
+
+    /// <summary>A value a property may hold: one of few, so that several items hold the same, or none.</summary>
+    public object? ValueFor(ColumnMapping column)
+    {
+        var type = PropertyTypes.WithoutNull(column.Property.PropertyType);
+        if (PropertyTypes.CanBeNull(column.Property.PropertyType) && _random.Next(5) == 0)
+        {
+            return null;
+        }
+
+        if (type.IsEnum)
+        {
+            return _random.Pick([.. Enum.GetValues(type).Cast<object>()]);
+        }
+
+        return Type.GetTypeCode(type) switch
+        {
+            _ when TypeOf(column) is FieldType.User => _random.Next(1, 5),
+            TypeCode.String => $"{column.ColumnName} {_random.Next(1, 5)}",
+            TypeCode.Boolean => _random.Next(2) == 0,
+            TypeCode.DateTime => new DateTime(2026, 1, 1, 8, 0, 0, DateTimeKind.Utc).AddHours(_random.Next(100)),
+            _ => Convert.ChangeType(_random.Next(40) / 4m, type, CultureInfo.InvariantCulture),
+        };
+    }
+
+    /// <summary>The columns of an Entity, without those of its lookups, which a property may map to as well, to read what they show.</summary>
+    public static IEnumerable<ColumnMapping> OwnColumnsOf(EntityModel entity) => entity.Columns.Where(column => TypeOf(column) is not FieldType.Lookup);
+
+    /// <summary>The type of the column a property maps to: what the property can hold, unless the model says another.</summary>
+    public static FieldType TypeOf(ColumnMapping column)
+    {
+        var type = PropertyTypes.WithoutNull(column.Property.PropertyType);
+        if (AgencyContext.ColumnTypes.TryGetValue(column.ColumnName, out var told))
+        {
+            return told;
+        }
+
+        return Type.GetTypeCode(type) switch
+        {
+            _ when type == typeof(IFieldLookupValue) => FieldType.Lookup,
+            _ when type.IsEnum => FieldType.Choice,
+            TypeCode.String => FieldType.Text,
+            TypeCode.Boolean => FieldType.Boolean,
+            TypeCode.DateTime => FieldType.DateTime,
+            TypeCode.Decimal => FieldType.Currency,
+            _ => FieldType.Number,
+        };
+    }
+
+    private void ForEach(Action<EntityModel, object> fill)
+    {
+        foreach (var (entity, instances) in _entities)
+        {
+            foreach (var instance in instances)
+            {
+                fill(entity, instance);
+            }
+        }
+    }
+
+    /// <summary>Has an Entity reference another at random, or none, by its navigation and by its id, ids or key.</summary>
+    private void Relate(object entity, Relationship relationship)
+    {
+        if (relationship is MultiLookupRelationship several)
+        {
+            // SharePoint leaves out those that the lookup shows nothing of. The others keep the order they were given in.
+            var chosen = _entities[several.Referenced].Where(one => TitleOf(one, several.Referenced) is not null).OrderBy(_ => _random.Next()).Take(_random.Next(4)).ToList();
+            several.Navigation.SetValue(entity, ListOf(several.Referenced.ClrType, chosen));
+            several.IdProperty?.SetValue(entity, chosen.Select(several.Referenced.IdOf).ToList());
+            return;
+        }
+
+        var one = _random.Next(5) == 0 ? null : _random.Pick(_entities[relationship.Referenced]);
+        relationship.Navigation.SetValue(entity, one);
+        switch (relationship)
+        {
+            case SingleLookupRelationship lookup:
+                if (_someAreGone && one is null && _random.Next(2) == 0)
+                {
+                    _gone.Add((entity, lookup), _random.Next(Each + 1, Each + Gone + 1));
+                }
+
+                lookup.IdProperty?.SetValue(entity, IdIn(entity, lookup));
+                break;
+            case LogicalRelationship logical:
+                logical.ReferencingKey.Property.SetValue(entity, one is null ? NoKey(logical.ReferencingKey) : Written(logical.ReferencedKey.ValueOf(one)!));
+                break;
+        }
+    }
+
+    /// <summary>The Title of an Entity, which is what a lookup to its item shows; <c>null</c> for no Entity too.</summary>
+    private static string? TitleOf(object? instance, EntityModel entity) =>
+        instance is null ? null : (string?)entity.Columns.Single(column => column.ColumnName == "Title").Property.GetValue(instance);
+
+    /// <summary>A key as it may be written in another List: SharePoint compares text regardless of case.</summary>
+    private object Written(object key) => key is string text && _random.Next(3) == 0 ? text.ToUpperInvariant() : key;
+
+    /// <summary>A key that leads to no item: none, or one that no item has.</summary>
+    private object? NoKey(KeyProperty key)
+    {
+        if (_random.Next(2) == 0)
+        {
+            return null;
+        }
+
+        return key.Property.PropertyType == typeof(string) ? "Nobody" : 999;
+    }
+
+    private static IList ListOf(Type entity, IReadOnlyList<object> instances)
+    {
+        var list = (IList)Activator.CreateInstance(typeof(List<>).MakeGenericType(entity))!;
+        foreach (var instance in instances)
+        {
+            list.Add(instance);
+        }
+
+        return list;
+    }
+}
+
+internal static class RandomExtensions
+{
+    /// <summary>One of several, each as likely.</summary>
+    public static T Pick<T>(this Random random, IReadOnlyList<T> several) => several[random.Next(several.Count)];
+}

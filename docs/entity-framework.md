@@ -1,0 +1,22 @@
+# If you know Entity Framework Core
+
+Most of it is as you know it. This is what is not:
+
+| Entity Framework Core | SharePoint.ListContext |
+|---|---|
+| `SaveChangesAsync` finds what you changed | Nothing is tracked, so there is no `AsNoTracking` either: call `Update`, and name the columns to write |
+| `SaveChangesAsync` is a transaction | What SharePoint refuses fails by itself, and `SaveChangesException` says what happened to each change |
+| `DbUpdateConcurrencyException` | A `SaveChangesException`, with a change whose `IsVersionConflict` is true |
+| Saving an order together with its new customer | Save the customer first, then set `CustomerId`: only the id is saved, never `Customer` |
+| `customer.Orders` | Relationships go one way: `context.Orders.Where(o => o.CustomerId == customer.Id)` |
+| `Join` | `Include`, `ThenInclude`, or a related column in a `Where` or `Select`: those are joins |
+| Many-to-many, as `shipment.Orders` | [A lookup with several values](querying.md#lookups-with-several-values). From the other side: `context.Shipments.Where(s => s.OrdersIds!.Contains(order.Id))` |
+| `AsSplitQuery` | Nothing to choose: SharePoint joins what it can, the rest is fetched separately, and [the log says](querying.md#seeing-what-is-sent) which it was |
+| `OrderBy` on a related column | Order in memory, after `ToListAsync` |
+| `GroupBy`, `Count`, `Sum`, `Max` | Read the columns you need, and [do it in memory](querying.md#instead-of-the-linq-methods-join-groupby-count-and-skip) |
+| `Skip` | `Take`, and [a filter that goes on](querying.md#instead-of-the-linq-methods-join-groupby-count-and-skip) from the last item you have |
+| `ToList`, `First` | Only the asynchronous ones: `ToListAsync`, `FirstAsync`, `SingleAsync`, `AnyAsync`, `AsAsyncEnumerable` |
+| `IQueryable<Order>` as a parameter or return type | `IListQueryable<Order>` |
+| Lazy loading | `Include`, or the columns you need in a `Select` |
+| `FromSql` | None. For CAML of your own, use [PnP.Core](files.md) next to the library |
+| Migrations | None: the library never creates or changes a List |

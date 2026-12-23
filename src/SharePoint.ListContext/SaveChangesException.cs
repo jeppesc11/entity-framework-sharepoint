@@ -1,0 +1,173 @@
+using System.Text;
+
+namespace SharePoint.Lists;
+
+/// <summary>
+/// Not every Pending Change of a <see cref="ListContext.SaveChangesAsync"/> succeeded. SharePoint has no transactions, so
+/// nothing was rolled back: <see cref="Changes"/> says for every change of the save what happened to it. Those that
+/// succeeded left the queue; the others are still pending, so fixing the cause and saving again sends only them, except
+/// those with an <see cref="ChangeOutcome.Unknown"/> outcome, which must be resolved first. When a batch never left, its
+/// response never arrived, or a response could not be applied to its Entity, <see cref="Exception.InnerException"/> is the
+/// reason.
+/// </summary>
+public sealed class SaveChangesException : Exception
+{
+    internal SaveChangesException(IReadOnlyList<ChangeResult> changes, Exception? innerException = null)
+        : base(MessageFor(changes), innerException)
+    {
+        Changes = changes;
+    }
+
+    /// <summary>Every change of the save, in the order they were registered, with its outcome.</summary>
+    public IReadOnlyList<ChangeResult> Changes { get; }
+
+    private static string MessageFor(IReadOnlyList<ChangeResult> changes)
+    {
+        var message = new StringBuilder(
+            $"{changes.Count(c => c.Outcome != ChangeOutcome.Succeeded)} of {changes.Count} changes were not saved. " +
+            "Those that succeeded left the queue; the others are still pending.");
+        if (changes.Count(c => c.Outcome == ChangeOutcome.Unknown) is var unknown and > 0)
+        {
+            message.Append(
+                $" {unknown} have an Unknown Outcome: SharePoint's response never arrived, so they may or may not have been " +
+                "carried out. They are not sent again until resolved: read their items again, then call " +
+                "ListContext.DiscardPendingChange(entity) and register the change again if it should still be made.");
+        }
+
+        message.Append(':');
+        foreach (var change in changes)
+        {
+            message.AppendLine().Append("- ").Append(change);
+        }
+
+        return message.ToString();
+    }
+}
+
+/// <summary>What happened to one change of a save.</summary>
+public sealed class ChangeResult
+{
+    internal ChangeResult(object entity, ChangeKind kind, string list, Uri site, ChangeOutcome outcome, SharePointError? error = null)
+    {
+        Entity = entity;
+        Kind = kind;
+        List = list;
+        Site = site;
+        Outcome = outcome;
+        Error = error;
+    }
+
+    /// <summary>The Entity the change was registered for.</summary>
+    public object Entity { get; }
+
+    /// <summary>What the change does.</summary>
+    public ChangeKind Kind { get; }
+
+    /// <summary>
+    /// The List the change writes to, as the model identifies it: its web-relative URL, e.g. <c>Lists/ProjectRequests</c>,
+    /// or its title, e.g. <c>title 'Employee Tasks'</c>.
+    /// </summary>
+    public string List { get; }
+
+    /// <summary>The Site the change was sent, or was to be sent, to.</summary>
+    public Uri Site { get; }
+
+    /// <summary>What happened to the change.</summary>
+    public ChangeOutcome Outcome { get; }
+
+    /// <summary>SharePoint's error, when the change <see cref="ChangeOutcome.Failed"/>; otherwise <c>null</c>.</summary>
+    public SharePointError? Error { get; }
+
+    /// <summary>
+    /// Whether the change <see cref="ChangeOutcome.Failed"/> as a Version Conflict: SharePoint refused it because the item changed
+    /// after it was read, or because somebody else saved it at the very same moment. Nothing was overwritten; read the item again to update it.
+    /// </summary>
+    public bool IsVersionConflict => Outcome == ChangeOutcome.Failed && Error is { IsVersionConflict: true };
+
+    /// <inheritdoc />
+    public override string ToString() =>
+        $"{Kind} of {Entity.GetType().Name} to List {List} on Site {Site}: {Outcome}" +
+        (IsVersionConflict ? ", Version Conflict: the item changed since it was read" : "") +
+        (Error is null ? "" : $" ({Error})");
+}
+
+/// <summary>What a Pending Change does.</summary>
+public enum ChangeKind
+{
+    /// <summary>Creates an item from an Entity, registered with <see cref="ListSet{TEntity}.Add(TEntity)"/>.</summary>
+    Add,
+
+    /// <summary>
+    /// Writes an Entity's columns to its item, if the item has not changed since it was read, registered with
+    /// <see cref="ListSet{TEntity}.Update(TEntity)"/>.
+    /// </summary>
+    Update,
+
+    /// <summary>
+    /// Moves an Entity's item to the Site's recycle bin, from where it can be restored, registered with
+    /// <see cref="ListSet{TEntity}.Remove"/>. SharePoint cannot version-check a recycle: it is not refused if the item
+    /// changed since it was read.
+    /// </summary>
+    Recycle,
+
+    /// <summary>
+    /// Deletes an Entity's item for good, not to the recycle bin, if the item has not changed since it was read,
+    /// registered with <see cref="ListSet{TEntity}.Remove"/> with <c>permanently: true</c>.
+    /// </summary>
+    Delete,
+}
+
+/// <summary>What happened to a change when it was saved.</summary>
+public enum ChangeOutcome
+{
+    /// <summary>SharePoint carried it out. It left the queue.</summary>
+    Succeeded,
+
+    /// <summary>SharePoint did not carry it out, and said why in <see cref="ChangeResult.Error"/>. It is still pending.</summary>
+    Failed,
+
+    /// <summary>It was not sent to SharePoint. It is still pending.</summary>
+    NotSent,
+
+    /// <summary>
+    /// It was sent, but SharePoint's response never arrived (a <c>504</c>, a timeout, a lost connection), so whether
+    /// SharePoint carried it out is unknown. The library never sends it again by itself: a resent Add could create a
+    /// duplicate. It stays pending, marked, and <see cref="ListContext.SaveChangesAsync"/> refuses to send it until it is
+    /// resolved: read the item again, then drop the change with <see cref="ListContext.DiscardPendingChange"/> and, if it
+    /// should still be made, register it again.
+    /// </summary>
+    Unknown,
+}
+
+/// <summary>An error SharePoint answered a change with.</summary>
+public sealed class SharePointError
+{
+    /// <summary>
+    /// The numbers of SharePoint's two errors called "Save Conflict", whose messages are in the Site's language. Saves made at the very same
+    /// moment all pass its check of the version. It tells them apart when it carries them out: all but one get a <c>409</c> with one of these
+    /// (verified on a tenant). The status alone does not tell, since a value that has to be unique may get a <c>409</c> too.
+    /// </summary>
+    private static readonly string[] SaveConflicts = ["-2130575305", "-2130246326"];
+
+    internal SharePointError(int statusCode, string? code, string message)
+    {
+        StatusCode = statusCode;
+        Code = code;
+        Message = message;
+    }
+
+    /// <summary>The HTTP status code of SharePoint's answer, e.g. 400.</summary>
+    public int StatusCode { get; }
+
+    /// <summary>SharePoint's error code, e.g. <c>-2130575169, Microsoft.SharePoint.SPDuplicateValuesFoundException</c>, when it gave one.</summary>
+    public string? Code { get; }
+
+    /// <summary>SharePoint's error message. It may quote the values sent.</summary>
+    public string Message { get; }
+
+    /// <summary>Whether SharePoint refused the change because the item is not at the version it was read at, or no longer was when it came to saving.</summary>
+    internal bool IsVersionConflict => StatusCode == 412 || (StatusCode == 409 && SaveConflicts.Contains(Code?.Split(',')[0]));
+
+    /// <inheritdoc />
+    public override string ToString() => $"{StatusCode}{(Code is null ? "" : $" {Code}")}: {Message}";
+}

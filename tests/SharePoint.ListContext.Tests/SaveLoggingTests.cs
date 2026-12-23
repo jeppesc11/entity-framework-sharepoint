@@ -1,0 +1,131 @@
+using Microsoft.Extensions.Logging;
+
+namespace SharePoint.Lists.Tests;
+
+public sealed class SaveLoggingTests
+{
+    [Fact]
+    public async Task A_save_logs_each_batch_and_each_changes_outcome_at_Debug_level_naming_Site_and_List()
+    {
+        var log = new RecordingLoggerProvider();
+        using var loggerFactory = LoggerFactory.Create(logging => logging.AddProvider(log).SetMinimumLevel(LogLevel.Debug));
+        var (gateway, list) = Notes.Fake();
+        list.RefusesAdd = values => (string?)values["Title"] switch
+        {
+            "Secret duplicate" => new SharePointError(409, "-2130575169, Microsoft.SharePoint.SPDuplicateValuesFoundException", "The value 'Secret duplicate' already exists."),
+            "Secret forbidden" => new SharePointError(403, null, "Access denied to 'Secret forbidden'."),
+            _ => null,
+        };
+        await using var context = Notes.Context(gateway, loggerFactory);
+        foreach (var i in Enumerable.Range(1, 101))
+        {
+            context.Notes.Add(new Note { Title = i switch { 2 => "Secret duplicate", 3 => "Secret forbidden", _ => $"Secret {i}" }, Amount = 987654.321 });
+        }
+
+        await Assert.ThrowsAsync<SaveChangesException>(() => context.SaveChangesAsync());
+
+        var entries = log.Entries.Where(e => e.Category == "SharePoint.Lists.Save").ToList();
+        Assert.Equal(4, entries.Count);
+        Assert.All(entries, e => Assert.Equal(LogLevel.Debug, e.Level));
+        Assert.All(entries, e => Assert.Contains(Notes.CustomerSiteUrl, e.Message));
+        Assert.Contains("batch 1 of 2", entries[0].Message);
+        Assert.Contains("100 Add to List Lists/Notes", entries[0].Message);
+        Assert.Contains("batch 1 of 2", entries[1].Message);
+        Assert.Contains("Add of Note to List Lists/Notes: Succeeded, item 1", entries[1].Message);
+        Assert.Contains("Add of Note to List Lists/Notes: Failed, 409 -2130575169, Microsoft.SharePoint.SPDuplicateValuesFoundException", entries[1].Message);
+        Assert.Contains("Add of Note to List Lists/Notes: Failed, 403" + Environment.NewLine, entries[1].Message);
+        Assert.Contains("batch 2 of 2", entries[2].Message);
+        Assert.Contains("1 Add to List Lists/Notes", entries[2].Message);
+        Assert.Contains("Succeeded, item 99", entries[3].Message);
+        Assert.All(log.Entries, e => Assert.DoesNotContain("Secret", e.Message));
+        Assert.All(log.Entries, e => Assert.DoesNotContain("987654", e.Message));
+    }
+
+    [Fact]
+    public async Task Each_changes_outcome_is_logged_for_a_batch_whose_response_never_arrived_and_for_the_Sites_batches_not_sent_after_it()
+    {
+        var log = new RecordingLoggerProvider();
+        using var loggerFactory = LoggerFactory.Create(logging => logging.AddProvider(log).SetMinimumLevel(LogLevel.Debug));
+        var (gateway, _) = Notes.Fake();
+        gateway.OnWriteBatch = _ => throw new HttpRequestException("The connection to Secret 1 was reset.");
+        await using var context = Notes.Context(gateway, loggerFactory);
+        foreach (var i in Enumerable.Range(1, 101))
+        {
+            context.Notes.Add(new Note { Title = $"Secret {i}" });
+        }
+
+        await Assert.ThrowsAsync<SaveChangesException>(() => context.SaveChangesAsync());
+
+        var entries = log.Entries.Where(e => e.Category == "SharePoint.Lists.Save").ToList();
+        Assert.Equal(3, entries.Count);
+        Assert.Contains("batch 1 of 2", entries[1].Message);
+        Assert.Contains("HttpRequestException", entries[1].Message);
+        Assert.Equal(100, Lines(entries[1].Message).Count(l => l == "Add of Note to List Lists/Notes: Unknown"));
+        Assert.Contains("batch 2 of 2", entries[2].Message);
+        Assert.Contains("was not sent", entries[2].Message);
+        Assert.Equal(["Add of Note to List Lists/Notes: NotSent"], Lines(entries[2].Message).Where(l => l.StartsWith("Add", StringComparison.Ordinal)));
+        Assert.All(log.Entries, e => Assert.DoesNotContain("Secret", e.Message));
+    }
+
+    [Fact]
+    public async Task Each_changes_outcome_is_logged_for_a_batch_that_never_left()
+    {
+        var log = new RecordingLoggerProvider();
+        using var loggerFactory = LoggerFactory.Create(logging => logging.AddProvider(log).SetMinimumLevel(LogLevel.Debug));
+        var (gateway, list) = Notes.Fake();
+        list.Row(4, ("Title", "Secret"), ("owshiddenversion", 1));
+        gateway.OnWriteBatch = _ => throw new Gateway.WriteBatchNotSentException(new InvalidOperationException("No access token."));
+        await using var context = Notes.Context(gateway, loggerFactory);
+        var read = Assert.Single(await context.Notes.ToListAsync());
+        context.Notes.Add(new Note { Title = "Secret" });
+        context.Notes.Remove(read);
+
+        await Assert.ThrowsAsync<SaveChangesException>(() => context.SaveChangesAsync());
+
+        var entries = log.Entries.Where(e => e.Category == "SharePoint.Lists.Save").ToList();
+        Assert.Equal(2, entries.Count);
+        Assert.Contains("was not sent", entries[1].Message);
+        Assert.Contains("InvalidOperationException", entries[1].Message);
+        Assert.Equal(
+            ["Add of Note to List Lists/Notes: NotSent", "Recycle of Note to List Lists/Notes: NotSent"],
+            Lines(entries[1].Message).Skip(1));
+        Assert.All(log.Entries, e => Assert.DoesNotContain("Secret", e.Message));
+    }
+
+    private static string[] Lines(string message) => message.Split(Environment.NewLine);
+
+    [Fact]
+    public async Task Nothing_is_logged_when_Debug_is_disabled()
+    {
+        var log = new RecordingLoggerProvider();
+        using var loggerFactory = LoggerFactory.Create(logging => logging.AddProvider(log).SetMinimumLevel(LogLevel.Information));
+        var (gateway, _) = Notes.Fake();
+        await using var context = Notes.Context(gateway, loggerFactory);
+        context.Notes.Add(new Note { Title = "A" });
+
+        await context.SaveChangesAsync();
+
+        Assert.Empty(log.Entries);
+    }
+
+    [Fact]
+    public async Task A_removed_items_outcome_is_logged_without_an_Item_Version()
+    {
+        var log = new RecordingLoggerProvider();
+        using var loggerFactory = LoggerFactory.Create(logging => logging.AddProvider(log).SetMinimumLevel(LogLevel.Debug));
+        var (gateway, list) = Notes.Fake();
+        list.Row(7, ("Title", "Secret"), ("owshiddenversion", 3)).Row(8, ("Title", "Secret"), ("owshiddenversion", 1));
+        await using var context = Notes.Context(gateway, loggerFactory);
+        var notes = await context.Notes.ToListAsync();
+
+        context.Notes.Remove(notes[0]);
+        context.Notes.Remove(notes[1], permanently: true);
+        await context.SaveChangesAsync();
+
+        var entries = log.Entries.Where(e => e.Category == "SharePoint.Lists.Save").ToList();
+        Assert.Contains("1 Recycle to List Lists/Notes, 1 Delete to List Lists/Notes", entries[0].Message);
+        Assert.Contains("Recycle of Note to List Lists/Notes: Succeeded, item 7" + Environment.NewLine, entries[1].Message);
+        Assert.EndsWith("Delete of Note to List Lists/Notes: Succeeded, item 8", entries[1].Message);
+        Assert.All(log.Entries, e => Assert.DoesNotContain("Secret", e.Message));
+    }
+}

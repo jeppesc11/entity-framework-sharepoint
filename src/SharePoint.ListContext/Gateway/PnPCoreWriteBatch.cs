@@ -1,0 +1,175 @@
+using System.Diagnostics;
+using System.Net;
+using PnP.Core;
+using PnP.Core.Services;
+
+namespace SharePoint.Lists.Gateway;
+
+/// <summary>
+/// The PnP.Core implementation of <see cref="ISharePointGateway.SendWriteBatchAsync"/> (ADR 0005): each write as a REST request
+/// of the library's own, all in one batch, and what came of each, also when the batch as a whole did not come back.
+/// </summary>
+internal static class PnPCoreWriteBatch
+{
+    /// <param name="connected">Returns the Site's context; if it throws, the batch was not sent.</param>
+    /// <param name="requests">The writes.</param>
+    /// <returns>SharePoint's answer to each write, in the order of the writes.</returns>
+    /// <exception cref="WriteBatchNotSentException">The batch never left.</exception>
+    public static async Task<IReadOnlyList<WriteResponse>> SendAsync(Func<PnPContext> connected, IReadOnlyList<WriteRequest> requests)
+    {
+        var batch = await BatchOfAsync(connected, requests).ConfigureAwait(false);
+        using var write = WriteScope.Begin();
+        IReadOnlyList<RestAnswer> answers;
+        try
+        {
+            answers = await batch.SendAsync().ConfigureAwait(false);
+        }
+        catch (Exception error) when (write.Attempts == 0)
+        {
+            // Nothing left, e.g. no access token. (The WriteGuardHandler, which AddListContext puts in PnP.Core's
+            // pipeline with the Throttle Gate, counts the attempts; the gateway is only created through AddListContext.)
+            throw new WriteBatchNotSentException(error);
+        }
+        catch (Exception error) when (!write.MayHaveBeenCarriedOut && write.Refusal is { } refusal)
+        {
+            // Refused every time before SharePoint did anything (429, 503), until PnP.Core gave up retrying.
+            return EachFailed(requests, new SharePointError((int)refusal, null, error.Message));
+        }
+        catch (SharePointRestServiceException error) when (error.Error is SharePointRestError refused && DidNothing(refused.HttpResponseCode, requests.Count))
+        {
+            // The batch as a whole was refused, and none of it was carried out. Any other error leaves it unknown whether
+            // SharePoint carried it out, and propagates as such.
+            return EachFailed(requests, ErrorOf(refused, refused.HttpResponseCode));
+        }
+
+        if (write.Attempts == 0)
+        {
+            // The batch went out without passing the guard, so PnP.Core may have resent it: its outcome is unknown.
+            throw new InvalidOperationException(
+                "A write batch was sent through a PnP.Core HTTP pipeline without the List Context's write guard, which keeps " +
+                "PnP.Core from resending a write whose response was lost. Register List Contexts with AddListContext.");
+        }
+
+        return requests.Select((request, i) => ResponseTo(request, answers[i], i < write.Answers.Count ? write.Answers[i] : null)).ToList();
+    }
+
+    /// <summary>
+    /// What came of a write, by what PnP.Core noted of the answer and by the status the answer had. The status alone tells a
+    /// refusal without JSON, and a write not answered, from a deletion carried out: SharePoint answers that with an empty <c>200</c>
+    /// (verified on a tenant), of which PnP.Core notes nothing either.
+    /// </summary>
+    /// <param name="request">The write.</param>
+    /// <param name="answer">What PnP.Core noted.</param>
+    /// <param name="status">The status; <c>null</c> if the response has no answer to the write.</param>
+    private static WriteResponse ResponseTo(WriteRequest request, RestAnswer answer, HttpStatusCode? status)
+    {
+        if (answer.Refusal is { } refusal)
+        {
+            return Failed(refusal);
+        }
+
+        return status switch
+        {
+            null => new WriteResponse.Unanswered(),
+            >= HttpStatusCode.OK and < HttpStatusCode.Ambiguous => CarriedOut(request, answer),
+            { } refused => new WriteResponse.Failed(new SharePointError((int)refused, null, "SharePoint gave no reason.")),
+        };
+    }
+
+    /// <summary>
+    /// Whether SharePoint carried out nothing of a batch it answered with this status as a whole. It refuses a batch it may
+    /// not take (<c>401</c>, <c>403</c>) or finds no Site for (<c>404</c>) before it starts. It carries a batch out while it
+    /// reads it, though, so one it finds too big, or cannot read on, is refused after the requests before that are done
+    /// (<c>400</c>, verified on a tenant); only a batch of one has none before it.
+    /// </summary>
+    internal static bool DidNothing(int status, int requests) =>
+        status is 401 or 403 or 404 || (requests == 1 && status is 400 or 413);
+
+    /// <summary>
+    /// The writes as a batch, which sends nothing yet: whatever fails here, e.g. a request that cannot be built, leaves them
+    /// not sent, rather than of Unknown Outcome.
+    /// </summary>
+    private static async Task<PnPCoreRestBatch> BatchOfAsync(Func<PnPContext> connected, IReadOnlyList<WriteRequest> requests)
+    {
+        try
+        {
+            var batch = new PnPCoreRestBatch(connected());
+            foreach (var request in requests)
+            {
+                await AddAsync(batch, request).ConfigureAwait(false);
+            }
+
+            return batch;
+        }
+        catch (Exception error)
+        {
+            throw new WriteBatchNotSentException(error);
+        }
+    }
+
+    private static Task AddAsync(PnPCoreRestBatch batch, WriteRequest request)
+    {
+        var items = $"_api/web/lists(guid'{request.ListId}')/items";
+        return request switch
+        {
+            WriteRequest.Add add => batch.AddAsync(HttpMethod.Post, items, add.Body),
+            WriteRequest.Update update => batch.AddAsync(HttpMethod.Patch, $"{items}({update.ItemId})", update.Body, ETagOf(update.Version)),
+            WriteRequest.Overwrite overwrite => batch.AddAsync(HttpMethod.Patch, $"{items}({overwrite.ItemId})", overwrite.Body, "*"),
+            WriteRequest.Recycle recycle => batch.AddAsync(HttpMethod.Post, $"{items}({recycle.ItemId})/recycle"),
+            WriteRequest.Delete delete => batch.AddAsync(HttpMethod.Delete, $"{items}({delete.ItemId})", ifMatch: ETagOf(delete.Version)),
+            _ => throw Unknown(request),
+        };
+    }
+
+    /// <summary>
+    /// A write SharePoint carried out, and the item's Item Version after it. An Add's answer carries its item's id and
+    /// ETag. An Update's answer is a <c>204</c> without them (PnP.Core does not parse a <c>204</c> part's headers, and
+    /// SharePoint ignores <c>Prefer: return=representation</c>), so its version is the one after the one sent. Reading the
+    /// version back instead could see someone else's later change and so let the next Update overwrite it; the one after
+    /// the one sent can only be too low, which the next Update reports as a Version Conflict, never too high. After an
+    /// overwrite it is unknown, since others may have changed the item before it.
+    /// </summary>
+    private static WriteResponse CarriedOut(WriteRequest request, RestAnswer answer) =>
+        request switch
+        {
+            WriteRequest.Add => Added(answer),
+            WriteRequest.Update update => new WriteResponse.Succeeded(update.ItemId, update.Version.Next),
+            WriteRequest.Overwrite overwrite => new WriteResponse.Succeeded(overwrite.ItemId, Version: null),
+            WriteRequest.Recycle recycle => new WriteResponse.Succeeded(recycle.ItemId, Version: null),
+            WriteRequest.Delete delete => new WriteResponse.Succeeded(delete.ItemId, Version: null),
+            _ => throw Unknown(request),
+        };
+
+    /// <summary>The item an Add made. An answer cut off before the end of its JSON does not tell which that is.</summary>
+    private static WriteResponse Added(RestAnswer answer)
+    {
+        if (answer.Json is null)
+        {
+            return new WriteResponse.Unanswered();
+        }
+
+        using var item = answer.Read();
+        var etag = item.RootElement.GetProperty("odata.etag").GetString();
+        return new WriteResponse.Succeeded(
+            item.RootElement.GetProperty("Id").GetInt32(),
+            ItemVersion.Parse(etag?.Trim('"'))
+            ?? throw new InvalidOperationException($"SharePoint answered an Add with ETag '{etag}', which is not an Item Version."));
+    }
+
+    /// <summary>An Item Version as an ETag, e.g. <c>"3"</c>, quotes included: without them SharePoint refuses even the right one.</summary>
+    private static string ETagOf(ItemVersion version) => $"\"{version}\"";
+
+    private static List<WriteResponse> EachFailed(IReadOnlyList<WriteRequest> requests, SharePointError error) =>
+        requests.Select(WriteResponse (_) => new WriteResponse.Failed(error)).ToList();
+
+    private static WriteResponse.Failed Failed(BatchResult refusal) =>
+        new(refusal.Error is SharePointRestError error
+            ? ErrorOf(error, (int)refusal.StatusCode)
+            : new SharePointError((int)refusal.StatusCode, refusal.Error?.Code, refusal.Error?.Message ?? refusal.ApiResponse ?? ""));
+
+    private static SharePointError ErrorOf(SharePointRestError error, int statusCode) =>
+        new(statusCode, error.ServerErrorCode != 0 ? $"{error.ServerErrorCode}, {error.Code}" : error.Code, error.Message ?? "");
+
+    /// <summary>By its type alone: the request holds the values it writes.</summary>
+    private static UnreachableException Unknown(WriteRequest request) => new($"Unknown write request {request.GetType().Name}.");
+}

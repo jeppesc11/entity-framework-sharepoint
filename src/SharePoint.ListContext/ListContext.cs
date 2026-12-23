@@ -1,0 +1,386 @@
+using System.Collections.Concurrent;
+using System.Reflection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using SharePoint.Lists.Gateway;
+using SharePoint.Lists.Metadata;
+using SharePoint.Lists.Modeling;
+using SharePoint.Lists.Querying;
+using SharePoint.Lists.Validation;
+using SharePoint.Lists.Writing;
+
+namespace SharePoint.Lists;
+
+/// <summary>
+/// One unit of work against SharePoint, like an Entity Framework <c>DbContext</c>.
+/// Subclass it, add a <see cref="ListSet{TEntity}"/> property per List, and configure the model in <see cref="OnModelCreating"/>.
+/// A List Context is short-lived and not thread-safe: do not register changes from several threads. Queries may be started
+/// at the same time, e.g. with <c>Task.WhenAll</c>. Those to one Site then run one after another, so give each a List Context
+/// of its own to run them in parallel. It never sends a change twice: a second <see cref="SaveChangesAsync"/> while one runs is
+/// refused.
+/// </summary>
+public abstract class ListContext : IDisposable, IAsyncDisposable
+{
+    /// <summary>The logging category that says what queries send.</summary>
+    internal const string QueryLogCategory = "SharePoint.Lists.Query";
+
+    /// <summary>The logging category saves are logged under.</summary>
+    internal const string SaveLogCategory = "SharePoint.Lists.Save";
+
+    /// <summary>The logging category that says when requests wait, since SharePoint throttles the application.</summary>
+    internal const string ThrottlingLogCategory = "SharePoint.Lists.Throttling";
+
+    private static readonly ConcurrentDictionary<Type, Lazy<ListModel>> Models = new();
+
+    private readonly ListContextOptions _options;
+    private readonly Dictionary<string, Uri> _sites;
+    private readonly Dictionary<Type, object> _sets = [];
+    private readonly PendingChanges _pendingChanges = new();
+
+    private SiteConnections? _gateway;
+    private ListMetadataSource? _metadata;
+    private bool _disposed;
+
+    /// <summary>Creates a List Context with its Site bindings.</summary>
+    protected ListContext(ListContextOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        var own = new ListContextOptions();
+        OnConfiguring(own);
+        options.FillInFrom(own);
+        _options = options;
+        _sites = new Dictionary<string, Uri>(options.SiteBindings, StringComparer.Ordinal);
+        ValidateSiteBindings();
+        QueryLogger = options.LoggerFactory?.CreateLogger(QueryLogCategory) ?? NullLogger.Instance;
+        SaveLogger = options.LoggerFactory?.CreateLogger(SaveLogCategory) ?? NullLogger.Instance;
+        Provider = new ListQueryProvider(this);
+
+        foreach (var property in SetProperties(GetType()).Where(p => p.CanWrite))
+        {
+            property.SetValue(this, GetOrCreateSet(property.PropertyType.GetGenericArguments()[0]));
+        }
+    }
+
+    internal ListQueryProvider Provider { get; }
+
+    /// <summary>The Item Version of every instance this List Context read or saved, for the changes that send it back.</summary>
+    internal ItemVersions ItemVersions { get; } = new();
+
+    internal ListModel Model =>
+        Models.GetOrAdd(GetType(), _ => new Lazy<ListModel>(BuildModel)).Value;
+
+    /// <summary>
+    /// The List Context's gateway, created on first use, so building and planning queries need no SharePoint. It connects
+    /// to each Site the List Context queries once, and the List Context disposes those connections with itself.
+    /// </summary>
+    internal ISharePointGateway Gateway
+    {
+        get
+        {
+            ThrowIfDisposed();
+            return _gateway ??= new SiteConnections((_options.CreateGateway ?? throw new InvalidOperationException(
+                $"No SharePoint gateway is configured for List Context '{GetType().Name}'. Register it with services.AddListContext<{GetType().Name}>()."))());
+        }
+    }
+
+    /// <summary>The List ids and schemas the List Context reads, from the process-wide cache; created on first use, like <see cref="Gateway"/>.</summary>
+    internal ListMetadataSource Metadata =>
+        _metadata ??= new ListMetadataSource(Gateway, Model, SiteFor, _options.SchemaLifetime, _options.Clock);
+
+    /// <summary>The logger that says what each query sent, once it has run (<see cref="Execution.QueryLog"/>).</summary>
+    internal ILogger QueryLogger { get; }
+
+    /// <summary>The logger what a save sends, and each change's outcome, is written to at Debug level, without values.</summary>
+    internal ILogger SaveLogger { get; }
+
+    /// <summary>Whether queries that don't say otherwise allow incremental results.</summary>
+    internal bool AllowIncrementalResultsByDefault => _options.AllowIncrementalResults;
+
+    internal void ThrowIfDisposed() => ObjectDisposedException.ThrowIf(_disposed, this);
+
+    /// <summary>Returns the <see cref="ListSet{TEntity}"/> for an Entity.</summary>
+    public ListSet<TEntity> Set<TEntity>()
+        where TEntity : class =>
+        (ListSet<TEntity>)GetOrCreateSet(typeof(TEntity));
+
+    /// <summary>
+    /// Sets what the List Context uses where the application says nothing else, above all which Site each Site Role is bound to. A
+    /// scaffolded List Context binds the Sites it was scaffolded from here, as Entity Framework's scaffolding puts the connection
+    /// string in its <c>OnConfiguring</c>. It sets nothing unless overridden.
+    /// </summary>
+    /// <remarks>
+    /// The application always wins: a Site Role it binds in configuration, in code or when it creates the List Context stays bound to
+    /// that Site. It is called while the List Context is being created, before the body of your own constructor, if it has one, runs.
+    /// </remarks>
+    /// <param name="options">What to set it on.</param>
+    protected virtual void OnConfiguring(ListContextOptions options)
+    {
+    }
+
+    /// <summary>Configures the model: the Entities, the List each maps to and the Site Role it lives in.</summary>
+    protected abstract void OnModelCreating(ListModelBuilder model);
+
+    /// <summary>
+    /// Validates the model against the Sites bound to this List Context, e.g. in CI or right after provisioning a Site:
+    /// every mapped List must exist on the Site bound to its Site Role, and every mapped column must exist in it with a
+    /// type compatible with its property. Each List's schema is read from the Site itself, never from the schema cached
+    /// for its Site Role, so a Site that drifted from its Site Role is caught.
+    /// </summary>
+    /// <param name="cancellationToken">Cancels the validation.</param>
+    /// <exception cref="InvalidOperationException">
+    /// The Sites deviate from the model. The message lists every deviation found, each naming the Site, List and column.
+    /// </exception>
+    public Task ValidateModelAsync(CancellationToken cancellationToken = default) =>
+        ModelValidator.ValidateAsync(this, Model, Gateway, cancellationToken);
+
+    /// <summary>
+    /// Sends the Pending Changes registered with <see cref="ListSet{TEntity}.Add(TEntity)"/>,
+    /// <see cref="ListSet{TEntity}.Update(TEntity)"/> and <see cref="ListSet{TEntity}.Remove"/> as REST requests (ADR 0005):
+    /// per Site, in batches of at most 100, in the order they were registered, the Sites in parallel. An added Entity gets
+    /// its new <c>Id</c>, and an added or updated Entity its new Item Version; a removed Entity keeps its <c>Id</c> and loses
+    /// its Item Version. An Update or permanent delete SharePoint refuses because the item changed since it was read is a
+    /// Version Conflict (<see cref="ChangeResult.IsVersionConflict"/>), and overwrites or deletes nothing; a recycle, and an
+    /// Update told to overwrite, are not version-checked. SharePoint has no transactions, so one change failing does not stop or undo the others, on its Site
+    /// or another: the changes that succeeded leave the queue, the others stay, so fixing the cause and saving again sends
+    /// only them. A batch whose response never arrives (a <c>504</c>, a timeout, a lost connection) is never resent: its
+    /// changes have an <see cref="ChangeOutcome.Unknown"/> outcome, that Site's later batches are not sent, and no save
+    /// sends anything until those changes are resolved with <see cref="DiscardPendingChange"/>. Only a batch SharePoint
+    /// refuses before doing anything (<c>429</c>, <c>503</c>) is retried, after waiting at the Throttle Gate. What is sent
+    /// and each change's outcome, whether sent or not, are logged at Debug level, under <c>SharePoint.Lists.Save</c>,
+    /// without any column value. A save sends the changes registered when it starts; one registered while it runs is sent
+    /// by the next save, and a second save while one runs is refused.
+    /// <para>
+    /// An Add or Update naming no columns writes every writable mapped column, an empty one as empty: the system columns (<c>ID</c>,
+    /// <c>Created</c>, <c>Modified</c>, <c>Author</c>, <c>Editor</c>) and the columns SharePoint marks read-only or computes
+    /// (Calculated, Computed) are left out, so an Entity may map them to read them; an Update naming one fails before
+    /// anything is sent. An Update naming no columns also leaves out a multi-value lookup whose ids are as this List Context
+    /// read them, since SharePoint may have left items out of those.
+    /// </para>
+    /// <para>
+    /// Column values are written as SharePoint takes them, each column type verified on a tenant: Text, Note, Number,
+    /// Currency and Integer (in invariant culture, whatever the Site's locale), Boolean, DateTime (a <c>Utc</c> value as is,
+    /// a <c>Local</c> one converted to UTC, one of <c>Unspecified</c> kind refused before anything is sent; SharePoint keeps
+    /// whole seconds, and no offset, so a <c>DateTimeOffset</c> is saved as its instant), a date-only DateTime from a <c>DateOnly</c> (as midnight in the Site's time zone), Choice (an enum by its member's name, or text), MultiChoice (a list of text), Hyperlink (an
+    /// <c>IFieldUrlValue</c>: its URL and description), single-value managed metadata (an <c>IFieldTaxonomyValue</c>, by
+    /// its term id), Lookup and multi-value Lookup by the id properties of their Relationships, Person and multi-person
+    /// by user id or a person value (<c>IFieldUserValue</c>), and the item's content type (<c>ContentTypeId</c>) by its id on the List or the Site, one the List does not
+    /// have being refused, since SharePoint would give the item the default one. A lookup or Person column <c>X</c> is refused
+    /// if the List also has a column <c>XId</c>, which SharePoint would write instead. A written column of any other type, a multi-value managed metadata column among them, fails the save
+    /// before anything is sent.
+    /// </para>
+    /// <para>
+    /// SharePoint's REST API enforces neither a Choice column's choices nor a required column (verified on a tenant), so the
+    /// library does, from the List's schema, before anything is sent: a Choice or MultiChoice value that is not among the
+    /// column's choices is refused unless the column takes fill-in choices, and so is an Add leaving a required column
+    /// empty (an unmapped one only if it has no default value, which SharePoint would fill in), or an Update emptying a
+    /// required column it writes. Whether a column is required is read from the List itself, <c>Title</c> included: a new
+    /// generic List requires <c>Title</c>, so an Entity added to it maps and sets it, unless the List's owner made
+    /// <c>Title</c> optional.
+    /// A schema is read once per Site Role, from the first Site of the role, and kept for 10 minutes, or as long as
+    /// <see cref="ListContextOptions.KeepListSchemasFor"/> says. Before a change is refused because of it, the List's schema
+    /// is read again from the change's own Site, so a choice just added, or a column just made optional, is never refused;
+    /// a choice just removed, or a column just made required, is enforced once the kept schema is read again. SharePoint does
+    /// not check lookup or person ids either, and the library does not look them up: an unknown lookup or user id is
+    /// stored as it is, and a multi-value lookup silently drops an unknown id. Passing valid ids is the developer's
+    /// responsibility (a user id is the user's on the item's Site, e.g. from <see cref="EnsureUsersAsync"/>).
+    /// </para>
+    /// </summary>
+    /// <param name="cancellationToken">
+    /// Cancels the save between batches. If some changes were already sent, a <see cref="SaveChangesException"/> says what
+    /// happened to each, the rest being <see cref="ChangeOutcome.NotSent"/>.
+    /// </param>
+    /// <returns>The number of changes saved.</returns>
+    /// <exception cref="SaveChangesException">
+    /// Not every change succeeded. <see cref="SaveChangesException.Changes"/> gives every change of the save with its outcome.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">
+    /// A save of this List Context is already running; or a change cannot be written, e.g. its Entity maps a column type the
+    /// library does not write, an Update's or permanent delete's Item Version is unknown, or a queued change has an Unknown
+    /// Outcome not yet resolved; or the model alone tells it is wrong: an Add of an Entity whose <c>Id</c> is set, two
+    /// changes for one item (or one instance) in one save, a navigation that points at another item than the id or key
+    /// property the change writes (navigations are never saved; one that agrees, or is null, is ignored), an Add whose
+    /// lookup navigation has no id property to be written from, or an Update naming a system column; or, once the List's
+    /// schema is read, an Update naming a read-only column, a value not among a Choice column's choices, or a required
+    /// column left empty. The message names the Entity, the item and the property, and the column where there is one;
+    /// nothing was sent. Rules SharePoint owns, such as unique columns, lengths and column validation, are left to it: a
+    /// change it refuses is reported on its own in a <see cref="SaveChangesException"/>.
+    /// </exception>
+    public async Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
+    {
+        ThrowIfDisposed();
+        var changes = _pendingChanges.BeginSave(GetType().Name);
+        try
+        {
+            return await ChangeSaver.SaveAsync(this, changes, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _pendingChanges.EndSave();
+        }
+    }
+
+    /// <summary>
+    /// Drops the Pending Change registered for <paramref name="entity"/> from the queue, whatever its outcome so far, so
+    /// <see cref="SaveChangesAsync"/> no longer sends it. This is how a change with an <see cref="ChangeOutcome.Unknown"/>
+    /// outcome is resolved: read its item again to see whether SharePoint carried it out, discard the change, and register
+    /// it again if it should still be made. It also drops a change that failed and should not be retried, e.g. an Update
+    /// refused as a Version Conflict.
+    /// </summary>
+    /// <param name="entity">The Entity instance the change was registered for.</param>
+    /// <returns><c>true</c> if a change was queued for the Entity and is now dropped; otherwise <c>false</c>.</returns>
+    public bool DiscardPendingChange(object entity)
+    {
+        ArgumentNullException.ThrowIfNull(entity);
+        ThrowIfDisposed();
+        return _pendingChanges.Discard(entity);
+    }
+
+    /// <summary>Drops a change SharePoint carried out from the queue.</summary>
+    internal void Saved(PendingChange change) => _pendingChanges.Remove(change);
+
+    /// <summary>Registers a Pending Change: it is sent by the next <see cref="SaveChangesAsync"/>.</summary>
+    /// <param name="kind">What the change does.</param>
+    /// <param name="entityType">The Entity's mapped type.</param>
+    /// <param name="entity">The Entity.</param>
+    /// <param name="columns">The columns an Add or Update names, e.g. <c>t => new { t.Title }</c>; <c>null</c> for every writable mapped column.</param>
+    /// <param name="overwrite">Whether an Update is sent without a version check.</param>
+    /// <exception cref="ArgumentException"><paramref name="columns"/> names anything but mapped columns.</exception>
+    internal void Register(
+        ChangeKind kind, Type entityType, object entity, System.Linq.Expressions.LambdaExpression? columns = null, bool overwrite = false)
+    {
+        ThrowIfDisposed();
+        var model = Model.GetEntity(entityType);
+        _pendingChanges.Add(new PendingChange(kind, entity, model, columns is null ? null : UpdatedColumns.Of(kind, model, columns)) { Overwrites = overwrite });
+    }
+
+    /// <summary>Releases what the List Context created. It cannot be used afterwards.</summary>
+    public void Dispose()
+    {
+        _disposed = true;
+        _gateway?.Dispose();
+        GC.SuppressFinalize(this);
+    }
+
+    /// <inheritdoc />
+    public ValueTask DisposeAsync()
+    {
+        Dispose();
+        GC.SuppressFinalize(this);
+        return ValueTask.CompletedTask;
+    }
+
+    /// <summary>
+    /// Finds the ids of users on the Site bound to a Site Role, by which a Person column is written and filtered on. A user the
+    /// Site does not know yet is added to it, as SharePoint does when one is picked in a form; that gives no access to anything.
+    /// </summary>
+    /// <param name="siteRole">The Site Role. A user's id is the Site's own: the same person has another on another Site.</param>
+    /// <param name="emailsOrLoginNames">
+    /// E-mail addresses, user principal names or login names (<c>i:0#.f|membership|…</c>). Not display names, which SharePoint would
+    /// take too, though two people can have the same.
+    /// </param>
+    /// <param name="cancellationToken">Cancels before the requests are sent.</param>
+    /// <returns>
+    /// The id of each user found, by what it was asked for as, whatever its case. One SharePoint does not find, e.g. someone who has
+    /// left, is not in it.
+    /// </returns>
+    /// <remarks>
+    /// Costs a request per 100 users, each time: keep the ids if the same users are needed again and again.
+    /// </remarks>
+    /// <exception cref="ArgumentException">One of the names is neither an e-mail address nor a login name.</exception>
+    /// <exception cref="InvalidOperationException">The Site Role is not bound, or SharePoint refused for another reason than not finding a user.</exception>
+    public async Task<IReadOnlyDictionary<string, int>> EnsureUsersAsync(
+        string siteRole, IEnumerable<string> emailsOrLoginNames, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(siteRole);
+        ArgumentNullException.ThrowIfNull(emailsOrLoginNames);
+        ThrowIfDisposed();
+        var site = SiteFor(siteRole);
+        var names = emailsOrLoginNames.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if (names.Exists(name => name is null || !(name.Contains('@') || name.Contains('|'))))
+        {
+            throw new ArgumentException(
+                "One of the users is named by neither an e-mail address nor a login name. SharePoint would look for a display name, " +
+                "which more than one person can have.",
+                nameof(emailsOrLoginNames));
+        }
+
+        var ids = names.Count == 0 ? [] : await Gateway.EnsureUsersAsync(site, names, cancellationToken).ConfigureAwait(false);
+        var found = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        for (var i = 0; i < names.Count; i++)
+        {
+            if (ids[i] is { } id)
+            {
+                found.Add(names[i], id);
+            }
+        }
+
+        return found;
+    }
+
+    /// <summary>
+    /// Whether an Entity's List has a column on the Site bound to its Site Role. A kept schema may be from before the column was
+    /// added, so the Site is asked again before the answer is no.
+    /// </summary>
+    internal async Task<bool> HasColumnAsync(EntityModel entity, string columnName, CancellationToken cancellationToken)
+    {
+        ThrowIfDisposed();
+        var (_, _, schema) = await Metadata.GetAsync(entity, cancellationToken).ConfigureAwait(false);
+        return schema.FindColumn(columnName) is not null ||
+               (await Metadata.ReloadSchemaAsync(entity, cancellationToken).ConfigureAwait(false)).FindColumn(columnName) is not null;
+    }
+
+    internal Uri SiteFor(string siteRole) =>
+        _sites.TryGetValue(siteRole, out var site)
+            ? site
+            : throw new InvalidOperationException(
+                $"Site Role '{siteRole}' is not bound to a Site in List Context '{GetType().Name}'. Bind it with BindSiteRole(\"{siteRole}\", siteUrl).");
+
+    /// <summary>
+    /// Every Site Role of the model must be bound to a Site, and only those (ADR 0004). Builds the model, so an invalid
+    /// model also fails here, when the List Context is created.
+    /// </summary>
+    private void ValidateSiteBindings()
+    {
+        var siteRoles = Model.SiteRoles;
+        foreach (var siteRole in siteRoles.Order(StringComparer.Ordinal).Where(r => !_sites.ContainsKey(r)))
+        {
+            throw new InvalidOperationException(
+                $"Site Role '{siteRole}' is not bound to a Site in List Context '{GetType().Name}'. " +
+                $"Bind it in configuration, or when creating the List Context with BindSiteRole(\"{siteRole}\", siteUrl).");
+        }
+
+        foreach (var siteRole in _sites.Keys.Order(StringComparer.Ordinal).Where(r => !siteRoles.Contains(r)))
+        {
+            throw new InvalidOperationException(
+                $"Site Role '{siteRole}' is bound to Site {_sites[siteRole]}, but List Context '{GetType().Name}' " +
+                $"has no List in that Site Role. Its Site Roles are: {string.Join(", ", siteRoles.Order(StringComparer.Ordinal))}.");
+        }
+    }
+
+    private object GetOrCreateSet(Type entityType)
+    {
+        if (!_sets.TryGetValue(entityType, out var set))
+        {
+            set = Activator.CreateInstance(
+                typeof(ListSet<>).MakeGenericType(entityType),
+                BindingFlags.Instance | BindingFlags.NonPublic,
+                binder: null,
+                args: [this],
+                culture: null)!;
+            _sets.Add(entityType, set);
+        }
+
+        return set;
+    }
+
+    private ListModel BuildModel()
+    {
+        var builder = new ListModelBuilder();
+        OnModelCreating(builder);
+        return builder.Build(SetProperties(GetType()).Select(p => p.PropertyType.GetGenericArguments()[0]));
+    }
+
+    private static IEnumerable<PropertyInfo> SetProperties(Type contextType) =>
+        contextType.GetProperties(BindingFlags.Public | BindingFlags.Instance)
+            .Where(p => p.PropertyType.IsGenericType && p.PropertyType.GetGenericTypeDefinition() == typeof(ListSet<>));
+}

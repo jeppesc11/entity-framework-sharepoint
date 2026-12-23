@@ -1,0 +1,79 @@
+using SharePoint.Lists.Modeling;
+using SharePoint.Lists.Querying;
+
+namespace SharePoint.Lists.Planning;
+
+/// <summary>The query on the List the query starts from, with any Server Joins.</summary>
+internal sealed class QueryStep(EntityModel entity, Uri site, QueryRequests requests, bool allowIncrementalResults)
+    : QueryPlanStep(entity, site, requests.Caml, allowIncrementalResults)
+{
+    public override QueryPlanStepKind Kind => QueryPlanStepKind.Query;
+
+    /// <summary>The requests that start it.</summary>
+    public QueryRequests Requests { get; } = requests;
+
+    /// <summary>What its items are filled with: all the query reads of their Entity.</summary>
+    public required Selection Selection { get; init; }
+
+    /// <summary>The most rows it returns, from <c>Take</c>; a run stops paging once it has them. <c>null</c> for every one.</summary>
+    public int? RowLimit { get; init; }
+
+    internal override KeyedFetch? KeyedFetch => (Requests as QueryRequests.PerWalkedKeys)?.Fetch;
+
+    internal override bool MayRepeatItems => Requests.AskedInParts?.HoldsSeveral == true;
+
+    private protected override string Description =>
+        $"Query List {List} ({Entity.Name}) on Site {Site} ({SiteRole}){WithServerJoins}" + Requests switch
+        {
+            QueryRequests.PerIds perIds =>
+                $", in {perIds.Camls.Count} requests, each with at most {CamlWhere.MaxInValues} of the {perIds.Ids} ids it is filtered on",
+            QueryRequests.PerWalkedKeys walked =>
+                $", keeping items whose {KeyField} holds a key the Reverse Walk found{(walked.Fetch.FirstChunkAlso is null ? "" : ", or leads to no item")}, {InChunks}",
+            _ => string.Empty,
+        };
+}
+
+/// <summary>The requests that start a query: one, or one for each chunk of the values it is filtered on that are too many for one.</summary>
+internal abstract record QueryRequests
+{
+    private QueryRequests(string caml) => Caml = caml;
+
+    /// <summary>The CAML the Query Plan shows for them.</summary>
+    public string Caml { get; }
+
+    /// <summary>How many there are; <c>null</c> when only running the query tells.</summary>
+    public abstract int? Count { get; }
+
+    /// <summary>The column of which each asks for some of the values; <c>null</c> for a single request.</summary>
+    public abstract FilterColumn? AskedInParts { get; }
+
+    /// <summary>A single request.</summary>
+    public sealed record One(string Caml) : QueryRequests(Caml)
+    {
+        public override int? Count => 1;
+
+        public override FilterColumn? AskedInParts => null;
+    }
+
+    /// <summary>One for each chunk of the ids the query is filtered on (<see cref="IdChunks"/>).</summary>
+    /// <param name="Camls">The CAML of each request.</param>
+    /// <param name="Column">The column that holds the ids.</param>
+    /// <param name="Ids">How many different ids there are.</param>
+    public sealed record PerIds(IReadOnlyList<string> Camls, FilterColumn Column, int Ids) : QueryRequests(Camls[0])
+    {
+        public override int? Count => Camls.Count;
+
+        public override FilterColumn AskedInParts => Column;
+    }
+
+    /// <summary>One for each chunk of the keys a Reverse Walk finds.</summary>
+    /// <param name="Walk">The Reverse Walk, which runs first.</param>
+    /// <param name="Fetch">The query on the Referencing List, for a chunk of the keys.</param>
+    /// <param name="IsOrdered">Whether the query is ordered, which SharePoint does per request, so only within one chunk.</param>
+    public sealed record PerWalkedKeys(ReverseWalkStep Walk, KeyedFetch Fetch, bool IsOrdered) : QueryRequests(Fetch.CamlTemplate)
+    {
+        public override int? Count => null;
+
+        public override FilterColumn AskedInParts => Fetch.Key;
+    }
+}

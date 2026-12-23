@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The hub of the documentation's example: the products that every country sells. -->
+<pnp:Provisioning xmlns:pnp="http://schemas.dev.office.com/PnP/2022/09/ProvisioningSchema">
+  <pnp:Preferences Generator="By hand" />
+  <pnp:Templates ID="PLAYGROUND-HUB-TEMPLATES">
+    <pnp:ProvisioningTemplate ID="PLAYGROUND-HUB" Version="1" BaseSiteTemplate="SITEPAGEPUBLISHING#0" Scope="RootSite">
+      <pnp:Lists>
+        <pnp:ListInstance Title="Products" Url="Lists/Products" TemplateType="100" EnableVersioning="true" OnQuickLaunch="true">
+          <pnp:Views RemoveExistingViews="true">
+            <View DefaultView="TRUE" MobileView="TRUE" MobileDefaultView="TRUE" Type="HTML" DisplayName="All Items" Url="{site}/Lists/Products/AllItems.aspx" BaseViewID="1">
+              <Query><OrderBy><FieldRef Name="ID" /></OrderBy></Query>
+              <ViewFields><FieldRef Name="LinkTitle" /><FieldRef Name="ProductNumber" /><FieldRef Name="Price" /></ViewFields>
+              <RowLimit Paged="TRUE">30</RowLimit>
+            </View>
+          </pnp:Views>
+          <pnp:Fields>
+            <Field ID="{5b8f2c1e-6a0d-4a53-9d0e-0c6c1f5a7e01}" Type="Text" Name="ProductNumber" StaticName="ProductNumber" DisplayName="Product number" />
+            <Field ID="{5b8f2c1e-6a0d-4a53-9d0e-0c6c1f5a7e02}" Type="Currency" Name="Price" StaticName="Price" DisplayName="Price" LCID="1033" />
+          </pnp:Fields>
+          <pnp:DataRows KeyColumn="Title" UpdateBehavior="Skip">
+            <pnp:DataRow>
+              <pnp:DataValue FieldName="Title">Chairs</pnp:DataValue>
+              <pnp:DataValue FieldName="ProductNumber">P-001</pnp:DataValue>
+              <pnp:DataValue FieldName="Price">449</pnp:DataValue>
+            </pnp:DataRow>
+            <pnp:DataRow>
+              <pnp:DataValue FieldName="Title">Tables</pnp:DataValue>
+              <pnp:DataValue FieldName="ProductNumber">P-002</pnp:DataValue>
+              <pnp:DataValue FieldName="Price">1299</pnp:DataValue>
+            </pnp:DataRow>
+            <pnp:DataRow>
+              <pnp:DataValue FieldName="Title">Lamps</pnp:DataValue>
+              <pnp:DataValue FieldName="ProductNumber">P-003</pnp:DataValue>
+              <pnp:DataValue FieldName="Price">279</pnp:DataValue>
+            </pnp:DataRow>
+            <pnp:DataRow>
+              <pnp:DataValue FieldName="Title">Desks</pnp:DataValue>
+              <pnp:DataValue FieldName="ProductNumber">P-004</pnp:DataValue>
+              <pnp:DataValue FieldName="Price">1899</pnp:DataValue>
+            </pnp:DataRow>
+            <pnp:DataRow>
+              <pnp:DataValue FieldName="Title">Shelves</pnp:DataValue>
+              <pnp:DataValue FieldName="ProductNumber">P-005</pnp:DataValue>
+              <pnp:DataValue FieldName="Price">649</pnp:DataValue>
+            </pnp:DataRow>
+            <pnp:DataRow>
+              <pnp:DataValue FieldName="Title">Carpets</pnp:DataValue>
+              <pnp:DataValue FieldName="ProductNumber">P-006</pnp:DataValue>
+              <pnp:DataValue FieldName="Price">899</pnp:DataValue>
+            </pnp:DataRow>
+            <pnp:DataRow>
+              <pnp:DataValue FieldName="Title">Curtains</pnp:DataValue>
+              <pnp:DataValue FieldName="ProductNumber">P-007</pnp:DataValue>
+              <pnp:DataValue FieldName="Price">349</pnp:DataValue>
+            </pnp:DataRow>
+            <pnp:DataRow>
+              <pnp:DataValue FieldName="Title">Cabinets</pnp:DataValue>
+              <pnp:DataValue FieldName="ProductNumber">P-008</pnp:DataValue>
+              <pnp:DataValue FieldName="Price">2499</pnp:DataValue>
+            </pnp:DataRow>
+            <pnp:DataRow>
+              <pnp:DataValue FieldName="Title">Stools</pnp:DataValue>
+              <pnp:DataValue FieldName="ProductNumber">P-009</pnp:DataValue>
+              <pnp:DataValue FieldName="Price">199</pnp:DataValue>
+            </pnp:DataRow>
+            <pnp:DataRow>
+              <pnp:DataValue FieldName="Title">Benches</pnp:DataValue>
+              <pnp:DataValue FieldName="ProductNumber">P-010</pnp:DataValue>
+              <pnp:DataValue FieldName="Price">799</pnp:DataValue>
+            </pnp:DataRow>
+          </pnp:DataRows>
+        </pnp:ListInstance>
+      </pnp:Lists>
+    </pnp:ProvisioningTemplate>
+  </pnp:Templates>
+</pnp:Provisioning>

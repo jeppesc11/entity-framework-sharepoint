@@ -1,0 +1,325 @@
+# Querying
+
+A query is LINQ on one of the context's sets, such as `context.Orders`. The library translates it to CAML, and SharePoint runs it. The examples use
+[the model from Scaffolding](scaffolding.md).
+
+## What a query can do
+
+- Build it with `Where`, `OrderBy`, `OrderByDescending`, `ThenBy`, `ThenByDescending`, `Take`, `Select`, `Include` and `ThenInclude`. `Where` and `OrderBy` go before `Take` and
+  `Select`, and a query has one `Select`.
+- Run it with `ToListAsync`, with `First`, `FirstOrDefault`, `Single`, `SingleOrDefault` and `Any` in their async forms, or with `AsAsyncEnumerable`, which reads a page
+  at a time, however large the List is. Each takes a `CancellationToken`, `AsAsyncEnumerable` with `.WithCancellation(token)`. Queries are asynchronous only.
+- A `Select` can work anything out from the columns it reads, with your own methods too, since it runs in memory once they are there. A method that takes the whole order sees its
+  `Customer` only if you `Include` it.
+
+A query that SharePoint cannot run throws a `NotSupportedException`, which says what to write instead. A filter is never quietly evaluated in memory.
+
+You can put a query together step by step, as for a search where every field may be left empty. It is an `IListQueryable<Order>`:
+
+```csharp
+string? stage = "Planned";
+string? city = null;
+
+IListQueryable<Order> query = context.Orders;
+if (stage is not null)
+{
+    query = query.Where(o => o.Stage == stage);
+}
+
+if (city is not null)
+{
+    query = query.Where(o => o.Customer!.City == city);
+}
+
+var found = await query.OrderBy(o => o.DueDate).Take(50).ToListAsync();
+```
+
+Declare your variables, parameters and return types as that. With `var`, a line that changes `query` does not compile, and an `IQueryable<Order>` has no `ToListAsync`
+here. For one you get as an `IQueryable`, call `AsListQueryable()` first.
+
+### Ordering
+
+You can order by the List's own columns that hold a line of text, a number, an amount, a date, yes/no or a choice, and by the id. Items where the column is empty come first, or
+last with `OrderByDescending`.
+
+You cannot order by a related column, by the id of a lookup or a person, by multiple lines of text, or by a column with several values. Order those in memory, after
+`ToListAsync`. A person or a lookup that your class holds as a value, an `IFieldUserValue?` or `IFieldLookupValue?`, is an exception: SharePoint goes by the name, or by what the
+lookup shows.
+
+### Instead of the LINQ methods Join, GroupBy, Count and Skip
+
+These methods are not supported, nor are others that are not named above, such as `Distinct`, `Max` and `Last`. `ToListAsync` does not compile after them. On .NET 10, the
+compiler puts it as not being able to infer the type arguments of `AsyncEnumerable.ToListAsync` (CS0411). `Count()`, `ToList()` and `foreach` do compile, but throw when they
+run. What they are for can mostly be done.
+
+**Join**: follow the relationship, with `Include`, `ThenInclude` or a related column. [Those are joins](#related-items).
+
+**GroupBy, Count, Sum, Max**: read only the columns you need, and do it in memory. `ToListAsync` reads every item, however many there are:
+
+```csharp
+var open = await context.Orders.Where(o => o.Stage != "Closed").Select(o => new { o.Stage }).ToListAsync();
+foreach (var stage in open.GroupBy(o => o.Stage))
+{
+    Console.WriteLine($"{stage.Key}: {stage.Count()}");
+}
+```
+
+On .NET 10, you can also write `await query.AsAsyncEnumerable().CountAsync()`: after `AsAsyncEnumerable`, .NET has methods like these itself, and runs them in memory. If you only need
+to know whether there is one, use `AnyAsync`.
+
+**Skip**: go on from the last item you have. In the order of the id:
+
+```csharp
+var lastId = 0; // Then the id of the last order on the page before.
+var page = await context.Orders.Where(o => o.Id > lastId).OrderBy(o => o.Id).Take(50).ToListAsync();
+```
+
+In another order, compare that column, and the id where it is the same. Without the id, items that share a date with the last one get lost:
+
+```csharp
+var last = new { DueDate = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc), Id = 17 }; // The last order on the page before.
+var next = await context.Orders
+    .Where(o => o.DueDate > last.DueDate || (o.DueDate == last.DueDate && o.Id > last.Id))
+    .OrderBy(o => o.DueDate).ThenBy(o => o.Id)
+    .Take(50)
+    .ToListAsync();
+```
+
+Orders without a due date are not among these: ask for them on their own. In the order of a text it cannot be done, since C# has no `>` for text: read as many as you need, and
+skip in memory. On [a large List](#large-lists), only the order of the id works.
+
+## Filters
+
+- Use `==`, `!=`, `<`, `<=`, `>`, `>=`, `&&`, `||`, `!` and `null`, `Contains` and `StartsWith` on text, and `Contains` on a list of values. Text `Contains` and
+  `StartsWith`, and `Contains` on a list, cannot be negated.
+- What you compare has to be a column as it is. `EndsWith`, `ToLower`, `o.DueDate!.Value.Year == 2026` and one column compared with another are refused. For a year, use
+  `o.DueDate >= from && o.DueDate < to`.
+- Text is compared as SharePoint does it, without regard to upper and lower case or to spaces at the end: `o.Title == "chairs"` finds `Chairs` too. Nor does it tell `æ` from
+  `ae`, or `ß` from `ss`. In memory they differ, so group by a text with `StringComparer.OrdinalIgnoreCase`. An empty search text finds nothing: leave the `Where` out then.
+- Any column can be compared with `null`, to find the items where it is empty, whatever its type. Otherwise an empty one counts as `null` does in C#: `o.Stage != "Closed"` finds
+  the orders without a stage too, and `o.Customer!.City != "Aarhus"` those without a customer, while `o.DueDate < limit` leaves out those without a date.
+- A column with several values is asked [whether it holds one, one of some, or any](#lookups-with-several-values).
+- For "none of these", add a `Where` for each. SharePoint takes about 150 conditions in one query, and answers more with "Cannot complete this action":
+
+```csharp
+IListQueryable<Order> rest = context.Orders;
+foreach (var stage in new[] { "In progress", "Closed" })
+{
+    rest = rest.Where(o => o.Stage != stage);
+}
+
+var untouched = await rest.ToListAsync();
+```
+
+## Related items
+
+`Include` and `ThenInclude` are joins, and so is a related column in a `Where` or a `Select`. This is one query, in which SharePoint joins the customers:
+
+```csharp
+var orders = await context.Orders
+    .Include(o => o.Customer)
+    .Where(o => o.Customer!.City == "Aarhus")
+    .ToListAsync();
+```
+
+SharePoint can join across lookup columns, and take columns with a line of text, a number, an amount or a date along from the related List. The library fetches the rest in
+further queries, and matches it itself: other types of columns, a choice among them, lookups with several values, and [relationships of your own](scaffolding.md#your-own-code),
+such as those to another Site. You write the same either way, and [the log](#seeing-what-is-sent) says which of the two it came to.
+
+`Include` reads every column of the related item. **A `Select` reads only the columns it names**, by each relationship those that it names by that one, so it may save a
+query. This is one, whatever other columns a customer has:
+
+```csharp
+var rows = await context.Orders.Select(o => new { o.Title, o.Customer!.City }).ToListAsync();
+```
+
+A `Select` that returns the whole customer, as `o => new { o.Title, o.Customer }` does, reads it as `Include` would. An `Include` before a `Select` counts only for what that
+returns whole.
+
+- `Include` keeps every item, like a left join: the navigation is `null` if the lookup is empty, if the item it points at is deleted or in the recycle bin, or if no item
+  has the key. The lookup keeps the id of a deleted item: `o.CustomerId` has it, and so does `o.Customer!.Id` in a `Select`.
+- There is no lazy loading: use `Include` and `ThenInclude`, or read the related columns in a `Select`.
+- A relationship goes one way. For the orders of a customer, query the orders: `context.Orders.Where(o => o.CustomerId == customer.Id)`.
+- A filter can follow one relationship, as in `o.Customer!.City`, but not a second one from there: find the customers' ids first, and use `ids.Contains(o.CustomerId!.Value)`.
+- A filter on a related text column is part of the join. For any other type, a choice among them, and across a relationship of your own, the library finds the related items
+  first, and then asks for the items that point at them. Such a condition can be combined with others by `&&`, but by `||` only with one on the same related item. A query can
+  have it across one relationship only, and throws if it is ordered while more than 500 related items match.
+- Across a relationship of your own, `o.Product == null` is refused, and so are `!=` and `== null` on the columns of `Product`: they would find the orders without a product, which
+  SharePoint cannot be asked for. `Include` the product, and look for `null` in memory.
+- A filter on `o.CustomerId`, or on `o.Customer!.Id`, goes by the id the lookup holds. `o.Customer == null` goes by the customer, as `Include` does: it finds the orders
+  without one, and those whose customer is deleted or in the recycle bin. `o.CustomerId != null && o.Customer == null` finds only the latter.
+
+**SharePoint looks up at most 12 columns for one query.** These are the lookup that each `Include` follows (up to two for a `ThenInclude`), each lookup, person and managed
+metadata column that is read as a field value, and each that holds several values. The library fetches what is read past that in further requests, but a query with too
+many `Include`s is refused. Ids do not count: neither those that lookups hold, such as `o.CustomerId`, nor a person read as an `int?`.
+
+## Lookups with several values
+
+A shipment holds several orders, in one lookup column that allows several values. In the class, it is their ids, `OrdersIds`, which are always read, and the orders themselves,
+`Orders`, which `Include` fills. `ThenInclude`, or a `Select`, goes on from each of them:
+
+```csharp
+var shipments = await context.Shipments
+    .Include(s => s.Orders).ThenInclude(o => o.Customer)
+    .ToListAsync();
+
+var cities = await context.Shipments
+    .Select(s => new { s.Title, Cities = s.Orders!.Select(o => o.Customer!.City).ToList() })
+    .ToListAsync();
+```
+
+SharePoint cannot join through such a lookup, so the library fetches the orders by their ids, 500 in a request, in which SharePoint joins their customers. Of the orders too, a
+`Select` fetches only the columns that its lambdas name, unless it gives them to a method, a delegate or a comparer of yours: that may read any. How many there are,
+`s.OrdersIds!.Count` tells without a request.
+
+A filter can ask what a shipment holds, in these ways:
+
+```csharp
+int[] ids = [1, 5, 8];
+
+var withOne = await context.Shipments.Where(s => s.OrdersIds!.Contains(5)).ToListAsync();
+var withAnyOfThese = await context.Shipments.Where(s => s.OrdersIds!.Any(id => ids.Contains(id))).ToListAsync();
+var withNoneOfThese = await context.Shipments.Where(s => !s.OrdersIds!.Any(id => ids.Contains(id))).ToListAsync();
+var withPlanned = await context.Shipments.Where(s => s.Orders!.Any(o => o.Stage == "Planned")).ToListAsync();
+var withNothing = await context.Shipments.Where(s => !s.Orders!.Any()).ToListAsync();
+```
+
+- For shipments that hold *all* of some orders, add a `Where` with `Contains` for each.
+- The planned orders are found first, and then the shipments that hold one of them. A query can have one such `Any`, joined to its other conditions by `&&`, and it cannot be
+  negated. For anything else, find the orders' ids yourself, and use `ids.Contains(id)`.
+- You cannot filter on how many there are, nor order by them.
+- More than 500 ids, or planned orders, take a request for each 500, so such a query cannot be ordered.
+- SharePoint answers for many ids as fast as for one, but not in "none of these", nor inside `||`: it takes some 50 ms for each there.
+- [On a large List](#large-lists), these need no index.
+- **The lookup can hide some.** SharePoint leaves an order out of it while that is in the recycle bin, and while the column that the lookup shows, mostly `Title`, is empty on it.
+  Neither `OrdersIds` nor `Orders` has it then, though `Contains` finds it. [Saving](saving.md#which-columns-are-written) says when an `Update` keeps it.
+
+People and choices with several values are lists too, and are asked the same: with `Contains`, `Any()`, and `Any(c => colors.Contains(c))`.
+
+## Dates
+
+- A `DateTime` is read as UTC. To show it, or to group by its day or month, convert it to your user's time zone, as with `ToLocalTime()`: midnight in Copenhagen is still the day
+  before in UTC. A filter converts a `Local` one for you, but C# does not when it compares in memory.
+- One that you save or filter on has to say whether it is `Utc` or `Local`. One that does not, as from a form or from JSON without a `Z`, is refused. SharePoint keeps whole
+  seconds.
+- A `DateTimeOffset` works for the same columns. SharePoint keeps the instant but not the offset, so it is always read with offset `+00:00`.
+- A `DateOnly` holds the day a date-only column shows in the Site's own time zone. A filter compares whole days. It does not work on a Site in one of 14 time zones, such
+  as Caracas and Tehran, where SharePoint counts the hours in another way than .NET: a query or save says so. Map the column to a `DateTime` there.
+
+## Items by id
+
+```csharp
+var one = await context.Orders.FindAsync(5); // null if there is none.
+
+int[] ids = [5, 8, 13];
+var many = await context.Orders.Where(o => ids.Contains(o.Id)).ToListAsync();
+```
+
+`FindAsync` always asks SharePoint, also for an item you have read before, since nothing is tracked. To read the customer too, use `Include` with
+`SingleOrDefaultAsync(o => o.Id == 5)`.
+
+For many items, use `Contains`, not one `FindAsync` for each, nor a batch of requests by id. It is a filter, but on the id, which is always indexed. On a List of 10,000
+items:
+
+| Items read by id | `Contains` | REST batches of 100, through PnP.Core | CSOM, 100 `GetItemById` per `ExecuteQuery` |
+|---|---|---|---|
+| 10 | 0.1 s | 0.2 s | 0.2 s |
+| 100 | 0.1 s | 1 s | 1.4 s |
+| 500 | 0.2 s | 5 s | 7 s |
+| 1,000 | 0.4 s | 11 s | 15 s |
+
+With more than 500 ids, the library sends a query per 500, one after another, unless the query is ordered: SharePoint takes no more in one condition, and can order only
+within one query, so an ordered one is slower (1.2 s for 1,000). Up to 6,000 ids were tested. The items do not come in the order of the ids, and an id that no item has is
+left out: compare the counts if that matters.
+
+`Contains` works on other columns too, such as `titles.Contains(o.Title)`. On a large List, the column must be indexed.
+
+## Large Lists
+
+SharePoint refuses a query that has it look through more than 5,000 items, which throws a `ListViewThresholdException`. This is what it took, and what not, on a List of 10,000
+orders:
+
+- **Start with a condition on an indexed column, one that leaves at most 5,000 items.** SharePoint goes by the first indexed column in the filter.
+  `o.CustomerId == 221 && o.Modified > date` gave the 7 orders there were. `o.Modified > date && o.CustomerId == 221` was refused, since 7,996 orders were modified after that date.
+- After such a condition, joined by `&&`, the others may be on any column, and you can order by any.
+- **A lookup or person column with several values needs no index**, and SharePoint has none for it. `s.OrdersIds!.Contains(5)` works by itself, and so do the other ways to
+  [ask for one of some](#lookups-with-several-values), if at most 5,000 items have one. Of two such conditions, SharePoint goes by the first, unless another has more than 10 ids.
+  "None of these" is not such a condition, nor is a choice with several values.
+- `||` works between conditions on the same indexed column, as in `o.CustomerId == 221 || o.CustomerId == 211`. Between two columns it is refused, even if both are indexed: run a query
+  for each, or put a condition as above in front.
+- Without a filter, you can order only by the id. Another column is refused, even if it is indexed. So are more than 5,000 ids in a `Contains`.
+- Reading the whole List always works. 10,000 orders took 4 seconds: filter them in memory, or with `AsAsyncEnumerable` a page at a time.
+- If no column will do, go through the List in parts, by the id: `o.Id > from && o.Id <= from + 5000`, and then conditions on columns that are *not* indexed. With one that is,
+  SharePoint goes by that column, and not by the ids.
+- A related column has no index here. A filter on one, such as `o.Customer!.City == "Aarhus"`, needs an indexed condition beside it. So does one that finds orders without a customer,
+  such as `o.Customer == null` or, for a number `Rating`, `o.Customer!.Rating != 5`.
+- `o.CustomerId == null` works by itself if the lookup is indexed. So does `o.Customer != null && o.Customer.Rating != 5`, for which the customers are found first, as long as those have
+  at most 5,000 orders.
+
+You make a column indexed in SharePoint, in the List's settings, under *Indexed columns*. The library does not do it.
+
+`AllowIncrementalResults()` sets a flag that SharePoint has by that name. It made no difference to any query on this List.
+
+## Seeing what is sent
+
+Every query logs a line once it has run, at `Information` in the category `SharePoint.Lists.Query`. It says how many requests the query took, what SharePoint joined, and
+what the library fetched or filtered separately, and why. These are the lines of the orders with [their customer](#related-items), and of the shipments with
+[their orders](#lookups-with-several-values) and each order's customer:
+
+```text
+Ran a query on List Lists/Orders. Requests sent: 1. Joined by SharePoint: Customer.
+Ran a query on List Lists/Shipments. Requests sent: 2. Joined by SharePoint: Orders.Customer. Fetched separately: Orders (SharePoint cannot join through a lookup with several values).
+```
+
+A query that finds many items takes more: a request for each page of 5,000, and for each page one for every 500 items that are fetched separately. The line never has the
+values that you filter on. To do without it, set the category to `Warning`.
+
+`ToQueryPlanAsync` shows all that a query sends to SharePoint, without fetching any items:
+
+```csharp
+var limit = new DateTime(2026, 12, 31, 0, 0, 0, DateTimeKind.Utc);
+var next = context.Orders
+    .Where(o => o.Stage != "Closed" && o.DueDate <= limit && o.Customer!.City == "Aarhus")
+    .OrderBy(o => o.DueDate)
+    .Take(50)
+    .Select(o => new { o.Title, o.DueDate, Customer = o.Customer!.Title });
+
+Console.WriteLine(await next.ToQueryPlanAsync());
+var rows = await next.ToListAsync();
+```
+
+This one is a single request, in which SharePoint filters on the customer's city, orders and takes the first 50:
+
+```text
+1. Query List Lists/Orders (Order) on Site https://contoso.sharepoint.com/sites/sales-denmark (Sales) with Server Join over Customer
+   Incremental results: not allowed
+   <View Scope="Recursive"><ViewFields><FieldRef Name="ID" /><FieldRef Name="owshiddenversion" /><FieldRef Name="Title" /><FieldRef Name="Due_x0020_Date" /><FieldRef Name="Customer_owshiddenversion" /><FieldRef Name="Customer_Title" /><FieldRef Name="Customer_City" /><FieldRef Name="Customer" LookupId="TRUE" /></ViewFields><Joins><Join Type="LEFT" ListAlias="Customer"><Eq><FieldRef Name="Customer" RefType="Id" /><FieldRef List="Customer" Name="ID" /></Eq></Join></Joins><ProjectedFields><Field Name="Customer_owshiddenversion" Type="Lookup" List="Customer" ShowField="owshiddenversion" /><Field Name="Customer_Title" Type="Lookup" List="Customer" ShowField="Title" /><Field Name="Customer_City" Type="Lookup" List="Customer" ShowField="City" /></ProjectedFields><Query><Where><And><And><Or><Neq><FieldRef Name="Stage" /><Value Type="Text">Closed</Value></Neq><IsNull><FieldRef Name="Stage" /></IsNull></Or><Leq><FieldRef Name="Due_x0020_Date" /><Value Type="DateTime" IncludeTimeValue="TRUE" StorageTZ="TRUE">2026-12-31T00:00:00Z</Value></Leq></And><Eq><FieldRef Name="Customer_City" /><Value Type="Lookup">Aarhus</Value></Eq></And></Where><OrderBy><FieldRef Name="Due_x0020_Date" /></OrderBy></Query><RowLimit Paged="TRUE">50</RowLimit></View>
+Expected requests: 1 (one per step, and one per further page of a step's items)
+```
+
+To see that of every query while your application runs, and what every save sends, log the categories `SharePoint.Lists.Query` and `SharePoint.Lists.Save` at `Debug`. They
+then have the values that a query filters on, but never those that you save. Turn `Debug` on for these two only: PnP.Core's own log has the saved values.
+
+Queries go to SharePoint through CSOM, and saves through its REST API. The first query of a context on a List also reads which columns the List has, and the first on a Site
+opens the Site. Neither the plan nor the log counts those requests.
+
+## When SharePoint is busy
+
+If SharePoint throttles your application, it answers 429 or 503, and says how long to wait. All requests of the application then wait that long, not only the one that got the
+answer, and are sent again. So a query that takes long need not hang: each wait is logged as a warning in the category `SharePoint.Lists.Throttling`. After 10 times in vain,
+a query throws PnP.Core's `ServiceException`, and a save a `SaveChangesException`.
+
+[Name your application](sign-in.md#two-more-settings) to be served first. [The Playground](../samples/SharePoint.ListContext.Playground/README.md#when-sharepoint-is-busy-slow-or-fails)
+lets you see it happen, with Dev Proxy.
+
+## Folders
+
+- A query returns the items in every folder of a List, but not the folders themselves. To get those too, map the Entity with `Scope(ListScope.ItemsAndFolders)`
+  (SharePoint's `RecursiveAll`; the default is its `Recursive`). A folder looks like any item: add a `string? ContentTypeId`, which starts with `0x0120` for folders and
+  document sets, to tell them apart.
+- A lookup can point at a folder. `Include` gives you that folder in either scope, though `FindAsync` with its id gives `null` in the default one.
+
+## Several queries at once
+
+Queries may be started at the same time on one context, e.g. with `Task.WhenAll`, but those on one Site run one after another. To run them in parallel, give each a
+context of its own.

@@ -1,0 +1,165 @@
+namespace SharePoint.Lists.Scaffolding;
+
+/// <summary>Generates the Entities and the List Context of a set of Lists: the same Lists give the same files.</summary>
+internal static class CodeGenerator
+{
+    /// <summary>Generates one file per List and one for the List Context.</summary>
+    /// <param name="lists">The Lists.</param>
+    /// <param name="options">What the generated code is called.</param>
+    /// <exception cref="ScaffoldingException">A name asked for cannot be used in C#.</exception>
+    public static ScaffoldedCode Generate(IReadOnlyList<SelectedList> lists, ScaffoldOptions options)
+    {
+        Names.Check(options);
+
+        var warnings = new List<string>();
+        var entityNames = Names.Entities(lists, options, warnings);
+        var setNames = Names.Sets(lists, entityNames, options, warnings);
+        var entities = lists.Select((list, i) => EntityOf(list, entityNames[i], setNames[i], lookup => EntityReferencedBy(list, lookup), options, warnings)).ToList();
+        return new ScaffoldedCode(
+            [
+                .. entities.Select(e => new ScaffoldedFile($"{e.Name}.cs", EntityFile.Write(e, entities, options))),
+                new ScaffoldedFile($"{options.ContextName}.cs", ListContextFile.Write(entities, options)),
+            ],
+            warnings);
+
+        string? EntityReferencedBy(SelectedList list, ColumnSchema lookup) =>
+            lists.Zip(entityNames).Where(l => list.PointsAt(l.First, lookup)).Select(l => l.Second).FirstOrDefault();
+    }
+
+    /// <summary>Decides every property's name and type of a List's Entity, and warns about the columns left out of it.</summary>
+    /// <param name="list">The List.</param>
+    /// <param name="name">The Entity's name.</param>
+    /// <param name="setName">The name of its <c>ListSet</c>.</param>
+    /// <param name="referencedBy">The name of the Entity of the List a lookup column points at; <c>null</c> for any other column, or if that List is not scaffolded.</param>
+    /// <param name="options">What is part of the generated code.</param>
+    /// <param name="warnings">Where the warnings are added.</param>
+    private static ScaffoldedEntity EntityOf(
+        SelectedList list, string name, string setName, Func<ColumnSchema, string?> referencedBy, ScaffoldOptions options, List<string> warnings)
+    {
+        var properties = new List<ScaffoldedProperty>();
+        var columns = list.Schema.Columns.Where(c => IsPartOfModel(c) || (options.SystemColumns && IsSystemColumn(c))).ToList();
+        foreach (var column in columns)
+        {
+            if (column.IsDependentLookup)
+            {
+                var isRead = columns.Exists(c => !c.IsDependentLookup && c.LookupList == column.LookupList && referencedBy(c) is not null);
+                warnings.Add(LeftOut(
+                    list,
+                    column,
+                    "it shows a column of the List another lookup column points at, which " +
+                    (isRead ? "is read through that lookup." : "the model cannot read, since that lookup is no navigation.")));
+                continue;
+            }
+
+            if (ColumnTypes.PropertyType(column) is not { } type)
+            {
+                warnings.Add(LeftOut(list, column, "columns of that type are not supported."));
+                continue;
+            }
+
+            var property = Names.Property(column);
+            properties.Add(referencedBy(column) is { } referenced
+                ? new ScaffoldedProperty(column, property, ColumnTypes.Navigation(column, referenced)) { Ids = ColumnTypes.LookupIds(column, property) }
+                : new ScaffoldedProperty(column, property, type));
+        }
+
+        var entity = new ScaffoldedEntity(list, name, setName, WithUniqueNames(list, name, properties, warnings));
+        if (NotSavedWhole(entity) is { } warning)
+        {
+            warnings.Add(warning);
+        }
+
+        warnings.AddRange(entity.Properties.Where(p => p.Ids is null && p.Column.LookupList is not null).Select(p => NoNavigation(entity, p)));
+        warnings.AddRange(entity.Properties
+            .Where(p => p.Ids is not null || p.Column.Type is "User" or "UserMulti")
+            .Where(p => list.Schema.Columns.Any(c => c.InternalName == $"{p.Column.InternalName}Id"))
+            .Select(p => NotWrittenById(entity, p)));
+        return entity;
+    }
+
+    /// <summary>Gives every property a name of its own, a navigation's id property included.</summary>
+    private static List<ScaffoldedProperty> WithUniqueNames(
+        SelectedList list, string entityName, List<ScaffoldedProperty> properties, List<string> warnings)
+    {
+        var names = new Queue<string>(Names.Properties(list, entityName, properties.SelectMany(WantedBy).ToList(), warnings));
+        return properties
+            .Select(p => p with { Name = names.Dequeue(), Ids = p.Ids is null ? null : p.Ids with { Name = names.Dequeue() } })
+            .ToList();
+
+        static IEnumerable<WantedName> WantedBy(ScaffoldedProperty property)
+        {
+            var column = $"column '{property.Column.InternalName}' ('{property.Column.DisplayName}')";
+            yield return new WantedName(property.Name, property.Column.InternalName, property.Ids is null ? column : $"the navigation of lookup {column}");
+            if (property.Ids is { } ids)
+            {
+                yield return new WantedName(
+                    ids.Name, property.Column.InternalName, $"the {(ColumnTypes.IsMultiValueLookup(property.Column) ? "ids" : "id")} of lookup {column}");
+            }
+        }
+    }
+
+    /// <summary>The warning about an Entity holding a property the library does not write; <c>null</c> for any other.</summary>
+    private static string? NotSavedWhole(ScaffoldedEntity entity)
+    {
+        var notWritten = entity.Properties.Where(p => p.Ids is null && ColumnTypes.NotWritten(p.Column) is not null).ToList();
+        if (notWritten.Count == 0)
+        {
+            return null;
+        }
+
+        var lookups = notWritten.Where(p => ListOf(entity.List, p.Column) is { IsDocumentLibrary: false }).Select(p => p.Name).ToList();
+        return $"Entity {entity.Name} (List {entity.List.Schema.Url} in Site Role {entity.List.SiteRole}) cannot be added, nor updated without naming the properties to write, " +
+            $"since the library does not write {Joined(notWritten.Select(p => $"{p.Name} ({ColumnTypes.NotWritten(p.Column)})"))}. " +
+            $"To do either, mark each as only read with {Joined(notWritten.Select(p => $"HasReadOnlyColumn(e => e.{p.Name})"))}" +
+            (lookups.Count == 0 ? "." : $", or scaffold the {(lookups.Count == 1 ? "List" : "Lists")} {Joined(lookups)} {(lookups.Count == 1 ? "points" : "point")} at too.");
+    }
+
+    /// <summary>The warning about a lookup that is read as a field value: which List it points at, and whether to scaffold that too.</summary>
+    private static string NoNavigation(ScaffoldedEntity entity, ScaffoldedProperty lookup)
+    {
+        var siteRole = entity.List.SiteRole;
+        return $"{entity.Name}.{lookup.Name} is a field value and no navigation, since its List" +
+            ListOf(entity.List, lookup.Column) switch
+            {
+                null => $" was not found on the Site in Site Role {siteRole}: it is on another Site, was deleted, or you have no access to it. " +
+                    $"All that is known of it is its id, {lookup.Column.LookupList}.",
+                { IsDocumentLibrary: true } library => $", {library.Url} in Site Role {siteRole}, is a document library, which cannot be scaffolded.",
+                var other => $", {other.Url} in Site Role {siteRole}, is not scaffolded: scaffold it too, with {ListSelection.OptionToAdd(siteRole, other, entity.List.EveryVisibleList)}.",
+            };
+    }
+
+    /// <summary>
+    /// The warning about a lookup or Person column <c>X</c> of a List that also has a column <c>XId</c>, which SharePoint's REST
+    /// API would write instead: the library refuses to write it, and its validation reports it.
+    /// </summary>
+    private static string NotWrittenById(ScaffoldedEntity entity, ScaffoldedProperty property)
+    {
+        var (written, column) = (property.Ids?.Name ?? property.Name, property.Column.InternalName);
+        return $"{entity.Name}.{written} cannot be written: SharePoint calls the id of column '{column}' '{column}Id', and the List has another column of that " +
+            $"name, which it would write instead. Mark it as only read with HasReadOnlyColumn(e => e.{written}), or ValidateModelAsync fails.";
+    }
+
+    /// <summary>The List a lookup column points at, if it is on the column's own Site: SharePoint also takes one that is not.</summary>
+    private static SiteList? ListOf(SelectedList list, ColumnSchema lookup) => list.SiteLists.FirstOrDefault(l => l.Id == lookup.LookupList);
+
+    private static string Joined(IEnumerable<string> items)
+    {
+        var all = items.ToList();
+        return all.Count == 1 ? all[0] : $"{string.Join(", ", all[..^1])} and {all[^1]}";
+    }
+
+    /// <summary>
+    /// Whether a column is one users see and fill in: not hidden, and not one of the system columns a List comes with. Those
+    /// are read-only, or Computed, or Attachments, which <c>Title</c> and a calendar's <c>EventDate</c> are not (verified on a tenant).
+    /// </summary>
+    private static bool IsPartOfModel(ColumnSchema column) =>
+        !column.Hidden && (!column.FromBaseType || (!column.ReadOnly && column.Type is not ("Computed" or "Attachments")));
+
+    /// <summary>Whether a column is one SharePoint fills in on every item, which can be asked for.</summary>
+    private static bool IsSystemColumn(ColumnSchema column) =>
+        column is { FromBaseType: true, InternalName: "Created" or "Modified" or "Author" or "Editor" };
+
+    private static string LeftOut(SelectedList list, ColumnSchema column, string why) =>
+        $"Column '{column.InternalName}' ('{column.DisplayName}') of List {list.Schema.Url} in Site Role {list.SiteRole}, of type {column.Type}, is left out: {why}" +
+        (column is { Required: true, ReadOnly: false } ? " It is required, so items can only be added through the model if it has a default value." : "");
+}

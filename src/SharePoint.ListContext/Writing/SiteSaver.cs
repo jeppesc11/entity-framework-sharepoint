@@ -1,0 +1,185 @@
+using SharePoint.Lists.Gateway;
+
+namespace SharePoint.Lists.Writing;
+
+/// <summary>What saving one Site's changes came to.</summary>
+/// <param name="Outcomes">The outcome of each change sent.</param>
+/// <param name="Cancelled">Whether it stopped early because the save was cancelled.</param>
+/// <param name="Stopped">Why it stopped early, if for another reason: a batch never left, got no response, or could not be applied.</param>
+internal sealed record SiteSave(IReadOnlyDictionary<PlannedChange, ChangeResult> Outcomes, bool Cancelled, Exception? Stopped);
+
+/// <summary>
+/// Saves one Site's changes, a batch at a time, and maps each response back to its change: one that succeeded updates its Entity
+/// (new id, Item Version; a removed Entity loses its Item Version) and leaves the queue; the others stay.
+/// </summary>
+/// <param name="context">The List Context.</param>
+/// <param name="site">The Site.</param>
+/// <param name="batches">The Site's changes, in the batches they are sent in.</param>
+internal sealed class SiteSaver(ListContext context, Uri site, IReadOnlyList<IReadOnlyList<PlannedChange>> batches)
+{
+    // Kept, since a List Context disposed meanwhile gives none: this one then tells that a batch was not sent.
+    private readonly ISharePointGateway _gateway = context.Gateway;
+    private readonly SaveLog _log = new(context.SaveLogger, site, batches);
+    private readonly Dictionary<PlannedChange, ChangeResult> _outcomes = [];
+
+    /// <summary>
+    /// Sends the batches until they are all sent, the save is cancelled, or a batch never left, got no response, or its
+    /// responses could not be applied: then the later batches are not sent, rather than risk more Unknown Outcomes.
+    /// </summary>
+    public async Task<SiteSave> SaveAsync(CancellationToken cancellationToken)
+    {
+        for (var index = 0; index < batches.Count; index++)
+        {
+            if (cancellationToken.IsCancellationRequested)
+            {
+                return CancelledBefore(index);
+            }
+
+            Exception? stopped;
+            try
+            {
+                stopped = await SendAsync(index, cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException cancelled) when (cancellationToken.Caused(cancelled))
+            {
+                // The gateway saw the save's cancellation before sending: PnP.Core is never given the token, so nothing was
+                // sent. Any other cancellation, e.g. a timeout, may come after the batch was carried out: an Unknown Outcome.
+                return CancelledBefore(index);
+            }
+
+            if (stopped is not null)
+            {
+                _log.SkippedFrom(index + 1, $"batch {index + 1} stopped the Site's save ({stopped.GetType().Name})");
+                return new SiteSave(_outcomes, Cancelled: false, stopped);
+            }
+        }
+
+        return new SiteSave(_outcomes, Cancelled: false, Stopped: null);
+    }
+
+    private SiteSave CancelledBefore(int index)
+    {
+        _log.SkippedFrom(index, "the save was cancelled");
+        return new SiteSave(_outcomes, Cancelled: true, Stopped: null);
+    }
+
+    /// <summary>
+    /// Sends one batch and records its changes' outcomes. Returns why the Site's save stops, when the batch never left, its
+    /// response never arrived, or its responses could not all be applied.
+    /// </summary>
+    private async Task<Exception?> SendAsync(int index, CancellationToken cancellationToken)
+    {
+        var batch = batches[index];
+        _log.Sending(index);
+        IReadOnlyList<WriteResponse> responses;
+        try
+        {
+            responses = await _gateway.SendWriteBatchAsync(site, batch.Select(c => c.Request).ToList(), cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (WriteBatchNotSentException notSent)
+        {
+            // Nothing left: the changes stay NotSent, sendable by the next save.
+            _log.Unsent(index, notSent.Cause);
+            return notSent.Cause;
+        }
+        catch (Exception lost) when (!cancellationToken.Caused(lost))
+        {
+            // Any other error means the batch may have been carried out (ISharePointGateway.SendWriteBatchAsync).
+            Unanswered(batch);
+            _log.Lost(index, lost);
+            return lost;
+        }
+
+        var stopped = Answered(batch, responses);
+        _log.Sent(index, responses);
+        return stopped;
+    }
+
+    /// <summary>
+    /// Records and applies what SharePoint answered for each change, whatever happens to the others; one it did not answer for has
+    /// an Unknown Outcome. Returns the first thing that went wrong, if anything did.
+    /// </summary>
+    private Exception? Answered(IReadOnlyList<PlannedChange> batch, IReadOnlyList<WriteResponse> responses)
+    {
+        var answered = responses.Count(response => response is not WriteResponse.Unanswered);
+        Exception? stopped = answered == batch.Count
+            ? null
+            : new InvalidOperationException(
+                $"The SharePoint gateway answered a write batch of {batch.Count} requests to Site {site} with {answered} responses.");
+        foreach (var (planned, response) in batch.Zip(responses))
+        {
+            try
+            {
+                Answered(planned, response);
+            }
+            catch (Exception failure)
+            {
+                stopped ??= failure;
+            }
+        }
+
+        Unanswered(batch.Skip(responses.Count));
+        return stopped;
+    }
+
+    /// <summary>Records what SharePoint answered for a change, which stands even if the change's Entity cannot be updated then.</summary>
+    private void Answered(PlannedChange planned, WriteResponse response)
+    {
+        switch (response)
+        {
+            case WriteResponse.Succeeded item:
+                _outcomes[planned] = planned.Result(ChangeOutcome.Succeeded);
+                CarriedOut(planned, item);
+                break;
+
+            case WriteResponse.Failed { Error: var error }:
+                _outcomes[planned] = planned.Result(ChangeOutcome.Failed, error);
+                break;
+
+            default:
+                Unanswered([planned]);
+                break;
+        }
+    }
+
+    /// <summary>Marks changes that were sent and not answered for as having an Unknown Outcome.</summary>
+    private void Unanswered(IEnumerable<PlannedChange> changes)
+    {
+        foreach (var planned in changes)
+        {
+            planned.Change.OutcomeUnknown = true;
+            _outcomes[planned] = planned.Result(ChangeOutcome.Unknown);
+        }
+    }
+
+    /// <summary>Takes a change SharePoint carried out off the queue, and tells its Entity the item's id and Item Version.</summary>
+    private void CarriedOut(PlannedChange planned, WriteResponse.Succeeded item)
+    {
+        var change = planned.Change;
+
+        // First, so a carried-out change is never sent again, even if updating its Entity fails.
+        context.Saved(change);
+        if (change.Kind == ChangeKind.Add)
+        {
+            change.Model.IdProperty.SetValue(change.Entity, item.ItemId);
+        }
+
+        if (change.Kind == ChangeKind.Add && !change.Columns.IsWhole)
+        {
+            // The item has the defaults of the columns not sent; the Entity does not.
+            context.ItemVersions.RecordReadPartly(change.Entity);
+        }
+
+        if (item.Version is { } version)
+        {
+            context.ItemVersions.RecordSaved(change.Model, change.Entity, version, planned.Written.Select(c => c.ColumnName).ToHashSet());
+        }
+        else
+        {
+            // The item is gone: the Entity keeps its Id, naming the removed item, but has no Item Version left to send. Or it
+            // was overwritten, and may have been changed by others before: its version is not the one after the one read.
+            context.ItemVersions.Forget(change.Model, change.Entity);
+        }
+    }
+}

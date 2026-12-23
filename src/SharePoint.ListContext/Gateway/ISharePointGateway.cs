@@ -1,0 +1,291 @@
+using PnP.Core.Model.SharePoint;
+
+namespace SharePoint.Lists.Gateway;
+
+/// <summary>
+/// The only place the library talks to SharePoint, and the single test seam.
+/// The production implementation wraps PnP.Core (ADR 0001).
+/// </summary>
+internal interface ISharePointGateway
+{
+    /// <summary>
+    /// Identifies the process-wide metadata cache this gateway shares with every other gateway instance over the same
+    /// SharePoint. Gateways may be created per List Context; their scope must not be, or List schemas and list ids are
+    /// fetched again for every List Context. The PnP.Core gateway uses the <see cref="PnPCoreMetadataScope"/> singleton
+    /// (not <c>IPnPContextFactory</c>, which PnP.Core registers as transient).
+    /// </summary>
+    object MetadataScope { get; }
+
+    /// <summary>
+    /// Connects to a Site: the PnP.Core gateway creates the Site's <c>PnPContext</c> from <c>IPnPContextFactory</c>.
+    /// Every other operation on a Site needs an open connection to it. The List Context connects lazily, at most once
+    /// per Site, and disposes its connections when it is disposed.
+    /// </summary>
+    Task<IDisposable> ConnectAsync(Uri site, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Resolves Lists on a Site to their ids in one batched request. Lists that do not exist on the Site are left out
+    /// of the result rather than failing the batch.
+    /// </summary>
+    Task<IReadOnlyList<ResolvedList>> ResolveListsAsync(Uri site, IReadOnlyList<ListIdentity> lists, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Loads the schema (columns and their types) of a resolved List. The PnP.Core gateway loads a List with its schema and
+    /// keeps it for its connection, so the schema costs no request of its own when the List was just resolved.
+    /// </summary>
+    /// <param name="site">The Site.</param>
+    /// <param name="list">The List, resolved on that Site.</param>
+    /// <param name="again">
+    /// Whether to read the schema as it is in SharePoint now, never one the connection has kept: a long-lived List Context
+    /// may have loaded the List before its schema changed.
+    /// </param>
+    /// <param name="cancellationToken">Cancels the load before it is sent.</param>
+    Task<ListSchema> LoadSchemaAsync(Uri site, ResolvedList list, bool again, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The ids of users on a Site, in the order of their names, adding those the Site does not know yet; <c>null</c> for one
+    /// SharePoint does not find.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">SharePoint refused for another reason.</exception>
+    Task<IReadOnlyList<int?>> EnsureUsersAsync(Uri site, IReadOnlyList<string> names, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The time zone set for a Site. It costs no request: it came with the connection to the Site.
+    /// </summary>
+    Task<SiteTimeZone> GetTimeZoneAsync(Uri site, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Executes one CAML query against a List and returns one page of rows, starting at <see cref="CamlQueryRequest.PagingInfo"/>.
+    /// The executor calls it once per page while streaming, so an implementation must not keep earlier pages alive:
+    /// the PnP.Core implementation clears the PnP.Core list's <c>Items</c> before loading the next page.
+    /// <see cref="CamlQueryRequest.AllowIncrementalResults"/> is sent to SharePoint only when set.
+    /// A multi-value column's value is an <see cref="IFieldValueCollection"/>, also a managed metadata column's, which PnP.Core
+    /// by itself reads as one term without a value. An item's content type is the text of its id.
+    /// </summary>
+    /// <exception cref="SharePointThresholdException">
+    /// SharePoint refused the query for exceeding the list view threshold, in whichever form it reported that.
+    /// </exception>
+    Task<CamlQueryPage> ExecuteCamlQueryAsync(CamlQueryRequest request, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Sends one batch of write requests to a Site (ADR 0005) and returns each request's outcome, in the order of the
+    /// requests. SharePoint batches are not transactional: a request SharePoint refuses does not stop the others, so it
+    /// is reported on the request that caused it, never thrown, and so is one its response has no answer to. A batch SharePoint
+    /// refused as a whole before doing anything (e.g. still throttled after every retry) comes back as a failure of each
+    /// request. The batch is sent once, resent only after a refusal made before doing anything (<c>429</c>, <c>503</c>).
+    /// </summary>
+    /// <exception cref="WriteBatchNotSentException">The batch never left, e.g. no access token could be acquired.</exception>
+    /// <exception cref="Exception">
+    /// Any other exception, except a cancellation through <paramref name="cancellationToken"/> before sending, means the
+    /// batch's response never arrived (a <c>504</c>, a timeout, a lost connection): SharePoint may have carried out any of
+    /// its requests, so they have an Unknown Outcome.
+    /// </exception>
+    Task<IReadOnlyList<WriteResponse>> SendWriteBatchAsync(Uri site, IReadOnlyList<WriteRequest> requests, CancellationToken cancellationToken);
+}
+
+internal enum ListIdentityKind
+{
+    Url,
+    Title,
+}
+
+/// <summary>How the model identifies a List on a Site: by web-relative URL or by title (ADR 0003).</summary>
+internal sealed record ListIdentity(ListIdentityKind Kind, string Value)
+{
+    public static ListIdentity Url(string webRelativeUrl) => new(ListIdentityKind.Url, webRelativeUrl);
+
+    public static ListIdentity Title(string title) => new(ListIdentityKind.Title, title);
+
+    public override string ToString() => Kind == ListIdentityKind.Url ? Value : $"title '{Value}'";
+}
+
+internal sealed record ResolvedList(Guid Id, ListIdentity Identity);
+
+/// <summary>One column of a List: its internal name and type.</summary>
+/// <param name="InternalName">The column's internal name.</param>
+/// <param name="Type">
+/// The column's type. It cannot tell a single from a multi-value lookup, person or managed metadata column; see
+/// <paramref name="AllowsMultipleValues"/>. A managed metadata column's is <see cref="FieldType.Invalid"/>, like other
+/// column types without a kind of their own; see <paramref name="TypeAsString"/>.
+/// </param>
+/// <param name="AllowsMultipleValues">
+/// Whether the column holds several values: a multi-value lookup, person or managed metadata column, whose values
+/// PnP.Core returns as an <see cref="IFieldValueCollection"/>. (A MultiChoice column is told apart by its type.)
+/// </param>
+/// <param name="TypeAsString">
+/// The column's type by name (e.g. <c>TaxonomyFieldType</c>), which tells apart the column types whose
+/// <paramref name="Type"/> is <see cref="FieldType.Invalid"/>; <c>null</c> if unknown.
+/// </param>
+internal sealed record ColumnSchema(string InternalName, FieldType Type, bool AllowsMultipleValues = false, string? TypeAsString = null)
+{
+    /// <summary>Whether the column must hold a value. SharePoint's REST API does not enforce it (verified on a tenant): the library does.</summary>
+    public bool Required { get; init; }
+
+    /// <summary>
+    /// A Choice or MultiChoice column's choices; <c>null</c> for another column, or if unknown. SharePoint's REST API stores a
+    /// value that is not among them (verified on a tenant): the library refuses it, unless <see cref="FillInChoice"/>.
+    /// </summary>
+    public IReadOnlyList<string>? Choices { get; init; }
+
+    /// <summary>Whether a Choice or MultiChoice column takes values that are not among its <see cref="Choices"/>.</summary>
+    public bool FillInChoice { get; init; }
+
+    /// <summary>Whether SharePoint marks the column read-only, like <c>Created</c> or <c>Modified</c>: SharePoint sets it.</summary>
+    public bool ReadOnlyField { get; init; }
+
+    /// <summary>Whether the column is hidden from the List's forms, like <c>ContentType</c>.</summary>
+    public bool Hidden { get; init; }
+
+    /// <summary>
+    /// The value SharePoint gives the column when an Add does not send it (verified on a tenant); <c>null</c> for none.
+    /// </summary>
+    public string? DefaultValue { get; init; }
+
+    /// <summary>
+    /// Whether an Add or Update can write the column: not one SharePoint marks read-only, nor one whose value SharePoint
+    /// computes (a Calculated or Computed column, the item id's Counter). SharePoint marks an item's content type read-only
+    /// too, but takes one (verified on a tenant).
+    /// </summary>
+    public bool IsWritable =>
+        IsContentType || (!ReadOnlyField && Type is not (FieldType.Calculated or FieldType.Computed or FieldType.Counter));
+
+    /// <summary>Whether the column is <c>ContentTypeId</c>, which holds the id of the item's content type.</summary>
+    public bool IsContentType => Type is FieldType.ContentTypeId;
+
+    /// <summary>
+    /// Whether a DateTime column holds days: SharePoint's forms take and show no time, though the column stores an instant.
+    /// </summary>
+    public bool IsDateOnly { get; init; }
+
+    /// <summary>
+    /// Whether a lookup column only shows more of the item that another lookup column of the List leads to. It holds no id of its own:
+    /// SharePoint refuses a condition that compares it by one, and gives nothing for it in a view that reads it by one (verified on a tenant).
+    /// </summary>
+    public bool IsDependentLookup { get; init; }
+
+    /// <summary>Whether the column is a managed metadata (Taxonomy) column, holding one term or several.</summary>
+    public bool IsTaxonomy => TypeAsString is "TaxonomyFieldType" or MultiTaxonomyType;
+
+    /// <summary>Whether SharePoint has to look up what the column shows: it is a lookup, person or managed metadata column.</summary>
+    public bool IsLookedUp => Type is FieldType.Lookup or FieldType.User || IsTaxonomy;
+
+    /// <summary>The <see cref="TypeAsString"/> of a managed metadata column holding several terms.</summary>
+    public const string MultiTaxonomyType = "TaxonomyFieldTypeMulti";
+
+    /// <summary>The column's type as a developer knows it: its type by name where its kind is <see cref="FieldType.Invalid"/>.</summary>
+    public string TypeName => Type is FieldType.Invalid && TypeAsString is { } name ? name : Type.ToString();
+}
+
+internal sealed record ListSchema(IReadOnlyList<ColumnSchema> Columns)
+{
+    public ColumnSchema? FindColumn(string internalName) =>
+        Columns.FirstOrDefault(c => string.Equals(c.InternalName, internalName, StringComparison.Ordinal));
+
+    /// <summary>The List's content types.</summary>
+    public IReadOnlyList<ContentTypeSchema> ContentTypes { get; init; } = [];
+
+    /// <summary>
+    /// Whether an item of the List can be given the content type with this id: one of the List's own, or the one of the Site
+    /// that one of the List's was made from, whose id the List's starts with. Any other id SharePoint takes for the List's
+    /// default content type, without an error (verified on a tenant).
+    /// </summary>
+    public bool TakesContentType(string id) =>
+        ContentTypes.Any(c => c.Id.Equals(id, StringComparison.OrdinalIgnoreCase) ||
+                              (c.Id.Length == id.Length + ChildSuffixLength && c.Id.StartsWith(id + "00", StringComparison.OrdinalIgnoreCase)));
+
+    /// <summary>What the id of a content type made from another has after the other's: <c>00</c> and a Guid.</summary>
+    private const int ChildSuffixLength = 34;
+}
+
+/// <summary>A content type of a List: its id there, e.g. <c>0x0100…</c>, and its name.</summary>
+internal sealed record ContentTypeSchema(string Id, string Name);
+
+internal sealed record CamlQueryRequest(
+    Uri Site,
+    Guid ListId,
+    string ViewXml,
+    string? PagingInfo,
+    bool AllowIncrementalResults);
+
+/// <summary>One list item: its id, and its column values as PnP.Core-typed values keyed by internal name.</summary>
+internal sealed record SharePointRow(int Id, IReadOnlyDictionary<string, object?> Values);
+
+internal sealed record CamlQueryPage(IReadOnlyList<SharePointRow> Rows, string? NextPagingInfo);
+
+/// <summary>
+/// One write request of a batch: what it does to a List's item, with all that takes and nothing besides. An
+/// <see cref="Update"/> or <see cref="Delete"/> cannot be made without the Item Version it is checked by: to write
+/// whatever the item holds by now is another request, <see cref="Overwrite"/>.
+/// </summary>
+internal abstract record WriteRequest
+{
+    // Private, so there are no others than those below.
+    private WriteRequest(Guid listId) => ListId = listId;
+
+    /// <summary>The List it writes to.</summary>
+    public Guid ListId { get; }
+
+    /// <summary>Creates an item: a <c>POST</c> to the List's <c>items</c>.</summary>
+    /// <param name="ListId">The List it writes to.</param>
+    /// <param name="Body">The column values as a JSON object, keyed by internal name, as the library serialized them.</param>
+    public sealed record Add(Guid ListId, string Body) : WriteRequest(ListId);
+
+    /// <summary>
+    /// Changes an item's columns: a <c>PATCH</c> of <c>items(id)</c> carrying its Item Version as <c>If-Match</c>, which
+    /// SharePoint refuses with <c>412</c>, a Version Conflict, if the item changed since.
+    /// </summary>
+    /// <param name="ListId">The List it writes to.</param>
+    /// <param name="ItemId">The item it writes to.</param>
+    /// <param name="Version">The Item Version the item was read with.</param>
+    /// <param name="Body">The column values, as an <see cref="Add"/>'s.</param>
+    public sealed record Update(Guid ListId, int ItemId, ItemVersion Version, string Body) : WriteRequest(ListId);
+
+    /// <summary>
+    /// Changes an item's columns whatever the item holds by now: a <c>PATCH</c> of <c>items(id)</c> with <c>If-Match: *</c>, so
+    /// what others wrote to the same columns is lost.
+    /// </summary>
+    /// <param name="ListId">The List it writes to.</param>
+    /// <param name="ItemId">The item it writes to.</param>
+    /// <param name="Body">The column values, as an <see cref="Add"/>'s.</param>
+    public sealed record Overwrite(Guid ListId, int ItemId, string Body) : WriteRequest(ListId);
+
+    /// <summary>
+    /// Moves an item to the Site's recycle bin: a <c>POST</c> to <c>items(id)/recycle</c>, without a body or a version
+    /// check, which SharePoint cannot do for a recycle (it ignores <c>If-Match</c>, verified against a live tenant).
+    /// </summary>
+    /// <param name="ListId">The List it writes to.</param>
+    /// <param name="ItemId">The item it recycles.</param>
+    public sealed record Recycle(Guid ListId, int ItemId) : WriteRequest(ListId);
+
+    /// <summary>
+    /// Deletes an item for good: a <c>DELETE</c> of <c>items(id)</c> carrying its Item Version as <c>If-Match</c>, which
+    /// SharePoint refuses with <c>412</c>, a Version Conflict, if the item changed since.
+    /// </summary>
+    /// <param name="ListId">The List it writes to.</param>
+    /// <param name="ItemId">The item it deletes.</param>
+    /// <param name="Version">The Item Version the item was read with.</param>
+    public sealed record Delete(Guid ListId, int ItemId, ItemVersion Version) : WriteRequest(ListId);
+}
+
+/// <summary>SharePoint's answer to one write request.</summary>
+internal abstract record WriteResponse
+{
+    private WriteResponse()
+    {
+    }
+
+    /// <summary>SharePoint carried it out.</summary>
+    /// <param name="ItemId">The id of the item written.</param>
+    /// <param name="Version">
+    /// The item's Item Version now; <c>null</c> after a recycle or delete, which leaves no item, and after an overwrite, whose
+    /// answer does not tell.
+    /// </param>
+    public sealed record Succeeded(int ItemId, ItemVersion? Version) : WriteResponse;
+
+    /// <summary>SharePoint did not carry it out.</summary>
+    /// <param name="Error">SharePoint's error.</param>
+    public sealed record Failed(SharePointError Error) : WriteResponse;
+
+    /// <summary>The batch's response has no answer to it, so whether SharePoint carried it out is unknown.</summary>
+    public sealed record Unanswered : WriteResponse;
+}

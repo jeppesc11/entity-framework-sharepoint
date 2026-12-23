@@ -1,0 +1,156 @@
+using System.Linq.Expressions;
+using SharePoint.Lists.Gateway;
+using SharePoint.Lists.Modeling;
+
+namespace SharePoint.Lists;
+
+/// <summary>Configures how one Entity maps to its List.</summary>
+/// <typeparam name="TEntity">The Entity.</typeparam>
+public sealed class EntityTypeBuilder<TEntity>
+    where TEntity : class
+{
+    private readonly EntityDeclaration _declaration;
+
+    internal EntityTypeBuilder(EntityDeclaration declaration) => _declaration = declaration;
+
+    /// <summary>Maps the Entity to the List with this web-relative URL, e.g. <c>Lists/ProjectRequests</c>.</summary>
+    public EntityTypeBuilder<TEntity> ToList(string webRelativeUrl)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(webRelativeUrl);
+        _declaration.List = ListIdentity.Url(webRelativeUrl.Trim('/'));
+        return this;
+    }
+
+    /// <summary>
+    /// Maps the Entity to the List with this title, for Lists whose URL is not known in advance.
+    /// Prefer <see cref="ToList(string)"/> where possible: users can rename a List, but not change its URL (ADR 0003).
+    /// </summary>
+    public EntityTypeBuilder<TEntity> ToListWithTitle(string title)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(title);
+        _declaration.List = ListIdentity.Title(title);
+        return this;
+    }
+
+    /// <summary>Places the Entity's List in a named Site Role, e.g. <c>Hub</c> or <c>CustomerSite</c>.</summary>
+    public EntityTypeBuilder<TEntity> InSiteRole(string siteRole)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(siteRole);
+        _declaration.SiteRole = siteRole;
+        return this;
+    }
+
+    /// <summary>
+    /// Sets what queries on the List return: its items (<see cref="ListScope.Items"/>, unless set), or its folders as well
+    /// (<see cref="ListScope.ItemsAndFolders"/>). Items in folders are returned either way. A lookup is followed to whatever it
+    /// points at, so <c>Include</c> fills a navigation with a folder in either scope.
+    /// </summary>
+    /// <param name="scope">What queries return.</param>
+    public EntityTypeBuilder<TEntity> Scope(ListScope scope)
+    {
+        if (!Enum.IsDefined(scope))
+        {
+            throw new ArgumentOutOfRangeException(nameof(scope), scope, "Unknown scope.");
+        }
+
+        _declaration.Scope = scope;
+        return this;
+    }
+
+    /// <summary>
+    /// Maps a property to the column with this internal name, e.g. <c>EmployeeTask_Done</c>, instead of the column named like the property.
+    /// </summary>
+    public EntityTypeBuilder<TEntity> HasColumnName<TProperty>(Expression<Func<TEntity, TProperty>> property, string internalName)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(internalName);
+        _declaration.MapToColumn(PropertySelector.PropertyOf(property).Name, internalName);
+        return this;
+    }
+
+    /// <summary>
+    /// Marks the column a property maps to as an Optional Column: one that some of the Sites filling the Site Role lack, e.g.
+    /// because it was added after they were made. Any other mapped column must exist on every Site. The column of a
+    /// Lookup Relationship is named by its navigation or its id property.
+    /// </summary>
+    /// <remarks>
+    /// Where a Site lacks the column, a query gives <c>null</c> for the property, also for the navigation and the id property
+    /// of a lookup, and an Add, or an Update naming no columns, leaves it out if it is empty. What would need the column fails
+    /// before anything is sent: filtering or ordering by it, an Update naming it, and saving a value in it. Ask
+    /// <see cref="ListSet{TEntity}.HasColumnAsync"/> whether the Site has it. The List's schema is then read once per Site
+    /// rather than once per Site Role.
+    /// </remarks>
+    /// <param name="property">The property, which must be able to hold <c>null</c>, e.g. <c>l => l.Contact</c>.</param>
+    public EntityTypeBuilder<TEntity> HasOptionalColumn<TProperty>(Expression<Func<TEntity, TProperty>> property)
+    {
+        _declaration.MarkOptional(PropertySelector.PropertyOf(property).Name);
+        return this;
+    }
+
+    /// <summary>
+    /// Marks the column a property maps to as one this application never writes, though SharePoint would let it, e.g. because
+    /// another system fills it. Queries read it and filter on it like any other. An Add, and an Update naming no columns, leave it
+    /// out, whatever the property holds, and an Update naming it is refused. The column of a Lookup Relationship is named by its
+    /// navigation or its id property.
+    /// </summary>
+    /// <remarks>
+    /// Use it too for a column the library cannot write, such as managed metadata with several terms: the Entity can then be
+    /// saved whole.
+    /// </remarks>
+    /// <param name="property">The property, e.g. <c>c => c.SiteUrl</c>.</param>
+    public EntityTypeBuilder<TEntity> HasReadOnlyColumn<TProperty>(Expression<Func<TEntity, TProperty>> property)
+    {
+        _declaration.MarkReadOnly(PropertySelector.PropertyOf(property).Name);
+        return this;
+    }
+
+    /// <summary>
+    /// Leaves a property out of the mapping: it is neither requested from SharePoint nor filled. It takes back what was said of
+    /// the property before, a navigation's Relationship too. The id property of a lookup is left out on its own: without its
+    /// navigation it would map to a column with its own name.
+    /// </summary>
+    public EntityTypeBuilder<TEntity> Ignore<TProperty>(Expression<Func<TEntity, TProperty>> property)
+    {
+        _declaration.Ignore(PropertySelector.PropertyOf(property).Name);
+        return this;
+    }
+
+    /// <summary>
+    /// Maps an <c>int</c> or <c>int?</c> property to the item's Item Version (<c>owshiddenversion</c>, also its REST
+    /// ETag), which SharePoint raises with every change. Every query fills it, and an Update or permanent delete sends it
+    /// back, so SharePoint refuses the change if the item changed since it was read. Map it to read an item with one
+    /// List Context and save it with another, e.g. across web requests; within one List Context the version of every
+    /// item it read is known without it. It holds <c>null</c>, or <c>0</c> for an <c>int</c>, while the version is unknown,
+    /// e.g. for an Entity that was never saved.
+    /// </summary>
+    /// <param name="property">The version property, e.g. <c>t => t.Version</c>.</param>
+    public EntityTypeBuilder<TEntity> HasVersion<TProperty>(Expression<Func<TEntity, TProperty>> property)
+    {
+        _declaration.MapToVersion(PropertySelector.PropertyOf(property).Name);
+        return this;
+    }
+
+    /// <summary>
+    /// Declares a navigation property to one item of another List: this Entity's List is the Referencing List and
+    /// <typeparamref name="TRelated"/>'s List the Referenced List. Say how they are related: by a lookup column with
+    /// <see cref="ReferenceNavigationBuilder{TEntity, TRelated}.ViaLookup(string)"/>, or by matching key values, also
+    /// across Sites, with <see cref="ReferenceNavigationBuilder{TEntity, TRelated}.ViaKey{TReferencingKey, TReferencedKey}"/>.
+    /// </summary>
+    /// <typeparam name="TRelated">The Entity of the Referenced List.</typeparam>
+    /// <param name="navigation">The navigation property, e.g. <c>r => r.Customer</c>.</param>
+    public ReferenceNavigationBuilder<TEntity, TRelated> HasOne<TRelated>(Expression<Func<TEntity, TRelated?>> navigation)
+        where TRelated : class =>
+        new(this, _declaration.Navigate(PropertySelector.PropertyOf(navigation), typeof(TRelated), isCollection: false));
+
+    /// <summary>
+    /// Declares a collection navigation property to the items of another List a multi-value lookup column points at:
+    /// this Entity's List is the Referencing List and <typeparamref name="TRelated"/>'s List the Referenced List. Name the
+    /// lookup column with <see cref="CollectionNavigationBuilder{TEntity, TRelated}.ViaLookup(string)"/>. The property's
+    /// type must accept a <see cref="List{T}"/> of <typeparamref name="TRelated"/>, e.g. <c>List&lt;Category&gt;</c> or
+    /// <c>IReadOnlyList&lt;Category&gt;</c>.
+    /// </summary>
+    /// <typeparam name="TRelated">The Entity of the Referenced List.</typeparam>
+    /// <param name="navigation">The collection navigation property, e.g. <c>p => p.Categories</c>.</param>
+    public CollectionNavigationBuilder<TEntity, TRelated> HasMany<TRelated>(Expression<Func<TEntity, IEnumerable<TRelated>?>> navigation)
+        where TRelated : class =>
+        new(this, _declaration.Navigate(PropertySelector.PropertyOf(navigation), typeof(TRelated), isCollection: true));
+}

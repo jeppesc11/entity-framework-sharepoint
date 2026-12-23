@@ -1,0 +1,222 @@
+using System.Globalization;
+using System.Text.Json;
+using PnP.Core;
+using PnP.Core.Model;
+using PnP.Core.Model.SharePoint;
+using PnP.Core.QueryModel;
+using PnP.Core.Services;
+
+namespace SharePoint.Lists.Scaffolding;
+
+/// <summary>Reads Lists' schemas from SharePoint through PnP.Core.</summary>
+/// <remarks>
+/// PnP.Core offers no way to read a List without a tenant, so what this class reads is verified by the integration suite. The
+/// unit tests cover only the errors of a Site that cannot be opened; the others build the schemas in memory.
+/// </remarks>
+/// <param name="contexts">PnP.Core's factory, whose default authentication provider signs in.</param>
+internal sealed class PnPCoreSchemaReader(IPnPContextFactory contexts) : ISchemaReader
+{
+    /// <summary>Has SharePoint answer without anything besides what was asked for.</summary>
+    private static readonly Dictionary<string, string> PlainJson = new() { ["Accept"] = "application/json;odata=nometadata" };
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<SiteList>> FindListsAsync(Uri site, CancellationToken cancellationToken)
+    {
+        using var context = await OpenAsync(site).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        try
+        {
+            await context.Web.LoadAsync(w => w.Lists.QueryProperties(
+                l => l.Id, l => l.Hidden, l => l.IsSystemList, l => l.IsCatalog, l => l.BaseType,
+                l => l.RootFolder.QueryProperties(f => f.ServerRelativeUrl))).ConfigureAwait(false);
+        }
+        catch (Exception error) when (IsFailedRequest(error))
+        {
+            throw NotRead($"Site {site}", error);
+        }
+
+        // The Site's path as SharePoint spells it, not percent-encoded, as in RootFolder.ServerRelativeUrl; "/" for the root Site.
+        var sitePath = Uri.UnescapeDataString(context.Uri.AbsolutePath).TrimEnd('/') + "/";
+        return context.Web.Lists.AsRequested()
+            .Select(l => new SiteList(l.Id, l.RootFolder.ServerRelativeUrl[sitePath.Length..])
+            {
+                Hidden = l.Hidden,
+                IsSystem = l.IsSystemList || l.IsCatalog,
+                IsDocumentLibrary = l.BaseType == ListBaseType.DocumentLibrary,
+            })
+            .ToList();
+    }
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<ListSchema>> ReadListsAsync(Uri site, IReadOnlyList<SiteList> lists, CancellationToken cancellationToken)
+    {
+        using var context = await OpenAsync(site).ConfigureAwait(false);
+        var language = await LanguageAsync(context, site).ConfigureAwait(false);
+        var read = new List<ListSchema>();
+        var problems = new List<string>();
+        foreach (var list in lists)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                read.Add(await ReadListAsync(context, site, list, language).ConfigureAwait(false));
+            }
+            catch (ScaffoldingException error)
+            {
+                problems.AddRange(error.Problems);
+            }
+        }
+
+        return problems.Count == 0 ? read : throw new ScaffoldingException(problems);
+    }
+
+    private static async Task<ListSchema> ReadListAsync(PnPContext context, Uri site, SiteList found, string? language)
+    {
+        var list = await LoadAsync(context, site, found).ConfigureAwait(false);
+        var fields = list.Fields.AsRequested().ToList();
+        var names = await NamesAsync(context, site, found, fields.Where(f => !f.Hidden), language).ConfigureAwait(false);
+        return new ListSchema(found.Id, found.Url, fields.Select(f => ColumnOf(f, names.GetValueOrDefault(f.Id, f.Title))).ToList());
+    }
+
+    /// <summary>
+    /// A column as SharePoint returned it. It returns choices only for Choice and MultiChoice columns, and what a lookup points
+    /// at only for lookups and columns built on them; PnP.Core throws on reading either of another column (verified on a tenant).
+    /// </summary>
+    private static ColumnSchema ColumnOf(IField field, string displayName)
+    {
+        var column = new ColumnSchema(field.InternalName, displayName, field.TypeAsString)
+        {
+            Hidden = field.Hidden,
+            ReadOnly = field.ReadOnlyField,
+            FromBaseType = field.FromBaseType,
+            Required = field.Required,
+            IsDateOnly = field.TypeAsString is "DateTime" && field.DisplayFormat == (int)DateTimeFieldFormatType.DateOnly,
+            Choices = field.TypeAsString is "Choice" or "MultiChoice" ? field.Choices ?? [] : [],
+        };
+        return !column.IsLookup ? column : column with
+        {
+            // In whatever format the column was created with, with or without braces; empty or a name for some system columns.
+            LookupList = Guid.TryParse(field.LookupList, out var id) ? id : null,
+            IsDependentLookup = field.IsDependentLookup,
+        };
+    }
+
+    /// <summary>
+    /// The language the Site was made in, e.g. <c>da-DK</c>. <c>null</c> if .NET does not know it, as in a container set up without any
+    /// languages. It is an application that signs in there, which SharePoint answers in the Site's language anyway.
+    /// </summary>
+    private static async Task<string?> LanguageAsync(PnPContext context, Uri site)
+    {
+        try
+        {
+            await context.Web.LoadAsync(w => w.Language).ConfigureAwait(false);
+            return CultureInfo.GetCultureInfo(context.Web.Language).Name;
+        }
+        catch (CultureNotFoundException)
+        {
+            return null;
+        }
+        catch (Exception error) when (IsFailedRequest(error))
+        {
+            throw NotRead($"Site {site}", error);
+        }
+    }
+
+    /// <summary>
+    /// What the columns are called in this language, by their ids; none if it is <c>null</c>. A column's <c>Title</c> is in the language of
+    /// whoever signs in (verified on a tenant). Two developers would get different comments from one List, and different properties for a
+    /// column whose internal name says nothing.
+    /// </summary>
+    private static async Task<Dictionary<Guid, string>> NamesAsync(
+        PnPContext context, Uri site, SiteList found, IEnumerable<IField> columns, string? language)
+    {
+        if (language is null)
+        {
+            return [];
+        }
+
+        var batch = context.NewBatch();
+        var answers = new List<(Guid Id, IBatchSingleResult<BatchResultValue<string>> Name)>();
+        foreach (var column in columns)
+        {
+            var name = $"_api/web/lists(guid'{found.Id}')/fields(guid'{column.Id}')/TitleResource/GetValueForUICulture('{language}')";
+            var request = new ApiRequest(HttpMethod.Get, ApiRequestType.SPORest, name, "", PlainJson);
+            answers.Add((column.Id, await context.Web.ExecuteRequestBatchAsync(batch, request).ConfigureAwait(false)));
+        }
+
+        try
+        {
+            await context.ExecuteAsync(batch).ConfigureAwait(false);
+        }
+        catch (Exception error) when (IsFailedRequest(error))
+        {
+            throw NotRead($"List {found.Url} on Site {site}", error);
+        }
+
+        return answers.ToDictionary(a => a.Id, a => ValueIn(a.Name.Result.Value));
+    }
+
+    /// <summary>The text SharePoint answered a function with: <c>{"value":"Titel"}</c>.</summary>
+    private static string ValueIn(string answer)
+    {
+        using var json = JsonDocument.Parse(answer);
+        return json.RootElement.GetProperty("value").GetString()!;
+    }
+
+    private async Task<PnPContext> OpenAsync(Uri site)
+    {
+        try
+        {
+            return await contexts.CreateAsync(site).ConfigureAwait(false);
+        }
+        catch (JsonException error)
+        {
+            // SharePoint answered with a page: the URL is one on a Site, such as a view's (verified on a tenant).
+            throw new ScaffoldingException($"{site} is not the URL of a Site.", error);
+        }
+        catch (Exception error) when (IsFailedRequest(error))
+        {
+            throw NotRead($"Site {site}", error);
+        }
+    }
+
+    private static async Task<IList> LoadAsync(PnPContext context, Uri site, SiteList found)
+    {
+        var named = $"List {found.Url} on Site {site}";
+        IList? list;
+        try
+        {
+            list = await context.Web.Lists.GetByIdAsync(
+                found.Id,
+                l => l.Id,
+                l => l.Fields.QueryProperties(
+                    f => f.Id, f => f.InternalName, f => f.Title,
+                    f => f.TypeAsString, f => f.Hidden, f => f.ReadOnlyField, f => f.FromBaseType,
+                    f => f.Required, f => f.Choices, f => f.LookupList, f => f.IsDependentLookup, f => f.DisplayFormat))
+                .ConfigureAwait(false);
+        }
+        catch (Exception error) when (IsFailedRequest(error))
+        {
+            throw NotRead(named, error);
+        }
+
+        // Deleted since the Site's Lists were found.
+        return list ?? throw new ScaffoldingException($"{named} was not found.");
+    }
+
+    /// <summary>Whether SharePoint refused a request, or could not be reached. A failed sign-in is neither.</summary>
+    private static bool IsFailedRequest(Exception error) => error is PnPException or HttpRequestException;
+
+    /// <summary>What went wrong reading a Site or List, by the status SharePoint answered with: its texts are in the Site's language.</summary>
+    private static ScaffoldingException NotRead(string named, Exception error) =>
+        new(
+            (error as PnPException)?.Error is SharePointRestError { HttpResponseCode: var status }
+                ? status switch
+                {
+                    404 => $"{named} was not found.",
+                    401 or 403 => $"{named} is not accessible: SharePoint answered {status}. The app registration needs permission to read it, and so does the user who signed in, if any.",
+                    _ => $"{named} could not be read: SharePoint answered {status}.",
+                }
+                : $"{named} could not be read: {error.Message}",
+            error);
+}

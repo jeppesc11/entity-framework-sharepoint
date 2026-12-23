@@ -1,0 +1,9 @@
+{
+  "$schema": "https://raw.githubusercontent.com/dotnet/dev-proxy/main/schemas/v3.3.0/mockresponseplugin.mocksfile.schema.json",
+  "mocks": [
+    {
+      "request": { "url": "https://*.sharepoint.com/*/_api/$batch", "method": "POST", "bodyFragment": "devproxy-write-504" },
+      "response": { "statusCode": 504, "body": "The gateway did not receive a response in time." }
+    }
+  ]
+}

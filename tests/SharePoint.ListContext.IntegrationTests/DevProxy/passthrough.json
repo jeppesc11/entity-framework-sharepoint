@@ -1,0 +1,16 @@
+{
+  "$schema": "https://raw.githubusercontent.com/dotnet/dev-proxy/main/schemas/v3.3.0/rc.schema.json",
+  "plugins": [
+    { "name": "LatencyPlugin", "enabled": true, "pluginPath": "~appFolder/plugins/DevProxy.Plugins.dll", "configSection": "latency" }
+  ],
+  "urlsToWatch": [ "https://*.sharepoint.com/*" ],
+  "latency": {
+    "$schema": "https://raw.githubusercontent.com/dotnet/dev-proxy/main/schemas/v3.3.0/latencyplugin.schema.json",
+    "minMs": 0,
+    "maxMs": 0
+  },
+  "logLevel": "warning",
+  "newVersionNotification": "none",
+  "showSkipMessages": false,
+  "validateSchemas": true
+}

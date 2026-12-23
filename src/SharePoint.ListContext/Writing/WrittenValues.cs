@@ -1,0 +1,259 @@
+using System.Globalization;
+using PnP.Core.Model.SharePoint;
+using SharePoint.Lists.Gateway;
+using SharePoint.Lists.Modeling;
+
+namespace SharePoint.Lists.Writing;
+
+/// <summary>
+/// Tells, once the List's schema is read and before anything is sent, why an Add or Update is refused: it writes what its columns
+/// cannot hold, or what cannot be written as meant. Each reason names the Entity, the item, the property, the column, the List
+/// and the Site.
+/// </summary>
+internal static class WrittenValues
+{
+    /// <summary>The columns an Add or Update writes to a List with this schema.</summary>
+    /// <param name="change">The Add or Update.</param>
+    /// <param name="versions">What the List Context remembers of the instances it read.</param>
+    /// <param name="schema">The List's schema.</param>
+    public static IReadOnlyList<WrittenColumn> ColumnsOf(PendingChange change, ItemVersions versions, ListSchema schema) =>
+        change.Columns.Of(change.Model, schema).Where(c => !IsLeftOut(change, c, schema) && !IsAsRead(change, c, versions)).ToList();
+
+    /// <summary>Why the change is refused; <c>null</c> if it is not.</summary>
+    /// <param name="change">The Add or Update.</param>
+    /// <param name="columns">The columns it writes.</param>
+    /// <param name="schema">Its List's schema.</param>
+    /// <param name="site">The Site its List is written on.</param>
+    public static string? WhyRefused(PendingChange change, IReadOnlyList<WrittenColumn> columns, ListSchema schema, Uri site)
+    {
+        var reason = columns.Select(column => WhyRefused(change, column, schema, site)).FirstOrDefault(r => r is not null)
+            ?? RequiredColumnLeftEmpty(change, columns, schema);
+        return reason is null ? null : change.Refusal(site, reason);
+    }
+
+    /// <summary>What is wrong with one column, by the first rule that finds anything; <c>null</c> if none does.</summary>
+    private static string? WhyRefused(PendingChange change, WrittenColumn column, ListSchema schema, Uri site)
+    {
+        var found = schema.FindColumn(column.ColumnName);
+        return LackingColumn(change, column, schema)
+            ?? ReadOnlyColumn(change, column, found)
+            ?? NamedLikeAnother(change, column, schema)
+            ?? NoContentTypeOfTheList(change, column, schema, found)
+            ?? NoDay(change, column, found, site)
+            ?? NobodyKnown(change, column)
+            ?? Unsendable(change, column)
+            ?? NoChoiceOfTheColumn(change, column, found);
+    }
+
+    /// <summary>
+    /// Whether an Add, or an Update naming no columns, leaves a column out because the Entity holds nothing for it: an
+    /// Optional Column the Site lacks, or a content type, without which SharePoint gives a new item the List's default and
+    /// leaves an existing item's as it is.
+    /// </summary>
+    private static bool IsLeftOut(PendingChange change, WrittenColumn column, ListSchema schema) =>
+        change.Columns.IsWhole &&
+        (change.Model.Lacks(column.ColumnName, schema) || schema.FindColumn(column.ColumnName) is { IsContentType: true }) &&
+        IsEmpty(column.Property.GetValue(change.Entity));
+
+    /// <summary>
+    /// Whether an Update naming no columns leaves a multi-value lookup out, because the Entity holds the ids as they were read: they
+    /// lack any Hidden Reference the item has, and writing them back would remove it from the item, without an error. An Add writes
+    /// them, as there is no item yet that they were read of.
+    /// </summary>
+    private static bool IsAsRead(PendingChange change, WrittenColumn column, ItemVersions versions) =>
+        change.Columns.IsWhole && versions.HoldsIdsAsRead(change.Model, change.Entity, column.Property);
+
+    /// <summary>A value for an Optional Column the Site lacks: leaving it out would lose it without a word.</summary>
+    private static string? LackingColumn(PendingChange change, WrittenColumn column, ListSchema schema)
+    {
+        if (!change.Model.Lacks(column.ColumnName, schema))
+        {
+            return null;
+        }
+
+        return $"property '{change.Model.Name}.{column.Property.Name}' maps Optional Column '{column.ColumnName}', which the List lacks on this Site, " +
+            (change.Columns.IsWhole
+                ? "but holds a value, which would be lost. Set it to null"
+                : $"so it cannot be written. Leave it out of the columns the {change.Kind} names") +
+            " where HasColumnAsync says the Site has no such column.";
+    }
+
+    /// <summary>An Update naming a column SharePoint marks read-only or computes: a whole one leaves it out.</summary>
+    private static string? ReadOnlyColumn(PendingChange change, WrittenColumn column, ColumnSchema? found) =>
+        found is not { IsWritable: false }
+            ? null
+            : $"property '{change.Model.Name}.{column.Property.Name}' maps {found.TypeName} column '{column.ColumnName}', which is read-only: " +
+              $"SharePoint sets or computes its value. Leave it out of the columns the {change.Kind} names; an {change.Kind} naming no columns leaves it out.";
+
+    /// <summary>
+    /// A lookup or Person column <c>X</c> of a List that also has a column <c>XId</c>. SharePoint's REST API takes the id of
+    /// the first under the second's name, writes the second, and leaves the first empty without an error; it has no other
+    /// name for it (verified on a tenant).
+    /// </summary>
+    private static string? NamedLikeAnother(PendingChange change, WrittenColumn column, ListSchema schema)
+    {
+        if (column.ColumnWithItsName(schema) is not { } other)
+        {
+            return null;
+        }
+
+        return $"property '{change.Model.Name}.{column.Property.Name}' writes column '{column.ColumnName}' by id, which SharePoint's REST API calls " +
+            $"'{other}'. The List also has a column '{other}', and SharePoint would write that one instead. The library cannot write " +
+            $"'{column.ColumnName}' on this List: write it with PnP.Core, and " +
+            (change.Kind == ChangeKind.Update || !change.Columns.IsWhole
+                ? $"leave it out of the columns the {change.Kind} names."
+                : $"mark it here with HasReadOnlyColumn(e => e.{column.Property.Name}).");
+    }
+
+    /// <summary>
+    /// A content type the List does not have: SharePoint gives the item the List's default one without an error (verified on a
+    /// tenant). Nor can an Update that names it leave it empty, since an item always has one.
+    /// </summary>
+    private static string? NoContentTypeOfTheList(PendingChange change, WrittenColumn column, ListSchema schema, ColumnSchema? found)
+    {
+        if (found is not { IsContentType: true })
+        {
+            return null;
+        }
+
+        var id = column.Property.GetValue(change.Entity) as string;
+        if (!string.IsNullOrEmpty(id) && schema.TakesContentType(id))
+        {
+            return null;
+        }
+
+        return $"property '{change.Model.Name}.{column.Property.Name}' " +
+            (string.IsNullOrEmpty(id)
+                ? "holds no content type, and an item always has one. "
+                : $"holds '{id}', which is no content type of the List: SharePoint would give the item the List's default one. ") +
+            $"Its content types are {string.Join(", ", schema.ContentTypes.Select(c => $"{c.Name} ({c.Id})"))}.";
+    }
+
+    /// <summary>A day written to a column that holds a time as well, or no date at all.</summary>
+    private static string? NoDay(PendingChange change, WrittenColumn column, ColumnSchema? found, Uri site) =>
+        PropertyTypes.IsDay(column.Property.PropertyType) && found is { IsDateOnly: false }
+            ? change.Model.NoDays(new ColumnMapping(column.Property, column.ColumnName), found, site)
+            : null;
+
+    /// <summary>
+    /// A person value (<see cref="IFieldUserValue"/>) without a user's id: one of an empty column has the id -1, but 0 is that of
+    /// a principal PnP.Core has not loaded, and SharePoint stores whatever it is given.
+    /// </summary>
+    private static string? NobodyKnown(PendingChange change, WrittenColumn column)
+    {
+        IEnumerable<IFieldValue> values = column.Property.GetValue(change.Entity) switch
+        {
+            IFieldUserValue person => [person],
+            IFieldValueCollection collection => collection.Values,
+            _ => [],
+        };
+        return values.OfType<IFieldUserValue>().All(person => person.LookupId is > 0 or -1)
+            ? null
+            : $"property '{change.Model.Name}.{column.Property.Name}', written to column '{column.ColumnName}', holds a person without a user id. " +
+              "Get the id with EnsureUsersAsync, and create the value as new FieldUserValue(id).";
+    }
+
+    /// <summary>
+    /// A value that cannot be written as the value it is meant to be: a <see cref="DateTime"/> of
+    /// <see cref="DateTimeKind.Unspecified"/> kind, which could be any of several instants; a number that is not finite;
+    /// an enum value that names no member.
+    /// </summary>
+    private static string? Unsendable(PendingChange change, WrittenColumn column)
+    {
+        var reason = column.Property.GetValue(change.Entity) switch
+        {
+            DateTime { Kind: DateTimeKind.Unspecified } =>
+                "its Kind is DateTimeKind.Unspecified, so it could be any of several instants and is never guessed at. " +
+                "Give it Kind Utc or Local, e.g. with DateTime.SpecifyKind, or read it from a ListContext, which gives Utc",
+            double number when !double.IsFinite(number) => "it is not a finite number, which no column holds",
+            float number when !float.IsFinite(number) => "it is not a finite number, which no column holds",
+            Enum choice when !Enum.IsDefined(choice.GetType(), choice) =>
+                $"it is the value {Convert.ToInt64(choice, CultureInfo.InvariantCulture).ToString(CultureInfo.InvariantCulture)}, " +
+                $"which names no member of {choice.GetType().Name}, so it is no choice",
+            _ => null,
+        };
+        return reason is null ? null : $"property '{change.Model.Name}.{column.Property.Name}', written to column '{column.ColumnName}', {reason}.";
+    }
+
+    /// <summary>
+    /// A Choice or MultiChoice value that is not among the column's choices, unless the column takes fill-in choices:
+    /// SharePoint's REST API stores it as it is (verified on a tenant). An enum is written by its member's name.
+    /// </summary>
+    private static string? NoChoiceOfTheColumn(PendingChange change, WrittenColumn column, ColumnSchema? found)
+    {
+        if (found is not { Type: FieldType.Choice or FieldType.MultiChoice, Choices: { } choices, FillInChoice: false })
+        {
+            return null;
+        }
+
+        IEnumerable<string?> values = column.Property.GetValue(change.Entity) switch
+        {
+            string text => [text],
+            Enum member => [member.ToString()],
+            IEnumerable<string> texts => texts,
+            _ => [],
+        };
+        return values.FirstOrDefault(v => !string.IsNullOrEmpty(v) && !choices.Contains(v, StringComparer.Ordinal)) is not { } value
+            ? null
+            : $"property '{change.Model.Name}.{column.Property.Name}' holds '{value}', which is not among the choices of {found.Type} " +
+              $"column '{column.ColumnName}': {string.Join(", ", choices)}. SharePoint's REST API would store it as it is. Write one of the " +
+              "choices, or let the column take fill-in choices.";
+    }
+
+    /// <summary>
+    /// A required column an Add or Update leaves empty: SharePoint's REST API stores the item without a value (verified on
+    /// a tenant); only its forms enforce it. An Add leaves every required column it does not write empty, unless
+    /// SharePoint fills it with the column's default value; an Update only those it writes. A hidden column, or one SharePoint
+    /// sets itself, is left to SharePoint.
+    /// </summary>
+    private static string? RequiredColumnLeftEmpty(PendingChange change, IReadOnlyList<WrittenColumn> columns, ListSchema schema)
+    {
+        foreach (var required in schema.Columns.Where(c => c is { Required: true, Hidden: false, IsWritable: true }))
+        {
+            var column = columns.FirstOrDefault(c => string.Equals(c.ColumnName, required.InternalName, StringComparison.Ordinal));
+            if (column is null && change.Kind == ChangeKind.Add && required.DefaultValue is null)
+            {
+                return $"required column '{required.InternalName}' is left empty, since {WhyNotWritten(change, required)}" +
+                    ". SharePoint's REST API would add the item without it, as the column has no default value. " +
+                    (change.Columns.IsWhole ? "Map a property to the column that can be written, and give it a value." : "Name it, and give it a value.");
+            }
+
+            if (column is not null && IsEmpty(column.Property.GetValue(change.Entity)))
+            {
+                return $"property '{change.Model.Name}.{column.Property.Name}' leaves required column '{required.InternalName}' empty. SharePoint's " +
+                    "REST API would store the item without a value. Give it a value" +
+                    (change.Kind == ChangeKind.Update ? ", or leave it out of the columns the Update names." : ".");
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Why an Add does not write a column.</summary>
+    private static string WhyNotWritten(PendingChange change, ColumnSchema column)
+    {
+        if (change.Model.ReadOnlyColumns.Contains(column.InternalName))
+        {
+            return "the model marks it read-only with HasReadOnlyColumn";
+        }
+
+        return change.Columns.IsWhole ? $"{change.Model.Name} maps no property to it" : "it is not among the columns the Add names";
+    }
+
+    /// <summary>
+    /// Whether a value leaves its column empty: <c>null</c>, empty text, no choices or ids, a Hyperlink without a URL, or a
+    /// managed metadata value without a term.
+    /// </summary>
+    private static bool IsEmpty(object? value) =>
+        value switch
+        {
+            null => true,
+            string text => text.Length == 0,
+            IFieldUrlValue link => string.IsNullOrEmpty(link.Url),
+            IFieldTaxonomyValue term => term.TermId == Guid.Empty,
+            IFieldUserValue person => person.LookupId <= 0,
+            IFieldValueCollection collection => collection.Values.All(v => v is IFieldLookupValue { LookupId: <= 0 }),
+            System.Collections.IEnumerable values => !values.GetEnumerator().MoveNext(),
+            _ => false,
+        };
+}

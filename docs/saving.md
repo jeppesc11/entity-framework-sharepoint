@@ -1,0 +1,264 @@
+# Saving
+
+`Add`, `Update` and `Remove` register a change. Nothing is sent until `SaveChangesAsync`, which sends the changes in batches of up to 100, and below the 2 MB SharePoint
+takes in one request. What is saved is what your objects hold at that moment. The examples use [the model from Scaffolding](scaffolding.md).
+
+```csharp
+var order = new Order { Title = "Chairs", Stage = "Planned", CustomerId = 1 };
+context.Orders.Add(order);
+await context.SaveChangesAsync(); // order.Id is now the new item's id.
+```
+
+Afterwards an object has its new id, but not what SharePoint filled in or rounded: read the item again for that.
+
+## Which columns are written
+
+- Changes are not tracked, so `Update` takes the columns to write: one, as in `o => o.Stage`, or several, as in `o => new { o.Stage, o.DueDate }`.
+- **`Update(order)` writes every column, and empties those that you did not read or fill in.** Use it only for an order that you read whole. For one from a form, name the
+  columns.
+- `Add(order)` writes every column too, and sends an empty property as empty. `Add` with columns, as in `Add(order, o => new { o.Title, o.CustomerId })`, has SharePoint give
+  the others their default values.
+- Some are never written, whatever you set them to: those SharePoint fills in itself (`Created`, `Modified`, `Author`, `Editor`), those it calculates, and those that you mark in
+  [`OnModelCreatingPartial`](scaffolding.md#your-own-code), with `model.Entity<Order>().HasReadOnlyColumn(o => o.ProductNumber)`. That goes for the column, whichever property you
+  set.
+- A lookup with several values may have [items that SharePoint does not tell of](querying.md#lookups-with-several-values). So `Update(shipment)` leaves such a lookup out if its ids
+  are as the context read them. They are written, and those items are removed from the lookup, in three cases: you changed the ids, you named them in the `Update`, or this
+  context did not read the shipment.
+
+## Related items
+
+Set the id, `CustomerId`. The related item, `Customer`, is never saved.
+
+- A new customer has no id until it is saved, so save it before its orders:
+
+```csharp
+var customer = new Customer { Title = "Tailspin Toys", City = "Odense" };
+context.Customers.Add(customer);
+await context.SaveChangesAsync();
+
+context.Orders.Add(new Order { Title = "Lamps", CustomerId = customer.Id });
+await context.SaveChangesAsync();
+```
+
+- If you read an order with `Include` and give it another `CustomerId`, set its `Customer` to that customer or to `null`. A save is refused while the two disagree.
+- A lookup with several values is saved as the list of ids it is to hold, and an empty list empties it. If you read `Orders` too, set them to `null` when you change the ids:
+
+```csharp
+var shipment = await context.Shipments.FirstAsync(s => s.Title == "Aarhus");
+shipment.OrdersIds = [.. shipment.OrdersIds!, 8]; // One more.
+context.Shipments.Update(shipment, s => s.OrdersIds);
+await context.SaveChangesAsync();
+```
+
+- Removing a customer leaves its orders as they are. They keep the id, and `Include` gives `null` for it.
+
+## Many at once
+
+`AddRange`, `UpdateRange` and `RemoveRange` take many items. Adds, updates and removes, also of several Lists and Sites, can be saved together. The changes of one Site are
+made in the order you registered them:
+
+```csharp
+var late = await context.Orders.Where(o => o.Stage == "Planned" && o.DueDate < DateTime.UtcNow).ToListAsync();
+late.ForEach(o => o.Stage = "In progress");
+context.Orders.UpdateRange(late, o => o.Stage);
+context.Orders.AddRange([new Order { Title = "Tables" }, new Order { Title = "Lamps" }]);
+await context.SaveChangesAsync();
+```
+
+- A save makes one change for each item. Name all the columns in one `Update`, or save in between. To take back an `Add` that is not saved yet, use
+  `context.DiscardPendingChange(order)`, not `Remove`.
+- SharePoint still makes the changes one by one: 100 new items took about 9 seconds, and 100 updates 6.
+
+## What is refused
+
+There are no transactions, and a change can be refused in two places.
+
+**The library refuses what it can see is wrong, before anything is sent.** `SaveChangesAsync` then throws an `InvalidOperationException` that names the property, and *nothing* is
+saved, the good changes neither. That goes for:
+
+- a required column that is left empty
+- a choice that the column does not have, in exactly those letters
+- a `DateTime` that does not say whether it is UTC or local
+- an item whose [version is not known](#items-that-this-context-did-not-read)
+- a `Customer` that is not the one `CustomerId` names
+- a content type that the List does not have
+- two changes to one item
+
+**SharePoint refuses the rest**, such as a text that is too long, a value that has to be unique, or an item that somebody else changed or removed. The other changes are saved
+all the same, and a `SaveChangesException` says what happened to each:
+
+```csharp
+try
+{
+    await context.SaveChangesAsync();
+}
+catch (SaveChangesException failure)
+{
+    foreach (var change in failure.Changes.Where(c => c.Outcome != ChangeOutcome.Succeeded))
+    {
+        var title = change.Entity is Order order ? order.Title : null; // The object that you registered.
+        Console.WriteLine($"{title}: {change}");
+    }
+}
+```
+
+| `Outcome` | What happened |
+|---|---|
+| `Succeeded` | SharePoint made the change. |
+| `Failed` | SharePoint refused it. `Error` has its `StatusCode`, `Code` and `Message`, and `IsVersionConflict` tells whether it was because someone else changed the item. |
+| `NotSent` | It was never sent: a batch before it got no answer, or the save was cancelled. |
+| `Unknown` | [SharePoint's answer never arrived](#when-no-answer-arrives), so nobody knows whether it made the change. |
+
+Either way, what was not saved stays registered, and the next save tries it again. Correct it, drop it with `context.DiscardPendingChange(entity)`, or go on with a new context.
+
+**Nobody checks** that a customer or a person with the id you set exists. SharePoint saves the id as it is, or leaves it out of a column with several values, without an error.
+
+## When somebody else was faster
+
+If somebody else changed the item since you read it, your update is refused, and nothing is overwritten. So it is if they saved at the very same moment. The check is for the
+whole item, whichever column they changed. It also holds for permanent deletes, but not for the recycle bin, from where an item can be restored.
+
+To go on, read the item again. That gives you another object, with what somebody else saved:
+
+```csharp
+var order = await context.Orders.FirstAsync(o => o.Title == "Chairs");
+order.Stage = "Closed";
+context.Orders.Update(order, o => o.Stage);
+try
+{
+    await context.SaveChangesAsync();
+}
+catch (SaveChangesException failure) when (failure.Changes.Any(c => c.IsVersionConflict))
+{
+    context.DiscardPendingChange(order); // It is still registered, and would be refused again.
+    var now = await context.Orders.FindAsync(order.Id);
+    if (now is { Stage: "In progress" }) // Is your change still right?
+    {
+        now.Stage = "Closed";
+        context.Orders.Update(now, o => o.Stage);
+        await context.SaveChangesAsync();
+    }
+}
+```
+
+### An edit form
+
+A form is loaded in one request and saved in another, with a context of its own. So the version of the order has to travel with the form. Give the class a property for it:
+
+```csharp
+using SharePoint.Lists;
+
+namespace Contoso.Sales;
+
+public partial class Order
+{
+    /// <summary>The version of the item this order was read as.</summary>
+    public int? Version { get; set; }
+}
+
+public partial class SalesContext
+{
+    partial void OnModelCreatingPartial(ListModelBuilder model) =>
+        model.Entity<Order>().HasVersion(o => o.Version);
+}
+```
+
+The save is then refused if somebody else changed the order in the meantime:
+
+```csharp
+using SharePoint.Lists;
+
+namespace Contoso.Sales;
+
+public sealed record OrderForm(int Id, int? Version, string? Stage, DateTime? DueDate);
+
+public sealed class OrderEditor(IListContextFactory<SalesContext> contexts)
+{
+    public async Task<OrderForm> LoadAsync(int id)
+    {
+        await using var context = contexts.Create();
+        var order = await context.Orders.SingleAsync(o => o.Id == id);
+        return new OrderForm(order.Id, order.Version, order.Stage, order.DueDate);
+    }
+
+    /// <summary>Saves the form. Returns false, and overwrites nothing, if somebody else changed the order.</summary>
+    public async Task<bool> SaveAsync(OrderForm form)
+    {
+        await using var context = contexts.Create();
+        var order = new Order { Id = form.Id, Version = form.Version, Stage = form.Stage, DueDate = form.DueDate };
+        context.Orders.Update(order, o => new { o.Stage, o.DueDate }); // The other columns are left alone.
+        try
+        {
+            await context.SaveChangesAsync();
+            return true;
+        }
+        catch (SaveChangesException failure) when (failure.Changes.Any(c => c.IsVersionConflict))
+        {
+            return false;
+        }
+    }
+}
+```
+
+- Check `IsVersionConflict`, not just that the change failed: it also fails if, for example, the order was deleted. That is not a conflict, and the exception goes on.
+- After a save, `order.Version` is the new version. Give it back to the form if that stays open, or the next save from it is refused.
+- A date from a form mostly does not say which time zone it is in, and is refused. Convert it from your user's to UTC first.
+
+### In a web API
+
+The version is what HTTP calls an ETag: send `Version` as the `ETag`, and take it back from `If-Match`. As in the edit form, no read is needed before the update. These are the
+answers a client expects:
+
+| What the save gives | Status |
+|---|---|
+| A change with `IsVersionConflict` | `412 Precondition Failed` |
+| A change whose `Error.StatusCode` is `404`, or `400` for a `Remove` | `404 Not Found`: the item is not there |
+| An `InvalidOperationException` | `400 Bad Request`, if the values came from the client |
+
+Every asynchronous method takes a `CancellationToken`. A save that is cancelled stops between two batches: what was sent by then is saved, and a `SaveChangesException` says which.
+If nothing was sent yet, it throws an `OperationCanceledException`, and nothing is saved.
+Give each request a context of its own, as a scoped service is: a second save on one context while the first runs is refused.
+
+### Items that this context did not read
+
+A context knows the version of every item that it read or added. For any other object, such as one from a form or from another context, an update is refused, unless the object
+has its version, as above, or you overwrite on purpose.
+
+To write a few columns without reading the item first, pass `overwrite: true`. There is no version check then: if somebody else changed those columns, their change is lost,
+without an error. The columns must be named:
+
+```csharp
+context.Orders.Update(new Order { Id = 5, Stage = "Closed" }, o => o.Stage, overwrite: true);
+```
+
+## Removing
+
+`Remove(order)` moves the item to the recycle bin. It needs only the id, as in `Remove(new Order { Id = 5 })`, and checks no version. `Remove(order, permanently: true)` deletes
+the item for good, and needs its version, as an update does. The library does not look into the recycle bin: restore an item, or empty the bin, in SharePoint.
+
+## When no answer arrives
+
+If the connection breaks while SharePoint works, nobody knows whether it made the changes of that batch. They get the outcome `Unknown`, are never sent again by themselves, and no
+save sends anything until you have dealt with them:
+
+1. Read the item again. One that you added has no id yet: look for it by something that only it has.
+2. Drop the change with `context.DiscardPendingChange(entity)`.
+3. If it was not made, make it again, for an update on the object that you just read.
+
+## People
+
+A Person column holds the id that the user has on that Site, and so does its property. `EnsureUsersAsync` gives the ids by e-mail or login name. It adds a person that the Site
+does not know yet to its list of users, which gives no access to anything. Someone it cannot find is not in the result:
+
+```csharp
+var ids = await context.EnsureUsersAsync("Sales", ["ann@contoso.com", "bo@contoso.com"]);
+if (ids.TryGetValue("ann@contoso.com", out var ann))
+{
+    Console.WriteLine(ann);
+}
+```
+
+## Content types
+
+To choose the content type of an item, or read it, add a property `string? ContentTypeId` to the class, in [your own code](scaffolding.md#your-own-code). It takes the id the
+content type has on the List or on the Site. Without one, a new item gets the List's default. Filter on it with `==` or, for a Site's content type, `StartsWith`.

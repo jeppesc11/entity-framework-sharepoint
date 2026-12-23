@@ -1,0 +1,103 @@
+using System.Globalization;
+using System.Text;
+
+namespace SharePoint.Lists.Scaffolding;
+
+/// <summary>Writes the file of one Entity.</summary>
+internal static class EntityFile
+{
+    /// <param name="entity">The Entity.</param>
+    /// <param name="entities">Every Entity, among them those its navigations lead to.</param>
+    /// <param name="options">What the generated code is called.</param>
+    public static string Write(ScaffoldedEntity entity, IReadOnlyList<ScaffoldedEntity> entities, ScaffoldOptions options)
+    {
+        var code = new StringBuilder();
+        code.Append(
+            CultureInfo.InvariantCulture,
+            $$"""
+            {{CSharpText.Header}}
+
+            {{Usings(entity)}}namespace {{options.Namespace}};
+
+            /// <summary>An item of the List <c>{{CSharpText.Comment(entity.List.Schema.Url)}}</c>.</summary>
+            public partial class {{entity.Name}}
+            {
+                /// <summary>The item's id.</summary>
+                public int Id { get; set; }
+
+            """);
+        foreach (var property in entity.Properties)
+        {
+            var column = CSharpText.Comment(property.Column.DisplayName);
+            if (property.Ids is not { } ids)
+            {
+                Append(column, property.Type, property.Name);
+                continue;
+            }
+
+            var saved = ColumnTypes.IsMultiValueLookup(property.Column) ? "the items' ids, which are what is saved" : "the item's id, which is what is saved";
+            Append($"{column}: {saved}.", ids.Type, ids.Name);
+            Append($"{column}: {Included(property.Column, entities.First(e => entity.List.PointsAt(e.List, property.Column)))}", property.Type, property.Name);
+
+            void Append(string summary, PropertyType type, string name) =>
+                code.Append(
+                    CultureInfo.InvariantCulture,
+                    $$"""
+
+                        /// <summary>{{summary}}</summary>
+                    {{Remarks(property.Column)}}    public {{type.Name}} {{name}} { get; set; }
+
+                    """);
+        }
+
+        return code.Append("}\n").ToString().ReplaceLineEndings("\n");
+    }
+
+    /// <summary>
+    /// What a navigation holds, and what <c>Include</c> comes to there. Whether SharePoint joins the item or the library fetches it separately makes no
+    /// difference to the code that includes it, so this is where a developer sees it while writing that (ADR 0008).
+    /// </summary>
+    /// <param name="lookup">The lookup column it follows.</param>
+    /// <param name="referenced">The Entity it leads to.</param>
+    private static string Included(ColumnSchema lookup, ScaffoldedEntity referenced)
+    {
+        if (ColumnTypes.IsMultiValueLookup(lookup))
+        {
+            return "the items themselves, which <c>Include</c> fills. They are fetched separately, since SharePoint cannot join through a lookup with several values.";
+        }
+
+        return "the item itself, which <c>Include</c> fills. SharePoint joins it" +
+            (referenced.Properties.All(p => ColumnTypes.ComesWithJoin(p.Column)) ? "." : ", but columns such as choices, people and lookups are fetched separately.");
+    }
+
+    /// <summary>What a column takes: whether a value is required, and its choices. Empty if there is nothing to say.</summary>
+    private static string Remarks(ColumnSchema column)
+    {
+        var remarks = new List<string>();
+        if (column.Required)
+        {
+            remarks.Add("Required.");
+        }
+
+        if (column.Choices.Count > 0)
+        {
+            remarks.Add($"Choices: {string.Join(", ", column.Choices.Select(c => $"<c>{CSharpText.Comment(c)}</c>"))}.");
+        }
+
+        return remarks.Count == 0 ? "" : $"    /// <remarks>{string.Join(' ', remarks)}</remarks>\n";
+    }
+
+    /// <summary>The using directives the properties' types need, and an empty line after them, if any.</summary>
+    private static string Usings(ScaffoldedEntity entity)
+    {
+        var usings = entity.Properties
+            .Select(p => p.Type.Namespace)
+            .OfType<string>()
+            .Distinct()
+            .OrderBy(n => n.StartsWith("System", StringComparison.Ordinal) ? 0 : 1)
+            .ThenBy(n => n, StringComparer.Ordinal)
+            .Select(n => $"using {n};\n")
+            .ToList();
+        return usings.Count == 0 ? "" : string.Concat(usings) + "\n";
+    }
+}

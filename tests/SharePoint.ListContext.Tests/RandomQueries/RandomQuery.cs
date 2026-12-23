@@ -1,0 +1,359 @@
+using System.Globalization;
+using System.Linq.Expressions;
+using System.Reflection;
+using PnP.Core.Model.SharePoint;
+using SharePoint.Lists.Modeling;
+using SharePoint.Lists.Querying;
+
+namespace SharePoint.Lists.Tests.RandomQueries;
+
+/// <summary>
+/// The parts of a query, made at random for a model: what it filters by, orders by, includes and selects. It compares with values the
+/// items hold, so that it finds some of them.
+/// </summary>
+/// <param name="model">The model.</param>
+/// <param name="items">The items to query.</param>
+/// <param name="random">What it is made from.</param>
+/// <param name="isWide">
+/// Whether it follows every lookup, so that a few includes pass SharePoint's lookup column threshold. Else it follows a few navigations
+/// of each Entity, whatever their kind, so that its paths often meet.
+/// </param>
+/// <param name="describe">A method of the application's, that reads all that an Entity holds.</param>
+internal sealed class RandomQuery(ListModel model, RandomItems items, Random random, bool isWide, Func<object?, string> describe)
+{
+    /// <summary>How many navigations away a selector reads something: one is what most selectors do.</summary>
+    private static readonly int[] Steps = [0, 1, 1, 2, 3];
+
+    private static readonly ExpressionType[] Equalities = [ExpressionType.Equal, ExpressionType.NotEqual];
+
+    private static readonly ExpressionType[] Inequalities =
+        [ExpressionType.LessThan, ExpressionType.LessThanOrEqual, ExpressionType.GreaterThan, ExpressionType.GreaterThanOrEqual];
+
+    /// <summary>The navigations it follows of each Entity, of those that lead to one item.</summary>
+    private readonly Dictionary<EntityModel, List<Relationship>> _singles = model.Entities.ToDictionary(entity => entity, entity => FollowedOf(entity, random, isWide));
+
+    /// <summary>The properties an Entity holds a value of its own in: its id, its columns, and the ids of what its lookups point at.</summary>
+    public static IReadOnlyList<PropertyInfo> ValuesOf(EntityModel entity) =>
+        [entity.IdProperty, .. entity.Columns.Select(column => column.Property), .. entity.LookupsWithIdProperty.Select(lookup => lookup.IdProperty!)];
+
+    public Expression<Func<T, bool>> Condition<T>()
+    {
+        var parameter = Expression.Parameter(typeof(T), "x");
+        return Expression.Lambda<Func<T, bool>>(Condition(parameter, model.GetEntity(typeof(T)), depth: 2), parameter);
+    }
+
+    /// <summary>A selector of a few things, each of them read as <see cref="Read"/> does.</summary>
+    public Expression<Func<T, object?[]>> Selector<T>()
+    {
+        var parameter = Expression.Parameter(typeof(T), "x");
+        var read = Enumerable.Range(0, random.Next(1, 7)).Select(_ => Expression.Convert(Read(parameter, model.GetEntity(typeof(T))), typeof(object))).ToList();
+        return Expression.Lambda<Func<T, object?[]>>(Expression.NewArrayInit(typeof(object), read), parameter);
+    }
+
+    /// <summary>Up to two columns to order by, and whether down.</summary>
+    public IReadOnlyList<(PropertyInfo Property, bool Descending)> Orderings(EntityModel entity)
+    {
+        var sorted = entity.Columns.Where(column => IsOrdered(column) || RandomItems.TypeOf(column) is FieldType.Text).Select(column => column.Property).ToList();
+        return Enumerable.Range(0, random.Next(3)).Select(_ => random.Pick(sorted)).Distinct().Select(property => (property, random.Next(2) == 0)).ToList();
+    }
+
+    /// <summary>A path to include: up to three navigations, each of which leads to one item or to several. Empty for an Entity without any.</summary>
+    public IReadOnlyList<Relationship> Path(EntityModel entity)
+    {
+        var path = new List<Relationship>();
+        for (var steps = random.Next(1, 4); steps > 0; steps--)
+        {
+            var several = random.Next(4) == 0 ? SeveralOf(entity) : null;
+            if (several is null && _singles[entity].Count == 0)
+            {
+                break;
+            }
+
+            path.Add(several ?? random.Pick(_singles[entity]));
+            entity = path[^1].Referenced;
+        }
+
+        return path;
+    }
+
+    private static List<Relationship> FollowedOf(EntityModel entity, Random random, bool isWide) =>
+        isWide
+            ? [.. entity.Relationships.OfType<SingleLookupRelationship>()]
+            : [.. entity.Relationships.Where(relationship => relationship is not MultiLookupRelationship).OrderBy(_ => random.Next()).Take(random.Next(1, 4))];
+
+    /// <summary>The navigation of an Entity that leads to several items, if it has one.</summary>
+    private static MultiLookupRelationship? SeveralOf(EntityModel entity) => entity.Relationships.OfType<MultiLookupRelationship>().FirstOrDefault();
+
+    /// <summary>Whether a column holds what one can be before another of: a number or an instant, but no person.</summary>
+    private static bool IsOrdered(ColumnMapping column) => RandomItems.TypeOf(column) is FieldType.Number or FieldType.Currency or FieldType.DateTime;
+
+    /// <summary>Comparisons put together with and, or and not.</summary>
+    private Expression Condition(Expression from, EntityModel entity, int depth)
+    {
+        if (depth == 0 || random.Next(2) == 0)
+        {
+            return Comparison(from, entity);
+        }
+
+        var one = Condition(from, entity, depth - 1);
+        return random.Next(5) switch
+        {
+            0 => Expression.Not(one),
+            1 or 2 => Expression.AndAlso(one, Condition(from, entity, depth - 1)),
+            _ => Expression.OrElse(one, Condition(from, entity, depth - 1)),
+        };
+    }
+
+    private Expression Comparison(Expression from, EntityModel entity)
+    {
+        // Only one that follows a lookup can be compared with null.
+        var (singles, lookups) = (_singles[entity], _singles[entity].OfType<SingleLookupRelationship>().ToList());
+        switch (random.Next(10))
+        {
+            case 0 when lookups.Count > 0:
+                var asked = random.Pick(lookups);
+                return WithNull(Expression.Property(from, asked.IdProperty is { } id && random.Next(2) == 0 ? id : asked.Navigation));
+
+            case 1 when SeveralOf(entity) is { IdProperty: { } ids }:
+                return OneOfSeveral(Expression.Property(from, ids));
+
+            case 6 when SeveralOf(entity) is { } several:
+                return AnyOfSeveral(Expression.Property(from, several.Navigation), several.Referenced);
+
+            // As a careful caller has it: x.Office != null && x.Office.City == "a", or x.Office == null || x.Office.City == "a".
+            case 2 when lookups.Count > 0:
+                var lookup = random.Pick(lookups);
+                var (none, there) = (Expression.Constant(null, lookup.Referenced.ClrType), Related(from, lookup));
+                return random.Next(2) == 0
+                    ? Expression.AndAlso(Expression.NotEqual(Expression.Property(from, lookup.Navigation), none), there)
+                    : Expression.OrElse(Expression.Equal(Expression.Property(from, lookup.Navigation), none), there);
+
+            // A filter follows one Relationship at most.
+            case 3 or 4 or 5 when singles.Count > 0:
+                return Related(from, random.Pick(singles));
+
+            default:
+                return Comparison(from, entity, random.Pick(ValuesOf(entity)));
+        }
+    }
+
+    /// <summary>Whether several ids hold one, or one of some, or any at all.</summary>
+    private MethodCallExpression OneOfSeveral(Expression ids)
+    {
+        var one = Expression.Parameter(typeof(int), "id");
+        return random.Next(4) switch
+        {
+            0 => Call(nameof(Enumerable.Any), ids),
+            1 => Call(nameof(Enumerable.Contains), ids, Expression.Constant(random.Next(1, RandomItems.Each + 1))),
+            2 => Call(nameof(Enumerable.Any), ids, Expression.Lambda<Func<int, bool>>(Call(nameof(Enumerable.Contains), Some(), one), one)),
+            _ => Call(nameof(Enumerable.Any), Some(), Expression.Lambda<Func<int, bool>>(Call(nameof(Enumerable.Contains), ids, one), one)),
+        };
+
+        ConstantExpression Some() => Expression.Constant(Enumerable.Range(0, random.Next(4)).Select(_ => random.Next(1, RandomItems.Each + 1)).ToArray());
+        static MethodCallExpression Call(string method, params Expression[] arguments) => Expression.Call(typeof(Enumerable), method, [typeof(int)], arguments);
+    }
+
+    /// <summary>Whether a navigation leads to several items one of which meets a condition on the values it holds itself, or to any at all.</summary>
+    private MethodCallExpression AnyOfSeveral(Expression navigation, EntityModel entity)
+    {
+        if (random.Next(5) == 0)
+        {
+            return Expression.Call(typeof(Enumerable), nameof(Enumerable.Any), [entity.ClrType], navigation);
+        }
+
+        var item = Expression.Parameter(entity.ClrType, "i");
+        var condition = Comparison(item, entity, random.Pick(ValuesOf(entity)));
+        if (random.Next(3) == 0)
+        {
+            var other = Comparison(item, entity, random.Pick(ValuesOf(entity)));
+            condition = random.Next(2) == 0 ? Expression.AndAlso(condition, other) : Expression.OrElse(condition, other);
+        }
+
+        return Expression.Call(typeof(Enumerable), nameof(Enumerable.Any), [entity.ClrType], navigation, Expression.Lambda(condition, item));
+    }
+
+    /// <summary>A comparison of a property of the Entity a Relationship leads to.</summary>
+    private Expression Related(Expression from, Relationship related) =>
+        Comparison(Expression.Property(from, related.Navigation), related.Referenced, random.Pick(ValuesOf(related.Referenced)));
+
+    /// <summary>A comparison of a property with a value that some item holds in it.</summary>
+    private Expression Comparison(Expression from, EntityModel entity, PropertyInfo property)
+    {
+        var value = Value(from, property);
+        if (value.Type == typeof(IFieldLookupValue))
+        {
+            return WithNull(value);
+        }
+
+        var held = Enumerable.Range(0, random.Next(1, 5)).Select(_ => property.GetValue(random.Pick(items.Of(entity)))).ToArray();
+        if (random.Next(4) == 0)
+        {
+            var several = Array.CreateInstance(value.Type, held.Length);
+            held.CopyTo(several, 0);
+            return Expression.Call(typeof(Enumerable), nameof(Enumerable.Contains), [value.Type], Expression.Constant(several), value);
+        }
+
+        var isOrdered = property == entity.IdProperty || entity.FindLookupByIdProperty(property.Name) is not null
+            || entity.Columns.Any(column => column.Property == property && IsOrdered(column));
+        return held[0] switch
+        {
+            null => WithNull(value),
+            string text when random.Next(2) == 0 => WithPart(value, text),
+
+            // C# compares enums by their numbers.
+            Enum choice => Expression.MakeBinary(
+                random.Pick(Equalities), Expression.Convert(value, typeof(int?)), Expression.Constant(Convert.ToInt32(choice, CultureInfo.InvariantCulture), typeof(int?))),
+
+            // SharePoint keeps whole seconds, but a query may ask for what is before or after a part of one.
+            DateTime instant when random.Next(2) == 0 => Expression.MakeBinary(
+                random.Pick(Inequalities), value, Expression.Constant(instant.AddMilliseconds(random.Next(2) * 500), value.Type)),
+            var one => Expression.MakeBinary(random.Pick(isOrdered && random.Next(2) == 0 ? Inequalities : Equalities), value, Expression.Constant(one, value.Type)),
+        };
+    }
+
+    private BinaryExpression WithNull(Expression value) => Expression.MakeBinary(random.Pick(Equalities), value, Expression.Constant(null, value.Type));
+
+    private MethodCallExpression WithPart(Expression text, string held)
+    {
+        var at = random.Next(1, held.Length);
+        return random.Next(2) == 0
+            ? Expression.Call(text, nameof(string.StartsWith), null, Expression.Constant(held[..at].Trim()))
+            : Expression.Call(text, nameof(string.Contains), null, Expression.Constant(held[at..].Trim()));
+    }
+
+    /// <summary>
+    /// What a selector reads, some navigations away: a value, the id of what they lead to, whether they lead on, or an Entity whole,
+    /// or several, or any of these of each of several, or of the first. Each is fetched in a way of its own, and is as likely as the others.
+    /// </summary>
+    private Expression Read(Expression from, EntityModel entity)
+    {
+        for (var steps = random.Pick(Steps); steps > 0 && _singles[entity].Count > 0; steps--)
+        {
+            var next = random.Pick(_singles[entity]);
+            (from, entity) = (Expression.Property(from, next.Navigation), next.Referenced);
+        }
+
+        if (random.Next(4) == 0 && SeveralOf(entity) is { } goneOnFrom)
+        {
+            var alike = _singles[entity].Where(single => single.Referenced == goneOnFrom.Referenced).ToList();
+            var several = Expression.Property(from, goneOnFrom.Navigation);
+            return alike.Count > 0 && random.Next(3) == 0
+                ? Expression.Call(typeof(Enumerable), nameof(Enumerable.Contains), [goneOnFrom.Referenced.ClrType], several, Expression.Property(from, random.Pick(alike).Navigation))
+                : ReadOfSeveral(several, goneOnFrom.Referenced);
+        }
+
+        return random.Next(4) switch
+        {
+            0 => Value(from, entity.IdProperty),
+            1 when _singles[entity] is { Count: > 0 } singles => WithNull(Expression.Property(from, random.Pick(singles).Navigation)),
+
+            // The query's own Entity more rarely: whole, it holds whatever else the selector reads of it.
+            2 when from is not ParameterExpression || random.Next(4) == 0 => from,
+            2 when SeveralOf(entity) is { } several => Expression.Property(from, several.Navigation),
+            3 when SeveralOf(entity) is { IdProperty: { } ids } && random.Next(4) == 0 => Expression.Property(from, ids),
+            _ => Value(from, random.Pick(ValuesOf(entity))),
+        };
+    }
+
+    /// <summary>
+    /// What a selector reads of several items: something of each, or of the first, how many of them lack a value, how many different ones they lead
+    /// to, or what a method of the application's makes of each, which a query cannot see.
+    /// </summary>
+    private Expression ReadOfSeveral(Expression several, EntityModel entity)
+    {
+        var (item, type) = (Expression.Parameter(entity.ClrType, "i"), entity.ClrType);
+        switch (random.Next(9))
+        {
+            case 0 or 1:
+                return Read(Expression.Call(typeof(Enumerable), nameof(Enumerable.FirstOrDefault), [type], several), entity);
+
+            case 2:
+                var nullable = RandomItems.OwnColumnsOf(entity).Select(column => column.Property).Where(property => PropertyTypes.CanBeNull(property.PropertyType)).ToList();
+                return Expression.Call(typeof(Enumerable), nameof(Enumerable.Count), [type], several, Expression.Lambda(WithNull(Expression.Property(item, random.Pick(nullable))), item));
+
+            case 3 or 4 when _singles[entity].Count > 0:
+                var next = random.Pick(_singles[entity]);
+                var led = Expression.Call(typeof(Enumerable), nameof(Enumerable.Select), [type, next.Referenced.ClrType], several, Expression.Lambda(Expression.Property(item, next.Navigation), item));
+                var different = Expression.Call(typeof(Enumerable), nameof(Enumerable.Distinct), [next.Referenced.ClrType], led);
+                return Expression.Call(typeof(Enumerable), nameof(Enumerable.Count), [next.Referenced.ClrType], different);
+
+            case 5:
+                var unseen = describe.Method.CreateDelegate(typeof(Func<,>).MakeGenericType(type, typeof(string)), describe.Target);
+                return Expression.Call(typeof(Enumerable), nameof(Enumerable.Select), [type, typeof(string)], several, Expression.Constant(unseen));
+
+            default:
+                var read = Read(item, entity);
+                return Expression.Call(typeof(Enumerable), nameof(Enumerable.Select), [type, read.Type], several, Expression.Lambda(read, item));
+        }
+    }
+
+    /// <summary>A property as one reads it: made nullable where it is read through a navigation, which may lead nowhere.</summary>
+    private static Expression Value(Expression from, PropertyInfo property)
+    {
+        var value = Expression.Property(from, property);
+        return from is ParameterExpression || PropertyTypes.CanBeNull(property.PropertyType)
+            ? value
+            : Expression.Convert(value, typeof(Nullable<>).MakeGenericType(property.PropertyType));
+    }
+}
+
+/// <summary>Adds the parts of a <see cref="RandomQuery"/> that have no expression of their own to a query, or to Entities in memory.</summary>
+internal static class RandomQueryExtensions
+{
+    public static IListQueryable<T> By<T>(this IListQueryable<T> query, IReadOnlyList<(PropertyInfo Property, bool Descending)> orderings)
+    {
+        var expression = query.Expression;
+        for (var i = 0; i < orderings.Count; i++)
+        {
+            var (property, descending) = orderings[i];
+            var method = (i == 0 ? nameof(Queryable.OrderBy) : nameof(Queryable.ThenBy)) + (descending ? "Descending" : "");
+            var parameter = Expression.Parameter(typeof(T), "x");
+            var key = Expression.Lambda(Expression.Property(parameter, property), parameter);
+            expression = Expression.Call(typeof(Queryable), method, [typeof(T), property.PropertyType], expression, Expression.Quote(key));
+        }
+
+        return (IListQueryable<T>)query.Provider.CreateQuery<T>(expression);
+    }
+
+    /// <summary>Orders Entities, of which <paramref name="id"/> gives the id, as SharePoint does: by id where the orderings do not tell.</summary>
+    public static IEnumerable<T> By<T>(this IEnumerable<T> entities, IReadOnlyList<(PropertyInfo Property, bool Descending)> orderings, Func<T, int> id)
+    {
+        var ordered = entities.OrderBy(_ => 0);
+        foreach (var (property, descending) in orderings)
+        {
+            ordered = descending
+                ? ordered.ThenByDescending(entity => property.GetValue(entity), FieldOrder.Instance)
+                : ordered.ThenBy(entity => property.GetValue(entity), FieldOrder.Instance);
+        }
+
+        return ordered.ThenBy(id);
+    }
+
+    /// <summary>Includes what a path leads to: its first navigation with <c>Include</c>, and the others with <c>ThenInclude</c>.</summary>
+    public static IListQueryable<T> Include<T>(this IListQueryable<T> query, IReadOnlyList<Relationship> path)
+    {
+        var expression = query.Expression;
+        Type? included = null;
+        foreach (var relationship in path)
+        {
+            var navigation = relationship.Navigation;
+            var parameter = Expression.Parameter(included ?? typeof(T), "x");
+            var method = included is null
+                ? QueryMarkers.IncludeMethod.MakeGenericMethod(typeof(T), navigation.PropertyType)
+                : QueryMarkers.ThenIncludeMethod.MakeGenericMethod(typeof(T), included, navigation.PropertyType);
+            expression = Expression.Call(method, expression, Expression.Quote(Expression.Lambda(Expression.Property(parameter, navigation), parameter)));
+            included = relationship.Referenced.ClrType;
+        }
+
+        return (IListQueryable<T>)query.Provider.CreateQuery<T>(expression);
+    }
+}
+
+/// <summary>The order SharePoint sorts the values of a column in: empty ones first, and text regardless of case.</summary>
+internal sealed class FieldOrder : IComparer<object?>
+{
+    public static readonly FieldOrder Instance = new();
+
+    public int Compare(object? x, object? y) =>
+        x is string left && y is string right ? StringComparer.OrdinalIgnoreCase.Compare(left, right) : Comparer<object>.Default.Compare(x, y);
+}

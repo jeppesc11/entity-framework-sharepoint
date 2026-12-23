@@ -1,0 +1,136 @@
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
+using SharePoint.Lists.Gateway;
+
+namespace SharePoint.Lists;
+
+/// <summary>
+/// The Site bindings and services of one <see cref="ListContext"/>: every Site Role it queries is bound to exactly one Site (ADR 0004).
+/// </summary>
+public sealed class ListContextOptions
+{
+    /// <summary>How long a List's schema is kept unless <see cref="KeepListSchemasFor"/> says otherwise.</summary>
+    internal static readonly TimeSpan DefaultSchemaLifetime = TimeSpan.FromMinutes(10);
+
+    private readonly Dictionary<string, Uri> _siteBindings = new(StringComparer.Ordinal);
+
+    private TimeSpan? _schemaLifetime;
+
+    internal IReadOnlyDictionary<string, Uri> SiteBindings => _siteBindings;
+
+    /// <summary>Creates the SharePoint gateway of one List Context; called once per List Context.</summary>
+    internal Func<ISharePointGateway>? CreateGateway { get; private set; }
+
+    internal ILoggerFactory? LoggerFactory { get; private set; }
+
+    /// <summary>Whether queries allow incremental results unless they say otherwise.</summary>
+    internal bool AllowIncrementalResults { get; private set; }
+
+    /// <summary>
+    /// Makes every query of the List Context allow incremental results
+    /// (<see cref="ListQueryableExtensions.AllowIncrementalResults{TEntity}"/>), the way Entity Framework lets a default tracking behaviour be
+    /// set once. A query opts out with <see cref="ListQueryableExtensions.WithoutIncrementalResults{TEntity}"/>.
+    /// </summary>
+    public ListContextOptions AllowIncrementalResultsByDefault()
+    {
+        AllowIncrementalResults = true;
+        return this;
+    }
+
+    /// <summary>How long a List's schema, kept for the process, serves this List Context before it is read again.</summary>
+    internal TimeSpan SchemaLifetime => _schemaLifetime ?? DefaultSchemaLifetime;
+
+    /// <summary>Tells how old a List's schema is.</summary>
+    internal TimeProvider Clock { get; private set; } = TimeProvider.System;
+
+    /// <summary>
+    /// Sets how long the List Context uses a List's schema (its columns, their types, choices and required flags) before
+    /// reading it from SharePoint again: 10 minutes unless set. The schema is kept for the process and shared by its List
+    /// Contexts, so reading it again costs one request per List and Site Role each time. A change made to a List in
+    /// SharePoint is seen after at most this long; a save about to refuse a value because of the schema reads it again
+    /// first, whatever its age. <see cref="TimeSpan.MaxValue"/> keeps schemas for the life of the process.
+    /// </summary>
+    /// <param name="lifetime">How long; more than zero.</param>
+    public ListContextOptions KeepListSchemasFor(TimeSpan lifetime)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(lifetime, TimeSpan.Zero);
+        _schemaLifetime = lifetime;
+        return this;
+    }
+
+    /// <summary>Binds a Site Role to the Site that fills it for this List Context.</summary>
+    /// <param name="siteRole">The Site Role, as named in the model, e.g. <c>CustomerSite</c>.</param>
+    /// <param name="siteUrl">The absolute URL of the Site.</param>
+    public ListContextOptions BindSiteRole(string siteRole, Uri siteUrl)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(siteRole);
+        ArgumentNullException.ThrowIfNull(siteUrl);
+        if (!siteUrl.IsAbsoluteUri || (siteUrl.Scheme != Uri.UriSchemeHttps && siteUrl.Scheme != Uri.UriSchemeHttp))
+        {
+            throw new ArgumentException($"The Site URL bound to Site Role '{siteRole}' must be an absolute http(s) URL, but was '{siteUrl}'.", nameof(siteUrl));
+        }
+
+        _siteBindings[siteRole] = siteUrl;
+        return this;
+    }
+
+    /// <summary>
+    /// Binds every Site Role listed under <c>SiteRoles</c> in a configuration section, e.g.
+    /// <c>{ "SiteRoles": { "Hub": "https://contoso.sharepoint.com/sites/hub" } }</c>.
+    /// </summary>
+    internal ListContextOptions BindSiteRoles(IConfiguration configuration)
+    {
+        foreach (var setting in configuration.GetSection("SiteRoles").GetChildren())
+        {
+            if (!Uri.TryCreate(setting.Value, UriKind.Absolute, out var siteUrl))
+            {
+                throw new InvalidOperationException(
+                    $"The Site URL bound to Site Role '{setting.Key}' in configuration ('{setting.Path}') must be an absolute URL, but was '{setting.Value}'.");
+            }
+
+            BindSiteRole(setting.Key, siteUrl);
+        }
+
+        return this;
+    }
+
+    /// <summary>
+    /// Takes over what a List Context sets itself in <see cref="ListContext.OnConfiguring"/>, except where these options set it already:
+    /// the application has the last word on which Site is read and written.
+    /// </summary>
+    internal void FillInFrom(ListContextOptions own)
+    {
+        foreach (var (siteRole, siteUrl) in own._siteBindings)
+        {
+            _siteBindings.TryAdd(siteRole, siteUrl);
+        }
+
+        AllowIncrementalResults |= own.AllowIncrementalResults;
+        _schemaLifetime ??= own._schemaLifetime;
+    }
+
+    /// <summary>Uses one gateway instance for every List Context created with these options.</summary>
+    internal ListContextOptions UseGateway(ISharePointGateway gateway)
+    {
+        ArgumentNullException.ThrowIfNull(gateway);
+        return UseGateway(() => gateway);
+    }
+
+    internal ListContextOptions UseGateway(Func<ISharePointGateway> createGateway)
+    {
+        CreateGateway = createGateway;
+        return this;
+    }
+
+    internal ListContextOptions UseLoggerFactory(ILoggerFactory loggerFactory)
+    {
+        LoggerFactory = loggerFactory;
+        return this;
+    }
+
+    internal ListContextOptions UseClock(TimeProvider clock)
+    {
+        Clock = clock;
+        return this;
+    }
+}

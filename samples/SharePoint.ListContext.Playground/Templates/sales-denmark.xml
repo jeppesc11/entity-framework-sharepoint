@@ -1,0 +1,197 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A sales Site of the documentation's example. A customer's number in an order, and an order's in a shipment, is its id: they are numbered from 1, as they come here. -->
+<pnp:Provisioning xmlns:pnp="http://schemas.dev.office.com/PnP/2022/09/ProvisioningSchema">
+  <pnp:Preferences Generator="By hand" />
+  <pnp:Templates ID="PLAYGROUND-SALES-DENMARK-TEMPLATES">
+    <pnp:ProvisioningTemplate ID="PLAYGROUND-SALES-DENMARK" Version="1" BaseSiteTemplate="SITEPAGEPUBLISHING#0" Scope="RootSite">
+      <pnp:Lists>
+        <pnp:ListInstance Title="Customers" Url="Lists/Customers" TemplateType="100" EnableVersioning="true" OnQuickLaunch="true">
+          <pnp:Views RemoveExistingViews="true">
+            <View DefaultView="TRUE" MobileView="TRUE" MobileDefaultView="TRUE" Type="HTML" DisplayName="All Items" Url="{site}/Lists/Customers/AllItems.aspx" BaseViewID="1">
+              <Query><OrderBy><FieldRef Name="ID" /></OrderBy></Query>
+              <ViewFields><FieldRef Name="LinkTitle" /><FieldRef Name="City" /></ViewFields>
+              <RowLimit Paged="TRUE">30</RowLimit>
+            </View>
+          </pnp:Views>
+          <pnp:Fields>
+            <Field ID="{5b8f2c1e-6a0d-4a53-9d0e-0c6c1f5a7e03}" Type="Text" Name="City" StaticName="City" DisplayName="City" />
+          </pnp:Fields>
+          <pnp:DataRows KeyColumn="Title" UpdateBehavior="Skip">
+            <pnp:DataRow>
+              <pnp:DataValue FieldName="Title">Fabrikam</pnp:DataValue>
+              <pnp:DataValue FieldName="City">Aarhus</pnp:DataValue>
+            </pnp:DataRow>
+            <pnp:DataRow>
+              <pnp:DataValue FieldName="Title">Northwind</pnp:DataValue>
+              <pnp:DataValue FieldName="City">Copenhagen</pnp:DataValue>
+            </pnp:DataRow>
+            <pnp:DataRow>
+              <pnp:DataValue FieldName="Title">Adventure Works</pnp:DataValue>
+              <pnp:DataValue FieldName="City">Aarhus</pnp:DataValue>
+            </pnp:DataRow>
+            <pnp:DataRow>
+              <pnp:DataValue FieldName="Title">Tailspin Toys</pnp:DataValue>
+              <pnp:DataValue FieldName="City">Odense</pnp:DataValue>
+            </pnp:DataRow>
+            <pnp:DataRow>
+              <pnp:DataValue FieldName="Title">Wingtip Toys</pnp:DataValue>
+              <pnp:DataValue FieldName="City">Aalborg</pnp:DataValue>
+            </pnp:DataRow>
+            <pnp:DataRow>
+              <pnp:DataValue FieldName="Title">Litware</pnp:DataValue>
+              <pnp:DataValue FieldName="City">Aarhus</pnp:DataValue>
+            </pnp:DataRow>
+            <pnp:DataRow>
+              <pnp:DataValue FieldName="Title">Proseware</pnp:DataValue>
+              <pnp:DataValue FieldName="City">Esbjerg</pnp:DataValue>
+            </pnp:DataRow>
+          </pnp:DataRows>
+        </pnp:ListInstance>
+        <pnp:ListInstance Title="Orders" Url="Lists/Orders" TemplateType="100" EnableVersioning="true" OnQuickLaunch="true">
+          <pnp:Views RemoveExistingViews="true">
+            <View DefaultView="TRUE" MobileView="TRUE" MobileDefaultView="TRUE" Type="HTML" DisplayName="All Items" Url="{site}/Lists/Orders/AllItems.aspx" BaseViewID="1">
+              <Query><OrderBy><FieldRef Name="ID" /></OrderBy></Query>
+              <ViewFields><FieldRef Name="LinkTitle" /><FieldRef Name="Due_x0020_Date" /><FieldRef Name="Stage" /><FieldRef Name="ProductNumber" /><FieldRef Name="Customer" /></ViewFields>
+              <RowLimit Paged="TRUE">30</RowLimit>
+            </View>
+          </pnp:Views>
+          <pnp:Fields>
+            <Field ID="{5b8f2c1e-6a0d-4a53-9d0e-0c6c1f5a7e04}" Type="DateTime" Format="DateTime" Name="Due_x0020_Date" StaticName="Due_x0020_Date" DisplayName="Due Date" />
+            <Field ID="{5b8f2c1e-6a0d-4a53-9d0e-0c6c1f5a7e05}" Type="Choice" Format="Dropdown" FillInChoice="FALSE" Name="Stage" StaticName="Stage" DisplayName="Stage"><CHOICES><CHOICE>Planned</CHOICE><CHOICE>In progress</CHOICE><CHOICE>Closed</CHOICE></CHOICES></Field>
+            <Field ID="{5b8f2c1e-6a0d-4a53-9d0e-0c6c1f5a7e06}" Type="Text" Name="ProductNumber" StaticName="ProductNumber" DisplayName="Product number" />
+            <Field ID="{5b8f2c1e-6a0d-4a53-9d0e-0c6c1f5a7e07}" Type="Lookup" List="{listid:Customers}" ShowField="Title" Name="Customer" StaticName="Customer" DisplayName="Customer" />
+          </pnp:Fields>
+          <pnp:DataRows KeyColumn="Title" UpdateBehavior="Skip">
+            <pnp:DataRow>
+              <pnp:DataValue FieldName="Title">Chairs</pnp:DataValue>
+              <pnp:DataValue FieldName="Due_x0020_Date">2026-03-02T09:00:00Z</pnp:DataValue>
+              <pnp:DataValue FieldName="Stage">Planned</pnp:DataValue>
+              <pnp:DataValue FieldName="ProductNumber">P-001</pnp:DataValue>
+              <pnp:DataValue FieldName="Customer">1</pnp:DataValue>
+            </pnp:DataRow>
+            <pnp:DataRow>
+              <pnp:DataValue FieldName="Title">Tables</pnp:DataValue>
+              <pnp:DataValue FieldName="Due_x0020_Date">2026-03-16T09:00:00Z</pnp:DataValue>
+              <pnp:DataValue FieldName="Stage">In progress</pnp:DataValue>
+              <pnp:DataValue FieldName="ProductNumber">P-002</pnp:DataValue>
+              <pnp:DataValue FieldName="Customer">2</pnp:DataValue>
+            </pnp:DataRow>
+            <pnp:DataRow>
+              <pnp:DataValue FieldName="Title">Lamps</pnp:DataValue>
+              <pnp:DataValue FieldName="Due_x0020_Date">2026-04-01T09:00:00Z</pnp:DataValue>
+              <pnp:DataValue FieldName="Stage">Planned</pnp:DataValue>
+              <pnp:DataValue FieldName="ProductNumber">P-003</pnp:DataValue>
+              <pnp:DataValue FieldName="Customer">3</pnp:DataValue>
+            </pnp:DataRow>
+            <pnp:DataRow>
+              <pnp:DataValue FieldName="Title">Desks</pnp:DataValue>
+              <pnp:DataValue FieldName="Due_x0020_Date">2026-04-20T09:00:00Z</pnp:DataValue>
+              <pnp:DataValue FieldName="Stage">Closed</pnp:DataValue>
+              <pnp:DataValue FieldName="ProductNumber">P-004</pnp:DataValue>
+              <pnp:DataValue FieldName="Customer">1</pnp:DataValue>
+            </pnp:DataRow>
+            <pnp:DataRow>
+              <pnp:DataValue FieldName="Title">Shelves</pnp:DataValue>
+              <pnp:DataValue FieldName="Due_x0020_Date">2026-05-04T09:00:00Z</pnp:DataValue>
+              <pnp:DataValue FieldName="Stage">Planned</pnp:DataValue>
+              <pnp:DataValue FieldName="ProductNumber">P-005</pnp:DataValue>
+              <pnp:DataValue FieldName="Customer">6</pnp:DataValue>
+            </pnp:DataRow>
+            <pnp:DataRow>
+              <pnp:DataValue FieldName="Title">Carpets</pnp:DataValue>
+              <pnp:DataValue FieldName="Due_x0020_Date">2026-05-18T09:00:00Z</pnp:DataValue>
+              <pnp:DataValue FieldName="Stage">In progress</pnp:DataValue>
+              <pnp:DataValue FieldName="ProductNumber">P-006</pnp:DataValue>
+              <pnp:DataValue FieldName="Customer">4</pnp:DataValue>
+            </pnp:DataRow>
+            <pnp:DataRow>
+              <pnp:DataValue FieldName="Title">Curtains</pnp:DataValue>
+              <pnp:DataValue FieldName="Due_x0020_Date">2026-06-01T09:00:00Z</pnp:DataValue>
+              <pnp:DataValue FieldName="Stage">Planned</pnp:DataValue>
+              <pnp:DataValue FieldName="ProductNumber">P-007</pnp:DataValue>
+              <pnp:DataValue FieldName="Customer">5</pnp:DataValue>
+            </pnp:DataRow>
+            <pnp:DataRow>
+              <pnp:DataValue FieldName="Title">Cabinets</pnp:DataValue>
+              <pnp:DataValue FieldName="Stage">Planned</pnp:DataValue>
+              <pnp:DataValue FieldName="ProductNumber">P-008</pnp:DataValue>
+              <pnp:DataValue FieldName="Customer">3</pnp:DataValue>
+            </pnp:DataRow>
+            <pnp:DataRow>
+              <pnp:DataValue FieldName="Title">Stools</pnp:DataValue>
+              <pnp:DataValue FieldName="Due_x0020_Date">2026-06-15T09:00:00Z</pnp:DataValue>
+              <pnp:DataValue FieldName="Stage">In progress</pnp:DataValue>
+              <pnp:DataValue FieldName="ProductNumber">P-009</pnp:DataValue>
+              <pnp:DataValue FieldName="Customer">1</pnp:DataValue>
+            </pnp:DataRow>
+            <pnp:DataRow>
+              <pnp:DataValue FieldName="Title">Benches</pnp:DataValue>
+              <pnp:DataValue FieldName="Due_x0020_Date">2026-07-01T09:00:00Z</pnp:DataValue>
+              <pnp:DataValue FieldName="Stage">Closed</pnp:DataValue>
+              <pnp:DataValue FieldName="ProductNumber">P-010</pnp:DataValue>
+              <pnp:DataValue FieldName="Customer">7</pnp:DataValue>
+            </pnp:DataRow>
+            <pnp:DataRow>
+              <pnp:DataValue FieldName="Title">Chairs for the canteen</pnp:DataValue>
+              <pnp:DataValue FieldName="Due_x0020_Date">2030-01-15T09:00:00Z</pnp:DataValue>
+              <pnp:DataValue FieldName="Stage">Planned</pnp:DataValue>
+              <pnp:DataValue FieldName="ProductNumber">P-001</pnp:DataValue>
+              <pnp:DataValue FieldName="Customer">6</pnp:DataValue>
+            </pnp:DataRow>
+            <pnp:DataRow>
+              <pnp:DataValue FieldName="Title">Tables for the meeting room</pnp:DataValue>
+              <pnp:DataValue FieldName="Due_x0020_Date">2030-02-01T09:00:00Z</pnp:DataValue>
+              <pnp:DataValue FieldName="Stage">Planned</pnp:DataValue>
+              <pnp:DataValue FieldName="ProductNumber">P-002</pnp:DataValue>
+              <pnp:DataValue FieldName="Customer">2</pnp:DataValue>
+            </pnp:DataRow>
+            <pnp:DataRow>
+              <pnp:DataValue FieldName="Title">From the old catalogue</pnp:DataValue>
+              <pnp:DataValue FieldName="Due_x0020_Date">2026-02-02T09:00:00Z</pnp:DataValue>
+              <pnp:DataValue FieldName="Stage">Closed</pnp:DataValue>
+              <pnp:DataValue FieldName="ProductNumber">P-999</pnp:DataValue>
+            </pnp:DataRow>
+            <pnp:DataRow>
+              <pnp:DataValue FieldName="Title">Samples</pnp:DataValue>
+              <pnp:DataValue FieldName="Stage">In progress</pnp:DataValue>
+            </pnp:DataRow>
+          </pnp:DataRows>
+        </pnp:ListInstance>
+        <pnp:ListInstance Title="Shipments" Url="Lists/Shipments" TemplateType="100" EnableVersioning="true" OnQuickLaunch="true">
+          <pnp:Views RemoveExistingViews="true">
+            <View DefaultView="TRUE" MobileView="TRUE" MobileDefaultView="TRUE" Type="HTML" DisplayName="All Items" Url="{site}/Lists/Shipments/AllItems.aspx" BaseViewID="1">
+              <Query><OrderBy><FieldRef Name="ID" /></OrderBy></Query>
+              <ViewFields><FieldRef Name="LinkTitle" /><FieldRef Name="Orders" /></ViewFields>
+              <RowLimit Paged="TRUE">30</RowLimit>
+            </View>
+          </pnp:Views>
+          <pnp:Fields>
+            <Field ID="{5b8f2c1e-6a0d-4a53-9d0e-0c6c1f5a7e09}" Type="LookupMulti" Mult="TRUE" List="{listid:Orders}" ShowField="Title" Name="Orders" StaticName="Orders" DisplayName="Orders" />
+          </pnp:Fields>
+          <pnp:DataRows KeyColumn="Title" UpdateBehavior="Skip">
+            <pnp:DataRow>
+              <pnp:DataValue FieldName="Title">Aarhus</pnp:DataValue>
+              <pnp:DataValue FieldName="Orders">1,3</pnp:DataValue>
+            </pnp:DataRow>
+            <pnp:DataRow>
+              <pnp:DataValue FieldName="Title">Copenhagen</pnp:DataValue>
+              <pnp:DataValue FieldName="Orders">2,12</pnp:DataValue>
+            </pnp:DataRow>
+            <pnp:DataRow>
+              <pnp:DataValue FieldName="Title">Jutland</pnp:DataValue>
+              <pnp:DataValue FieldName="Orders">5,7,1</pnp:DataValue>
+            </pnp:DataRow>
+            <pnp:DataRow>
+              <pnp:DataValue FieldName="Title">Nothing packed yet</pnp:DataValue>
+            </pnp:DataRow>
+          </pnp:DataRows>
+        </pnp:ListInstance>
+        <pnp:ListInstance Title="Documents" Url="Shared Documents" TemplateType="101">
+          <pnp:Fields>
+            <Field ID="{5b8f2c1e-6a0d-4a53-9d0e-0c6c1f5a7e08}" Type="Text" Name="OrderNumber" StaticName="OrderNumber" DisplayName="OrderNumber" />
+          </pnp:Fields>
+        </pnp:ListInstance>
+      </pnp:Lists>
+    </pnp:ProvisioningTemplate>
+  </pnp:Templates>
+</pnp:Provisioning>

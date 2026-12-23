@@ -1,0 +1,196 @@
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace SharePoint.Lists.Tests;
+
+public sealed class DependencyInjectionTests
+{
+    [Fact]
+    public async Task A_fixed_Site_Role_bound_in_configuration_and_a_varying_one_bound_at_creation_both_appear_in_the_Query_Plan()
+    {
+        var gateway = Portal.Fake(7);
+        await using var services = Services(gateway, ("SharePoint:Portal:SiteRoles:Hub", Portal.HubUrl));
+
+        await using var context = services.GetRequiredService<IListContextFactory<PortalContext>>()
+            .Create(sites => sites.BindSiteRole("CustomerSite", new Uri(Portal.CustomerSiteUrl(7))));
+
+        var customers = Assert.Single((await context.Customers.ToQueryPlanAsync()).Steps);
+        Assert.Equal("Hub", customers.SiteRole);
+        Assert.Equal(new Uri(Portal.HubUrl), customers.Site);
+        var requests = Assert.Single((await context.ProjectRequests.ToQueryPlanAsync()).Steps);
+        Assert.Equal("CustomerSite", requests.SiteRole);
+        Assert.Equal(new Uri(Portal.CustomerSiteUrl(7)), requests.Site);
+    }
+
+    [Fact]
+    public async Task Each_List_Context_binds_its_own_varying_Site_and_queries_it()
+    {
+        var gateway = Portal.Fake(1, 2);
+        await using var services = Services(gateway, ("SharePoint:Portal:SiteRoles:Hub", Portal.HubUrl));
+        var factory = services.GetRequiredService<IListContextFactory<PortalContext>>();
+
+        await using var first = factory.Create(sites => sites.BindSiteRole("CustomerSite", new Uri(Portal.CustomerSiteUrl(1))));
+        await using var second = factory.Create(sites => sites.BindSiteRole("CustomerSite", new Uri(Portal.CustomerSiteUrl(2))));
+
+        Assert.Equal(1, Assert.Single(await first.ProjectRequests.ToListAsync()).Id);
+        Assert.Equal(2, Assert.Single(await second.ProjectRequests.ToListAsync()).Id);
+    }
+
+    [Fact]
+    public async Task A_fixed_Site_Role_can_be_bound_in_code_when_registering_the_List_Context()
+    {
+        var gateway = Portal.Fake(1);
+        var collection = new ServiceCollection();
+        collection.AddListContext<PortalContext>(options => options
+            .BindSiteRole("Hub", new Uri(Portal.HubUrl))
+            .UseGateway(gateway));
+        await using var services = collection.BuildServiceProvider();
+
+        await using var context = services.GetRequiredService<IListContextFactory<PortalContext>>()
+            .Create(sites => sites.BindSiteRole("CustomerSite", new Uri(Portal.CustomerSiteUrl(1))));
+
+        Assert.Equal("Contoso", Assert.Single(await context.Customers.ToListAsync()).Title);
+    }
+
+    [Fact]
+    public async Task Creating_a_List_Context_without_binding_its_varying_Site_Role_fails_naming_the_Site_Role()
+    {
+        await using var services = Services(Portal.Fake(), ("SharePoint:Portal:SiteRoles:Hub", Portal.HubUrl));
+
+        var error = Assert.Throws<InvalidOperationException>(
+            () => services.GetRequiredService<IListContextFactory<PortalContext>>().Create());
+
+        Assert.Contains("'CustomerSite'", error.Message);
+    }
+
+    [Fact]
+    public async Task Binding_an_unknown_Site_Role_in_configuration_fails_naming_the_Site_Role()
+    {
+        await using var services = Services(
+            Portal.Fake(),
+            ("SharePoint:Portal:SiteRoles:Hub", Portal.HubUrl),
+            ("SharePoint:Portal:SiteRoles:Intranet", "https://contoso.sharepoint.com/sites/intranet"));
+
+        var error = Assert.Throws<InvalidOperationException>(
+            () => services.GetRequiredService<IListContextFactory<PortalContext>>()
+                .Create(sites => sites.BindSiteRole("CustomerSite", new Uri(Portal.CustomerSiteUrl(1)))));
+
+        Assert.Contains("'Intranet'", error.Message);
+    }
+
+    [Fact]
+    public async Task A_Site_URL_in_configuration_that_is_not_an_absolute_URL_fails_naming_the_Site_Role()
+    {
+        await using var services = Services(Portal.Fake(), ("SharePoint:Portal:SiteRoles:Hub", "sites/hub"));
+
+        var error = Assert.ThrowsAny<Exception>(
+            () => services.GetRequiredService<IListContextFactory<PortalContext>>()
+                .Create(sites => sites.BindSiteRole("CustomerSite", new Uri(Portal.CustomerSiteUrl(1)))));
+
+        Assert.Contains("'Hub'", error.Message);
+        Assert.Contains("sites/hub", error.Message);
+    }
+
+    [Fact]
+    public async Task A_List_Context_whose_Site_Roles_are_all_fixed_is_injected_directly_and_disposed_with_its_scope()
+    {
+        var (gateway, list) = Projects.Fake();
+        list.Row(4, ("Title", "A"), ("Budget", 1d), ("Cost", null), ("Deadline", DateTime.UtcNow), ("Approved", false));
+        var collection = new ServiceCollection();
+        collection.AddListContext<ProjectsContext>(
+            Configuration(("Projects:SiteRoles:CustomerSite", Projects.CustomerSiteUrl)).GetSection("Projects"),
+            options => options.UseGateway(gateway));
+        await using var services = collection.BuildServiceProvider();
+
+        ProjectsContext context;
+        await using (var scope = services.CreateAsyncScope())
+        {
+            context = scope.ServiceProvider.GetRequiredService<ProjectsContext>();
+            Assert.Same(context, scope.ServiceProvider.GetRequiredService<ProjectsContext>());
+            Assert.Equal(4, Assert.Single(await context.ProjectRequests.ToListAsync()).Id);
+        }
+
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => context.ProjectRequests.ToListAsync());
+    }
+
+    [Fact]
+    public async Task An_injected_List_Context_gets_its_own_dependencies_from_its_scope()
+    {
+        var (gateway, _) = Projects.Fake();
+        var collection = new ServiceCollection();
+        collection.AddScoped<RequestInfo>();
+        collection.AddListContext<RequestContext>(options => options
+            .BindSiteRole("CustomerSite", new Uri(Projects.CustomerSiteUrl))
+            .UseGateway(gateway));
+        await using var services = collection.BuildServiceProvider(validateScopes: true);
+        await using var scope = services.CreateAsyncScope();
+
+        var context = scope.ServiceProvider.GetRequiredService<RequestContext>();
+
+        Assert.Same(scope.ServiceProvider.GetRequiredService<RequestInfo>(), context.Request);
+    }
+
+    [Fact]
+    public async Task A_factory_the_application_registers_in_place_of_the_librarys_also_creates_the_injected_List_Context()
+    {
+        var (gateway, _) = Projects.Fake();
+        var factory = new OwnFactory(new ListContextOptions().BindSiteRole("CustomerSite", new Uri(Projects.CustomerSiteUrl)).UseGateway(gateway));
+        var collection = new ServiceCollection();
+        collection.AddListContext<ProjectsContext>();
+        collection.AddSingleton<IListContextFactory<ProjectsContext>>(factory);
+        await using var services = collection.BuildServiceProvider();
+        await using var scope = services.CreateAsyncScope();
+
+        var context = scope.ServiceProvider.GetRequiredService<ProjectsContext>();
+
+        Assert.Same(factory.Created, context);
+    }
+
+    [Fact]
+    public async Task Without_PnP_Core_registered_a_query_can_be_planned_but_running_it_fails_suggesting_AddPnPCore()
+    {
+        var collection = new ServiceCollection();
+        collection.AddListContext<ProjectsContext>(options => options.BindSiteRole("CustomerSite", new Uri(Projects.CustomerSiteUrl)));
+        await using var services = collection.BuildServiceProvider();
+        await using var context = services.GetRequiredService<IListContextFactory<ProjectsContext>>().Create();
+
+        Assert.Single((await context.ProjectRequests.ToQueryPlanAsync()).Steps);
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.ProjectRequests.ToListAsync());
+
+        Assert.Contains("IPnPContextFactory", error.Message);
+        Assert.Contains("AddPnPCore", error.Message);
+    }
+
+    private static ServiceProvider Services(FakeSharePointGateway gateway, params (string Key, string Value)[] settings)
+    {
+        var collection = new ServiceCollection();
+        collection.AddListContext<PortalContext>(
+            Configuration(settings).GetSection("SharePoint:Portal"),
+            options => options.UseGateway(gateway));
+        return collection.BuildServiceProvider();
+    }
+
+    private static IConfiguration Configuration(params (string Key, string Value)[] settings) =>
+        new ConfigurationBuilder()
+            .AddInMemoryCollection(settings.Select(s => new KeyValuePair<string, string?>(s.Key, s.Value)))
+            .Build();
+
+    /// <summary>An application's own factory, e.g. one that binds Site Roles by the request.</summary>
+    private sealed class OwnFactory(ListContextOptions options) : IListContextFactory<ProjectsContext>
+    {
+        public ProjectsContext? Created { get; private set; }
+
+        public ProjectsContext Create(Action<ListContextOptions>? bindSiteRoles = null) => Created = new ProjectsContext(options);
+    }
+
+    /// <summary>A service that lives as long as a request, as an application's List Context may take.</summary>
+    private sealed class RequestInfo;
+
+    private sealed class RequestContext(ListContextOptions options, RequestInfo request) : ListContext(options)
+    {
+        public RequestInfo Request { get; } = request;
+
+        protected override void OnModelCreating(ListModelBuilder model) =>
+            model.Entity<ProjectRequest>().ToList("Lists/ProjectRequests").InSiteRole("CustomerSite");
+    }
+}

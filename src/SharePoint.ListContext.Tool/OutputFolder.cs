@@ -1,0 +1,196 @@
+using System.Text;
+using SharePoint.Lists.Scaffolding;
+
+namespace SharePoint.Lists.Tool;
+
+/// <summary>
+/// Writes the generated files to the developer's folder, which holds the developer's own files too: a file without the
+/// generated header is never replaced, and no file is ever deleted.
+/// </summary>
+internal static class OutputFolder
+{
+    /// <summary>Writes the files, or none if one of them exists that may not be replaced.</summary>
+    /// <param name="folder">The folder, created if needed.</param>
+    /// <param name="files">The files to write.</param>
+    /// <param name="force">Whether files the tool generated before are replaced.</param>
+    /// <exception cref="ScaffoldingException">
+    /// A file may not be replaced, or writing failed. The message says which files were written, if any.
+    /// </exception>
+    public static WrittenFiles Write(string folder, IReadOnlyList<ScaffoldedFile> files, bool force)
+    {
+        RefuseTheSameNameTwice(files);
+        var targets = files.Select(f => new Target(Path.GetFullPath(Path.Combine(folder, f.Name)), Encoding.UTF8.GetBytes(f.Content))).ToList();
+        try
+        {
+            if (force)
+            {
+                OpenGenerated(targets);
+            }
+            else
+            {
+                RefuseExisting(targets);
+            }
+
+            WriteAll(folder, targets);
+        }
+        finally
+        {
+            targets.ForEach(t => t.Existing?.Dispose());
+        }
+
+        return new WrittenFiles(targets.Select(t => t.Path).ToList(), LeftOver(folder, files));
+    }
+
+    /// <summary>Two names differing only in casing are one file on Windows and macOS: the second would replace the first.</summary>
+    private static void RefuseTheSameNameTwice(IReadOnlyList<ScaffoldedFile> files)
+    {
+        var same = files.GroupBy(f => f.Name, StringComparer.OrdinalIgnoreCase).FirstOrDefault(g => g.Count() > 1);
+        if (same is not null)
+        {
+            throw new ScaffoldingException(
+                $"Nothing was written, since {string.Join(" and ", same.Select(f => f.Name))} would be the same file. Name one of the classes differently.");
+        }
+    }
+
+    private static void RefuseExisting(List<Target> targets)
+    {
+        var existing = targets.Where(t => Path.Exists(t.Path)).Select(t => t.Path).ToList();
+        if (existing.Count > 0)
+        {
+            throw new ScaffoldingException(
+                $"Nothing was written, since these files exist already: {string.Join(", ", existing)}. Pass --force to replace files this tool generated.");
+        }
+    }
+
+    /// <summary>
+    /// Opens the files that exist, and keeps them open until they are written: the file whose header was checked is then
+    /// the file that is written, also if another takes its name meanwhile.
+    /// </summary>
+    private static void OpenGenerated(List<Target> targets)
+    {
+        var refused = new List<string>();
+        foreach (var target in targets)
+        {
+            try
+            {
+                target.Existing = new FileStream(target.Path, FileMode.Open, FileAccess.ReadWrite, FileShare.Read);
+                if (!IsGenerated(target.Existing))
+                {
+                    refused.Add(target.Path);
+                }
+            }
+            catch (Exception missing) when (missing is FileNotFoundException or DirectoryNotFoundException)
+            {
+                // To be created.
+            }
+            catch (Exception failure) when (failure is IOException or UnauthorizedAccessException)
+            {
+                throw new ScaffoldingException($"Nothing was written, since {target.Path} cannot be replaced: {failure.Message}", failure);
+            }
+        }
+
+        if (refused.Count > 0)
+        {
+            throw new ScaffoldingException(
+                $"Nothing was written, since these files do not start with this tool's header, so they may be your own: {string.Join(", ", refused)}. " +
+                "Move them, or write to another folder with --output.");
+        }
+    }
+
+    /// <summary>
+    /// Writes the files, new ones first: creating one fails if a file has turned up in its place, and then nothing is
+    /// replaced yet.
+    /// </summary>
+    private static void WriteAll(string folder, List<Target> targets)
+    {
+        var written = new List<string>();
+        foreach (var target in targets.OrderBy(t => t.Existing is not null))
+        {
+            var opened = false;
+            try
+            {
+                Directory.CreateDirectory(folder);
+                using var file = target.Existing ?? new FileStream(target.Path, FileMode.CreateNew, FileAccess.Write, FileShare.Read);
+                opened = true;
+
+                // Written over what is there and cut off last, so a file only partly replaced still starts with the header.
+                file.Position = 0;
+                file.Write(target.Content);
+                file.SetLength(target.Content.Length);
+            }
+            catch (Exception failure)
+            {
+                throw WriteFailed(target.Path, opened, written, failure);
+            }
+
+            written.Add(target.Path);
+        }
+    }
+
+    /// <summary>The error for a file that could not be written, saying what the folder is left with.</summary>
+    /// <param name="path">The file.</param>
+    /// <param name="opened">Whether it was opened, so that it may be written in part.</param>
+    /// <param name="written">The files written before it.</param>
+    /// <param name="failure">What went wrong.</param>
+    private static ScaffoldingException WriteFailed(string path, bool opened, IReadOnlyList<string> written, Exception failure)
+    {
+        var problem = (opened ? $"Writing {path} failed, so it may be incomplete" : $"{path} could not be created") + $": {failure.Message}";
+        if (written.Count > 0)
+        {
+            return new ScaffoldingException($"{problem} Before that, these files were written: {string.Join(", ", written)}.", failure);
+        }
+
+        return new ScaffoldingException(opened ? $"{problem} No other file was written." : $"Nothing was written: {problem}", failure);
+    }
+
+    /// <summary>The files in the folder that the tool generated before, and not now.</summary>
+    private static List<string> LeftOver(string folder, IReadOnlyList<ScaffoldedFile> files)
+    {
+        var present = Directory.GetFiles(folder, "*.cs").ToDictionary(p => Path.GetFileName(p), StringComparer.Ordinal);
+
+        // A file written over one whose name differs in casing keeps the old name, where the file system ignores casing.
+        var now = files
+            .Select(f => present.ContainsKey(f.Name) ? f.Name : present.Keys.FirstOrDefault(p => p.Equals(f.Name, StringComparison.OrdinalIgnoreCase)))
+            .ToHashSet(StringComparer.Ordinal);
+        return present
+            .Where(p => !now.Contains(p.Key) && IsGenerated(p.Value))
+            .Select(p => Path.GetFullPath(p.Value))
+            .Order(StringComparer.Ordinal)
+            .ToList();
+    }
+
+    private static bool IsGenerated(string path)
+    {
+        try
+        {
+            using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            return IsGenerated(file);
+        }
+        catch (Exception failure) when (failure is IOException or UnauthorizedAccessException)
+        {
+            return false; // Only reported on, and everything is written by now.
+        }
+    }
+
+    private static bool IsGenerated(FileStream file)
+    {
+        using var reader = new StreamReader(file, leaveOpen: true);
+        return ScaffoldedFile.IsGenerated(reader);
+    }
+
+    /// <summary>A file to write.</summary>
+    private sealed class Target(string path, byte[] content)
+    {
+        public string Path { get; } = path;
+
+        public byte[] Content { get; } = content;
+
+        /// <summary>The generated file it replaces, open; <c>null</c> if there is none.</summary>
+        public FileStream? Existing { get; set; }
+    }
+}
+
+/// <summary>What <see cref="OutputFolder"/> did, in full paths.</summary>
+/// <param name="Files">Every file written.</param>
+/// <param name="LeftOver">Files in the folder that the tool generated before, and not this time. They are left as they are.</param>
+internal sealed record WrittenFiles(IReadOnlyList<string> Files, IReadOnlyList<string> LeftOver);

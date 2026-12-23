@@ -1,0 +1,16 @@
+# Include is one operator, and the log says what it came to
+
+An `Include` comes to one of two things. A lookup of one item SharePoint joins, within the query's own request. Everything else the library asks for in requests of its own: the items of a lookup with several values, and of a Logical Relationship, which SharePoint cannot join, and those columns of a joined item that a join does not bring. Both give the same Entities, so it is one operator, as in Entity Framework. But they do not cost the same, and neither the code nor the result shows which it was.
+
+So a developer is told without asking, in two places. A query logs a line at Information once it has run: how many requests it sent, what SharePoint joined, and what was fetched or filtered separately, and why. That is the level at which Entity Framework logs the SQL it runs, and what an application logs unless it is told otherwise. The line names Lists and properties, and never a value. And the comment of a scaffolded navigation says it, where a developer reads it while writing the `Include`. The log is the one to go by, since it tells what was sent. The comment only knows the Lists as they were scaffolded.
+
+## Considered Options
+
+- **An operator to opt in with, like Entity Framework's `AsSplitQuery`**, or one of another name: a database can do both, so there the developer has a choice. SharePoint leaves none, so it would only be one more thing to know before an `Include` works.
+- **Only the Query Plan, and the log at Debug**, as it was at first: both tell more, but only those who already know that there is something to ask.
+- **A warning where a query takes requests of its own**: there is nothing to put right, and a log that warns of what is as it should be is soon read by nobody.
+
+## Consequences
+
+- An application that logs Information gets a line for every query. Setting the category `SharePoint.Lists.Query` to Warning takes it away.
+- Which columns come with a join is known twice: to the library, and to the scaffolding, which does not use it (ADR 0006). A test holds the comments against the requests that the library plans.

@@ -1,0 +1,47 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Opt-in integration suite against a real tenant. See README.md. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>SharePoint.Lists.IntegrationTests</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="5.0.0" />
+    <PackageReference Include="Microsoft.Extensions.Hosting" Version="10.0.0" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+    <PackageReference Include="PnP.Core.Admin" Version="1.19.0" />
+    <PackageReference Include="PnP.Core.Auth" Version="1.19.0" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+    <Using Include="Xunit.Abstractions" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\SharePoint.ListContext\SharePoint.ListContext.csproj" />
+    <ProjectReference Include="..\..\src\SharePoint.ListContext.Scaffolding\SharePoint.ListContext.Scaffolding.csproj" />
+    <ProjectReference Include="..\..\src\SharePoint.ListContext.Tool\SharePoint.ListContext.Tool.csproj" />
+  </ItemGroup>
+
+  <!-- Scaffolded code is compiled as the scaffolding unit tests compile it. -->
+  <ItemGroup>
+    <Compile Include="..\SharePoint.ListContext.Scaffolding.Tests\GeneratedAssembly.cs" Link="GeneratedAssembly.cs" />
+  </ItemGroup>
+
+  <!-- The random queries of the unit tests, without the SharePoint they simulate. -->
+  <ItemGroup>
+    <Compile Include="..\SharePoint.ListContext.Tests\RandomQueries\*.cs" Exclude="..\SharePoint.ListContext.Tests\RandomQueries\Simulated*.cs;..\SharePoint.ListContext.Tests\RandomQueries\LoggedRequests.cs;..\SharePoint.ListContext.Tests\RandomQueries\RandomQueryTests.cs" LinkBase="RandomQueries" />
+    <Compile Include="..\SharePoint.ListContext.Tests\StubFieldValues.cs" Link="StubFieldValues.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Update="appsettings.local.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="DevProxy\**" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>

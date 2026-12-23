@@ -1,0 +1,14 @@
+{
+  "$schema": "https://raw.githubusercontent.com/dotnet/dev-proxy/main/schemas/v3.3.0/genericrandomerrorplugin.errorsfile.schema.json",
+  "errors": [
+    {
+      "request": { "url": "https://*.sharepoint.com/*" },
+      "responses": [
+        { "statusCode": 500, "body": { "error": { "code": "-1, System.InvalidOperationException", "message": { "lang": "en-US", "value": "Internal server error (Dev Proxy)." } } } },
+        { "statusCode": 502, "body": { "error": { "code": "-1, BadGateway", "message": { "lang": "en-US", "value": "Bad gateway (Dev Proxy)." } } } },
+        { "statusCode": 503, "body": { "error": { "code": "-1, Microsoft.SharePoint.Client.ServerTooBusyException", "message": { "lang": "en-US", "value": "Service unavailable, no Retry-After (Dev Proxy)." } } } },
+        { "statusCode": 504, "body": { "error": { "code": "-1, GatewayTimeout", "message": { "lang": "en-US", "value": "Gateway timeout (Dev Proxy)." } } } }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Does not reference SharePoint.ListContext: the packages are versioned separately (ADR 0006). -->
+  <PropertyGroup>
+    <TargetFrameworks>net8.0;net10.0</TargetFrameworks>
+    <RootNamespace>SharePoint.Lists.Scaffolding</RootNamespace>
+
+    <PackageId>SharePoint.ListContext.Scaffolding</PackageId>
+    <Description>Scaffolds the Entities and the List Context of SharePoint.ListContext from existing SharePoint lists.</Description>
+    <PackageTags>SharePoint;PnP;scaffolding</PackageTags>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="PnP.Core" Version="1.18.0" />
+  </ItemGroup>
+
+  <!-- The tool's package holds its own copy of this library, so the two are always of the same build (ADR 0006). -->
+  <ItemGroup>
+    <InternalsVisibleTo Include="SharePoint.ListContext.Tool" />
+    <InternalsVisibleTo Include="SharePoint.ListContext.Scaffolding.Tests" />
+  </ItemGroup>
+
+</Project>

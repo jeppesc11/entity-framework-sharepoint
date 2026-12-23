@@ -1,0 +1,424 @@
+using System.Diagnostics.CodeAnalysis;
+using System.Linq.Expressions;
+using System.Reflection;
+using SharePoint.Lists.Modeling;
+
+namespace SharePoint.Lists.Querying;
+
+/// <summary>
+/// Translates a <c>Select</c> selector into what the query must fetch: the columns it reads of each Entity, and the
+/// navigations it follows, as the include tree the planner already turns into Server Joins, follow-up fetches and
+/// In-Memory Joins. The selector itself runs on the materialized items, so it may compute anything from the members it
+/// reads; but every member it reads of an Entity must be mapped, or it would silently read a default.
+/// </summary>
+/// <remarks>
+/// <para>
+/// An Entity read only through its members is fetched with just those columns, and by each navigation with those that are read by it. An Entity
+/// the selector uses whole (e.g. <c>r => r</c>, <c>r => new { r.Customer }</c>, or passed to a method) is fetched with every column, and with the
+/// navigations <c>Include</c> and <c>ThenInclude</c> load from it, as Entity Framework does; any other <c>Include</c>
+/// is ignored, because the projection does not return the Entity it loads.
+/// </para>
+/// <para>
+/// That goes for the items of a collection navigation too. A selector runs LINQ on them in memory, as <c>p => p.Topics.Select(t => t.Title)</c> does,
+/// so what it reads of them is what its lambdas read, and those can go on by the items' own navigations, as with <c>t.Area.Title</c>. Where the
+/// lambdas do not tell all that is read, the items are used whole (<see cref="SelectorPaths"/>).
+/// </para>
+/// <para>
+/// The id of a navigation of the query's own Entity is read from its lookup column, whether the selector follows the navigation for
+/// anything else or not: it needs no Server Join. That is not so of whether the navigation is <c>null</c>, which only a join tells:
+/// a lookup keeps the id of an item that is gone.
+/// </para>
+/// </remarks>
+internal static class ProjectionTranslator
+{
+    public static LogicalQuery Translate(LogicalQuery source, LambdaExpression selector)
+    {
+        var paths = new SelectorPaths(source.Root, selector.Parameters[0]);
+        var usage = new Usage(source.Root, paths);
+        usage.Visit(selector.Body);
+        usage.Own.Keep(source.Includes);
+
+        var (item, ids) = (selector.Parameters[0], Expression.Parameter(typeof(IReadOnlyList<int?>), "lookupIds"));
+        return source with
+        {
+            Selection = usage.Own.Selection with { NavigationIds = usage.NavigationIds },
+            Includes = usage.Own.Includes,
+            Projection = Expression.Lambda(new NullNavigations(paths, usage.NavigationIds, ids).Visit(selector.Body), item, ids),
+        };
+    }
+
+    /// <summary>The lookup that a member reads the id through, as <c>r.Customer.Id</c> does; <c>null</c> for any other, or if it is not of the query's Entity.</summary>
+    private static SingleLookupRelationship? LookupReadForItsId(MemberExpression node, SelectorPaths paths) =>
+        node.Expression is { } navigation && paths.ToOne(navigation) is [SingleLookupRelationship lookup] && node.Member.Name == lookup.Referenced.IdProperty.Name
+            ? lookup
+            : null;
+
+    /// <summary>What a selector reads of the Entities that a navigation path leads to, and by which navigations it goes on from them.</summary>
+    private sealed class Read(EntityModel entity)
+    {
+        private readonly HashSet<ColumnMapping> _columns = [];
+        private readonly HashSet<LookupRelationship> _ids = [];
+        private readonly List<(Relationship Navigation, Read Read)> _next = [];
+
+        /// <summary>Whether the selector uses the Entities themselves, and so anything they hold.</summary>
+        public bool IsWhole { get; set; }
+
+        public Selection Selection => IsWhole
+            ? Selection.Whole(entity)
+            : new Selection(
+                entity,
+                entity.Columns.Where(_columns.Contains).ToList(),
+                entity.LookupsWithIdProperty.Where(_ids.Contains).ToList(),
+                entity.MultiLookupsWithIdProperty.Where(_ids.Contains).ToList());
+
+        public IReadOnlyList<IncludeNode> Includes =>
+            _next.Select(next => new IncludeNode(next.Navigation) { Selection = next.Read.Selection, Children = next.Read.Includes }).ToList();
+
+        /// <summary>What is read of the Entities that a navigation leads to from these.</summary>
+        public Read By(Relationship navigation)
+        {
+            if (Find(navigation) is { } known)
+            {
+                return known;
+            }
+
+            var read = new Read(navigation.Referenced);
+            _next.Add((navigation, read));
+
+            // A Logical Relationship is matched on its key columns, whether the projection reads them or not.
+            if (navigation is LogicalRelationship logical)
+            {
+                TryRead(logical.ReferencingKey.Property.Name);
+                read.TryRead(logical.ReferencedKey.Property.Name);
+            }
+
+            return read;
+        }
+
+        /// <summary>
+        /// Notes that a property is read of the Entities: their id, a column, or the id or ids of a lookup. Returns whether it is one of those, which
+        /// a query can fetch.
+        /// </summary>
+        public bool TryRead(string property)
+        {
+            // Every materialized item is read with its id and Item Version.
+            if (property == entity.IdProperty.Name || property == entity.VersionProperty?.Name)
+            {
+                return true;
+            }
+
+            if (entity.FindMapping(property) is { } column)
+            {
+                _columns.Add(column);
+                return true;
+            }
+
+            if (entity.Lookups.FirstOrDefault(lookup => lookup.IdProperty?.Name == property) is { } held)
+            {
+                _ids.Add(held);
+                return true;
+            }
+
+            return false;
+        }
+
+        /// <summary>Keeps what <c>Include</c> loads from the Entities that the selector uses whole.</summary>
+        public void Keep(IReadOnlyList<IncludeNode> includes)
+        {
+            foreach (var include in includes)
+            {
+                if (IsWhole)
+                {
+                    By(include.Relationship).IsWhole = true;
+                }
+
+                Find(include.Relationship)?.Keep(include.Children);
+            }
+        }
+
+        private Read? Find(Relationship navigation) => _next.FirstOrDefault(next => next.Navigation == navigation).Read;
+    }
+
+    /// <summary>Collects what a selector reads.</summary>
+    private sealed class Usage(EntityModel root, SelectorPaths paths) : ExpressionVisitor
+    {
+        /// <summary>What it reads of the query's own Entity.</summary>
+        public Read Own { get; } = new(root);
+
+        /// <summary>The lookups of the root Entity that the selector reads the id of through their navigation.</summary>
+        public List<SingleLookupRelationship> NavigationIds { get; } = [];
+
+        /// <summary>An expression that yields Entities, and is not only read a member of or gone on from (<see cref="VisitPartly"/>), uses them whole.</summary>
+        [return: NotNullIfNotNull(nameof(node))]
+        public override Expression? Visit(Expression? node)
+        {
+            if (node is null || paths.To(node) is not { } path)
+            {
+                return base.Visit(node);
+            }
+
+            ReadBy(path).IsWhole = true;
+            VisitPartly(node);
+            return node;
+        }
+
+        /// <summary>Visits an expression that yields Entities of which something is read, by a member of it or by going on from them.</summary>
+        private void VisitPartly(Expression entities)
+        {
+            switch (entities)
+            {
+                case UnaryExpression converted:
+                    VisitPartly(converted.Operand);
+                    return;
+                case MemberExpression { Expression: { } from }:
+                    ReadBy(paths.To(entities)!);
+                    VisitPartly(from);
+                    return;
+                case MethodCallExpression call:
+                    VisitOperator(call);
+                    return;
+            }
+        }
+
+        /// <summary>What is read of the Entities that a navigation path leads to, which the selector follows.</summary>
+        private Read ReadBy(IReadOnlyList<Relationship> path) => path.Aggregate(Own, (read, navigation) => read.By(navigation));
+
+        /// <summary>The access ends at the first column, id or lookup id property; whatever is read of that value runs in memory.</summary>
+        protected override Expression VisitMember(MemberExpression node)
+        {
+            if (node.Expression is not { } from)
+            {
+                return node;
+            }
+
+            if (LookupReadForItsId(node, paths) is { } lookup)
+            {
+                if (!NavigationIds.Contains(lookup))
+                {
+                    NavigationIds.Add(lookup);
+                }
+
+                return node;
+            }
+
+            if (paths.ToOne(from) is { } path)
+            {
+                ReadValue(path, node.Member.Name);
+                VisitPartly(from);
+                return node;
+            }
+
+            if (paths.FollowedFromUnknown(node) is { } relationship)
+            {
+                throw new NotSupportedException(
+                    $"The projection reads '{relationship}' of '{from}'. The library cannot tell by which navigation that comes from the query, so it does not know what to " +
+                    $"fetch. Read '{relationship.Navigation.Name}' where the navigation is named, as in Select(x => x.Items.Select(i => i.{relationship.Navigation.Name})), " +
+                    "or Include it, and make the projection in memory once the query has run.");
+            }
+
+            // Of a collection itself only something like its Count is read.
+            if (paths.To(from) is not null)
+            {
+                VisitPartly(from);
+                return node;
+            }
+
+            return base.VisitMember(node);
+        }
+
+        protected override Expression VisitMethodCall(MethodCallExpression node)
+        {
+            paths.Enter(node);
+
+            // What gives something else than Entities, such as Count, has read what its lambda does. A method of the application's may read anything of them,
+            // and so may whoever is given a result that holds them.
+            VisitSources(node, areUsedWhole: node.Method.DeclaringType != typeof(Enumerable) || paths.MayHoldEntities(node.Type) || !paths.TellsWhatIsRead(node));
+            foreach (var lambda in node.Arguments.OfType<LambdaExpression>())
+            {
+                Visit(lambda);
+            }
+
+            return node;
+        }
+
+        /// <summary>An operator that passes on Entities of its source, or yields those that its lambda goes on to, such as <c>Where</c> and <c>Select</c>.</summary>
+        private void VisitOperator(MethodCallExpression call)
+        {
+            paths.Enter(call);
+            VisitSources(call, areUsedWhole: !paths.TellsWhatIsRead(call));
+            foreach (var lambda in call.Arguments.OfType<LambdaExpression>())
+            {
+                if (SelectorPaths.Projects(call))
+                {
+                    VisitPartly(lambda.Body);
+                }
+                else
+                {
+                    Visit(lambda);
+                }
+            }
+        }
+
+        private void VisitSources(MethodCallExpression call, bool areUsedWhole)
+        {
+            foreach (var source in SelectorPaths.SourcesOf(call))
+            {
+                if (areUsedWhole || paths.To(source) is null)
+                {
+                    Visit(source);
+                }
+                else
+                {
+                    VisitPartly(source);
+                }
+            }
+        }
+
+        /// <summary>The parameters of a lambda are no use of what they stand for.</summary>
+        protected override Expression VisitLambda<T>(Expression<T> node)
+        {
+            Visit(node.Body);
+            return node;
+        }
+
+        protected override Expression VisitBinary(BinaryExpression node)
+        {
+            // r.Customer == null only needs to know whether there is one.
+            if (ComparedWithNull(node) is { } other && paths.ToOne(other) is not null)
+            {
+                VisitPartly(other);
+                return node;
+            }
+
+            return base.VisitBinary(node);
+        }
+
+        /// <summary>What an <c>==</c> or <c>!=</c> compares with <c>null</c>; <c>null</c> for any other operation.</summary>
+        private static Expression? ComparedWithNull(BinaryExpression node)
+        {
+            if (node.NodeType is not (ExpressionType.Equal or ExpressionType.NotEqual))
+            {
+                return null;
+            }
+
+            if (IsNull(node.Right))
+            {
+                return node.Left;
+            }
+
+            return IsNull(node.Left) ? node.Right : null;
+        }
+
+        private static bool IsNull(Expression expression) =>
+            expression is ConstantExpression { Value: null }
+            || expression is UnaryExpression { NodeType: ExpressionType.Convert, Operand: ConstantExpression { Value: null } };
+
+        /// <summary>
+        /// Records a read of a value of the Entity at the end of a path. Of an item of a collection it may be one that no query can fetch, such as a
+        /// property that works something out from the others, which takes them all.
+        /// </summary>
+        private void ReadValue(IReadOnlyList<Relationship> path, string property)
+        {
+            var read = ReadBy(path);
+            if (read.TryRead(property))
+            {
+                return;
+            }
+
+            if (path is not [.., MultiLookupRelationship])
+            {
+                var entity = paths.EntityAt(path);
+                throw new NotSupportedException(
+                    $"The projection reads '{entity.Name}.{property}', which is not mapped to a column of List {entity.List}, " +
+                    "so SharePoint cannot fetch it. Project mapped properties and navigations only.");
+            }
+
+            read.IsWhole = true;
+        }
+    }
+
+    /// <summary>
+    /// Makes a member read through a navigation yield <c>null</c> where the navigation is <c>null</c>, as a LEFT join
+    /// does, so <c>r.Customer.Title</c> is <c>null</c> for an item that references no customer. A collection read that way is empty. A value
+    /// that cannot be <c>null</c> fails with a message saying how to project it. An id that a lookup holds is read as such.
+    /// </summary>
+    /// <param name="paths">Tells the expressions that yield Entities.</param>
+    /// <param name="navigationIds">The lookups whose id is read through their navigation.</param>
+    /// <param name="lookupIds">The parameter that gives the ids those hold, in the same order.</param>
+    private sealed class NullNavigations(SelectorPaths paths, List<SingleLookupRelationship> navigationIds, ParameterExpression lookupIds) : ExpressionVisitor
+    {
+        private static readonly ConstructorInfo InvalidOperation = typeof(InvalidOperationException).GetConstructor([typeof(string)])!;
+
+        private static readonly PropertyInfo LookupId = typeof(IReadOnlyList<int?>).GetProperty("Item")!;
+
+        protected override Expression VisitMember(MemberExpression node)
+        {
+            if (LookupIdOf(node) is { } id)
+            {
+                return Expression.Coalesce(id, CannotBeNull(node));
+            }
+
+            return NavigationOf(node) is { } navigation
+                ? IfThere(Visit(navigation), Without(node), there => Expression.MakeMemberAccess(there, node.Member))
+                : base.VisitMember(node);
+        }
+
+        /// <summary>A member of a navigation converted to a nullable type, e.g. <c>(int?)r.Ledger.Number</c>, is <c>null</c> where the navigation is.</summary>
+        protected override Expression VisitUnary(UnaryExpression node)
+        {
+            if (node.NodeType is not (ExpressionType.Convert or ExpressionType.ConvertChecked)
+                || !PropertyTypes.CanBeNull(node.Type)
+                || node.Operand is not MemberExpression member
+                || NavigationOf(member) is not { } navigation)
+            {
+                return base.VisitUnary(node);
+            }
+
+            return LookupIdOf(member) is { } id
+                ? node.Update(id)
+                : IfThere(Visit(navigation), Expression.Default(node.Type), there => node.Update(Expression.MakeMemberAccess(there, member.Member)));
+        }
+
+        /// <summary>
+        /// The Entity that a member is read of, if it may not be there: one that a navigation leads to, or an operator such as <c>FirstOrDefault</c> looks
+        /// for; <c>null</c> for a parameter, and for any other expression.
+        /// </summary>
+        private Expression? NavigationOf(MemberExpression node) =>
+            node.Expression is { } entity and not ParameterExpression && paths.ToOne(entity) is not null ? entity : null;
+
+        /// <summary>The id that a lookup holds, or <c>null</c>, for a member that reads it through its navigation; <c>null</c> for any other.</summary>
+        private IndexExpression? LookupIdOf(MemberExpression node) =>
+            LookupReadForItsId(node, paths) is { } lookup
+                ? Expression.Property(lookupIds, LookupId, Expression.Constant(navigationIds.IndexOf(lookup)))
+                : null;
+
+        /// <summary>What a member of an Entity is where the Entity is not there.</summary>
+        private Expression Without(MemberExpression node)
+        {
+            if (paths.To(node) is [.., MultiLookupRelationship several])
+            {
+                return Expression.Convert(Expression.New(typeof(List<>).MakeGenericType(several.Referenced.ClrType)), node.Type);
+            }
+
+            return PropertyTypes.CanBeNull(node.Type) ? Expression.Default(node.Type) : CannotBeNull(node);
+        }
+
+        private static UnaryExpression CannotBeNull(MemberExpression node) =>
+            Expression.Throw(
+                Expression.New(InvalidOperation, Expression.Constant(
+                    $"The projection reads '{node}' of type {node.Type.Name}, but '{node.Expression}' is null for an item " +
+                    $"that references nothing. Project it as a nullable value, e.g. ({node.Type.Name}?){node}, " +
+                    $"or check '{node.Expression}' for null.")),
+                node.Type);
+
+        /// <summary>Reads something of an Entity if it is there. What yields it runs once.</summary>
+        private static BlockExpression IfThere(Expression entity, Expression without, Func<Expression, Expression> read)
+        {
+            var there = Expression.Variable(entity.Type);
+            return Expression.Block(
+                [there],
+                Expression.Assign(there, entity),
+                Expression.Condition(Expression.ReferenceEqual(there, Expression.Constant(null, entity.Type)), without, read(there)));
+        }
+    }
+}

@@ -1,0 +1,68 @@
+# What a tool can check of docs/agents/coding-standards.md. Every warning is an error in a build (Directory.Build.props), so do
+# not lower one to make code compile: change the code, or change the standard and say why.
+root = true
+
+[*]
+charset = utf-8
+indent_style = space
+indent_size = 4
+insert_final_newline = true
+trim_trailing_whitespace = true
+
+[*.{csproj,json,props,slnx,xml,yml}]
+indent_size = 2
+
+[*.cs]
+csharp_indent_case_contents_when_block = false
+csharp_prefer_braces = true
+csharp_style_namespace_declarations = file_scoped
+dotnet_style_readonly_field = true
+dotnet_style_require_accessibility_modifiers = for_non_interface_members
+
+# Formatting
+dotnet_diagnostic.IDE0055.severity = warning
+# Braces, also around a single statement
+dotnet_diagnostic.IDE0011.severity = warning
+# Accessibility modifiers
+dotnet_diagnostic.IDE0040.severity = warning
+# A field never assigned again is readonly
+dotnet_diagnostic.IDE0044.severity = warning
+# Private members, values and parameters no one uses
+dotnet_diagnostic.IDE0051.severity = warning
+dotnet_diagnostic.IDE0052.severity = warning
+dotnet_diagnostic.IDE0059.severity = warning
+dotnet_diagnostic.IDE0060.severity = warning
+# File-scoped namespaces
+dotnet_diagnostic.IDE0161.severity = warning
+# Naming, as set below
+dotnet_diagnostic.IDE1006.severity = warning
+
+# CA1859 wants List<T> where the code says IReadOnlyList<T>. The standard prefers the type that cannot be changed.
+dotnet_diagnostic.CA1859.severity = none
+
+# Constants and static readonly fields: PascalCase. Other private fields: _camelCase. The first rule that applies decides.
+dotnet_naming_rule.constants.symbols = constants
+dotnet_naming_rule.constants.style = pascal_case
+dotnet_naming_rule.constants.severity = warning
+dotnet_naming_symbols.constants.applicable_kinds = field
+dotnet_naming_symbols.constants.required_modifiers = const
+
+dotnet_naming_rule.static_readonly.symbols = static_readonly
+dotnet_naming_rule.static_readonly.style = pascal_case
+dotnet_naming_rule.static_readonly.severity = warning
+dotnet_naming_symbols.static_readonly.applicable_kinds = field
+dotnet_naming_symbols.static_readonly.required_modifiers = static, readonly
+
+dotnet_naming_rule.private_fields.symbols = private_fields
+dotnet_naming_rule.private_fields.style = underscored
+dotnet_naming_rule.private_fields.severity = warning
+dotnet_naming_symbols.private_fields.applicable_kinds = field
+dotnet_naming_symbols.private_fields.applicable_accessibilities = private
+
+dotnet_naming_style.pascal_case.capitalization = pascal_case
+dotnet_naming_style.underscored.capitalization = camel_case
+dotnet_naming_style.underscored.required_prefix = _
+
+[src/**.cs]
+# Usings no one needs. A build only finds them in a project with a documentation file, which those in src have.
+dotnet_diagnostic.IDE0005.severity = warning

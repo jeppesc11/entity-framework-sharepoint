@@ -1,0 +1,226 @@
+# Scaffolding
+
+`dotnet listcontext scaffold` reads Lists that exist in SharePoint, and writes the classes and the context to use them with. It never changes anything in
+SharePoint. [Signing in](sign-in.md) says how it gets access.
+
+The examples in these guides use the model that this command gives. Contoso has a hub with its products, and a sales Site for each country with that country's
+orders and customers:
+
+```sh
+dotnet listcontext scaffold \
+  --site Hub=https://contoso.sharepoint.com/sites/hub \
+  --site Sales=https://contoso.sharepoint.com/sites/sales-denmark \
+  --list Hub:Lists/Products=Product \
+  --list Sales:Lists/Orders=Order \
+  --list Sales:Lists/Customers=Customer \
+  --list Sales:Lists/Shipments=Shipment \
+  --context SalesContext \
+  --namespace Contoso.Sales \
+  --output Model
+```
+
+(In PowerShell, end the lines with a backtick instead of `\`.)
+
+It writes `Product.cs`, `Order.cs`, `Customer.cs`, `Shipment.cs` and `SalesContext.cs`. If a Site or a List is not found, it says which, and writes nothing. These are the
+Lists:
+
+| List | Its columns |
+|---|---|
+| `Lists/Products` on the hub | Title, Product number (text), Price (currency) |
+| `Lists/Orders` on a sales Site | Title, Due Date (date and time), Stage (choice), Product number (text), Customer (lookup to `Lists/Customers`) |
+| `Lists/Customers` on a sales Site | Title, City (text) |
+| `Lists/Shipments` on a sales Site | Title, Orders (lookup to `Lists/Orders` that allows several values) |
+
+**Read the warnings it prints.** They name every column it left out, other than hidden and system ones, and everything the model cannot do.
+
+Run it in the folder of your project.
+
+## Options
+
+| Option | What it does |
+|---|---|
+| `--site <Role=url>` | Required. A Site to read, and the [Site Role](sites.md) it fills: what the model calls it. Once for each Site. |
+| `--list <[Role:]url[=Name]>` | [A List to scaffold](#which-lists). Once for each List. |
+| `--namespace <name>` | Required. The namespace of the classes. |
+| `--output <folder>` | Where to write the files. If you leave it out, that is the current folder. |
+| `--context <name>` | The name of the context. If you leave it out, it is called after the Site Role, such as `SalesContext`, or `ModelContext` if there are several. |
+| `--system-columns` | Includes the columns `Created`, `Modified`, `Author` and `Editor`. |
+| `--no-onconfiguring` | Leaves [the Sites out of the code](sites.md#without-sites-in-the-code). |
+| `--force` | Replaces the files it wrote before, when you [scaffold again](#scaffolding-again). |
+| `--client-id`, `--tenant-id`, `--certificate-thumbprint` | How to [sign in](sign-in.md). |
+| `--help` | Shows all of this. |
+
+### Which Lists
+
+- A List is named by its URL on the Site, not by its title, and after `=` comes the class for its items: `--list Lists/Orders=Order`. The URL is what comes between the
+  Site's address and the page, when you open the List: `Lists/Orders` for `…/sales-denmark/Lists/Orders/AllItems.aspx`. One with a space needs quotes:
+  `--list "Lists/Support cases=SupportCase"`.
+- A class that you do not name is called what the List's URL is called: `Orders`, not `Order`.
+- With several Sites, start with the Site Role: `--list Sales:Lists/Orders=Order`.
+- A Site without a `--list` has every visible List scaffolded that is not a document library. That includes the Events calendar that comes with new communication Sites, and
+  has several columns that are left out, each with a warning.
+- `--list "Sales:*"` asks for the same Lists, and lets you name some beside it: `--list Sales:Lists/Orders=Order` to name a class, or the URL of a hidden List to include
+  it.
+
+## What you get
+
+**The context**, `SalesContext`, has a set for each List, called after the List's URL: `Products`, `Orders`, `Customers` and `Shipments`. It uses the Sites it was scaffolded from, as a
+`DbContext` that Entity Framework scaffolds uses its database, unless your application [binds others](sites.md):
+
+```csharp
+protected override void OnConfiguring(ListContextOptions options)
+{
+    options.BindSiteRole("Hub", new Uri("https://contoso.sharepoint.com/sites/hub"));
+    options.BindSiteRole("Sales", new Uri("https://contoso.sharepoint.com/sites/sales-denmark"));
+}
+```
+
+In `OnModelCreating`, it maps each class to its List:
+
+```csharp
+model.Entity<Order>()
+    .ToList("Lists/Orders")
+    .InSiteRole("Sales")
+    .HasColumnName(e => e.DueDate, "Due_x0020_Date")
+    .HasOne(e => e.Customer).ViaLookup("Customer", e => e.CustomerId);
+```
+
+You can write the same by hand: the library does not need the tool.
+
+**The classes** have a property for each column. They are called Entities, as in Entity Framework. This is `Order.cs`:
+
+```csharp
+/// <summary>An item of the List <c>Lists/Orders</c>.</summary>
+public partial class Order
+{
+    /// <summary>The item's id.</summary>
+    public int Id { get; set; }
+
+    /// <summary>Title</summary>
+    /// <remarks>Required.</remarks>
+    public string? Title { get; set; }
+
+    /// <summary>Due Date</summary>
+    public DateTime? DueDate { get; set; }
+
+    /// <summary>Stage</summary>
+    /// <remarks>Choices: <c>Planned</c>, <c>In progress</c>, <c>Closed</c>.</remarks>
+    public string? Stage { get; set; }
+
+    /// <summary>Product number</summary>
+    public string? ProductNumber { get; set; }
+
+    /// <summary>Customer: the item's id, which is what is saved.</summary>
+    public int? CustomerId { get; set; }
+
+    /// <summary>Customer: the item itself, which <c>Include</c> fills. SharePoint joins it.</summary>
+    public Customer? Customer { get; set; }
+}
+```
+
+- Every property is nullable, required columns included: items from before a column became required can be empty.
+- A lookup between two scaffolded Lists of one Site becomes two properties: `CustomerId`, which is saved, and `Customer`, which `Include` fills. The second is called a
+  *navigation*. Its comment says whether SharePoint joins the item, or the library [fetches it separately](querying.md#related-items).
+- A property is called what its column's internal name says: `Due_x0020_Date` is `DueDate`. If two would get the same name, one gets a number, and a warning says
+  which column has the name without it.
+- An internal name that says nothing, such as the `field_7` an Excel import gives, leaves it to the display name: a column shown as "Order no." is `OrderNo`. It is
+  still mapped to `field_7`, since everything sent to SharePoint goes by internal names. If such a column gets another display name, its property gets another name the
+  next time you scaffold.
+
+### Column types
+
+| SharePoint column | Property |
+|---|---|
+| A line of text, multiple lines, Choice | `string?` |
+| Choice with several values | `IReadOnlyList<string>?` |
+| Number, Currency, Integer, Yes/No | `double?`, `decimal?`, `int?`, `bool?` |
+| Date and time, date only | `DateTime?`, `DateOnly?` |
+| Person, several people | `int?`, `IReadOnlyList<int>?`: user ids on that Site |
+| Hyperlink | `IFieldUrlValue?` |
+| Managed metadata, with several terms | `IFieldTaxonomyValue?`, `IFieldValueCollection?` |
+| Lookup to a scaffolded List | `int? CustomerId` and `Customer? Customer` |
+| The same, with several values | `IReadOnlyList<int>? OrdersIds` and `IReadOnlyList<Order>? Orders` |
+| Lookup to a List that is not scaffolded, with several values | `IFieldLookupValue?`, `IFieldValueCollection?` |
+
+- **Multiple lines** hold HTML if the column allows formatting, both when you read them and when you save them. HTML-encode plain text for such a column: SharePoint drops
+  what follows a `<` otherwise, without an error.
+- **Choices** are text, since a choice such as `In progress` cannot be an enum member. In a class that you write yourself, an enum works for a column with one value, if every choice
+  is a valid C# name, but you cannot order by it.
+- **The types that start with `IField`** are PnP.Core's. To save a value, make it with the class of that name, from `PnP.Core.Model.SharePoint`:
+  `new FieldUrlValue("https://contoso.com", "Contoso")`, `new FieldUserValue(userId)` or `new FieldTaxonomyValue(termId, "Label")`.
+- **An empty column of those types is not `null`.** It is a value that holds nothing: the `Url` of a hyperlink is `null`, the `TermId` of a term is `Guid.Empty`, and the
+  `LookupId` of a person or a lookup is -1. Check that first, since reading the `LookupValue` or `Email` of an empty one throws. A filter finds them with `== null` all the
+  same.
+- **A person** is the id of a user, which [Saving](saving.md#people) shows how to find. To read the name (`LookupValue`) and the e-mail (`Email`) too, add an
+  `IFieldUserValue?` in [your own code](#your-own-code), and let it take the column over from the generated property. For a column `Seller`:
+  `model.Entity<Order>().Ignore(o => o.Seller).HasColumnName(o => o.SellerUser, "Seller")`. From then on, save the person through `SellerUser` too: `Seller` is ignored.
+- **The terms** of a managed metadata column have a `Label` and a `TermId`. A column with several has them in `Values`:
+  `product.Topics?.Values.OfType<IFieldTaxonomyValue>().Select(t => t.Label)`.
+
+## Your own code
+
+Never edit the generated files. Every class is `partial`, so put your code in files of your own, which the tool never touches. Call them something else than the generated
+ones, such as `Order.Own.cs`, or put them in another folder. This one relates an order to its product on the hub. No lookup column can do that, so the two are matched by
+product number:
+
+```csharp
+using SharePoint.Lists;
+
+namespace Contoso.Sales;
+
+public partial class Order
+{
+    /// <summary>The product with this order's product number.</summary>
+    public Product? Product { get; set; }
+}
+
+public partial class SalesContext
+{
+    partial void OnModelCreatingPartial(ListModelBuilder model) =>
+        model.Entity<Order>().HasOne(o => o.Product).ViaKey(o => o.ProductNumber, p => p.ProductNumber);
+}
+```
+
+`.Include(o => o.Product)` now works like any other. The product numbers must be unique on the hub: a number that two products have fails the query. An order whose number no
+product has is still returned, with `Product` as `null`.
+
+- `OnModelCreatingPartial` runs last, so what it says wins. A class can have only one, so everything you add to the model goes in there, one statement after the other. The
+  other guides add [a version](saving.md#an-edit-form) to it, and [a document library](files.md#the-columns-of-files).
+- A property with a setter is a column, by its internal name. That is how you read a calculated column, which the tool leaves out: for a column `Total` that gives a number, add
+  `public double? Total { get; set; }`. You can filter and order by it too. It is never written.
+- A property without a setter is yours alone, such as one that works something out from the others. Use it on items you have read: a query cannot.
+
+## Scaffolding again
+
+When the Lists have changed, run the same command with `--force`.
+
+- Without `--force`, nothing is written if any of the files exists.
+- With it, files the tool generated are replaced. If a file of the same name does not start with the tool's header, it may be yours: the tool stops, and writes nothing.
+- A generated file whose List is no longer scaffolded is reported, never deleted.
+- To learn at startup that a List no longer fits your classes, call `await context.ValidateModelAsync()`. It throws, and names every column that is gone or has another
+  type.
+- The same Lists give the same files, so a diff shows only what changed in SharePoint. They do whoever signs in: columns are named in the Site's own language, whatever
+  yours is.
+- Read the warnings about names that got a number. If a column called `DueDate` is added next to `Due_x0020_Date`, it takes the name `DueDate`, and the old column
+  becomes `DueDate2`: code using `DueDate` may still compile, but now reads the new column.
+
+## What is left out
+
+- Document libraries are not scaffolded, but you can [map one yourself](files.md#the-columns-of-files), and work with the columns of its files.
+- Calculated columns are left out, with a warning, but you can [read them](#your-own-code) all the same. Location and Image columns, and the other types not in the table, are
+  left out too. So are the extra columns a lookup shows from its List: read those through the lookup, if it is a navigation.
+- A lookup to a List in another web of the same site collection is a value, not a navigation. No lookup can point outside its site collection.
+- Relationships that are not lookup columns are not found: add those [yourself](#your-own-code).
+- A relationship goes one way, from the List that holds the lookup or the number. There is no `customer.Orders`: query the orders whose `CustomerId` is the customer's. Nor is
+  there a many-to-many: a List that connects two others has a lookup to each, and `Include` takes both.
+- The library does not write a managed metadata column with several terms, nor a lookup that is a field value instead of a navigation. An Entity with one cannot be added,
+  nor updated without naming the columns. The warning says what to do: scaffold the lookup's List too, or mark the property with `HasReadOnlyColumn` in
+  `OnModelCreatingPartial`.
+- A lookup or person column `X` cannot be written if its List also has a column `XId`: SharePoint would write that one instead. The library refuses to, and the tool warns
+  about it.
+- The tool does not read your application's configuration or sign-in, does not merge with changes made in the generated files, and does not create or change Lists.
+
+## From a program of your own
+
+The tool is built on the package `SharePoint.ListContext.Scaffolding`, whose `Scaffolder` takes Sites and Lists, and gives back files and warnings. Most need only the
+tool.
