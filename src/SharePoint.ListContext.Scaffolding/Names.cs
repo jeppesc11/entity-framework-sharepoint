@@ -203,7 +203,7 @@ internal static partial class Names
                     name.Append('_');
                 }
 
-                name.Append(startsWord ? char.ToUpperInvariant(c) : c);
+                name.Append(startsWord ? CapitalOf(c) : c);
             }
 
             startsWord = !isPart;
@@ -211,6 +211,12 @@ internal static partial class Names
 
         return name.ToString();
     }
+
+    /// <summary>
+    /// The capital of a letter, or the letter itself, if there is none that .NET takes for one: on Linux and macOS the capitals come from the operating
+    /// system, which may know letters that the compiler does not.
+    /// </summary>
+    private static char CapitalOf(char letter) => char.ToUpperInvariant(letter) is var capital && char.IsLetter(capital) ? capital : letter;
 
     /// <summary>Whether a character is an accent or the like, written on the letter before it.</summary>
     private static bool IsMark(char c) =>

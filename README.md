@@ -26,7 +26,7 @@ await context.SaveChangesAsync();
 - **Throttling is handled.** When SharePoint asks your application to wait, it waits and tries again.
 - **One model, many Sites**, such as one for each customer or project.
 
-It is for SharePoint Online, runs on .NET 8 and .NET 10, and is built on [PnP.Core](https://pnp.github.io/pnpcore/).
+It is for SharePoint Online, runs on .NET 8 and .NET 10, on Windows, Linux and macOS, and is built on [PnP.Core](https://pnp.github.io/pnpcore/).
 
 > [!NOTE]
 > This is version 0.1, and its API may still change.
