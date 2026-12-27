@@ -80,6 +80,29 @@ public sealed class PagingTests
         Assert.Equal([null, "2", "4"], gateway.CamlRequests.Select(r => r.PagingInfo));
     }
 
+    /// <summary>As with Entity Framework, though the rest of the page is there already.</summary>
+    [Fact]
+    public async Task AsAsyncEnumerable_yields_nothing_more_once_it_is_cancelled()
+    {
+        await using var context = Projects.Context(PagedProjects(rows: 5, pageSize: 5));
+        using var cancellation = new CancellationTokenSource();
+        var ids = new List<int>();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
+        {
+            await foreach (var request in context.ProjectRequests.AsAsyncEnumerable().WithCancellation(cancellation.Token))
+            {
+                ids.Add(request.Id);
+                if (ids.Count == 2)
+                {
+                    await cancellation.CancelAsync();
+                }
+            }
+        });
+
+        Assert.Equal([1, 2], ids);
+    }
+
     [Fact]
     public async Task AsAsyncEnumerable_keeps_no_page_once_the_next_is_read()
     {

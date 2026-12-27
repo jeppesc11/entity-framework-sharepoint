@@ -54,6 +54,7 @@ internal static class QueryExecutor
                 // A Select runs once the page's navigations are filled.
                 foreach (var item in page)
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
                     yield return (TEntity)(plan.Projection is { } projection ? projection(item.Instance, item.LookupIds) : item.Instance)!;
                 }
             }
