@@ -481,6 +481,18 @@ public sealed class ScaffoldCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task A_certificate_that_is_in_no_store_gives_an_error_that_says_where_it_was_looked_for()
+    {
+        var error = new StringWriter();
+
+        Assert.NotEqual(0, await ScaffoldCommand.RunAsync(Arguments(), new StringWriter(), error, _ => null, SharePointSignIn.With));
+
+        Assert.StartsWith(
+            "error: No certificate with thumbprint ABCDEF and a private key is in the personal certificate store of CurrentUser",
+            Assert.Single(Lines(error)));
+    }
+
+    [Fact]
     public async Task A_sign_in_with_a_certificate_that_fails_says_nothing_of_the_browser()
     {
         _reader.Fails = new MsalServiceException("invalid_client", "AADSTS700027: The certificate is not registered on the application.");

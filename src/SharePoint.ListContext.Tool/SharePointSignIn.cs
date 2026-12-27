@@ -45,7 +45,9 @@ internal static class SharePointSignIn
     /// <summary>The certificate with this thumbprint, from the user's personal store or the machine's.</summary>
     private static X509Certificate2 FindCertificate(string thumbprint)
     {
-        foreach (var location in new[] { StoreLocation.CurrentUser, StoreLocation.LocalMachine })
+        // On Linux, the machine has no personal store, and .NET throws at opening one.
+        StoreLocation[] locations = OperatingSystem.IsLinux() ? [StoreLocation.CurrentUser] : [StoreLocation.CurrentUser, StoreLocation.LocalMachine];
+        foreach (var location in locations)
         {
             using var store = new X509Store(StoreName.My, location);
             store.Open(OpenFlags.ReadOnly);
@@ -56,6 +58,6 @@ internal static class SharePointSignIn
         }
 
         throw new ScaffoldingException(
-            $"No certificate with thumbprint {thumbprint} and a private key is in the personal certificate store of the user or the machine.");
+            $"No certificate with thumbprint {thumbprint} and a private key is in the personal certificate store of {string.Join(" or ", locations)}.");
     }
 }
