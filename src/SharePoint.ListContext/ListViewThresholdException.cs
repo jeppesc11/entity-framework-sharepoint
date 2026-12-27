@@ -1,8 +1,8 @@
 namespace SharePoint.Lists;
 
 /// <summary>
-/// SharePoint refused a query because it exceeds the list view threshold (5,000 items), typically a query filtered or
-/// ordered on a List over the threshold. Every form SharePoint reports this in surfaces as this one exception.
+/// SharePoint refused a query because it exceeds the list view threshold: it would have to look through more than 5,000 items at once,
+/// typically since the query orders them by a column that is not indexed. Every form SharePoint reports this in surfaces as this one exception.
 /// </summary>
 public sealed class ListViewThresholdException : InvalidOperationException
 {
@@ -23,11 +23,13 @@ public sealed class ListViewThresholdException : InvalidOperationException
     public Uri Site { get; }
 
     /// <remarks>
-    /// It advises what worked on Lists of 6,000 and 10,000 items. Allowing incremental results is not among that: it made no difference to any of some 90
-    /// queries there, and nor did ordering by an indexed column (verified on a tenant).
+    /// With incremental results allowed, SharePoint answered every filter that was tried on Lists of up to 10,000 items, and refused only an order
+    /// (verified on a tenant).
     /// </remarks>
     private static string MessageFor(string list, Uri site, bool incrementalResultsAllowed) =>
-        $"The query on List {list} on Site {site} exceeds the list view threshold{(incrementalResultsAllowed ? ", even with incremental results allowed" : "")}. " +
-        "SharePoint goes by the first indexed column in the filter, or by a lookup or person column asked whether it holds one of several ids: start with such a " +
-        "condition, one that leaves at most 5,000 items, also beside a condition on a related item. Without a filter, order by the id only.";
+        $"The query on List {list} on Site {site} exceeds the list view threshold. SharePoint looks through more than 5,000 items only " +
+        (incrementalResultsAllowed
+            ? "in the order of their id or of one indexed column, which may be no lookup or person column: order by one of those, or "
+            : "for a query that allows incremental results: allow them, with AllowIncrementalResults(), or ") +
+        "start the filter with a condition on an indexed column, one that leaves at most 5,000 items.";
 }

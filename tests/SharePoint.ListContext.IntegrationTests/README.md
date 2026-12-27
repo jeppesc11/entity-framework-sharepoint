@@ -46,6 +46,8 @@ Lists, each related to the next by a lookup:
 | `Small` (`Bm*`) | BmMain → BmOrderTasks → BmOrders → BmCustomers | 1,000 (51 customers) |
 | `Large` (`Bg*`) | BgMain → BgOrderTasks → BgOrders → BgCustomers | 10,000 (492 customers), past the list view threshold |
 
+In the large set the lookups are indexed, and so is the title of BgOrders, but not that of BgOrderTasks. The customer C-BROAD has 5,000 of the orders.
+
 The spike Lists `SpikeTargets` and `SpikeSources` on the same Site hold the Number, Currency and DateTime columns
 projected through a Server Join and the fifteen lookups past the lookup column threshold.
 

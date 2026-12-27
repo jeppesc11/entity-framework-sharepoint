@@ -68,7 +68,7 @@ public sealed class ProjectedColumnTypesTests
 
         Assert.Equal(QueryPlanStepKind.ReverseWalk, plan.Steps[0].Kind);
         Assert.Equal(
-            $"""<View Scope="RecursiveAll"><ViewFields><FieldRef Name="ID" /></ViewFields><Query><Where>{walkWhere}</Where></Query><RowLimit Paged="TRUE">5000</RowLimit></View>""",
+            $"""<View Scope="RecursiveAll"><Query><Where>{walkWhere}</Where></Query><ViewFields><FieldRef Name="ID" /></ViewFields><RowLimit Paged="TRUE">5000</RowLimit></View>""",
             plan.Steps[0].Caml);
         var keyed = plan.Steps[1];
         Assert.Equal("OrderAccount", keyed.KeyField);

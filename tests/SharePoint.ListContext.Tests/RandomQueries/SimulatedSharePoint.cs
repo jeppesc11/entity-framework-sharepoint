@@ -16,6 +16,9 @@ internal sealed class SimulatedSharePoint : ISharePointGateway
     /// <summary>The most items it answers with at a time; <c>null</c> for as many as a view asks for.</summary>
     public int? PageSize { get; init; }
 
+    /// <summary>The most items it looks through for one request that allows incremental results, whether it finds any or none among them; <c>null</c> for all.</summary>
+    public int? LooksThrough { get; init; }
+
     /// <summary>How many requests for items it has had.</summary>
     public int Requests { get; private set; }
 
@@ -59,13 +62,24 @@ internal sealed class SimulatedSharePoint : ISharePointGateway
     {
         Requests++;
         var view = new SimulatedView(ListWith(request.ListId), request.ViewXml);
-        var rows = view.Rows();
+        var items = view.Items();
         var size = Math.Min(view.RowLimit, PageSize ?? int.MaxValue);
+        var most = request.AllowIncrementalResults ? LooksThrough ?? int.MaxValue : int.MaxValue;
 
-        // Its paging info is the place of the next row. SharePoint gives one also where the view's row limit is met.
-        var start = int.Parse(request.PagingInfo ?? "0", CultureInfo.InvariantCulture);
-        var next = start + size < rows.Count ? (start + size).ToString(CultureInfo.InvariantCulture) : null;
-        return Task.FromResult(new CamlQueryPage(rows.Skip(start).Take(size).ToList(), next));
+        // Its paging info is the place of the next item to look at. SharePoint gives one also where the view's row limit is met.
+        var next = int.Parse(request.PagingInfo ?? "0", CultureInfo.InvariantCulture);
+        var found = new List<SharePointRow>();
+        for (var looked = 0; next < items.Count && looked < most && found.Count < size; looked++, next++)
+        {
+            if (view.Finds(items[next]))
+            {
+                found.Add(view.Read(items[next]));
+            }
+        }
+
+        // Without incremental results, it knows whether it would find any more.
+        var isDone = most == int.MaxValue ? !items.Skip(next).Any(view.Finds) : next == items.Count;
+        return Task.FromResult(new CamlQueryPage(found, isDone ? null : next.ToString(CultureInfo.InvariantCulture)));
     }
 
     public Task<IReadOnlyList<int?>> EnsureUsersAsync(Uri site, IReadOnlyList<string> names, CancellationToken cancellationToken) => throw OnlyReads();

@@ -190,7 +190,7 @@ var withNothing = await context.Shipments.Where(s => !s.Orders!.Any()).ToListAsy
 - You cannot filter on how many there are, nor order by them.
 - More than 500 ids, or planned orders, take a request for each 500, so such a query cannot be ordered.
 - SharePoint answers for many ids as fast as for one, but not in "none of these", nor inside `||`: it takes some 50 ms for each there.
-- [On a large List](#large-lists), these need no index.
+- [On a large List](#large-lists), these are fast without an index, except for "none of these".
 - **The lookup can hide some.** SharePoint leaves an order out of it while that is in the recycle bin, and while the column that the lookup shows, mostly `Title`, is empty on it.
   Neither `OrdersIds` nor `Orders` has it then, though `Contains` finds it. [Saving](saving.md#which-columns-are-written) says when an `Update` keeps it.
 
@@ -232,33 +232,36 @@ With more than 500 ids, the library sends a query per 500, one after another, un
 within one query, so an ordered one is slower (1.2 s for 1,000). Up to 6,000 ids were tested. The items do not come in the order of the ids, and an id that no item has is
 left out: compare the counts if that matters.
 
-`Contains` works on other columns too, such as `titles.Contains(o.Title)`. On a large List, the column must be indexed.
+`Contains` works on other columns too, such as `titles.Contains(o.Title)`. On [a large List](#large-lists), it is faster if the column is indexed.
 
 ## Large Lists
 
-SharePoint refuses a query that has it look through more than 5,000 items, which throws a `ListViewThresholdException`. This is what it took, and what not, on a List of 10,000
-orders:
+SharePoint looks through at most 5,000 items for one request. If a query takes more, the library asks for the answer in parts, with a request for every 5,000. So a filter
+works on a List of any size, but how long it takes depends on whether an index helps:
 
-- **Start with a condition on an indexed column, one that leaves at most 5,000 items.** SharePoint goes by the first indexed column in the filter.
-  `o.CustomerId == 221 && o.Modified > date` gave the 7 orders there were. `o.Modified > date && o.CustomerId == 221` was refused, since 7,996 orders were modified after that date.
-- After such a condition, joined by `&&`, the others may be on any column, and you can order by any.
-- **A lookup or person column with several values needs no index**, and SharePoint has none for it. `s.OrdersIds!.Contains(5)` works by itself, and so do the other ways to
-  [ask for one of some](#lookups-with-several-values), if at most 5,000 items have one. Of two such conditions, SharePoint goes by the first, unless another has more than 10 ids.
-  "None of these" is not such a condition, nor is a choice with several values.
-- `||` works between conditions on the same indexed column, as in `o.CustomerId == 221 || o.CustomerId == 211`. Between two columns it is refused, even if both are indexed: run a query
-  for each, or put a condition as above in front.
-- Without a filter, you can order only by the id. Another column is refused, even if it is indexed. So are more than 5,000 ids in a `Contains`.
-- Reading the whole List always works. 10,000 orders took 4 seconds: filter them in memory, or with `AsAsyncEnumerable` a page at a time.
-- If no column will do, go through the List in parts, by the id: `o.Id > from && o.Id <= from + 5000`, and then conditions on columns that are *not* indexed. With one that is,
-  SharePoint goes by that column, and not by the ids.
-- A related column has no index here. A filter on one, such as `o.Customer!.City == "Aarhus"`, needs an indexed condition beside it. So does one that finds orders without a customer,
-  such as `o.Customer == null` or, for a number `Rating`, `o.Customer!.Rating != 5`.
-- `o.CustomerId == null` works by itself if the lookup is indexed. So does `o.Customer != null && o.Customer.Rating != 5`, for which the customers are found first, as long as those have
-  at most 5,000 orders.
+| On a List of 10,000 items | Requests | Time |
+|---|---|---|
+| `o.Title == "Order 00077"`, with an index on `Title` | 1 | 0.08 s |
+| The same without an index | 2 | 0.24 s |
+| All 10,000 | 2 | 2.6 s |
+
+- **Have a condition on an indexed column, one that leaves at most 5,000 items.** Then the query is one request, however large the List is. The others may be on any column, if
+  `&&` joins them to it.
+- SharePoint goes by the first indexed column in the filter, so put that one before any other that is indexed: `o.CustomerId == 1 && o.Modified > date` took one request, and
+  `o.Modified > date && o.CustomerId == 1` two, since 7,996 of the orders were modified after that date.
+- `||` takes one request between conditions on the same indexed column, as in `o.CustomerId == 1 || o.CustomerId == 2`, but not between two columns, even if both are indexed.
+- A related column has no index here. A filter on one, such as `o.Customer!.City == "Aarhus"`, takes one request only with an indexed condition beside it.
+- A lookup or person column with several values cannot be indexed, and need not be. To [ask for one of its values, for one of some, or for none at all](#lookups-with-several-values)
+  takes one request, if at most 5,000 items match. "None of these" takes more, and so does any question to a choice with several values.
 
 You make a column indexed in SharePoint, in the List's settings, under *Indexed columns*. The library does not do it.
 
-`AllowIncrementalResults()` sets a flag that SharePoint has by that name. It made no difference to any query on this List.
+**If SharePoint has to look through more than 5,000 items, you can order only by the id, or by one indexed column** that is not a lookup or a person. With any other order the query
+throws a `ListViewThresholdException`, however few items it finds. If `Modified` is indexed, `OrderBy(o => o.Modified)` works, but not with `.ThenBy(o => o.Id)` after it. With a
+condition as above in the filter, you can order by anything.
+
+To have a query refused rather than slow, end it with `WithoutIncrementalResults()`. It then throws the same exception if SharePoint has to look through more than 5,000 items.
+For every query of a context, call `options.AllowIncrementalResultsByDefault(false)` where you register it. *Incremental results* is SharePoint's name for an answer in parts.
 
 ## Seeing what is sent
 
@@ -271,8 +274,8 @@ Ran a query on List Lists/Orders. Requests sent: 1. Joined by SharePoint: Custom
 Ran a query on List Lists/Shipments. Requests sent: 2. Joined by SharePoint: Orders.Customer. Fetched separately: Orders (SharePoint cannot join through a lookup with several values).
 ```
 
-A query that finds many items takes more: a request for each page of 5,000, and for each page one for every 500 items that are fetched separately. The line never has the
-values that you filter on. To do without it, set the category to `Warning`.
+A query that finds many items takes more: a request for each page of 5,000, and for each page one for every 500 items that are fetched separately. So does one on
+[a large List](#large-lists) that no index helps. The line never has the values that you filter on. To do without it, set the category to `Warning`.
 
 `ToQueryPlanAsync` shows all that a query sends to SharePoint, without fetching any items:
 
@@ -292,9 +295,9 @@ This one is a single request, in which SharePoint filters on the customer's city
 
 ```text
 1. Query List Lists/Orders (Order) on Site https://contoso.sharepoint.com/sites/sales-denmark (Sales) with Server Join over Customer
-   Incremental results: not allowed
-   <View Scope="Recursive"><ViewFields><FieldRef Name="ID" /><FieldRef Name="owshiddenversion" /><FieldRef Name="Title" /><FieldRef Name="Due_x0020_Date" /><FieldRef Name="Customer_owshiddenversion" /><FieldRef Name="Customer_Title" /><FieldRef Name="Customer_City" /><FieldRef Name="Customer" LookupId="TRUE" /></ViewFields><Joins><Join Type="LEFT" ListAlias="Customer"><Eq><FieldRef Name="Customer" RefType="Id" /><FieldRef List="Customer" Name="ID" /></Eq></Join></Joins><ProjectedFields><Field Name="Customer_owshiddenversion" Type="Lookup" List="Customer" ShowField="owshiddenversion" /><Field Name="Customer_Title" Type="Lookup" List="Customer" ShowField="Title" /><Field Name="Customer_City" Type="Lookup" List="Customer" ShowField="City" /></ProjectedFields><Query><Where><And><And><Or><Neq><FieldRef Name="Stage" /><Value Type="Text">Closed</Value></Neq><IsNull><FieldRef Name="Stage" /></IsNull></Or><Leq><FieldRef Name="Due_x0020_Date" /><Value Type="DateTime" IncludeTimeValue="TRUE" StorageTZ="TRUE">2026-12-31T00:00:00Z</Value></Leq></And><Eq><FieldRef Name="Customer_City" /><Value Type="Lookup">Aarhus</Value></Eq></And></Where><OrderBy><FieldRef Name="Due_x0020_Date" /></OrderBy></Query><RowLimit Paged="TRUE">50</RowLimit></View>
-Expected requests: 1 (one per step, and one per further page of a step's items)
+   Incremental results: allowed
+   <View Scope="Recursive"><Query><Where><And><And><Or><Neq><FieldRef Name="Stage" /><Value Type="Text">Closed</Value></Neq><IsNull><FieldRef Name="Stage" /></IsNull></Or><Leq><FieldRef Name="Due_x0020_Date" /><Value Type="DateTime" IncludeTimeValue="TRUE" StorageTZ="TRUE">2026-12-31T00:00:00Z</Value></Leq></And><Eq><FieldRef Name="Customer_City" /><Value Type="Lookup">Aarhus</Value></Eq></And></Where><OrderBy><FieldRef Name="Due_x0020_Date" /></OrderBy></Query><ViewFields><FieldRef Name="ID" /><FieldRef Name="owshiddenversion" /><FieldRef Name="Title" /><FieldRef Name="Due_x0020_Date" /><FieldRef Name="Customer_owshiddenversion" /><FieldRef Name="Customer_Title" /><FieldRef Name="Customer_City" /><FieldRef Name="Customer" LookupId="TRUE" /></ViewFields><Joins><Join Type="LEFT" ListAlias="Customer"><Eq><FieldRef Name="Customer" RefType="Id" /><FieldRef List="Customer" Name="ID" /></Eq></Join></Joins><ProjectedFields><Field Name="Customer_owshiddenversion" Type="Lookup" List="Customer" ShowField="owshiddenversion" /><Field Name="Customer_Title" Type="Lookup" List="Customer" ShowField="Title" /><Field Name="Customer_City" Type="Lookup" List="Customer" ShowField="City" /></ProjectedFields><RowLimit Paged="TRUE">50</RowLimit></View>
+Expected requests: 1 (one per step, and one per further page of a step's items, or 5,000 items to look through)
 ```
 
 To see that of every query while your application runs, and what every save sends, log the categories `SharePoint.Lists.Query` and `SharePoint.Lists.Save` at `Debug`. They

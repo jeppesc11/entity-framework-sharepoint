@@ -22,11 +22,11 @@ public sealed class GoingOnFromSeveralTests
         Assert.Contains("In-Memory Join of Product for Products from List Lists/Products", plan.Steps[1].ToString());
         Assert.Contains("with Server Join over Supplier, matching the ids in lookup column Offer.OfferProducts to ID", plan.Steps[1].ToString());
         Assert.Equal(
-            """<View Scope="RecursiveAll"><ViewFields><FieldRef Name="ID" /><FieldRef Name="owshiddenversion" /><FieldRef Name="Title" /><FieldRef Name="ProductCategories" />""" +
+            """<View Scope="RecursiveAll"><Query><Where><In><FieldRef Name="ID" /><Values><Value Type="Counter">5</Value><Value Type="Counter">6</Value></Values></In></Where></Query>""" +
+            """<ViewFields><FieldRef Name="ID" /><FieldRef Name="owshiddenversion" /><FieldRef Name="Title" /><FieldRef Name="ProductCategories" />""" +
             """<FieldRef Name="Supplier_owshiddenversion" /><FieldRef Name="Supplier_Title" /><FieldRef Name="ProductSupplier" LookupId="TRUE" /></ViewFields>""" +
             """<Joins><Join Type="LEFT" ListAlias="Supplier"><Eq><FieldRef Name="ProductSupplier" RefType="Id" /><FieldRef List="Supplier" Name="ID" /></Eq></Join></Joins>""" +
-            """<ProjectedFields><Field Name="Supplier_owshiddenversion" Type="Lookup" List="Supplier" ShowField="owshiddenversion" /><Field Name="Supplier_Title" Type="Lookup" List="Supplier" ShowField="Title" /></ProjectedFields>""" +
-            """<Query><Where><In><FieldRef Name="ID" /><Values><Value Type="Counter">5</Value><Value Type="Counter">6</Value></Values></In></Where></Query><RowLimit Paged="TRUE">5000</RowLimit></View>""",
+            """<ProjectedFields><Field Name="Supplier_owshiddenversion" Type="Lookup" List="Supplier" ShowField="owshiddenversion" /><Field Name="Supplier_Title" Type="Lookup" List="Supplier" ShowField="Title" /></ProjectedFields><RowLimit Paged="TRUE">5000</RowLimit></View>""",
             gateway.CamlRequests.Last().ViewXml);
         Assert.Equal(products.Id, gateway.CamlRequests.Last().ListId);
         Assert.Equal(["Acme"], offers[0].Products!.Select(p => p.Supplier?.Title));

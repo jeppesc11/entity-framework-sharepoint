@@ -14,7 +14,7 @@ public sealed class WhereTests
         """<ViewFields><FieldRef Name="ID" /><FieldRef Name="owshiddenversion" /><FieldRef Name="Title" /><FieldRef Name="Budget" /><FieldRef Name="Cost" /><FieldRef Name="Deadline" /><FieldRef Name="Approved" /></ViewFields>""";
 
     /// <summary>The full CAML view for a query on ProjectRequests filtered by <paramref name="where"/>.</summary>
-    private static string View(string where) => $"<View Scope=\"Recursive\">{ViewFields}<Query><Where>{where}</Where></Query><RowLimit Paged=\"TRUE\">5000</RowLimit></View>";
+    private static string View(string where) => $"<View Scope=\"Recursive\"><Query><Where>{where}</Where></Query>{ViewFields}<RowLimit Paged=\"TRUE\">5000</RowLimit></View>";
 
     /// <summary>
     /// The CAML a query filtered by <paramref name="predicate"/> would send, without running it. Planning a filter on an
@@ -313,7 +313,7 @@ public sealed class WhereTests
         await context.Tasks.Where(t => !t.Done && t.Title == "Onboard").ToListAsync();
 
         Assert.Equal(
-            """<View Scope="Recursive"><ViewFields><FieldRef Name="ID" /><FieldRef Name="owshiddenversion" /><FieldRef Name="Title" /><FieldRef Name="EmployeeTask_Done" /></ViewFields><Query><Where><And><Eq><FieldRef Name="EmployeeTask_Done" /><Value Type="Boolean">0</Value></Eq><Eq><FieldRef Name="Title" /><Value Type="Text">Onboard</Value></Eq></And></Where></Query><RowLimit Paged="TRUE">5000</RowLimit></View>""",
+            """<View Scope="Recursive"><Query><Where><And><Eq><FieldRef Name="EmployeeTask_Done" /><Value Type="Boolean">0</Value></Eq><Eq><FieldRef Name="Title" /><Value Type="Text">Onboard</Value></Eq></And></Where></Query><ViewFields><FieldRef Name="ID" /><FieldRef Name="owshiddenversion" /><FieldRef Name="Title" /><FieldRef Name="EmployeeTask_Done" /></ViewFields><RowLimit Paged="TRUE">5000</RowLimit></View>""",
             Assert.Single(gateway.CamlRequests).ViewXml);
     }
 
@@ -338,7 +338,7 @@ public sealed class WhereTests
         await context.ProjectRequests.OrderBy(r => r.Title).Where(r => r.Budget > 1000).Take(5).ToListAsync();
 
         Assert.Equal(
-            $"""<View Scope="Recursive">{ViewFields}<Query><Where><Gt><FieldRef Name="Budget" /><Value Type="Number">1000</Value></Gt></Where><OrderBy><FieldRef Name="Title" /></OrderBy></Query><RowLimit Paged="TRUE">5</RowLimit></View>""",
+            $"""<View Scope="Recursive"><Query><Where><Gt><FieldRef Name="Budget" /><Value Type="Number">1000</Value></Gt></Where><OrderBy><FieldRef Name="Title" /></OrderBy></Query>{ViewFields}<RowLimit Paged="TRUE">5</RowLimit></View>""",
             Assert.Single(gateway.CamlRequests).ViewXml);
     }
 
@@ -359,11 +359,11 @@ public sealed class WhereTests
 
         Assert.Equal(
             [
-                $"<View Scope=\"Recursive\">{ViewFields}{Where}<RowLimit Paged=\"TRUE\">1</RowLimit></View>",
-                $"<View Scope=\"Recursive\">{ViewFields}{Where}<RowLimit Paged=\"TRUE\">1</RowLimit></View>",
-                $"<View Scope=\"Recursive\">{ViewFields}{Where}<RowLimit Paged=\"TRUE\">2</RowLimit></View>",
-                $"<View Scope=\"Recursive\">{ViewFields}{Where}<RowLimit Paged=\"TRUE\">2</RowLimit></View>",
-                $"<View Scope=\"Recursive\">{ViewFields}{Where}<RowLimit Paged=\"TRUE\">1</RowLimit></View>",
+                $"<View Scope=\"Recursive\">{Where}{ViewFields}<RowLimit Paged=\"TRUE\">1</RowLimit></View>",
+                $"<View Scope=\"Recursive\">{Where}{ViewFields}<RowLimit Paged=\"TRUE\">1</RowLimit></View>",
+                $"<View Scope=\"Recursive\">{Where}{ViewFields}<RowLimit Paged=\"TRUE\">2</RowLimit></View>",
+                $"<View Scope=\"Recursive\">{Where}{ViewFields}<RowLimit Paged=\"TRUE\">2</RowLimit></View>",
+                $"<View Scope=\"Recursive\">{Where}{ViewFields}<RowLimit Paged=\"TRUE\">1</RowLimit></View>",
             ],
             gateway.CamlRequests.Select(r => r.ViewXml));
     }

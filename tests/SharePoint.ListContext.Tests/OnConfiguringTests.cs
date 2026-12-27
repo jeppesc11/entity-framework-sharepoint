@@ -70,12 +70,15 @@ public sealed class OnConfiguringTests
         }
     }
 
-    [Fact]
-    public async Task Incremental_results_it_allows_by_default_are_allowed()
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData(true, true)]
+    public async Task Incremental_results_it_does_without_stay_away_unless_the_application_allows_them(bool? application, bool allowed)
     {
-        await using var context = new OwnSitesContext(new ListContextOptions().UseGateway(_gateway));
+        var options = new ListContextOptions().UseGateway(_gateway);
+        await using var context = new OwnSitesContext(application is { } allow ? options.AllowIncrementalResultsByDefault(allow) : options);
 
-        Assert.True(context.AllowIncrementalResultsByDefault);
+        Assert.Equal(allowed, context.AllowIncrementalResultsByDefault);
     }
 
     /// <summary>What <c>OnConfiguring</c> sets is taken over option by option, so a new one is easily forgotten.</summary>
@@ -99,7 +102,7 @@ public sealed class OnConfiguringTests
             options.BindSiteRole("Hub", new Uri(Portal.HubUrl));
             options.BindSiteRole("CustomerSite", new Uri(Portal.CustomerSiteUrl(1)));
             options.KeepListSchemasFor(TimeSpan.FromMinutes(5));
-            options.AllowIncrementalResultsByDefault();
+            options.AllowIncrementalResultsByDefault(false);
         }
 
         protected override void OnModelCreating(ListModelBuilder model)

@@ -35,7 +35,7 @@ public sealed class OrderingAndRowLimitTests
         var plan = await context.ProjectRequests.OrderBy(r => r.Title).ToQueryPlanAsync();
 
         Assert.Equal(
-            $"""<View Scope="Recursive">{ViewFields}<Query><OrderBy><FieldRef Name="Title" /></OrderBy></Query><RowLimit Paged="TRUE">5000</RowLimit></View>""",
+            $"""<View Scope="Recursive"><Query><OrderBy><FieldRef Name="Title" /></OrderBy></Query>{ViewFields}<RowLimit Paged="TRUE">5000</RowLimit></View>""",
             Assert.Single(plan.Steps).Caml);
     }
 
@@ -52,7 +52,7 @@ public sealed class OrderingAndRowLimitTests
             .ToQueryPlanAsync();
 
         Assert.Equal(
-            $"""<View Scope="Recursive">{ViewFields}<Query><OrderBy><FieldRef Name="Deadline" Ascending="FALSE" /><FieldRef Name="Title" /><FieldRef Name="ID" Ascending="FALSE" /></OrderBy></Query><RowLimit Paged="TRUE">5000</RowLimit></View>""",
+            $"""<View Scope="Recursive"><Query><OrderBy><FieldRef Name="Deadline" Ascending="FALSE" /><FieldRef Name="Title" /><FieldRef Name="ID" Ascending="FALSE" /></OrderBy></Query>{ViewFields}<RowLimit Paged="TRUE">5000</RowLimit></View>""",
             Assert.Single(plan.Steps).Caml);
     }
 
@@ -132,7 +132,7 @@ public sealed class OrderingAndRowLimitTests
         await query.ToListAsync();
 
         var expected =
-            $"""<View Scope="Recursive">{ViewFields}<Query><OrderBy><FieldRef Name="Title" /></OrderBy></Query><RowLimit Paged="TRUE">10</RowLimit></View>""";
+            $"""<View Scope="Recursive"><Query><OrderBy><FieldRef Name="Title" /></OrderBy></Query>{ViewFields}<RowLimit Paged="TRUE">10</RowLimit></View>""";
         Assert.Equal(expected, Assert.Single(plan.Steps).Caml);
         Assert.Equal(expected, Assert.Single(gateway.CamlRequests).ViewXml);
     }

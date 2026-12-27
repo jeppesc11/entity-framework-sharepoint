@@ -37,8 +37,8 @@ public sealed class ReverseWalkTests
         Assert.Equal(new Uri(HubUrl), walk.Site);
         Assert.Equal("Client", walk.Navigation);
         const string walkCaml =
-            """<View Scope="Recursive"><ViewFields><FieldRef Name="ID" /><FieldRef Name="ClientNumber" /></ViewFields>""" +
-            """<Query><Where><Eq><FieldRef Name="Title" /><Value Type="Text">Contoso</Value></Eq></Where></Query><RowLimit Paged="TRUE">5000</RowLimit></View>""";
+            """<View Scope="Recursive"><Query><Where><Eq><FieldRef Name="Title" /><Value Type="Text">Contoso</Value></Eq></Where></Query>""" +
+            """<ViewFields><FieldRef Name="ID" /><FieldRef Name="ClientNumber" /></ViewFields><RowLimit Paged="TRUE">5000</RowLimit></View>""";
         Assert.Equal(walkCaml, walk.Caml);
 
         var keyed = plan.Steps[1];
@@ -48,7 +48,7 @@ public sealed class ReverseWalkTests
         Assert.Equal(500, keyed.ChunkSize);
         Assert.Null(keyed.Chunks);
         Assert.Equal(
-            $"""<View Scope="Recursive">{EngagementViewFields}<Query><Where><In><FieldRef Name="ClientNumber" /><Values><!--at most 500 ClientNumber values per chunk--></Values></In></Where></Query><RowLimit Paged="TRUE">5000</RowLimit></View>""",
+            $"""<View Scope="Recursive"><Query><Where><In><FieldRef Name="ClientNumber" /><Values><!--at most 500 ClientNumber values per chunk--></Values></In></Where></Query>{EngagementViewFields}<RowLimit Paged="TRUE">5000</RowLimit></View>""",
             keyed.Caml);
 
         var text = plan.ToString();
@@ -62,7 +62,7 @@ public sealed class ReverseWalkTests
         Assert.Equal((new Uri(HubUrl), clients.Id, walkCaml), (requests[0].Site, requests[0].ListId, requests[0].ViewXml));
         Assert.Equal((new Uri(CustomerSiteUrl), engagements.Id), (requests[1].Site, requests[1].ListId));
         Assert.Equal(
-            $"""<View Scope="Recursive">{EngagementViewFields}<Query><Where><In><FieldRef Name="ClientNumber" /><Values><Value Type="Text">C-100</Value><Value Type="Text">C-200</Value></Values></In></Where></Query><RowLimit Paged="TRUE">5000</RowLimit></View>""",
+            $"""<View Scope="Recursive"><Query><Where><In><FieldRef Name="ClientNumber" /><Values><Value Type="Text">C-100</Value><Value Type="Text">C-200</Value></Values></In></Where></Query>{EngagementViewFields}<RowLimit Paged="TRUE">5000</RowLimit></View>""",
             requests[1].ViewXml);
         Assert.Equal(["E1", "E2"], result.Select(e => e.Title));
 
@@ -100,7 +100,7 @@ public sealed class ReverseWalkTests
         var walk = plan.Steps[0];
         Assert.Equal("Lists/Accounts", walk.List);
         Assert.Equal("Account", walk.Navigation);
-        var walkCaml = $"""<View Scope="RecursiveAll"><ViewFields><FieldRef Name="ID" /></ViewFields><Query><Where>{walkWhere}</Where></Query><RowLimit Paged="TRUE">5000</RowLimit></View>""";
+        var walkCaml = $"""<View Scope="RecursiveAll"><Query><Where>{walkWhere}</Where></Query><ViewFields><FieldRef Name="ID" /></ViewFields><RowLimit Paged="TRUE">5000</RowLimit></View>""";
         Assert.Equal(walkCaml, walk.Caml);
         Assert.Equal("OrderAccount", plan.Steps[1].KeyField);
         Assert.Empty(plan.Steps[1].ServerJoins);
@@ -111,9 +111,8 @@ public sealed class ReverseWalkTests
         Assert.Equal((accounts.Id, walkCaml), (requests[0].ListId, requests[0].ViewXml));
         Assert.Equal(orders.Id, requests[1].ListId);
         Assert.Equal(
-            """<View Scope="Recursive"><ViewFields><FieldRef Name="ID" /><FieldRef Name="owshiddenversion" /><FieldRef Name="Title" /><FieldRef Name="OrderAccount" LookupId="TRUE" /></ViewFields><Query><Where>""" +
-            """<In><FieldRef Name="OrderAccount" LookupId="TRUE" /><Values><Value Type="Integer">3</Value><Value Type="Integer">4</Value></Values></In>""" +
-            "</Where></Query><RowLimit Paged=\"TRUE\">5000</RowLimit></View>",
+            """<View Scope="Recursive"><Query><Where><In><FieldRef Name="OrderAccount" LookupId="TRUE" /><Values><Value Type="Integer">3</Value><Value Type="Integer">4</Value></Values></In></Where></Query>""" +
+            """<ViewFields><FieldRef Name="ID" /><FieldRef Name="owshiddenversion" /><FieldRef Name="Title" /><FieldRef Name="OrderAccount" LookupId="TRUE" /></ViewFields><RowLimit Paged="TRUE">5000</RowLimit></View>""",
             requests[1].ViewXml);
         Assert.Equal([3, 4], result.Select(o => o.AccountId));
     }
@@ -215,18 +214,18 @@ public sealed class ReverseWalkTests
             [QueryPlanStepKind.ReverseWalk, QueryPlanStepKind.Query, QueryPlanStepKind.FollowUpFetch],
             plan.Steps.Select(s => s.Kind));
         Assert.Equal(
-            """<View Scope="RecursiveAll"><ViewFields><FieldRef Name="ID" /></ViewFields><Query><Where><Eq><FieldRef Name="Notes" /><Value Type="Text">VIP</Value></Eq></Where></Query><RowLimit Paged="TRUE">5000</RowLimit></View>""",
+            """<View Scope="RecursiveAll"><Query><Where><Eq><FieldRef Name="Notes" /><Value Type="Text">VIP</Value></Eq></Where></Query><ViewFields><FieldRef Name="ID" /></ViewFields><RowLimit Paged="TRUE">5000</RowLimit></View>""",
             plan.Steps[0].Caml);
         const string view =
-            """<View Scope="Recursive"><ViewFields><FieldRef Name="ID" /><FieldRef Name="owshiddenversion" /><FieldRef Name="Title" /><FieldRef Name="Account_owshiddenversion" /><FieldRef Name="Account_Title" /><FieldRef Name="Account_Revenue" /><FieldRef Name="Account_Since" /><FieldRef Name="Account_Balance" /><FieldRef Name="OrderAccount" LookupId="TRUE" /></ViewFields>""" +
-            """<Joins><Join Type="LEFT" ListAlias="Account"><Eq><FieldRef Name="OrderAccount" RefType="Id" /><FieldRef List="Account" Name="ID" /></Eq></Join></Joins>""" +
-            """<ProjectedFields><Field Name="Account_owshiddenversion" Type="Lookup" List="Account" ShowField="owshiddenversion" /><Field Name="Account_Title" Type="Lookup" List="Account" ShowField="Title" /><Field Name="Account_Revenue" Type="Lookup" List="Account" ShowField="Revenue" />""" +
-            """<Field Name="Account_Since" Type="Lookup" List="Account" ShowField="Since" /><Field Name="Account_Balance" Type="Lookup" List="Account" ShowField="Balance" /></ProjectedFields>""" +
-            "<Query><Where><And><And>" +
+            """<View Scope="Recursive"><Query><Where><And><And>""" +
             """<Or><Neq><FieldRef Name="Title" /><Value Type="Text">O9</Value></Neq><IsNull><FieldRef Name="Title" /></IsNull></Or>""" +
             """<Eq><FieldRef Name="Account_Title" /><Value Type="Lookup">Contoso</Value></Eq>""" +
             """</And><In><FieldRef Name="OrderAccount" LookupId="TRUE" /><Values>{0}</Values></In></And></Where>""" +
-            """<OrderBy><FieldRef Name="Title" /></OrderBy></Query><RowLimit Paged="TRUE">5</RowLimit></View>""";
+            """<OrderBy><FieldRef Name="Title" /></OrderBy></Query>""" +
+            """<ViewFields><FieldRef Name="ID" /><FieldRef Name="owshiddenversion" /><FieldRef Name="Title" /><FieldRef Name="Account_owshiddenversion" /><FieldRef Name="Account_Title" /><FieldRef Name="Account_Revenue" /><FieldRef Name="Account_Since" /><FieldRef Name="Account_Balance" /><FieldRef Name="OrderAccount" LookupId="TRUE" /></ViewFields>""" +
+            """<Joins><Join Type="LEFT" ListAlias="Account"><Eq><FieldRef Name="OrderAccount" RefType="Id" /><FieldRef List="Account" Name="ID" /></Eq></Join></Joins>""" +
+            """<ProjectedFields><Field Name="Account_owshiddenversion" Type="Lookup" List="Account" ShowField="owshiddenversion" /><Field Name="Account_Title" Type="Lookup" List="Account" ShowField="Title" /><Field Name="Account_Revenue" Type="Lookup" List="Account" ShowField="Revenue" />""" +
+            """<Field Name="Account_Since" Type="Lookup" List="Account" ShowField="Since" /><Field Name="Account_Balance" Type="Lookup" List="Account" ShowField="Balance" /></ProjectedFields><RowLimit Paged="TRUE">5</RowLimit></View>""";
         Assert.Equal(string.Format(view, "<!--at most 500 OrderAccount values per chunk-->"), plan.Steps[1].Caml);
         Assert.Equal(["Account"], plan.Steps[1].ServerJoins);
         Assert.Equal("Account", plan.Steps[2].Navigation);
@@ -301,9 +300,8 @@ public sealed class ReverseWalkTests
 
         // Like the Server Join's LEFT join, an order with no account has no Notes, so 'Notes != "VIP"' holds for it.
         Assert.Equal(
-            """<View Scope="RecursiveAll"><ViewFields><FieldRef Name="ID" /></ViewFields><Query><Where>""" +
-            """<Or><Neq><FieldRef Name="Notes" /><Value Type="Text">VIP</Value></Neq><IsNull><FieldRef Name="Notes" /></IsNull></Or>""" +
-            "</Where></Query><RowLimit Paged=\"TRUE\">5000</RowLimit></View>",
+            """<View Scope="RecursiveAll"><Query><Where><Or><Neq><FieldRef Name="Notes" /><Value Type="Text">VIP</Value></Neq><IsNull><FieldRef Name="Notes" /></IsNull></Or></Where></Query>""" +
+            """<ViewFields><FieldRef Name="ID" /></ViewFields><RowLimit Paged="TRUE">5000</RowLimit></View>""",
             plan.Steps[0].Caml);
         const string unreferenced = """<IsNull><FieldRef Name="Account_owshiddenversion" /></IsNull>""";
         Assert.Contains(
@@ -318,10 +316,10 @@ public sealed class ReverseWalkTests
         accounts.Rows.Clear();
         await query.ToListAsync();
         Assert.Equal(
-            """<View Scope="Recursive"><ViewFields><FieldRef Name="ID" /><FieldRef Name="owshiddenversion" /><FieldRef Name="Title" /><FieldRef Name="Account_owshiddenversion" /><FieldRef Name="OrderAccount" LookupId="TRUE" /></ViewFields>""" +
+            $"""<View Scope="Recursive"><Query><Where>{unreferenced}</Where></Query>""" +
+            """<ViewFields><FieldRef Name="ID" /><FieldRef Name="owshiddenversion" /><FieldRef Name="Title" /><FieldRef Name="Account_owshiddenversion" /><FieldRef Name="OrderAccount" LookupId="TRUE" /></ViewFields>""" +
             """<Joins><Join Type="LEFT" ListAlias="Account"><Eq><FieldRef Name="OrderAccount" RefType="Id" /><FieldRef List="Account" Name="ID" /></Eq></Join></Joins>""" +
-            """<ProjectedFields><Field Name="Account_owshiddenversion" Type="Lookup" List="Account" ShowField="owshiddenversion" /></ProjectedFields>""" +
-            $"""<Query><Where>{unreferenced}</Where></Query><RowLimit Paged="TRUE">5000</RowLimit></View>""",
+            """<ProjectedFields><Field Name="Account_owshiddenversion" Type="Lookup" List="Account" ShowField="owshiddenversion" /></ProjectedFields><RowLimit Paged="TRUE">5000</RowLimit></View>""",
             gateway.CamlRequests.Last().ViewXml);
         Assert.Equal(3, gateway.CamlRequests.Count(r => r.ListId == orders.Id));
     }
@@ -353,10 +351,10 @@ public sealed class ReverseWalkTests
             .ToQueryPlanAsync();
 
         Assert.Equal(
-            """<View Scope="Recursive"><ViewFields><FieldRef Name="ID" /><FieldRef Name="ClientNumber" /></ViewFields><Query><Where><And>""" +
+            """<View Scope="Recursive"><Query><Where><And>""" +
             """<Eq><FieldRef Name="Title" /><Value Type="Text">Contoso</Value></Eq>""" +
             """<Or><Gt><FieldRef Name="Revenue" /><Value Type="Number">5</Value></Gt><Lt><FieldRef Name="Revenue" /><Value Type="Number">1</Value></Lt></Or>""" +
-            "</And></Where></Query><RowLimit Paged=\"TRUE\">5000</RowLimit></View>",
+            """</And></Where></Query><ViewFields><FieldRef Name="ID" /><FieldRef Name="ClientNumber" /></ViewFields><RowLimit Paged="TRUE">5000</RowLimit></View>""",
             plan.Steps[0].Caml);
         Assert.Contains(
             """<Where><And><Eq><FieldRef Name="Title" /><Value Type="Text">E1</Value></Eq><In><FieldRef Name="ClientNumber" />""",
@@ -417,7 +415,7 @@ public sealed class ReverseWalkTests
         await context.Engagements.Where(e => e.Client!.Id == 70).ToListAsync();
 
         Assert.Equal(
-            """<View Scope="Recursive"><ViewFields><FieldRef Name="ID" /><FieldRef Name="ClientNumber" /></ViewFields><Query><Where><Eq><FieldRef Name="ID" /><Value Type="Counter">70</Value></Eq></Where></Query><RowLimit Paged="TRUE">5000</RowLimit></View>""",
+            """<View Scope="Recursive"><Query><Where><Eq><FieldRef Name="ID" /><Value Type="Counter">70</Value></Eq></Where></Query><ViewFields><FieldRef Name="ID" /><FieldRef Name="ClientNumber" /></ViewFields><RowLimit Paged="TRUE">5000</RowLimit></View>""",
             gateway.CamlRequests.First().ViewXml);
         Assert.Equal(["C-100"], KeysIn(gateway.CamlRequests.Last().ViewXml, "Text"));
     }
@@ -430,12 +428,12 @@ public sealed class ReverseWalkTests
         await using var context = Context(gateway);
         var query = context.Engagements.Where(e => e.Client!.Title == "Contoso");
 
-        var plan = await query.AllowIncrementalResults().ToQueryPlanAsync();
-        var error = await Assert.ThrowsAsync<ListViewThresholdException>(() => query.ToListAsync());
+        var plan = await query.ToQueryPlanAsync();
+        var error = await Assert.ThrowsAsync<ListViewThresholdException>(() => query.WithoutIncrementalResults().ToListAsync());
 
         Assert.All(plan.Steps, step => Assert.True(step.AllowIncrementalResults));
         Assert.Equal("Lists/Clients", error.List);
-        await query.AllowIncrementalResults().ToListAsync();
+        await query.ToListAsync();
     }
 
     [Fact]
@@ -470,8 +468,8 @@ public sealed class ReverseWalkTests
         Assert.Equal(
             [QueryPlanStepKind.ReverseWalk, QueryPlanStepKind.Query, QueryPlanStepKind.InMemoryJoin],
             plan.Steps.Select(s => s.Kind));
-        Assert.StartsWith(
-            """<View Scope="Recursive"><ViewFields><FieldRef Name="ID" /><FieldRef Name="owshiddenversion" /><FieldRef Name="Title" /><FieldRef Name="ProductCategories" /><FieldRef Name="ProductSupplier" LookupId="TRUE" /></ViewFields>""",
+        Assert.EndsWith(
+            """<ViewFields><FieldRef Name="ID" /><FieldRef Name="owshiddenversion" /><FieldRef Name="Title" /><FieldRef Name="ProductCategories" /><FieldRef Name="ProductSupplier" LookupId="TRUE" /></ViewFields><RowLimit Paged="TRUE">5000</RowLimit></View>""",
             plan.Steps[1].Caml);
     }
 
@@ -489,8 +487,8 @@ public sealed class ReverseWalkTests
 
         Assert.Equal([QueryPlanStepKind.ReverseWalk, QueryPlanStepKind.Query], plan.Steps.Select(s => s.Kind));
         const string keyed =
-            """<View Scope="Recursive"><ViewFields><FieldRef Name="ID" /><FieldRef Name="owshiddenversion" /><FieldRef Name="Title" /><FieldRef Name="LedgerNumber" /></ViewFields>""" +
-            """<Query><Where><In><FieldRef Name="ClientNumber" /><Values>{0}</Values></In></Where></Query><RowLimit Paged="TRUE">5000</RowLimit></View>""";
+            """<View Scope="Recursive"><Query><Where><In><FieldRef Name="ClientNumber" /><Values>{0}</Values></In></Where></Query>""" +
+            """<ViewFields><FieldRef Name="ID" /><FieldRef Name="owshiddenversion" /><FieldRef Name="Title" /><FieldRef Name="LedgerNumber" /></ViewFields><RowLimit Paged="TRUE">5000</RowLimit></View>""";
         Assert.Equal(string.Format(keyed, "<!--at most 500 ClientNumber values per chunk-->"), plan.Steps[1].Caml);
         Assert.Equal(string.Format(keyed, """<Value Type="Text">C-100</Value>"""), gateway.CamlRequests.Last().ViewXml);
         Assert.Equal(("E1", (int?)4100), (result.Title, result.LedgerNumber));

@@ -31,10 +31,10 @@ public sealed class MixedChainTests
         Assert.Equal("ClientNumber", join.KeyField);
         Assert.Equal(["Region"], join.ServerJoins);
         Assert.Equal(
-            """<View Scope="Recursive"><ViewFields><FieldRef Name="ID" /><FieldRef Name="owshiddenversion" /><FieldRef Name="Title" /><FieldRef Name="ClientNumber" /><FieldRef Name="Region_owshiddenversion" /><FieldRef Name="Region_Title" /><FieldRef Name="ClientRegion" LookupId="TRUE" /></ViewFields>""" +
+            """<View Scope="Recursive"><Query><Where><In><FieldRef Name="ClientNumber" /><Values><!--at most 500 ClientNumber values per chunk--></Values></In></Where></Query>""" +
+            """<ViewFields><FieldRef Name="ID" /><FieldRef Name="owshiddenversion" /><FieldRef Name="Title" /><FieldRef Name="ClientNumber" /><FieldRef Name="Region_owshiddenversion" /><FieldRef Name="Region_Title" /><FieldRef Name="ClientRegion" LookupId="TRUE" /></ViewFields>""" +
             """<Joins><Join Type="LEFT" ListAlias="Region"><Eq><FieldRef Name="ClientRegion" RefType="Id" /><FieldRef List="Region" Name="ID" /></Eq></Join></Joins>""" +
-            """<ProjectedFields><Field Name="Region_owshiddenversion" Type="Lookup" List="Region" ShowField="owshiddenversion" /><Field Name="Region_Title" Type="Lookup" List="Region" ShowField="Title" /></ProjectedFields>""" +
-            """<Query><Where><In><FieldRef Name="ClientNumber" /><Values><!--at most 500 ClientNumber values per chunk--></Values></In></Where></Query><RowLimit Paged="TRUE">5000</RowLimit></View>""",
+            """<ProjectedFields><Field Name="Region_owshiddenversion" Type="Lookup" List="Region" ShowField="owshiddenversion" /><Field Name="Region_Title" Type="Lookup" List="Region" ShowField="Title" /></ProjectedFields><RowLimit Paged="TRUE">5000</RowLimit></View>""",
             join.Caml);
 
         // The Region's Note column is not a Projectable Column: it is fetched by id from the hub.
@@ -43,8 +43,8 @@ public sealed class MixedChainTests
         Assert.Equal("Lists/Regions", followUp.List);
         Assert.Equal(new Uri(HubUrl), followUp.Site);
         Assert.Equal(
-            """<View Scope="RecursiveAll"><ViewFields><FieldRef Name="ID" /><FieldRef Name="Notes" /><FieldRef Name="LedgerNumber" /></ViewFields>""" +
-            """<Query><Where><In><FieldRef Name="ID" /><Values><!--at most 500 ID values per chunk--></Values></In></Where></Query><RowLimit Paged="TRUE">5000</RowLimit></View>""",
+            """<View Scope="RecursiveAll"><Query><Where><In><FieldRef Name="ID" /><Values><!--at most 500 ID values per chunk--></Values></In></Where></Query>""" +
+            """<ViewFields><FieldRef Name="ID" /><FieldRef Name="Notes" /><FieldRef Name="LedgerNumber" /></ViewFields><RowLimit Paged="TRUE">5000</RowLimit></View>""",
             followUp.Caml);
 
         Assert.Contains(

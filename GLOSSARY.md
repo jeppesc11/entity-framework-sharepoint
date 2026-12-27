@@ -84,6 +84,10 @@ _Avoid_: Nullable column (whether an item has a value is another matter), missin
 A mapped column the application reads and never writes, because the model marks it so, SharePoint does, or SharePoint computes it. A whole change leaves it out, and one naming it is refused.
 _Avoid_: Computed column (only one of the reasons), ignored column (an ignored property is not read either)
 
+**List View Threshold**:
+SharePoint's limit of 5,000 items that it looks through for one request. It goes by the first indexed column in the filter, so one that leaves few items keeps a query below it, however large the List is. Past it, a request that allows incremental results is answered in parts, each with what SharePoint finds among the next 5,000 items, which may be nothing. It then orders the items by their id or by one indexed column that is no lookup or person, and refuses any other order. All of this is verified against a live tenant.
+_Avoid_: List view limit, throttling (which is about how many requests an application sends)
+
 **Lookup Column Threshold**:
 SharePoint's limit of 12 columns that it looks up for one query. It looks up a lookup, person or managed metadata column to read what it shows, to order by that or to tell whether it is empty, and the lookup column each Server Join follows, up to twice where the join goes on from a joined List. It looks up nothing for a column read by its id, nor to compare one by its id. One that holds several values it looks up to read, by id or not, but not to tell whether it is empty. All of this is verified against a live tenant. The Query Plan reads a lookup by its id where that is all an Entity holds of it. Past the threshold it reads user ids that way too, and fetches the other columns a query only reads by the ids of its items, in further requests. It fails before sending anything when the query joins through, orders by and compares with null more columns than that.
 _Avoid_: Lookup limit, list view lookup threshold

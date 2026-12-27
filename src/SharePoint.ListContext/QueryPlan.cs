@@ -36,7 +36,7 @@ public sealed class QueryPlan
     /// <summary>
     /// The number of item (CAML) requests the query is expected to send, when every step's requests are known before it
     /// runs: one per step, or one per 500 ids for a query filtered on more of them, and one more for each further page of a
-    /// step whose items SharePoint returns in several pages.
+    /// step whose items SharePoint returns in several pages, or finds in several parts of a List past the list view threshold.
     /// <c>null</c> when a step is fetched by key, such as a follow-up fetch, an In-Memory Join or the query after a
     /// Reverse Walk: it sends one request per chunk of keys, and the keys come from the data. Also <c>null</c> when a step
     /// fetches what lookups show separately, by the ids of its items once those are known: past SharePoint's lookup column threshold, or
@@ -89,8 +89,9 @@ public sealed class QueryPlan
         if (ExpectedRequests is { } expected)
         {
             var perIds = Query?.Requests is QueryRequests.PerIds ? $", one per {CamlWhere.MaxInValues} ids," : ",";
+            var parts = Query is { AllowIncrementalResults: true } ? ", or 5,000 items to look through" : "";
             text.AppendLine(
-                CultureInfo.InvariantCulture, $"Expected requests: {expected} (one per step{perIds} and one per further page of a step's items)");
+                CultureInfo.InvariantCulture, $"Expected requests: {expected} (one per step{perIds} and one per further page of a step's items{parts})");
         }
         else if (Requests is null)
         {
@@ -169,8 +170,8 @@ public abstract class QueryPlanStep
     public string Caml { get; private set; }
 
     /// <summary>
-    /// Whether SharePoint may return the step's results incrementally, which lets a filtered query on a List over the
-    /// list view threshold run. Set per query with <see cref="ListQueryableExtensions.AllowIncrementalResults{TEntity}"/>.
+    /// Whether SharePoint may answer the step in parts, in a request for every 5,000 items it looks through, rather than refuse it past the list
+    /// view threshold (<see cref="ListQueryableExtensions.AllowIncrementalResults{TEntity}"/>).
     /// </summary>
     public bool AllowIncrementalResults { get; }
 

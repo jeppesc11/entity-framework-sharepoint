@@ -52,10 +52,10 @@ public sealed class EmptyLookupTests
         var title = Assert.Single((await context.Relations.Where(filter).Select(r => r.Title).ToQueryPlanAsync()).Steps);
 
         // A whole item holds the id, so it is read by that anyway.
-        const string read = """<View Scope="Recursive"><ViewFields><FieldRef Name="ID" /><FieldRef Name="owshiddenversion" /><FieldRef Name="Title" />""";
-        var query = $"""</ViewFields><Query><Where>{where}</Where></Query><RowLimit Paged="TRUE">5000</RowLimit></View>""";
-        Assert.Equal($"""{read}<FieldRef Name="RelationUser" LookupId="TRUE" />{Id}{query}""", whole.Caml);
-        Assert.Equal($"{read}{(isReadById ? Id : "")}{query}", title.Caml);
+        var view = $"""<View Scope="Recursive"><Query><Where>{where}</Where></Query><ViewFields><FieldRef Name="ID" /><FieldRef Name="owshiddenversion" /><FieldRef Name="Title" />""";
+        const string end = """</ViewFields><RowLimit Paged="TRUE">5000</RowLimit></View>""";
+        Assert.Equal($"""{view}<FieldRef Name="RelationUser" LookupId="TRUE" />{Id}{end}""", whole.Caml);
+        Assert.Equal($"{view}{(isReadById ? Id : "")}{end}", title.Caml);
         Assert.Empty(gateway.Requests);
     }
 
@@ -69,10 +69,10 @@ public sealed class EmptyLookupTests
         var some = Assert.Single((await context.Relations.Where(r => !(null == r.Customer)).ToQueryPlanAsync()).Steps);
 
         const string view =
-            """<View Scope="Recursive"><ViewFields><FieldRef Name="ID" /><FieldRef Name="owshiddenversion" /><FieldRef Name="Title" /><FieldRef Name="Customer_owshiddenversion" /><FieldRef Name="RelationUser" LookupId="TRUE" /><FieldRef Name="RelationCustomer" LookupId="TRUE" /></ViewFields>""" +
+            """<View Scope="Recursive"><Query><Where>{0}</Where></Query>""" +
+            """<ViewFields><FieldRef Name="ID" /><FieldRef Name="owshiddenversion" /><FieldRef Name="Title" /><FieldRef Name="Customer_owshiddenversion" /><FieldRef Name="RelationUser" LookupId="TRUE" /><FieldRef Name="RelationCustomer" LookupId="TRUE" /></ViewFields>""" +
             CustomerJoin +
-            """<ProjectedFields><Field Name="Customer_owshiddenversion" Type="Lookup" List="Customer" ShowField="owshiddenversion" /></ProjectedFields>""" +
-            """<Query><Where>{0}</Where></Query><RowLimit Paged="TRUE">5000</RowLimit></View>""";
+            """<ProjectedFields><Field Name="Customer_owshiddenversion" Type="Lookup" List="Customer" ShowField="owshiddenversion" /></ProjectedFields><RowLimit Paged="TRUE">5000</RowLimit></View>""";
         Assert.Equal(["Customer"], none.ServerJoins);
         Assert.Equal(string.Format(view, """<IsNull><FieldRef Name="Customer_owshiddenversion" /></IsNull>"""), none.Caml);
 
@@ -93,8 +93,8 @@ public sealed class EmptyLookupTests
 
         Assert.Equal(
             plain.Replace(
-                "<RowLimit",
-                """<Query><Where><And><IsNull><FieldRef Name="Customer_owshiddenversion" /></IsNull><IsNull><FieldRef Name="Customer_City" /></IsNull></And></Where></Query><RowLimit"""),
+                "<ViewFields>",
+                """<Query><Where><And><IsNull><FieldRef Name="Customer_owshiddenversion" /></IsNull><IsNull><FieldRef Name="Customer_City" /></IsNull></And></Where></Query><ViewFields>"""),
             filtered);
     }
 
@@ -120,7 +120,7 @@ public sealed class EmptyLookupTests
         var plan = await context.Orders.Where(isEmpty ? o => o.Account!.RegionId == null : o => o.Account!.RegionId != 3).ToQueryPlanAsync();
 
         Assert.Equal([QueryPlanStepKind.ReverseWalk, QueryPlanStepKind.Query], plan.Steps.Select(step => step.Kind));
-        Assert.Equal($"""<View Scope="RecursiveAll"><ViewFields><FieldRef Name="ID" />{read}</ViewFields><Query><Where>{where}</Where></Query><RowLimit Paged="TRUE">5000</RowLimit></View>""", plan.Steps[0].Caml);
+        Assert.Equal($"""<View Scope="RecursiveAll"><Query><Where>{where}</Where></Query><ViewFields><FieldRef Name="ID" />{read}</ViewFields><RowLimit Paged="TRUE">5000</RowLimit></View>""", plan.Steps[0].Caml);
         Assert.Contains("""</In><IsNull><FieldRef Name="Account_owshiddenversion" /></IsNull></Or></Where>""", plan.Steps[1].Caml);
     }
 

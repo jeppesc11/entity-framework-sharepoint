@@ -50,7 +50,7 @@ public sealed class PersonIdTests
 
         const string fields = """<ViewFields><FieldRef Name="ID" /><FieldRef Name="owshiddenversion" /><FieldRef Name="Title" /><FieldRef Name="Owner" /><FieldRef Name="Reviewers" /></ViewFields>""";
         Assert.Equal(
-            $"""<View Scope="Recursive">{fields}<Query><Where><Or><Eq><FieldRef Name="Owner" LookupId="TRUE" /><Value Type="Lookup">12</Value></Eq><IsNull><FieldRef Name="Owner" LookupId="TRUE" /></IsNull></Or></Where></Query><RowLimit Paged="TRUE">5000</RowLimit></View>""",
+            $"""<View Scope="Recursive"><Query><Where><Or><Eq><FieldRef Name="Owner" LookupId="TRUE" /><Value Type="Lookup">12</Value></Eq><IsNull><FieldRef Name="Owner" LookupId="TRUE" /></IsNull></Or></Where></Query>{fields}<RowLimit Paged="TRUE">5000</RowLimit></View>""",
             Assert.Single(gateway.CamlRequests).ViewXml);
     }
 

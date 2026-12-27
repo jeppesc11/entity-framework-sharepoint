@@ -216,13 +216,15 @@ internal sealed class FakeSharePointGateway : ISharePointGateway
         // A list of its own for each answer, as SharePoint's is: another List Context may save while this one reads it.
         var view = System.Xml.Linq.XElement.Parse(request.ViewXml);
         var rows = WithIdsShown(list.ServesLikeSharePoint ? list.Rows.Select(r => list.OnlyViewFields(r, request.ViewXml)) : list.Rows, view).ToList();
-        if (list.PageSize is not { } pageSize)
+
+        // The fake's paging info is simply the offset of the next page, which is below 0 as long as it finds nothing.
+        var offset = request.PagingInfo is null ? -list.EmptyPagesFirst : int.Parse(request.PagingInfo);
+        if (offset < 0)
         {
-            return Task.FromResult(new CamlQueryPage(WithVersionsOfJoined(rows, view), NextPagingInfo: null));
+            return Task.FromResult(new CamlQueryPage([], (offset + 1).ToString()));
         }
 
-        // The fake's paging info is simply the offset of the next page.
-        var offset = request.PagingInfo is null ? 0 : int.Parse(request.PagingInfo);
+        var pageSize = list.PageSize ?? rows.Count;
         var next = offset + pageSize < rows.Count ? (offset + pageSize).ToString() : null;
         return Task.FromResult(new CamlQueryPage(WithVersionsOfJoined(rows.Skip(offset).Take(pageSize), view), next));
     }
@@ -707,6 +709,9 @@ internal sealed class FakeSharePointGateway : ISharePointGateway
 
         /// <summary>When set, rows are served in pages of this size.</summary>
         public int? PageSize { get; set; }
+
+        /// <summary>How many pages without an item come before the first with one, as when SharePoint answers in parts, and finds nothing in the first of them.</summary>
+        public int EmptyPagesFirst { get; set; }
 
         /// <summary>When it returns true for a request, SharePoint refuses that request for exceeding the list view threshold.</summary>
         public Func<CamlQueryRequest, bool>? FailsOverThreshold { get; set; }

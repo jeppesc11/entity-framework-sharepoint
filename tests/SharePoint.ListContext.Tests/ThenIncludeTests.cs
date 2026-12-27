@@ -235,8 +235,8 @@ public sealed class ThenIncludeTests
         Assert.Equal("Employee.Office.Country", followUp.Navigation);
         Assert.Equal("Lists/Countries", followUp.List);
         Assert.Equal(
-            """<View Scope="RecursiveAll"><ViewFields><FieldRef Name="ID" /><FieldRef Name="Code" /></ViewFields>""" +
-            """<Query><Where><In><FieldRef Name="ID" /><Values><!--at most 500 ID values per chunk--></Values></In></Where></Query><RowLimit Paged="TRUE">5000</RowLimit></View>""",
+            """<View Scope="RecursiveAll"><Query><Where><In><FieldRef Name="ID" /><Values><!--at most 500 ID values per chunk--></Values></In></Where></Query>""" +
+            """<ViewFields><FieldRef Name="ID" /><FieldRef Name="Code" /></ViewFields><RowLimit Paged="TRUE">5000</RowLimit></View>""",
             followUp.Caml);
 
         Assert.Equal(["DK", "SE", "DK"], result.Select(e => e.Employee!.Office!.Country!.Code));
@@ -274,8 +274,7 @@ public sealed class ThenIncludeTests
 
         Assert.Equal("DK", expense.Employee!.Office!.Country!.Code);
         Assert.Equal(
-            ThreeHopCaml.Replace("<RowLimit Paged=\"TRUE\">5000</RowLimit></View>", string.Empty) +
-            """<Query><Where><Eq><FieldRef Name="Employee_Title" /><Value Type="Lookup">Ada</Value></Eq></Where></Query><RowLimit Paged="TRUE">5000</RowLimit></View>""",
+            ThreeHopCaml.Replace("<ViewFields>", """<Query><Where><Eq><FieldRef Name="Employee_Title" /><Value Type="Lookup">Ada</Value></Eq></Where></Query><ViewFields>"""),
             Assert.Single(gateway.CamlRequests).ViewXml);
     }
 

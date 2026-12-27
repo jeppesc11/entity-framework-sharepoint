@@ -15,6 +15,10 @@ internal readonly record struct ViewField(string Name, bool ById = false);
 /// <summary>The CAML of one request's view, whatever kind of step sends it.</summary>
 internal static class CamlView
 {
+    /// <remarks>
+    /// The query goes first. After the fields SharePoint does not heed <c>AllowIncrementalResults</c>, and refuses to order a whole List past the
+    /// list view threshold, also by an indexed column (verified on a tenant).
+    /// </remarks>
     /// <param name="scope">The folders it reads: one of <see cref="CamlScope"/>.</param>
     /// <param name="fields">The fields it reads.</param>
     /// <param name="filter">The filter its items meet; <c>null</c> for none.</param>
@@ -34,9 +38,9 @@ internal static class CamlView
         int? take = null) =>
         new XElement("View",
             scope,
+            Query(CamlWhere.Both(filter is null ? null : CamlWhere.Condition(filter, areKeysOfSeveral), keys), orderings ?? []),
             ViewFields(fields, filter),
             CamlJoins.Render(joins ?? []),
-            Query(CamlWhere.Both(filter is null ? null : CamlWhere.Condition(filter, areKeysOfSeveral), keys), orderings ?? []),
             CamlPaging.RowLimit(take)).ToString(SaveOptions.DisableFormatting);
 
     /// <summary>A reference to a field of the List, or to a projected one.</summary>

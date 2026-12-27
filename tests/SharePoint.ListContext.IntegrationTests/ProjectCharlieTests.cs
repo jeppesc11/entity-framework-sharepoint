@@ -258,30 +258,35 @@ public sealed class ProjectCharlieTests(ITestOutputHelper output) : IAsyncLifeti
     }
 
     [TenantFact]
-    public async Task Contains_on_lookup_ids_matches_past_the_threshold()
+    public async Task Contains_on_lookup_ids_matches_past_the_threshold_also_more_items_than_that()
     {
         // SharePoint answers an In of Value Type="Lookup" with nothing on a List past the threshold; ids go as Integer.
-        // C-BROAD is left out: it holds 5,000 orders, and an In matching more than 5,000 items is refused even on an
-        // indexed column, with or without incremental results (seen 2026-12-21).
+        // C-BROAD holds 5,000 orders by itself.
         await using var charlie = _tenant.Charlie<Large>();
-        var customers = (await charlie.Customers.Where(c => c.CustomerNo != "C-BROAD").Take(3).ToListAsync()).Select(c => (int?)c.Id).ToList();
-        var expected = new List<int>();
-        foreach (var id in customers)
+        var customers = await charlie.Customers.ToListAsync();
+        var all = await charlie.Orders.ToListAsync();
+        var broad = customers.Single(c => c.CustomerNo == "C-BROAD").Id;
+        var three = customers.Where(c => c.Id != broad).Take(3).Select(c => (int?)c.Id).ToList();
+
+        var few = await FindAsync(three);
+        var many = await FindAsync([.. three, broad]);
+
+        Assert.InRange(few, 1, 4999);
+        Assert.InRange(many, 5001, 9999);
+
+        async Task<int> FindAsync(List<int?> ids)
         {
-            expected.AddRange((await charlie.Orders.Where(o => o.CustomerId == id).ToListAsync()).Select(o => o.Id));
+            var orders = await charlie.Orders.Where(o => ids.Contains(o.CustomerId)).ToListAsync();
+            Assert.Equal(all.Where(o => ids.Contains(o.CustomerId)).Select(o => o.Id).Order(), orders.Select(o => o.Id).Order());
+            return orders.Count;
         }
-
-        var orders = await charlie.Orders.Where(o => customers.Contains(o.CustomerId)).ToListAsync();
-
-        Assert.NotEmpty(expected);
-        Assert.Equal(expected.Order(), orders.Select(o => o.Id).Order());
     }
 
     [TenantFact]
-    public async Task A_filter_on_an_indexed_column_and_a_projected_column_runs_past_the_threshold()
+    public async Task A_filter_on_an_indexed_column_and_a_projected_column_takes_no_parts_past_the_threshold()
     {
         // Needs Title indexed on BgOrders (done on 2026-12-21). The indexed column narrows the scan, so SharePoint
-        // accepts the projected field beside it in an And.
+        // accepts the projected field beside it in an And, also without incremental results.
         await using var charlie = _tenant.Charlie<Large>();
         var order = (await charlie.Orders.Include(o => o.Customer).Where(o => o.Title == "Order 00001").ToListAsync()).Single();
         var customerNo = order.Customer!.CustomerNo;
@@ -289,11 +294,12 @@ public sealed class ProjectCharlieTests(ITestOutputHelper output) : IAsyncLifeti
         var match = await charlie.Orders
             .Include(o => o.Customer)
             .Where(o => o.Title == "Order 00001" && o.Customer!.CustomerNo == customerNo)
-            .AllowIncrementalResults()
+            .WithoutIncrementalResults()
             .ToListAsync();
         var none = await charlie.Orders
             .Include(o => o.Customer)
             .Where(o => o.Title == "Order 00001" && o.Customer!.CustomerNo == "no such customer")
+            .WithoutIncrementalResults()
             .ToListAsync();
 
         Assert.Equal(order.Id, Assert.Single(match).Id);
@@ -301,15 +307,16 @@ public sealed class ProjectCharlieTests(ITestOutputHelper output) : IAsyncLifeti
     }
 
     [TenantFact]
-    public async Task Filters_on_an_empty_lookup_run_past_the_threshold_and_those_on_no_item_beside_an_indexed_column()
+    public async Task Filters_on_an_empty_lookup_run_past_the_threshold_and_those_on_no_item_take_parts_unless_beside_an_indexed_column()
     {
         // Every order has a customer that is there. The lookup and, since 2026-12-21, Title are indexed.
         await using var charlie = _tenant.Charlie<Large>();
 
-        Assert.Empty(await charlie.Orders.Where(o => o.CustomerId == null).ToListAsync());
-        Assert.Empty(await charlie.Orders.Where(o => o.Title == "Order 00001" && o.Customer == null).ToListAsync());
-        Assert.Single(await charlie.Orders.Where(o => o.Title == "Order 00001" && o.Customer != null).ToListAsync());
-        await Assert.ThrowsAsync<ListViewThresholdException>(() => charlie.Orders.Where(o => o.Customer == null).ToListAsync());
+        Assert.Empty(await charlie.Orders.Where(o => o.CustomerId == null).WithoutIncrementalResults().ToListAsync());
+        Assert.Empty(await charlie.Orders.Where(o => o.Title == "Order 00001" && o.Customer == null).WithoutIncrementalResults().ToListAsync());
+        Assert.Single(await charlie.Orders.Where(o => o.Title == "Order 00001" && o.Customer != null).WithoutIncrementalResults().ToListAsync());
+        Assert.Empty(await charlie.Orders.Where(o => o.Customer == null).ToListAsync());
+        await Assert.ThrowsAsync<ListViewThresholdException>(() => charlie.Orders.Where(o => o.Customer == null).WithoutIncrementalResults().ToListAsync());
     }
 
     [TenantFact]
@@ -321,7 +328,6 @@ public sealed class ProjectCharlieTests(ITestOutputHelper output) : IAsyncLifeti
         var rows = await charlie.Orders
             .Where(o => o.Title == "Order 00000" && o.Customer!.CustomerNo == "C-BROAD")
             .Select(o => new { o.Id, o.Title, o.Customer!.CustomerName })
-            .AllowIncrementalResults()
             .ToListAsync();
 
         var row = Assert.Single(rows);
@@ -341,7 +347,6 @@ public sealed class ProjectCharlieTests(ITestOutputHelper output) : IAsyncLifeti
                 Title = o.Title,
                 Customer = new Customer<Large> { CustomerName = o.Customer!.CustomerName },
             })
-            .AllowIncrementalResults()
             .ToListAsync();
 
         var order = Assert.Single(orders);
@@ -351,37 +356,61 @@ public sealed class ProjectCharlieTests(ITestOutputHelper output) : IAsyncLifeti
     }
 
     [TenantFact]
-    public async Task A_filter_on_a_projected_column_is_refused_past_the_threshold_even_with_incremental_results()
+    public async Task A_filter_that_no_index_helps_is_answered_in_parts_past_the_threshold_and_refused_without_them()
     {
-        // Checked on 2026-12-21 with classic CSOM as well (ProjectCharlie, BgOrderTasks over two joins, RowLimit or
-        // none): SharePoint refuses a Where on a projected field of a List past the threshold whatever the flag says.
-        // If this starts passing, SharePoint has changed, and filters on related columns become usable past 5,000.
+        // Title has no index on BgOrderTasks, and a related column never has one here. Each of the two parts of an answer has what SharePoint finds among
+        // 5,000 items, which is nothing for one of them where the filter finds a single task.
         await using var charlie = _tenant.Charlie<Large>();
-        var customer = (await charlie.Customers.Take(1).ToListAsync()).Single();
+        var tasks = await charlie.OrderTasks.ToListAsync();
+        var orders = await charlie.Orders.Include(o => o.Customer).ToListAsync();
+        var last = tasks[^1].Title;
 
-        var without = await Assert.ThrowsAsync<ListViewThresholdException>(
-            () => charlie.Orders.Where(o => o.Customer!.CustomerName == customer.CustomerName).ToListAsync());
-        var with = await Assert.ThrowsAsync<ListViewThresholdException>(
-            () => charlie.Orders
-                .Where(o => o.Customer!.CustomerName == customer.CustomerName)
-                .AllowIncrementalResults()
-                .ToListAsync());
+        await AssertFindsAsync(tasks.Where(t => t.Title == last), charlie.OrderTasks.Where(t => t.Title == last), t => t.Id);
+        await AssertFindsAsync(tasks.Where(t => t.Title!.Contains("77")), charlie.OrderTasks.Where(t => t.Title!.Contains("77")), t => t.Id);
+        await AssertFindsAsync(tasks.Where(t => t.Title != last), charlie.OrderTasks.Where(t => t.Title != last), t => t.Id);
+        await AssertFindsAsync(
+            orders.Where(o => o.Customer!.CustomerNo == "C-BROAD"), charlie.Orders.Where(o => o.Customer!.CustomerNo == "C-BROAD"), o => o.Id);
+        await AssertFindsAsync(
+            orders.Where(o => o.Customer!.CustomerNo != "C-BROAD" || o.Title!.Contains("00")),
+            charlie.Orders.Where(o => o.Customer!.CustomerNo != "C-BROAD" || o.Title!.Contains("00")),
+            o => o.Id);
 
-        output.WriteLine(without.Message);
-        output.WriteLine(with.Message);
+        async Task AssertFindsAsync<TEntity>(IEnumerable<TEntity> due, IListQueryable<TEntity> query, Func<TEntity, int> id)
+        {
+            Assert.NotEmpty(due);
+            Assert.Equal(due.Select(id).Order(), (await query.ToListAsync()).Select(id).Order());
+            var refused = await Assert.ThrowsAsync<ListViewThresholdException>(() => query.WithoutIncrementalResults().ToListAsync());
+            Assert.Contains("AllowIncrementalResults()", refused.Message);
+        }
     }
 
     [TenantFact]
-    public async Task A_filter_on_a_column_that_is_not_indexed_fails_past_the_threshold_even_with_incremental_results()
+    public async Task Past_the_threshold_SharePoint_orders_by_the_id_or_one_indexed_column_and_by_nothing_else()
     {
-        // The flag lifts the threshold for no query that was tried: ListViewThresholdException says what SharePoint takes.
+        // Title is indexed on BgOrders, and not on BgOrderTasks.
         await using var charlie = _tenant.Charlie<Large>();
+        var orders = await charlie.Orders.Include(o => o.Customer).ToListAsync();
+        var broad = charlie.Orders.Where(o => o.Customer!.CustomerNo == "C-BROAD");
 
-        var error = await Assert.ThrowsAsync<ListViewThresholdException>(
-            () => charlie.OrderTasks.Where(t => t.Title == "no such task").AllowIncrementalResults().ToListAsync());
+        Assert.Equal(
+            orders.OrderByDescending(o => o.Title, StringComparer.Ordinal).Select(o => o.Title),
+            (await charlie.Orders.OrderByDescending(o => o.Title).ToListAsync()).Select(o => o.Title));
+        Assert.Equal(
+            orders.Where(o => o.Customer!.CustomerNo == "C-BROAD").OrderByDescending(o => o.Title, StringComparer.Ordinal).Take(30).Select(o => o.Title),
+            (await broad.OrderByDescending(o => o.Title).Take(30).ToListAsync()).Select(o => o.Title));
+        Assert.Equal(
+            orders.Where(o => o.Customer!.CustomerNo == "C-BROAD").Select(o => o.Id).OrderDescending(),
+            (await broad.OrderByDescending(o => o.Id).ToListAsync()).Select(o => o.Id));
 
-        output.WriteLine(error.Message);
-        Assert.Contains("indexed", error.Message);
+        await AssertRefusedAsync(charlie.OrderTasks.OrderBy(t => t.Title));
+        await AssertRefusedAsync(charlie.Orders.OrderBy(o => o.Title).ThenBy(o => o.Id));
+        await AssertRefusedAsync(broad.OrderBy(o => o.Title).ThenBy(o => o.Id));
+
+        static async Task AssertRefusedAsync<TEntity>(IListQueryable<TEntity> query)
+        {
+            var refused = await Assert.ThrowsAsync<ListViewThresholdException>(() => query.ToListAsync());
+            Assert.Contains("only in the order of their id or of one indexed column", refused.Message);
+        }
     }
 
     [TenantFact]

@@ -38,6 +38,12 @@ internal sealed class SimulatedView
             _projected.Add(Text(field, "Name"), new ProjectedField(Text(field, "List"), Text(field, "ShowField")));
         }
 
+        // Only when it goes first does SharePoint heed AllowIncrementalResults.
+        if (_view.Element("Query") is { } query && query.ElementsBeforeSelf().Any())
+        {
+            throw Refused(query);
+        }
+
         _byId = _view.Elements("ViewFields").Elements("FieldRef").Where(IsById).Select(field => Text(field, "Name")).ToHashSet(StringComparer.Ordinal);
 
         if (SharePointLookups.LookedUpFor(_view, _list.Columns, (alias, column) => _joins[alias].To.PlaceOf(column)) is > SharePointLookups.Limit and var lookedUp)
@@ -49,20 +55,23 @@ internal sealed class SimulatedView
     /// <summary>The most rows the view asks for at a time.</summary>
     public int RowLimit => int.Parse(_view.Element("RowLimit")!.Value, CultureInfo.InvariantCulture);
 
-    /// <summary>The rows of every item it finds, in its order, and by id among those that come out equal.</summary>
-    public IReadOnlyList<SharePointRow> Rows()
+    /// <summary>Every item of the List, in the view's order, and by id among those that come out equal.</summary>
+    public IReadOnlyList<SimulatedItem> Items()
     {
-        var condition = _view.Elements("Query").Elements("Where").Elements().SingleOrDefault();
-        var found = _list.Items.Where(item => condition is null || Matches(item, condition)).OrderBy(_ => 0);
+        var items = _list.Items.OrderBy(_ => 0);
         foreach (var field in _view.Elements("Query").Elements("OrderBy").Elements("FieldRef"))
         {
-            found = field.Attribute("Ascending")?.Value == "FALSE"
-                ? found.ThenByDescending(item => Held(item, field), FieldOrder.Instance)
-                : found.ThenBy(item => Held(item, field), FieldOrder.Instance);
+            items = field.Attribute("Ascending")?.Value == "FALSE"
+                ? items.ThenByDescending(item => Held(item, field), FieldOrder.Instance)
+                : items.ThenBy(item => Held(item, field), FieldOrder.Instance);
         }
 
-        return found.ThenBy(item => item.Id).Select(Read).ToList();
+        return items.ThenBy(item => item.Id).ToList();
     }
+
+    /// <summary>Whether the view finds an item.</summary>
+    public bool Finds(SimulatedItem item) =>
+        _view.Elements("Query").Elements("Where").Elements().SingleOrDefault() is not { } condition || Matches(item, condition);
 
     private bool Matches(SimulatedItem item, XElement condition)
     {
@@ -180,7 +189,7 @@ internal sealed class SimulatedView
         };
 
     /// <summary>The fields of an item that the view asks for, as PnP.Core gives them.</summary>
-    private SharePointRow Read(SimulatedItem item) =>
+    public SharePointRow Read(SimulatedItem item) =>
         new(item.Id, _view.Elements("ViewFields").Elements("FieldRef").Select(field => Text(field, "Name")).ToDictionary(name => name, name => Read(item, name)));
 
     private object? Read(SimulatedItem item, string name)

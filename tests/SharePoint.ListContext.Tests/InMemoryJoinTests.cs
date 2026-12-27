@@ -35,8 +35,8 @@ public sealed class InMemoryJoinTests
         Assert.Equal(500, join.ChunkSize);
         Assert.Null(join.Chunks);
         Assert.Equal(
-            """<View Scope="Recursive"><ViewFields><FieldRef Name="ID" /><FieldRef Name="owshiddenversion" /><FieldRef Name="Title" /><FieldRef Name="ClientNumber" /><FieldRef Name="Revenue" /></ViewFields>""" +
-            """<Query><Where><In><FieldRef Name="ClientNumber" /><Values><!--at most 500 ClientNumber values per chunk--></Values></In></Where></Query><RowLimit Paged="TRUE">5000</RowLimit></View>""",
+            """<View Scope="Recursive"><Query><Where><In><FieldRef Name="ClientNumber" /><Values><!--at most 500 ClientNumber values per chunk--></Values></In></Where></Query>""" +
+            """<ViewFields><FieldRef Name="ID" /><FieldRef Name="owshiddenversion" /><FieldRef Name="Title" /><FieldRef Name="ClientNumber" /><FieldRef Name="Revenue" /></ViewFields><RowLimit Paged="TRUE">5000</RowLimit></View>""",
             join.Caml);
 
         var text = plan.ToString();
@@ -223,8 +223,9 @@ public sealed class InMemoryJoinTests
         clients.FailsOverThreshold = request => !request.AllowIncrementalResults;
         await using var context = Context(gateway);
 
-        var plan = await context.Engagements.AllowIncrementalResults().Include(e => e.Client).ToQueryPlanAsync();
-        var error = await Assert.ThrowsAsync<ListViewThresholdException>(() => context.Engagements.Include(e => e.Client).ToListAsync());
+        var plan = await context.Engagements.Include(e => e.Client).ToQueryPlanAsync();
+        var error = await Assert.ThrowsAsync<ListViewThresholdException>(
+            () => context.Engagements.WithoutIncrementalResults().Include(e => e.Client).ToListAsync());
 
         Assert.All(plan.Steps, step => Assert.True(step.AllowIncrementalResults));
         Assert.Equal("Lists/Clients", error.List);

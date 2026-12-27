@@ -201,17 +201,23 @@ public static class ListQueryableExtensions
         ProviderOf(source).AsAsyncEnumerable<TEntity>(source.Expression);
 
     /// <summary>
-    /// Sets the flag <c>AllowIncrementalResults</c> that SharePoint has for a query, which is meant for Lists over the list view threshold
-    /// (5,000 items). Overrides the List Context's default for this query; the last of <c>AllowIncrementalResults</c> and
-    /// <see cref="WithoutIncrementalResults{TEntity}"/> in a query wins.
+    /// Lets SharePoint answer the query in parts, as every query does unless the List Context says otherwise
+    /// (<see cref="ListContextOptions.AllowIncrementalResultsByDefault"/>). SharePoint looks through at most 5,000 items for one request, its list view
+    /// threshold. A query for which it has to look through more takes a request for every 5,000, where it would else be refused with a
+    /// <see cref="ListViewThresholdException"/>. The last of <c>AllowIncrementalResults</c> and <see cref="WithoutIncrementalResults{TEntity}"/> in
+    /// a query wins.
     /// </summary>
-    /// <remarks>It made no difference to any query it was tried on, on a List of 10,000 items. <see cref="ListViewThresholdException"/> says what does.</remarks>
+    /// <remarks>
+    /// It costs nothing where SharePoint need not look through so many: a query that ran without it took the same requests with it, and gave the same
+    /// items in the same order (verified on a tenant).
+    /// </remarks>
     public static IListQueryable<TEntity> AllowIncrementalResults<TEntity>(this IListQueryable<TEntity> source) =>
         WithQueryOption(source, QueryMarkers.AllowIncrementalResultsMethod.MakeGenericMethod(typeof(TEntity)));
 
     /// <summary>
-    /// Runs the query without incremental results even when the List Context allows them by default
-    /// (<see cref="ListContextOptions.AllowIncrementalResultsByDefault"/>).
+    /// Has SharePoint refuse the query, with a <see cref="ListViewThresholdException"/>, if it would have to look through more than 5,000 items for it,
+    /// rather than answer it in a request for every 5,000 (<see cref="AllowIncrementalResults{TEntity}"/>). A query that is only fast with an index
+    /// then fails without one.
     /// </summary>
     public static IListQueryable<TEntity> WithoutIncrementalResults<TEntity>(this IListQueryable<TEntity> source) =>
         WithQueryOption(source, QueryMarkers.WithoutIncrementalResultsMethod.MakeGenericMethod(typeof(TEntity)));

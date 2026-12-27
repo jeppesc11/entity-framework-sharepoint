@@ -106,8 +106,8 @@ public sealed class SelectProjectionTests
         var followUp = plan.Steps[1];
         Assert.Equal(QueryPlanStepKind.FollowUpFetch, followUp.Kind);
         Assert.Equal(
-            """<View Scope="RecursiveAll"><ViewFields><FieldRef Name="ID" /><FieldRef Name="Notes" /><FieldRef Name="Tier" /></ViewFields>""" +
-            """<Query><Where><In><FieldRef Name="ID" /><Values><!--at most 500 ID values per chunk--></Values></In></Where></Query><RowLimit Paged="TRUE">5000</RowLimit></View>""",
+            """<View Scope="RecursiveAll"><Query><Where><In><FieldRef Name="ID" /><Values><!--at most 500 ID values per chunk--></Values></In></Where></Query>""" +
+            """<ViewFields><FieldRef Name="ID" /><FieldRef Name="Notes" /><FieldRef Name="Tier" /></ViewFields><RowLimit Paged="TRUE">5000</RowLimit></View>""",
             followUp.Caml);
 
         Assert.Equal(2, gateway.CamlRequests.Count());
@@ -140,8 +140,8 @@ public sealed class SelectProjectionTests
         Assert.Equal("Client", join.Navigation);
         // The referenced key is fetched to match on; Revenue is not.
         Assert.Equal(
-            """<View Scope="Recursive"><ViewFields><FieldRef Name="ID" /><FieldRef Name="owshiddenversion" /><FieldRef Name="Title" /><FieldRef Name="ClientNumber" /></ViewFields>""" +
-            """<Query><Where><In><FieldRef Name="ClientNumber" /><Values><!--at most 500 ClientNumber values per chunk--></Values></In></Where></Query><RowLimit Paged="TRUE">5000</RowLimit></View>""",
+            """<View Scope="Recursive"><Query><Where><In><FieldRef Name="ClientNumber" /><Values><!--at most 500 ClientNumber values per chunk--></Values></In></Where></Query>""" +
+            """<ViewFields><FieldRef Name="ID" /><FieldRef Name="owshiddenversion" /><FieldRef Name="Title" /><FieldRef Name="ClientNumber" /></ViewFields><RowLimit Paged="TRUE">5000</RowLimit></View>""",
             join.Caml);
 
         Assert.Equal(2, gateway.CamlRequests.Count());
@@ -226,11 +226,10 @@ public sealed class SelectProjectionTests
         var first = await query.FirstOrDefaultAsync();
 
         Assert.Equal(
-            """<View Scope="Recursive"><ViewFields><FieldRef Name="ID" /><FieldRef Name="owshiddenversion" /><FieldRef Name="Customer_owshiddenversion" /><FieldRef Name="Customer_Title" /><FieldRef Name="RelationCustomer" LookupId="TRUE" /></ViewFields>""" +
+            """<View Scope="Recursive"><Query><Where><Eq><FieldRef Name="Title" /><Value Type="Text">R1</Value></Eq></Where><OrderBy><FieldRef Name="Title" /></OrderBy></Query>""" +
+            """<ViewFields><FieldRef Name="ID" /><FieldRef Name="owshiddenversion" /><FieldRef Name="Customer_owshiddenversion" /><FieldRef Name="Customer_Title" /><FieldRef Name="RelationCustomer" LookupId="TRUE" /></ViewFields>""" +
             """<Joins><Join Type="LEFT" ListAlias="Customer"><Eq><FieldRef Name="RelationCustomer" RefType="Id" /><FieldRef List="Customer" Name="ID" /></Eq></Join></Joins>""" +
-            """<ProjectedFields><Field Name="Customer_owshiddenversion" Type="Lookup" List="Customer" ShowField="owshiddenversion" /><Field Name="Customer_Title" Type="Lookup" List="Customer" ShowField="Title" /></ProjectedFields>""" +
-            """<Query><Where><Eq><FieldRef Name="Title" /><Value Type="Text">R1</Value></Eq></Where><OrderBy><FieldRef Name="Title" /></OrderBy></Query>""" +
-            """<RowLimit Paged="TRUE">5</RowLimit></View>""",
+            """<ProjectedFields><Field Name="Customer_owshiddenversion" Type="Lookup" List="Customer" ShowField="owshiddenversion" /><Field Name="Customer_Title" Type="Lookup" List="Customer" ShowField="Title" /></ProjectedFields><RowLimit Paged="TRUE">5</RowLimit></View>""",
             step.Caml);
         Assert.Equal("Contoso", first);
         Assert.Contains("<RowLimit Paged=\"TRUE\">1</RowLimit>", Assert.Single(gateway.CamlRequests).ViewXml);
@@ -436,8 +435,8 @@ public sealed class SelectProjectionTests
         Assert.DoesNotContain("Employee_Title", plan.Steps[0].Caml);
         Assert.Contains("""<Field Name="Employee_Manager_owshiddenversion" Type="Lookup" List="Employee_Manager" ShowField="owshiddenversion" /><Field Name="Employee_Manager_Title" Type="Lookup" List="Employee_Manager" ShowField="Title" />""", plan.Steps[0].Caml);
         Assert.Equal(
-            """<View Scope="RecursiveAll"><ViewFields><FieldRef Name="ID" /><FieldRef Name="StaffOffice" LookupId="TRUE" /></ViewFields>""" +
-            """<Query><Where><In><FieldRef Name="ID" /><Values><!--at most 500 ID values per chunk--></Values></In></Where></Query><RowLimit Paged="TRUE">5000</RowLimit></View>""",
+            """<View Scope="RecursiveAll"><Query><Where><In><FieldRef Name="ID" /><Values><!--at most 500 ID values per chunk--></Values></In></Where></Query>""" +
+            """<ViewFields><FieldRef Name="ID" /><FieldRef Name="StaffOffice" LookupId="TRUE" /></ViewFields><RowLimit Paged="TRUE">5000</RowLimit></View>""",
             plan.Steps[1].Caml);
         Assert.Equal(new { OfficeId = (int?)20, Manager = (string?)"Ada" }, result);
     }
@@ -456,11 +455,11 @@ public sealed class SelectProjectionTests
 
         Assert.Equal(["Customer"], step.ServerJoins);
         Assert.Equal(
-            """<View Scope="Recursive"><ViewFields><FieldRef Name="ID" /><FieldRef Name="owshiddenversion" /><FieldRef Name="Customer_owshiddenversion" /><FieldRef Name="Customer_City" /><FieldRef Name="Customer_Title" /><FieldRef Name="RelationCustomer" LookupId="TRUE" /></ViewFields>""" +
+            """<View Scope="Recursive"><Query><Where><Eq><FieldRef Name="Customer_Title" /><Value Type="Lookup">Contoso</Value></Eq></Where></Query>""" +
+            """<ViewFields><FieldRef Name="ID" /><FieldRef Name="owshiddenversion" /><FieldRef Name="Customer_owshiddenversion" /><FieldRef Name="Customer_City" /><FieldRef Name="Customer_Title" /><FieldRef Name="RelationCustomer" LookupId="TRUE" /></ViewFields>""" +
             """<Joins><Join Type="LEFT" ListAlias="Customer"><Eq><FieldRef Name="RelationCustomer" RefType="Id" /><FieldRef List="Customer" Name="ID" /></Eq></Join></Joins>""" +
             """<ProjectedFields><Field Name="Customer_owshiddenversion" Type="Lookup" List="Customer" ShowField="owshiddenversion" /><Field Name="Customer_City" Type="Lookup" List="Customer" ShowField="City" />""" +
-            """<Field Name="Customer_Title" Type="Lookup" List="Customer" ShowField="Title" /></ProjectedFields>""" +
-            """<Query><Where><Eq><FieldRef Name="Customer_Title" /><Value Type="Lookup">Contoso</Value></Eq></Where></Query><RowLimit Paged="TRUE">5000</RowLimit></View>""",
+            """<Field Name="Customer_Title" Type="Lookup" List="Customer" ShowField="Title" /></ProjectedFields><RowLimit Paged="TRUE">5000</RowLimit></View>""",
             step.Caml);
         Assert.Equal("Aarhus", city);
     }
@@ -678,8 +677,8 @@ public sealed class SelectProjectionTests
             """<View Scope="Recursive"><ViewFields><FieldRef Name="ID" /><FieldRef Name="owshiddenversion" /><FieldRef Name="Title" /><FieldRef Name="ProductCategories" /></ViewFields><RowLimit Paged="TRUE">5000</RowLimit></View>""",
             plan.Steps[0].Caml);
         Assert.Equal(QueryPlanStepKind.InMemoryJoin, plan.Steps[1].Kind);
-        Assert.StartsWith(
-            """<View Scope="RecursiveAll"><ViewFields><FieldRef Name="ID" /><FieldRef Name="owshiddenversion" /><FieldRef Name="Title" /></ViewFields>""",
+        Assert.EndsWith(
+            """<ViewFields><FieldRef Name="ID" /><FieldRef Name="owshiddenversion" /><FieldRef Name="Title" /></ViewFields><RowLimit Paged="TRUE">5000</RowLimit></View>""",
             plan.Steps[1].Caml);
         Assert.Equal(["P1", "P2"], result.Select(r => r.Title));
         Assert.Equal(["Garden", "Tools"], result[0].Categories);

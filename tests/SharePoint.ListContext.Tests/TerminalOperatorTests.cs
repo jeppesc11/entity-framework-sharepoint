@@ -14,9 +14,9 @@ public sealed class TerminalOperatorTests
         var request = await context.ProjectRequests.FindAsync(7);
 
         Assert.Equal((7, "Website"), (request?.Id, request?.Title));
-        Assert.EndsWith(
-            """<Query><Where><Eq><FieldRef Name="ID" /><Value Type="Counter">7</Value></Eq></Where></Query><RowLimit Paged="TRUE">1</RowLimit></View>""",
-            Assert.Single(gateway.CamlRequests).ViewXml);
+        var view = Assert.Single(gateway.CamlRequests).ViewXml;
+        Assert.StartsWith("""<View Scope="Recursive"><Query><Where><Eq><FieldRef Name="ID" /><Value Type="Counter">7</Value></Eq></Where></Query>""", view);
+        Assert.EndsWith("""<RowLimit Paged="TRUE">1</RowLimit></View>""", view);
         context.ProjectRequests.Update(request!);
         await context.SaveChangesAsync();
         Assert.Equal(new ItemVersion(3), Assert.IsType<WriteRequest.Update>(Assert.Single(gateway.WriteBatches.SelectMany(b => b.Requests))).Version);
@@ -55,9 +55,9 @@ public sealed class TerminalOperatorTests
         var request = await context.ProjectRequests.OrderBy(r => r.Title).FirstOrDefaultAsync();
 
         Assert.Null(request);
-        Assert.EndsWith(
-            """<Query><OrderBy><FieldRef Name="Title" /></OrderBy></Query><RowLimit Paged="TRUE">1</RowLimit></View>""",
-            Assert.Single(gateway.CamlRequests).ViewXml);
+        var view = Assert.Single(gateway.CamlRequests).ViewXml;
+        Assert.StartsWith("""<View Scope="Recursive"><Query><OrderBy><FieldRef Name="Title" /></OrderBy></Query>""", view);
+        Assert.EndsWith("""<RowLimit Paged="TRUE">1</RowLimit></View>""", view);
     }
 
     [Fact]

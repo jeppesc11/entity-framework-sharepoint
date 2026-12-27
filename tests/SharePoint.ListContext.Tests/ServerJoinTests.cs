@@ -170,9 +170,8 @@ public sealed class ServerJoinTests
 
         var step = Assert.Single((await context.Relations.OrderBy(r => r.Title).Take(10).Include(r => r.Customer).ToQueryPlanAsync()).Steps);
 
-        Assert.EndsWith(
-            """</ProjectedFields><Query><OrderBy><FieldRef Name="Title" /></OrderBy></Query><RowLimit Paged="TRUE">10</RowLimit></View>""",
-            step.Caml);
+        Assert.StartsWith("""<View Scope="Recursive"><Query><OrderBy><FieldRef Name="Title" /></OrderBy></Query><ViewFields>""", step.Caml);
+        Assert.EndsWith("""</ProjectedFields><RowLimit Paged="TRUE">10</RowLimit></View>""", step.Caml);
     }
 
     [Fact]
@@ -188,8 +187,9 @@ public sealed class ServerJoinTests
 
         Assert.Equal("Contoso", relation!.Customer!.Title);
         Assert.Equal(
-            CustomerJoinCaml.Replace("<RowLimit Paged=\"TRUE\">5000</RowLimit></View>", string.Empty) +
-            """<Query><Where><Eq><FieldRef Name="Title" /><Value Type="Text">R1</Value></Eq></Where></Query><RowLimit Paged="TRUE">1</RowLimit></View>""",
+            CustomerJoinCaml
+                .Replace("<ViewFields>", """<Query><Where><Eq><FieldRef Name="Title" /><Value Type="Text">R1</Value></Eq></Where></Query><ViewFields>""")
+                .Replace("""<RowLimit Paged="TRUE">5000""", """<RowLimit Paged="TRUE">1"""),
             Assert.Single(gateway.CamlRequests).ViewXml);
     }
 

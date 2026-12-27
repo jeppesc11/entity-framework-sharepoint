@@ -35,8 +35,8 @@ public sealed class MultiValueLookupTests
         Assert.Equal(500, join.ChunkSize);
         Assert.Null(join.Chunks);
         Assert.Equal(
-            """<View Scope="RecursiveAll"><ViewFields><FieldRef Name="ID" /><FieldRef Name="owshiddenversion" /><FieldRef Name="Title" /><FieldRef Name="Notes" /><FieldRef Name="Rank" /></ViewFields>""" +
-            """<Query><Where><In><FieldRef Name="ID" /><Values><!--at most 500 ID values per chunk--></Values></In></Where></Query><RowLimit Paged="TRUE">5000</RowLimit></View>""",
+            """<View Scope="RecursiveAll"><Query><Where><In><FieldRef Name="ID" /><Values><!--at most 500 ID values per chunk--></Values></In></Where></Query>""" +
+            """<ViewFields><FieldRef Name="ID" /><FieldRef Name="owshiddenversion" /><FieldRef Name="Title" /><FieldRef Name="Notes" /><FieldRef Name="Rank" /></ViewFields><RowLimit Paged="TRUE">5000</RowLimit></View>""",
             join.Caml);
         Assert.Contains("In-Memory Join of ProductCategory for Categories from List Lists/Categories", plan.ToString());
         Assert.DoesNotContain("Server Join", plan.ToString());
@@ -204,8 +204,9 @@ public sealed class MultiValueLookupTests
         categories.FailsOverThreshold = request => !request.AllowIncrementalResults;
         await using var context = Context(gateway);
 
-        var plan = await context.Products.AllowIncrementalResults().Include(p => p.Categories).ToQueryPlanAsync();
-        var error = await Assert.ThrowsAsync<ListViewThresholdException>(() => context.Products.Include(p => p.Categories).ToListAsync());
+        var plan = await context.Products.Include(p => p.Categories).ToQueryPlanAsync();
+        var error = await Assert.ThrowsAsync<ListViewThresholdException>(
+            () => context.Products.WithoutIncrementalResults().Include(p => p.Categories).ToListAsync());
 
         Assert.All(plan.Steps, step => Assert.True(step.AllowIncrementalResults));
         Assert.Equal("Lists/Categories", error.List);
@@ -568,10 +569,11 @@ public sealed class MultiValueLookupTests
         Assert.Contains("keeping items whose ProductCategories holds a key the Reverse Walk found, in chunks", plan.ToString());
         Assert.Equal(
             [
-                """<View Scope="RecursiveAll"><ViewFields><FieldRef Name="ID" /></ViewFields><Query><Where><And><BeginsWith><FieldRef Name="Title" /><Value Type="Text">Tools</Value></BeginsWith><Gt><FieldRef Name="Rank" /><Value Type="Number">1</Value></Gt></And></Where></Query><RowLimit Paged="TRUE">5000</RowLimit></View>""",
-                """<View Scope="Recursive"><ViewFields><FieldRef Name="ID" /><FieldRef Name="owshiddenversion" /><FieldRef Name="Title" /><FieldRef Name="ProductCategories" /><FieldRef Name="ProductSupplier" LookupId="TRUE" /></ViewFields><Query><Where><And>""" +
+                """<View Scope="RecursiveAll"><Query><Where><And><BeginsWith><FieldRef Name="Title" /><Value Type="Text">Tools</Value></BeginsWith><Gt><FieldRef Name="Rank" /><Value Type="Number">1</Value></Gt></And></Where></Query><ViewFields><FieldRef Name="ID" /></ViewFields><RowLimit Paged="TRUE">5000</RowLimit></View>""",
+                """<View Scope="Recursive"><Query><Where><And>""" +
                 """<Or><Neq><FieldRef Name="Title" /><Value Type="Text">x</Value></Neq><IsNull><FieldRef Name="Title" /></IsNull></Or>""" +
-                """<In><FieldRef Name="ProductCategories" LookupId="TRUE" /><Values><Value Type="Integer">10</Value><Value Type="Integer">12</Value></Values></In></And></Where></Query><RowLimit Paged="TRUE">5000</RowLimit></View>""",
+                """<In><FieldRef Name="ProductCategories" LookupId="TRUE" /><Values><Value Type="Integer">10</Value><Value Type="Integer">12</Value></Values></In></And></Where></Query>""" +
+                """<ViewFields><FieldRef Name="ID" /><FieldRef Name="owshiddenversion" /><FieldRef Name="Title" /><FieldRef Name="ProductCategories" /><FieldRef Name="ProductSupplier" LookupId="TRUE" /></ViewFields><RowLimit Paged="TRUE">5000</RowLimit></View>""",
             ],
             gateway.CamlRequests.Select(r => r.ViewXml));
         Assert.Equal([12, 10], product.CategoryIds);

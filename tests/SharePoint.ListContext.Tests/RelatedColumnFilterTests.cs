@@ -13,10 +13,11 @@ public sealed class RelatedColumnFilterTests
 
     /// <summary>The CAML of a query on the Junction List with a filter that joins Customer for its Title only.</summary>
     private static string FilterJoinView(string where) =>
-        """<View Scope="Recursive"><ViewFields><FieldRef Name="ID" /><FieldRef Name="owshiddenversion" /><FieldRef Name="Title" />""" +
+        $"""<View Scope="Recursive"><Query><Where>{where}</Where></Query>""" +
+        """<ViewFields><FieldRef Name="ID" /><FieldRef Name="owshiddenversion" /><FieldRef Name="Title" />""" +
         """<FieldRef Name="Customer_Title" /><FieldRef Name="RelationUser" LookupId="TRUE" /><FieldRef Name="RelationCustomer" LookupId="TRUE" /></ViewFields>""" +
         CustomerTitleJoin +
-        $"<Query><Where>{where}</Where></Query><RowLimit Paged=\"TRUE\">5000</RowLimit></View>";
+        """<RowLimit Paged="TRUE">5000</RowLimit></View>""";
 
     [Fact]
     public async Task A_filter_on_a_lookup_id_property_compares_the_lookup_column_by_id()
@@ -30,7 +31,7 @@ public sealed class RelatedColumnFilterTests
         var relation = Assert.Single(await query.ToListAsync());
 
         var expected =
-            $"""<View Scope="Recursive">{RelationViewFields}<Query><Where><Eq><FieldRef Name="RelationCustomer" LookupId="TRUE" /><Value Type="Lookup">5</Value></Eq></Where></Query><RowLimit Paged="TRUE">5000</RowLimit></View>""";
+            $"""<View Scope="Recursive"><Query><Where><Eq><FieldRef Name="RelationCustomer" LookupId="TRUE" /><Value Type="Lookup">5</Value></Eq></Where></Query>{RelationViewFields}<RowLimit Paged="TRUE">5000</RowLimit></View>""";
         Assert.Equal(expected, step.Caml);
         Assert.Empty(step.ServerJoins);
         Assert.Equal(expected, Assert.Single(gateway.CamlRequests).ViewXml);
@@ -76,12 +77,12 @@ public sealed class RelatedColumnFilterTests
         var relation = Assert.Single(await query.ToListAsync());
 
         var expected =
-            """<View Scope="Recursive"><ViewFields><FieldRef Name="ID" /><FieldRef Name="owshiddenversion" /><FieldRef Name="Title" />""" +
+            """<View Scope="Recursive"><Query><Where><Eq><FieldRef Name="Customer_City" /><Value Type="Lookup">Aarhus</Value></Eq></Where></Query>""" +
+            """<ViewFields><FieldRef Name="ID" /><FieldRef Name="owshiddenversion" /><FieldRef Name="Title" />""" +
             """<FieldRef Name="Customer_owshiddenversion" /><FieldRef Name="Customer_Title" /><FieldRef Name="Customer_City" /><FieldRef Name="RelationUser" LookupId="TRUE" /><FieldRef Name="RelationCustomer" LookupId="TRUE" /></ViewFields>""" +
             """<Joins><Join Type="LEFT" ListAlias="Customer"><Eq><FieldRef Name="RelationCustomer" RefType="Id" /><FieldRef List="Customer" Name="ID" /></Eq></Join></Joins>""" +
             """<ProjectedFields><Field Name="Customer_owshiddenversion" Type="Lookup" List="Customer" ShowField="owshiddenversion" /><Field Name="Customer_Title" Type="Lookup" List="Customer" ShowField="Title" />""" +
-            """<Field Name="Customer_City" Type="Lookup" List="Customer" ShowField="City" /></ProjectedFields>""" +
-            """<Query><Where><Eq><FieldRef Name="Customer_City" /><Value Type="Lookup">Aarhus</Value></Eq></Where></Query><RowLimit Paged="TRUE">5000</RowLimit></View>""";
+            """<Field Name="Customer_City" Type="Lookup" List="Customer" ShowField="City" /></ProjectedFields><RowLimit Paged="TRUE">5000</RowLimit></View>""";
         Assert.Equal(expected, step.Caml);
         Assert.Equal(["Customer"], step.ServerJoins);
         Assert.Equal(expected, Assert.Single(gateway.CamlRequests).ViewXml);
@@ -118,13 +119,13 @@ public sealed class RelatedColumnFilterTests
 
         Assert.Equal(["User", "Customer"], step.ServerJoins);
         Assert.Equal(
-            """<View Scope="Recursive"><ViewFields><FieldRef Name="ID" /><FieldRef Name="owshiddenversion" /><FieldRef Name="Title" />""" +
+            """<View Scope="Recursive"><Query><Where><Eq><FieldRef Name="Customer_Title" /><Value Type="Lookup">Contoso</Value></Eq></Where></Query>""" +
+            """<ViewFields><FieldRef Name="ID" /><FieldRef Name="owshiddenversion" /><FieldRef Name="Title" />""" +
             """<FieldRef Name="User_owshiddenversion" /><FieldRef Name="User_Title" /><FieldRef Name="User_Email" /><FieldRef Name="Customer_Title" /><FieldRef Name="RelationUser" LookupId="TRUE" /><FieldRef Name="RelationCustomer" LookupId="TRUE" /></ViewFields>""" +
             """<Joins><Join Type="LEFT" ListAlias="User"><Eq><FieldRef Name="RelationUser" RefType="Id" /><FieldRef List="User" Name="ID" /></Eq></Join>""" +
             """<Join Type="LEFT" ListAlias="Customer"><Eq><FieldRef Name="RelationCustomer" RefType="Id" /><FieldRef List="Customer" Name="ID" /></Eq></Join></Joins>""" +
             """<ProjectedFields><Field Name="User_owshiddenversion" Type="Lookup" List="User" ShowField="owshiddenversion" /><Field Name="User_Title" Type="Lookup" List="User" ShowField="Title" /><Field Name="User_Email" Type="Lookup" List="User" ShowField="Email" />""" +
-            """<Field Name="Customer_Title" Type="Lookup" List="Customer" ShowField="Title" /></ProjectedFields>""" +
-            """<Query><Where><Eq><FieldRef Name="Customer_Title" /><Value Type="Lookup">Contoso</Value></Eq></Where></Query><RowLimit Paged="TRUE">5000</RowLimit></View>""",
+            """<Field Name="Customer_Title" Type="Lookup" List="Customer" ShowField="Title" /></ProjectedFields><RowLimit Paged="TRUE">5000</RowLimit></View>""",
             Assert.Single(gateway.CamlRequests).ViewXml);
         Assert.Equal("Ada", relation.User!.Title);
         Assert.Null(relation.Customer);
@@ -143,19 +144,19 @@ public sealed class RelatedColumnFilterTests
             .ToQueryPlanAsync()).Steps);
 
         Assert.Equal(
-            """<View Scope="Recursive"><ViewFields><FieldRef Name="ID" /><FieldRef Name="owshiddenversion" /><FieldRef Name="Title" />""" +
-            """<FieldRef Name="Customer_Title" /><FieldRef Name="Customer_City" /><FieldRef Name="RelationUser" LookupId="TRUE" /><FieldRef Name="RelationCustomer" LookupId="TRUE" /></ViewFields>""" +
-            """<Joins><Join Type="LEFT" ListAlias="Customer"><Eq><FieldRef Name="RelationCustomer" RefType="Id" /><FieldRef List="Customer" Name="ID" /></Eq></Join></Joins>""" +
-            """<ProjectedFields><Field Name="Customer_Title" Type="Lookup" List="Customer" ShowField="Title" />""" +
-            """<Field Name="Customer_City" Type="Lookup" List="Customer" ShowField="City" /></ProjectedFields>""" +
-            "<Query><Where><And><And><Or>" +
+            """<View Scope="Recursive"><Query><Where><And><And><Or>""" +
             """<BeginsWith><FieldRef Name="Customer_Title" /><Value Type="Lookup">Con</Value></BeginsWith>""" +
             """<In><FieldRef Name="Customer_City" /><Values><Value Type="Lookup">Aarhus</Value><Value Type="Lookup">Odense</Value></Values></In>""" +
             "</Or>" +
             """<Or><Neq><FieldRef Name="Title" /><Value Type="Text">R2</Value></Neq><IsNull><FieldRef Name="Title" /></IsNull></Or>""" +
             "</And>" +
             """<Contains><FieldRef Name="Customer_Title" /><Value Type="Lookup">so</Value></Contains>""" +
-            "</And></Where></Query><RowLimit Paged=\"TRUE\">5000</RowLimit></View>",
+            "</And></Where></Query>" +
+            """<ViewFields><FieldRef Name="ID" /><FieldRef Name="owshiddenversion" /><FieldRef Name="Title" />""" +
+            """<FieldRef Name="Customer_Title" /><FieldRef Name="Customer_City" /><FieldRef Name="RelationUser" LookupId="TRUE" /><FieldRef Name="RelationCustomer" LookupId="TRUE" /></ViewFields>""" +
+            """<Joins><Join Type="LEFT" ListAlias="Customer"><Eq><FieldRef Name="RelationCustomer" RefType="Id" /><FieldRef List="Customer" Name="ID" /></Eq></Join></Joins>""" +
+            """<ProjectedFields><Field Name="Customer_Title" Type="Lookup" List="Customer" ShowField="Title" />""" +
+            """<Field Name="Customer_City" Type="Lookup" List="Customer" ShowField="City" /></ProjectedFields><RowLimit Paged="TRUE">5000</RowLimit></View>""",
             step.Caml);
     }
 
@@ -185,7 +186,7 @@ public sealed class RelatedColumnFilterTests
         var any = Assert.Single((await context.Relations.Where(r => ids.Contains(r.CustomerId)).ToQueryPlanAsync()).Steps).Caml;
 
         Assert.Equal(
-            $"""<View Scope="Recursive">{RelationViewFields}<Query><Where><In><FieldRef Name="RelationCustomer" LookupId="TRUE" /><Values><Value Type="Integer">5</Value><Value Type="Integer">7</Value></Values></In></Where></Query><RowLimit Paged="TRUE">5000</RowLimit></View>""",
+            $"""<View Scope="Recursive"><Query><Where><In><FieldRef Name="RelationCustomer" LookupId="TRUE" /><Values><Value Type="Integer">5</Value><Value Type="Integer">7</Value></Values></In></Where></Query>{RelationViewFields}<RowLimit Paged="TRUE">5000</RowLimit></View>""",
             any);
         Assert.Empty(gateway.Requests);
     }
@@ -200,7 +201,7 @@ public sealed class RelatedColumnFilterTests
 
         Assert.Empty(step.ServerJoins);
         Assert.Equal(
-            $"""<View Scope="Recursive">{RelationViewFields}<Query><Where><Eq><FieldRef Name="RelationCustomer" LookupId="TRUE" /><Value Type="Lookup">5</Value></Eq></Where></Query><RowLimit Paged="TRUE">5000</RowLimit></View>""",
+            $"""<View Scope="Recursive"><Query><Where><Eq><FieldRef Name="RelationCustomer" LookupId="TRUE" /><Value Type="Lookup">5</Value></Eq></Where></Query>{RelationViewFields}<RowLimit Paged="TRUE">5000</RowLimit></View>""",
             step.Caml);
         Assert.Empty(gateway.Requests);
     }
@@ -242,8 +243,7 @@ public sealed class RelatedColumnFilterTests
 
         Assert.Equal(2, filtered.Count);
         Assert.Equal(
-            unfiltered[0].Caml.Replace("<RowLimit Paged=\"TRUE\">5000</RowLimit></View>", string.Empty) +
-            """<Query><Where><Eq><FieldRef Name="Account_Title" /><Value Type="Lookup">Contoso</Value></Eq></Where></Query><RowLimit Paged="TRUE">5000</RowLimit></View>""",
+            unfiltered[0].Caml.Replace("<ViewFields>", """<Query><Where><Eq><FieldRef Name="Account_Title" /><Value Type="Lookup">Contoso</Value></Eq></Where></Query><ViewFields>"""),
             filtered[0].Caml);
         Assert.Equal(QueryPlanStepKind.FollowUpFetch, filtered[1].Kind);
         Assert.Equal(unfiltered[1].Caml, filtered[1].Caml);

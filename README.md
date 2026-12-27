@@ -69,7 +69,7 @@ Then inject `SalesContext`, and use it as above.
 - Changes are not tracked: call `Update` for an item that you changed.
 - There are no transactions: a change that SharePoint refuses fails by itself, and the others are saved.
 - `GroupBy`, `Count` and `Skip` are not supported, but [there are other ways](docs/querying.md#instead-of-the-linq-methods-join-groupby-count-and-skip).
-- SharePoint refuses many queries on Lists past 5,000 items. [These run](docs/querying.md#large-lists).
+- On Lists past 5,000 items, filter by an indexed column to be fast, and order only by one, or by the id. [More on large Lists](docs/querying.md#large-lists).
 
 ## Documentation
 

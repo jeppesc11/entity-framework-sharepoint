@@ -22,12 +22,19 @@ public sealed class RandomQueryTests
     public Task An_Entity_changed_while_its_query_streams_stays_as_changed() =>
         RandomTrial.ForManyAsync(Queries, OnItemsOfItsOwn, trial => trial.StreamAsync());
 
-    /// <summary>A trial on items that no other has, some of which are gone or none, on two Sites or on one, which come in pages of a few or all at once.</summary>
+    /// <summary>
+    /// A trial on items that no other has, some of which are gone or none, on two Sites or on one, which come in pages of a few or all at once, and which
+    /// SharePoint looks through a few or all at a time.
+    /// </summary>
     private static RandomTrial OnItemsOfItsOwn(int seed)
     {
         // Not made from the numbers its query is made from, or a kind of query would only ever meet the same kind of items.
         var random = new Random(seed + 1_000_000);
-        var sharePoint = new SimulatedSharePoint { PageSize = random.Next(2) == 0 ? null : random.Next(1, 6) };
+        var sharePoint = new SimulatedSharePoint
+        {
+            PageSize = random.Next(2) == 0 ? null : random.Next(1, 6),
+            LooksThrough = random.Next(2) == 0 ? null : random.Next(1, 8),
+        };
         var log = new LoggedRequests(sharePoint);
         var context = new AgencyContext(new ListContextOptions()
             .BindSiteRole("Agency", new Uri("https://contoso.sharepoint.com/sites/agency"))

@@ -15,6 +15,7 @@ public sealed class ListContextOptions
     private readonly Dictionary<string, Uri> _siteBindings = new(StringComparer.Ordinal);
 
     private TimeSpan? _schemaLifetime;
+    private bool? _allowIncrementalResults;
 
     internal IReadOnlyDictionary<string, Uri> SiteBindings => _siteBindings;
 
@@ -24,16 +25,19 @@ public sealed class ListContextOptions
     internal ILoggerFactory? LoggerFactory { get; private set; }
 
     /// <summary>Whether queries allow incremental results unless they say otherwise.</summary>
-    internal bool AllowIncrementalResults { get; private set; }
+    internal bool AllowIncrementalResults => _allowIncrementalResults ?? true;
 
     /// <summary>
-    /// Makes every query of the List Context allow incremental results
-    /// (<see cref="ListQueryableExtensions.AllowIncrementalResults{TEntity}"/>), the way Entity Framework lets a default tracking behaviour be
-    /// set once. A query opts out with <see cref="ListQueryableExtensions.WithoutIncrementalResults{TEntity}"/>.
+    /// Sets whether SharePoint may answer the queries of the List Context in parts
+    /// (<see cref="ListQueryableExtensions.AllowIncrementalResults{TEntity}"/>), which it may unless this says no. Without it, a query that has
+    /// SharePoint look through more than 5,000 items is refused, rather than answered in a request for every 5,000. A query says otherwise for
+    /// itself with <see cref="ListQueryableExtensions.AllowIncrementalResults{TEntity}"/> or
+    /// <see cref="ListQueryableExtensions.WithoutIncrementalResults{TEntity}"/>.
     /// </summary>
-    public ListContextOptions AllowIncrementalResultsByDefault()
+    /// <param name="allow">Whether it may.</param>
+    public ListContextOptions AllowIncrementalResultsByDefault(bool allow = true)
     {
-        AllowIncrementalResults = true;
+        _allowIncrementalResults = allow;
         return this;
     }
 
@@ -105,7 +109,7 @@ public sealed class ListContextOptions
             _siteBindings.TryAdd(siteRole, siteUrl);
         }
 
-        AllowIncrementalResults |= own.AllowIncrementalResults;
+        _allowIncrementalResults ??= own._allowIncrementalResults;
         _schemaLifetime ??= own._schemaLifetime;
     }
 

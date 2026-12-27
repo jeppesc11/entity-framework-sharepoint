@@ -39,8 +39,8 @@ public sealed class FollowUpFetchTests
         Assert.Equal(500, followUp.ChunkSize);
         Assert.Null(followUp.Chunks);
         Assert.Equal(
-            """<View Scope="RecursiveAll"><ViewFields><FieldRef Name="ID" /><FieldRef Name="Notes" /><FieldRef Name="Tier" /><FieldRef Name="AccountRegion" LookupId="TRUE" /></ViewFields>""" +
-            """<Query><Where><In><FieldRef Name="ID" /><Values><!--at most 500 ID values per chunk--></Values></In></Where></Query><RowLimit Paged="TRUE">5000</RowLimit></View>""",
+            """<View Scope="RecursiveAll"><Query><Where><In><FieldRef Name="ID" /><Values><!--at most 500 ID values per chunk--></Values></In></Where></Query>""" +
+            """<ViewFields><FieldRef Name="ID" /><FieldRef Name="Notes" /><FieldRef Name="Tier" /><FieldRef Name="AccountRegion" LookupId="TRUE" /></ViewFields><RowLimit Paged="TRUE">5000</RowLimit></View>""",
             followUp.Caml);
         Assert.Contains("determined at run time", plan.ToString());
 
@@ -223,8 +223,9 @@ public sealed class FollowUpFetchTests
         accounts.FailsOverThreshold = request => !request.AllowIncrementalResults;
         await using var context = Context(gateway);
 
-        var plan = await context.Orders.AllowIncrementalResults().Include(o => o.Account).ToQueryPlanAsync();
-        var error = await Assert.ThrowsAsync<ListViewThresholdException>(() => context.Orders.Include(o => o.Account).ToListAsync());
+        var plan = await context.Orders.Include(o => o.Account).ToQueryPlanAsync();
+        var error = await Assert.ThrowsAsync<ListViewThresholdException>(
+            () => context.Orders.WithoutIncrementalResults().Include(o => o.Account).ToListAsync());
 
         Assert.All(plan.Steps, step => Assert.True(step.AllowIncrementalResults));
         Assert.Equal("Lists/Accounts", error.List);

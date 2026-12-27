@@ -112,14 +112,12 @@ public static class Benchmark
                          Projected(("Customer_customerName", "Customer", "customerName"), ("Customer_customerNo", "Customer", "customerNo")),
                         where: $"<And><Eq><FieldRef Name=\"Title\" /><Value Type=\"Text\">{data.OrderTitle}</Value></Eq>" +
                                $"<Eq><FieldRef Name=\"Customer_customerNo\" /><Value Type=\"Text\">{data.CustomerNo}</Value></Eq></And>",
-                        paged: Raw.PageSize),
-                    allowIncrementalResults: true))
+                        paged: Raw.PageSize)))
                 .Select(r => Line(r.Id, r.Text("Title"), r.Text("Customer_customerName")))
                 .ToList(),
             async context => (await context.Orders
                     .Where(o => o.Title == data.OrderTitle && o.Customer!.CustomerNo == data.CustomerNo)
                     .Select(o => new { o.Id, o.Title, o.Customer!.CustomerName })
-                    .AllowIncrementalResults()
                     .ToListAsync())
                 .Select(o => Line(o.Id, o.Title, o.CustomerName))
                 .ToList());
@@ -215,8 +213,9 @@ public static class Benchmark
     /// asks for pages of that size, which the caller follows to the end.
     /// </summary>
     private static string View(string body, string? where = null, int? rowLimit = null, int? paged = null) =>
-        "<View>" + body +
-        (where is null ? "" : $"<Query><Where>{where}</Where></Query>") +
+        "<View>" +
+        (where is null ? "" : $"<Query><Where>{where}</Where></Query>") + // Only here SharePoint heeds AllowIncrementalResults.
+        body +
         (paged is { } size ? $"<RowLimit Paged=\"TRUE\">{size}</RowLimit>" : rowLimit is { } n ? $"<RowLimit>{n}</RowLimit>" : "") +
         "</View>";
 
@@ -238,7 +237,7 @@ public static class Benchmark
                 Values.GetValueOrDefault(field) is IFieldLookupValue { LookupId: > 0 } lookup ? lookup.LookupId : null;
         }
 
-        public static async Task<List<Row>> QueryAsync(PnPContext context, Uri site, string listUrl, string viewXml, bool allowIncrementalResults = false)
+        public static async Task<List<Row>> QueryAsync(PnPContext context, Uri site, string listUrl, string viewXml)
         {
             var list = await context.Web.Lists.GetByServerRelativeUrlAsync($"{site.AbsolutePath.TrimEnd('/')}/{listUrl}", l => l.Id);
             var rows = new List<Row>();
@@ -250,7 +249,7 @@ public static class Benchmark
                 {
                     ViewXml = viewXml,
                     PagingInfo = paging,
-                    AllowIncrementalResults = allowIncrementalResults ? true : null,
+                    AllowIncrementalResults = true,
                     DatesInUtc = true,
                 });
                 rows.AddRange(page.Items.Select(item => new Row(item.Id, new Dictionary<string, object?>(item.Values))));
@@ -272,7 +271,7 @@ public static class Benchmark
             const string title = "Order 00000";
             var order = (await context.Orders.Include(o => o.Customer).Where(o => o.Title == title).ToListAsync()).Single();
 
-            // C-BROAD holds half the orders: an In matching more than 5,000 items is refused past the threshold.
+            // Not C-BROAD, which has half the orders: the query is to find a few.
             var customerIds = (await context.Customers.Where(c => c.CustomerNo != "C-BROAD").Take(3).ToListAsync())
                 .Select(c => (int?)c.Id)
                 .ToList();
