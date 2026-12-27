@@ -30,7 +30,7 @@ internal sealed class PredicateTranslator
         var translator = new PredicateTranslator(entity, predicate);
         new MultiLookupFinder(translator).Visit(predicate.Body);
         var filter = translator.Translate(predicate.Body, negate: false);
-        return filter == Everything ? null : filter;
+        return filter == Filter.Everything ? null : filter;
     }
 
     /// <summary>
@@ -76,7 +76,7 @@ internal sealed class PredicateTranslator
     /// so negation is pushed down to the leaves (De Morgan, inverted comparisons, IsNull/IsNotNull).
     /// </summary>
     private Filter Translate(Expression expression, bool negate) =>
-        expression switch
+        Known(expression, negate) ?? expression switch
         {
             UnaryExpression { NodeType: ExpressionType.Not } not when not.Type == typeof(bool) => Translate(not.Operand, !negate),
             BinaryExpression { NodeType: ExpressionType.AndAlso or ExpressionType.OrElse } logical => Logical(logical, negate),
@@ -198,7 +198,7 @@ internal sealed class PredicateTranslator
             OrFilter or => IdsIn(or.Left) is { } left && IdsIn(or.Right) is { } right ? [.. left.Union(right)] : null,
             ComparisonFilter { Operator: ComparisonOperator.Eq } one when one.Column == FilterColumn.Id => [one.Value],
             InFilter some when some.Column == FilterColumn.Id => some.Values,
-            _ => condition == Nothing ? [] : null,
+            _ => condition == Filter.Nothing ? [] : null,
         };
 
     /// <summary>
@@ -262,7 +262,7 @@ internal sealed class PredicateTranslator
     {
         if (values.Count == 0)
         {
-            return negate ? Everything : Nothing;
+            return negate ? Filter.Everything : Filter.Nothing;
         }
 
         return negate
@@ -363,12 +363,6 @@ internal sealed class PredicateTranslator
             _ => span,
         };
 
-    /// <summary>What no item meets, as every one has an id: the condition that an empty collection holds a column.</summary>
-    private static readonly Filter Nothing = new NullFilter(FilterColumn.Id, IsNull: true);
-
-    /// <summary>What every item meets: the condition that a column holds none of the values in an empty collection.</summary>
-    private static readonly Filter Everything = new NullFilter(FilterColumn.Id, IsNull: false);
-
     private const string OverSeveralRelationships = "filters over more than one Relationship are not supported yet";
 
     private Filter In(FilterColumn column, IReadOnlyList<object?> values, Expression expression)
@@ -383,7 +377,7 @@ internal sealed class PredicateTranslator
 
         if (present.Count == 0)
         {
-            return hasNull ? new NullFilter(column, IsNull: true) : Nothing;
+            return hasNull ? new NullFilter(column, IsNull: true) : Filter.Nothing;
         }
 
         var @in = new InFilter(column, present);
@@ -392,61 +386,32 @@ internal sealed class PredicateTranslator
 
     private Filter Logical(BinaryExpression logical, bool negate)
     {
-        var left = Translate(logical.Left, negate);
-        var right = Translate(logical.Right, negate);
-
         // De Morgan: !(a && b) is !a || !b, and !(a || b) is !a && !b.
-        return (logical.NodeType == ExpressionType.AndAlso) != negate ? Both(left, right) : Either(left, right);
+        var isAnd = (logical.NodeType == ExpressionType.AndAlso) != negate;
+
+        // A side that is known may decide alone. The other is not looked at then, as C# would not: Contains(city) means nothing where city is null.
+        var decides = isAnd ? Filter.Nothing : Filter.Everything;
+        if (Known(logical.Left, negate) == decides || Known(logical.Right, negate) == decides)
+        {
+            return decides;
+        }
+
+        var (left, right) = (Translate(logical.Left, negate), Translate(logical.Right, negate));
+        return isAnd ? Filter.Both(left, right) : Filter.Either(left, right);
     }
 
     /// <summary>
-    /// What two conditions both match. One that matches nothing, or everything, is not kept: it would be a condition on the query's own List,
-    /// beside which one that needs a Reverse Walk is refused.
+    /// A condition that does not depend on the item, such as <c>city == null</c> in <c>city == null || o.City == city</c>: every item meets it, or none
+    /// does. <c>null</c> for any other.
     /// </summary>
-    private static Filter Both(Filter left, Filter right)
+    private static Filter? Known(Expression condition, bool negate)
     {
-        if (left == Nothing || right == Nothing)
+        if (!TryEvaluate(condition, out var met))
         {
-            return Nothing;
+            return null;
         }
 
-        if (left == Everything)
-        {
-            return right;
-        }
-
-        return right == Everything ? left : new AndFilter(left, right);
-    }
-
-    /// <summary>
-    /// What either of two conditions matches. Two on the same multi-value lookup become one: past the list view threshold SharePoint answers whether
-    /// it holds one of some ids, but refuses an <c>Or</c> (verified on a tenant), and one Reverse Walk finds the items that meet either.
-    /// </summary>
-    private static Filter Either(Filter left, Filter right)
-    {
-        if (left == Everything || right == Everything)
-        {
-            return Everything;
-        }
-
-        if (left == Nothing)
-        {
-            return right;
-        }
-
-        if (right == Nothing)
-        {
-            return left;
-        }
-
-        return (left, right) switch
-        {
-            (InFilter one, InFilter other) when one.Column.HoldsSeveral && one.Column == other.Column =>
-                one with { Values = [.. one.Values.Union(other.Values)] },
-            (AnyItemFilter one, AnyItemFilter other) when one.Lookup == other.Lookup =>
-                one with { Condition = new OrFilter(one.Condition, other.Condition) },
-            _ => new OrFilter(left, right),
-        };
+        return (bool)met! != negate ? Filter.Everything : Filter.Nothing;
     }
 
     private static readonly Dictionary<ExpressionType, ComparisonOperator> Comparisons = new()

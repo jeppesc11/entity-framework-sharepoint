@@ -96,12 +96,21 @@ internal sealed class RandomQuery(ListModel model, RandomItems items, Random ran
         }
 
         var one = Condition(from, entity, depth - 1);
-        return random.Next(5) switch
+        return random.Next(6) switch
         {
             0 => Expression.Not(one),
             1 or 2 => Expression.AndAlso(one, Condition(from, entity, depth - 1)),
+            3 => WithKnown(one),
             _ => Expression.OrElse(one, Condition(from, entity, depth - 1)),
         };
+    }
+
+    /// <summary>With one that no item decides, as of a search whose field was left empty: stage == null || x.Stage == stage.</summary>
+    private BinaryExpression WithKnown(Expression condition)
+    {
+        Expression known = Expression.MakeBinary(random.Pick(Equalities), Expression.Constant(random.Next(2) == 0 ? null : "a", typeof(string)), Expression.Constant(null, typeof(string)));
+        var (one, other) = random.Next(2) == 0 ? (known, condition) : (condition, known);
+        return random.Next(2) == 0 ? Expression.AndAlso(one, other) : Expression.OrElse(one, other);
     }
 
     private Expression Comparison(Expression from, EntityModel entity)

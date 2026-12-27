@@ -277,6 +277,38 @@ public sealed class WhereTests
         Assert.Equal(View("""<IsNull><FieldRef Name="ID" /></IsNull>"""), await CamlOf(r => none.Contains(r.Budget)));
     }
 
+    /// <summary>As with Entity Framework, a search whose fields may be left empty is one condition: city == null || o.City == city.</summary>
+    [Theory]
+    [InlineData(null, null, false, null)]
+    [InlineData("A", null, false, """<Contains><FieldRef Name="Title" /><Value Type="Text">A</Value></Contains>""")]
+    [InlineData(null, 5, false, """<Eq><FieldRef Name="Budget" /><Value Type="Number">5</Value></Eq>""")]
+    [InlineData("A", 5, false, """<And><Contains><FieldRef Name="Title" /><Value Type="Text">A</Value></Contains><Eq><FieldRef Name="Budget" /><Value Type="Number">5</Value></Eq></And>""")]
+    [InlineData("A", 5, true, null)]
+    public async Task What_does_not_depend_on_the_item_is_decided_before_the_query_is_sent(string? title, int? budget, bool all, string? where) =>
+        Assert.Equal(
+            where is null ? $"""<View Scope="Recursive">{ViewFields}<RowLimit Paged="TRUE">5000</RowLimit></View>""" : View(where),
+            await CamlOf(r => all || ((title == null || r.Title!.Contains(title)) && (r.Budget == budget || budget == null))));
+
+    [Fact]
+    public async Task So_it_is_where_it_is_negated()
+    {
+        int? budget = 5;
+        Expression<Func<ProjectRequest, bool>> asked = r => !(budget != null && r.Budget != budget);
+
+        Assert.Equal(View("""<Eq><FieldRef Name="Budget" /><Value Type="Number">5</Value></Eq>"""), await CamlOf(asked));
+        budget = null;
+        Assert.Equal($"""<View Scope="Recursive">{ViewFields}<RowLimit Paged="TRUE">5000</RowLimit></View>""", await CamlOf(asked));
+    }
+
+    [Fact]
+    public async Task A_condition_that_no_item_meets_finds_none()
+    {
+        string? title = null;
+
+        Assert.Equal(View("""<IsNull><FieldRef Name="ID" /></IsNull>"""), await CamlOf(r => title != null && r.Title!.StartsWith(title)));
+        Assert.Equal(View("""<IsNull><FieldRef Name="ID" /></IsNull>"""), await CamlOf(_ => false));
+    }
+
     [Fact]
     public async Task A_null_in_a_local_collection_also_matches_empty_items()
     {

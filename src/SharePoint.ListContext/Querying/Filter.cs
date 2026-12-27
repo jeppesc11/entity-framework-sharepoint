@@ -54,6 +54,62 @@ internal abstract record Filter
             _ => throw new InvalidOperationException($"Unknown filter {this}."),
         };
 
+    /// <summary>What no item meets, as every one has an id: the condition that an empty collection holds a column.</summary>
+    public static readonly Filter Nothing = new NullFilter(FilterColumn.Id, IsNull: true);
+
+    /// <summary>What every item meets: the condition that a column holds none of the values in an empty collection.</summary>
+    public static readonly Filter Everything = new NullFilter(FilterColumn.Id, IsNull: false);
+
+    /// <summary>
+    /// What two conditions both match. One that matches nothing, or everything, is not kept: it would be a condition on the query's own List,
+    /// beside which one that needs a Reverse Walk is refused.
+    /// </summary>
+    public static Filter Both(Filter left, Filter right)
+    {
+        if (left == Nothing || right == Nothing)
+        {
+            return Nothing;
+        }
+
+        if (left == Everything)
+        {
+            return right;
+        }
+
+        return right == Everything ? left : new AndFilter(left, right);
+    }
+
+    /// <summary>
+    /// What either of two conditions matches. Two on the same multi-value lookup become one: past the list view threshold SharePoint answers whether
+    /// it holds one of some ids, but refuses an <c>Or</c> (verified on a tenant), and one Reverse Walk finds the items that meet either.
+    /// </summary>
+    public static Filter Either(Filter left, Filter right)
+    {
+        if (left == Everything || right == Everything)
+        {
+            return Everything;
+        }
+
+        if (left == Nothing)
+        {
+            return right;
+        }
+
+        if (right == Nothing)
+        {
+            return left;
+        }
+
+        return (left, right) switch
+        {
+            (InFilter one, InFilter other) when one.Column.HoldsSeveral && one.Column == other.Column =>
+                one with { Values = [.. one.Values.Union(other.Values)] },
+            (AnyItemFilter one, AnyItemFilter other) when one.Lookup == other.Lookup =>
+                one with { Condition = new OrFilter(one.Condition, other.Condition) },
+            _ => new OrFilter(left, right),
+        };
+    }
+
     /// <summary>A filter matching what any of at least one filter matches, nested as little as possible.</summary>
     public static Filter AnyOf(IReadOnlyList<Filter> filters) => Joined(filters, (left, right) => new OrFilter(left, right));
 

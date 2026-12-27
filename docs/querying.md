@@ -37,6 +37,17 @@ var found = await query.OrderBy(o => o.DueDate).Take(50).ToListAsync();
 Declare your variables, parameters and return types as that. With `var`, a line that changes `query` does not compile, and an `IQueryable<Order>` has no `ToListAsync`
 here. For one you get as an `IQueryable`, call `AsListQueryable()` first.
 
+What is to be joined by `||` has to be one condition. A part of it that does not depend on the order, such as `city != null`, is decided before the query is sent:
+
+```csharp
+string? city = "Aarhus";
+int[] customerIds = [2];
+
+var either = await context.Orders
+    .Where(o => (city != null && o.Customer!.City == city) || customerIds.Contains(o.CustomerId!.Value))
+    .ToListAsync();
+```
+
 ### Ordering
 
 You can order by the List's own columns that hold a line of text, a number, an amount, a date, yes/no or a choice, and by the id. Items where the column is empty come first, or
