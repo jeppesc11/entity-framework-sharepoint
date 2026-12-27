@@ -11,11 +11,50 @@ namespace SharePoint.Lists.Gateway;
 /// </summary>
 internal static class PnPCoreWriteBatch
 {
+    /// <summary>
+    /// Sends the writes, and once more those that SharePoint says to try again and that may be sent twice. Of changes made to one item at the very same moment
+    /// it carries out one, and by the second time it knows that the others come too late.
+    /// </summary>
     /// <param name="connected">Returns the Site's context; if it throws, the batch was not sent.</param>
     /// <param name="requests">The writes.</param>
     /// <returns>SharePoint's answer to each write, in the order of the writes.</returns>
     /// <exception cref="WriteBatchNotSentException">The batch never left.</exception>
     public static async Task<IReadOnlyList<WriteResponse>> SendAsync(Func<PnPContext> connected, IReadOnlyList<WriteRequest> requests)
+    {
+        var responses = (await SendOnceAsync(connected, requests).ConfigureAwait(false)).ToList();
+        var again = Enumerable.Range(0, requests.Count)
+            .Where(i => responses[i] is WriteResponse.Failed { Error.IsWorthAnotherTry: true } && MayBeSentTwice(requests[i]))
+            .ToList();
+        if (again.Count == 0)
+        {
+            return responses;
+        }
+
+        try
+        {
+            var answers = await SendOnceAsync(connected, again.Select(i => requests[i]).ToList()).ConfigureAwait(false);
+            again.Zip(answers).ToList().ForEach(second => responses[second.First] = second.Second);
+        }
+        catch (WriteBatchNotSentException)
+        {
+            // What SharePoint said the first time still stands.
+        }
+        catch (Exception)
+        {
+            // The others were answered. Whether these have been carried out by now, nobody knows.
+            again.ForEach(i => responses[i] = new WriteResponse.Unanswered());
+        }
+
+        return responses;
+    }
+
+    /// <summary>
+    /// Whether a write that was refused can do no harm if it was carried out after all: one that names the version it changes is refused then, and an overwrite
+    /// writes the same once more. An Add would make a second item, and a recycle would fail for an item that is gone.
+    /// </summary>
+    private static bool MayBeSentTwice(WriteRequest request) => request is WriteRequest.Update or WriteRequest.Overwrite or WriteRequest.Delete;
+
+    private static async Task<IReadOnlyList<WriteResponse>> SendOnceAsync(Func<PnPContext> connected, IReadOnlyList<WriteRequest> requests)
     {
         var batch = await BatchOfAsync(connected, requests).ConfigureAwait(false);
         using var write = WriteScope.Begin();

@@ -10,6 +10,8 @@ public sealed class PnPCoreGatewayTests
     private static readonly Guid List = new("11111111-1111-1111-1111-111111111111");
     private static readonly string Items = $"_api/web/lists(guid'{List}')/items";
 
+    private static readonly string TryAgain = HttpSharePoint.Error("-2147467259, Microsoft.SharePoint.SPException", "Cannot complete this action.\\n\\nPlease try again.");
+
     private static readonly WriteRequest[] OneOfEach =
     [
         new WriteRequest.Add(List, """{"Title":"a"}"""),
@@ -72,6 +74,50 @@ public sealed class PnPCoreGatewayTests
         var refused = Assert.IsType<WriteResponse.Failed>(responses[1]);
         Assert.Equal("412 -1, Microsoft.SharePoint.Client.ClientServiceException: The versions do not match.", refused.Error.ToString());
         Assert.Equal(OneOfEach.Length - 1, responses.OfType<WriteResponse.Succeeded>().Count());
+    }
+
+    /// <summary>
+    /// SharePoint answers so to some of the changes to one item that it gets at the very same moment (verified on a tenant), and then to the same once more that
+    /// the item is at another version.
+    /// </summary>
+    [Fact]
+    public async Task What_SharePoint_says_to_try_again_is_sent_once_more_unless_it_might_do_harm()
+    {
+        await using var sharePoint = await HttpSharePoint.ConnectAsync();
+        var sent = new List<string>();
+        sharePoint.Answer = request =>
+        {
+            sent.Add($"{request.Method} {request.Url.Replace(Items, "")}");
+            return sent.Count <= OneOfEach.Length ? (HttpStatusCode.InternalServerError, TryAgain)
+                : request.Method == "DELETE" ? (HttpStatusCode.InternalServerError, TryAgain)
+                : request.Url.EndsWith("(5)", StringComparison.Ordinal) ? (HttpStatusCode.PreconditionFailed, HttpSharePoint.Error("-1, Microsoft.SharePoint.Client.ClientServiceException", "The versions do not match."))
+                : CarriedOut(request);
+        };
+
+        var responses = await sharePoint.Gateway.SendWriteBatchAsync(HttpSharePoint.Site, OneOfEach, CancellationToken.None);
+
+        Assert.Equal(["POST ", "PATCH (5)", "PATCH (6)", "POST (7)/recycle", "DELETE (8)", "PATCH (5)", "PATCH (6)", "DELETE (8)"], sent);
+        Assert.Equal([500, 412, null, 500, 500], responses.Select(r => (r as WriteResponse.Failed)?.Error.StatusCode));
+        Assert.IsType<WriteResponse.Succeeded>(responses[2]);
+    }
+
+    [Theory]
+    [InlineData(false, 500)] // Not sent: what SharePoint said the first time stands.
+    [InlineData(true, null)] // Sent, and not answered.
+    public async Task A_second_try_that_fails_leaves_the_answers_to_the_other_writes(bool sent, int? status)
+    {
+        await using var sharePoint = await HttpSharePoint.ConnectAsync();
+        sharePoint.Answer = request =>
+        {
+            sharePoint.RefusesSignIn = !sent;
+            sharePoint.RefusesBatches = sent ? HttpStatusCode.GatewayTimeout : null;
+            return request.Method == "PATCH" ? (HttpStatusCode.InternalServerError, TryAgain) : CarriedOut(request);
+        };
+
+        var responses = await sharePoint.Gateway.SendWriteBatchAsync(HttpSharePoint.Site, OneOfEach, CancellationToken.None);
+
+        Assert.Equal(3, responses.OfType<WriteResponse.Succeeded>().Count());
+        Assert.All(new[] { responses[1], responses[2] }, response => Assert.Equal((sent, status), (response is WriteResponse.Unanswered, (response as WriteResponse.Failed)?.Error.StatusCode)));
     }
 
     /// <summary>PnP.Core notes nothing of such an answer, as it notes nothing of a deletion that was carried out.</summary>

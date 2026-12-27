@@ -149,6 +149,12 @@ public sealed class SharePointError
     /// </summary>
     private static readonly string[] SaveConflicts = ["-2130575305", "-2130246326"];
 
+    /// <summary>
+    /// The number SharePoint gives an error that has none of its own. It refuses some of the changes made to an item at the very same moment with it, and
+    /// says to try again (verified on a tenant).
+    /// </summary>
+    private const string NoNumberOfItsOwn = "-2147467259";
+
     internal SharePointError(int statusCode, string? code, string message)
     {
         StatusCode = statusCode;
@@ -166,7 +172,13 @@ public sealed class SharePointError
     public string Message { get; }
 
     /// <summary>Whether SharePoint refused the change because the item is not at the version it was read at, or no longer was when it came to saving.</summary>
-    internal bool IsVersionConflict => StatusCode == 412 || (StatusCode == 409 && SaveConflicts.Contains(Code?.Split(',')[0]));
+    internal bool IsVersionConflict => StatusCode == 412 || (StatusCode == 409 && SaveConflicts.Contains(Number));
+
+    /// <summary>Whether SharePoint may take the change if it is sent again, or say then what is wrong with it.</summary>
+    internal bool IsWorthAnotherTry => StatusCode == 500 && Number == NoNumberOfItsOwn;
+
+    /// <summary>What <see cref="Code"/> starts with, before the name of an exception.</summary>
+    private string? Number => Code?.Split(',')[0];
 
     /// <inheritdoc />
     public override string ToString() => $"{StatusCode}{(Code is null ? "" : $" {Code}")}: {Message}";
