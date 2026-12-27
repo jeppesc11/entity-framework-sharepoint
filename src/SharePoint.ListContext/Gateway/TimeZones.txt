@@ -1,0 +1,119 @@
+# The rules of SharePoint's time zones, by SharePoint's own answers (ADR 0012): what it says the local time is, from 1930 to 2050.
+#
+# A line has SharePoint's id of the time zone, the places it is for, its offset from UTC in minutes before the first change, and then the changes of
+# a year: when, by the clock until then, and to which offset. "Sun>=25" is the first Sunday from the 25th on, which may be in the next month.
+# Changes that follow a year go from that year on. Where only a year stands, nothing changes from then on.
+2 Dublin, Edinburgh, Lisbon, London | +0 | Mar Sun>=25 01:00 +60, Oct Sun>=25 02:00 +0
+3 Brussels, Copenhagen, Madrid, Paris | +60 | Mar Sun>=25 02:00 +120, Oct Sun>=25 03:00 +60
+4 Amsterdam, Berlin, Bern, Rome, Stockholm, Vienna | +60 | Mar Sun>=25 02:00 +120, Oct Sun>=25 03:00 +60
+5 Athens, Bucharest | +120 | Mar Sun>=25 03:00 +180, Oct Sun>=25 04:00 +120
+6 Belgrade, Bratislava, Budapest, Ljubljana, Prague | +60 | Mar Sun>=25 02:00 +120, Oct Sun>=25 03:00 +60
+7 Minsk (old) | +120 | Mar Sun>=25 02:00 +180, Oct Sun>=25 03:00 +120
+8 Brasilia | -120 | Feb Sun>=8 02:00 -180, Oct Sun>=15 02:00 -120 | 2009 Feb Sun>=15 00:00 -180, Oct Sun>=15 00:00 -120 | 2012 Feb Sun>=23 00:00 -180, Oct Sun>=15 00:00 -120 | 2017 Feb Sun>=15 00:00 -180, Oct Sun>=9 00:00 -120 | 2019 Feb 18 00:00 -180 | 2020
+9 Atlantic Time (Canada) | -240 | Apr Sun>=1 02:00 -180, Oct Sun>=25 02:00 -240 | 2007 Mar Sun>=8 02:00 -180, Nov Sun>=1 02:00 -240
+10 Eastern Time (US and Canada) | -300 | Apr Sun>=1 02:00 -240, Oct Sun>=25 02:00 -300 | 2007 Mar Sun>=8 02:00 -240, Nov Sun>=1 02:00 -300
+11 Central Time (US and Canada) | -360 | Apr Sun>=1 02:00 -300, Oct Sun>=25 02:00 -360 | 2007 Mar Sun>=8 02:00 -300, Nov Sun>=1 02:00 -360
+12 Mountain Time (US and Canada) | -420 | Apr Sun>=1 02:00 -360, Oct Sun>=25 02:00 -420 | 2007 Mar Sun>=8 02:00 -360, Nov Sun>=1 02:00 -420
+13 Pacific Time (US and Canada) | -480 | Apr Sun>=1 02:00 -420, Oct Sun>=25 02:00 -480 | 2007 Mar Sun>=8 02:00 -420, Nov Sun>=1 02:00 -480
+14 Alaska | -540 | Apr Sun>=1 02:00 -480, Oct Sun>=25 02:00 -540 | 2007 Mar Sun>=8 02:00 -480, Nov Sun>=1 02:00 -540
+15 Hawaii | -600
+16 Samoa | -660 | 2009 Dec 31 00:00 -600 | 2010 Apr 4 00:00 -660, Sep 26 00:00 -600 | 2011 Apr 3 01:00 -660, Sep 25 00:00 -600, Dec 31 01:00 +840 | 2012 Apr Sun>=1 01:00 +780, Sep Sun>=24 00:00 +840
+17 Auckland, Wellington | +780 | Mar Sun>=15 02:00 +720, Oct Sun>=1 02:00 +780 | 2007 Apr Sun>=1 03:00 +720, Sep Sun>=24 02:00 +780
+18 Brisbane | +600
+19 Adelaide | +630 | Mar Sun>=25 03:00 +570, Oct Sun>=25 02:00 +630 | 2009 Apr Sun>=1 03:00 +570, Oct Sun>=1 02:00 +630
+20 Osaka, Sapporo, Tokyo | +540
+21 Kuala Lumpur, Singapore | +480
+22 Bangkok, Hanoi, Jakarta | +420
+23 Chennai, Kolkata, Mumbai, New Delhi | +330
+24 Abu Dhabi, Muscat | +240
+25 Tehran | +210 | Mar Sun>=1 02:00 +270, Sep Tue>=22 02:00 +210 | 2008 Mar 21 00:00 +270, Sep 23 00:00 +210 | 2009 Mar Sun>=16 00:00 +270, Sep Tue>=16 00:00 +210
+26 Baghdad | +180 | Apr Sun>=1 03:00 +240, Oct Sun>=1 04:00 +180 | 2008
+27 Jerusalem | +120 | 2009 Mar 27 02:00 +180, Sep 27 02:00 +120 | 2010 Mar 26 02:00 +180, Sep 12 02:00 +120 | 2011 Apr 1 02:00 +180, Oct 2 02:00 +120 | 2012 Mar Fri>=25 02:00 +180, Sep Sun>=22 02:00 +120 | 2014 Mar Fri>=25 02:00 +180, Oct Sun>=25 02:00 +120
+28 Newfoundland | -210 | Apr Sun>=1 02:00 -150, Oct Sun>=25 02:00 -210 | 2007 Mar Sun>=8 01:00 -150, Nov Sun>=1 01:00 -210 | 2012 Mar Sun>=8 02:00 -150, Nov Sun>=1 02:00 -210
+29 Azores | -60 | Mar Sun>=25 02:00 +0, Oct Sun>=25 03:00 -60 | 2013 Mar Sun>=25 00:00 +0, Oct Sun>=25 01:00 -60
+30 Mid-Atlantic | -120 | Mar Sun>=25 02:00 -60, Sep Sun>=24 02:00 -120
+31 Monrovia, Reykjavik | +0
+32 Cayenne, Fortaleza | -180
+33 Georgetown, La Paz, Manaus, San Juan | -240
+34 Indiana (East) | -300 | 2010 Mar Sun>=8 02:00 -240, Nov Sun>=1 02:00 -300
+35 Bogota, Lima, Quito | -300
+36 Saskatchewan | -360
+37 Guadalajara, Mexico City, Monterrey | -360 | Apr Sun>=1 02:00 -300, Oct Sun>=25 02:00 -360 | 2023
+38 Arizona | -420
+39 International Date Line West | -720
+40 Fiji | +720 | 2010 Jan 1 00:00 +780, Mar 28 03:00 +720, Oct 24 02:00 +780 | 2011 Mar 6 03:00 +720, Oct 23 02:00 +780 | 2012 Jan Sun>=22 03:00 +720, Oct Sun>=22 02:00 +780 | 2019 Jan Sun>=8 03:00 +720, Nov Sun>=8 02:00 +780
+41 Solomon Islands, New Caledonia | +660
+42 Hobart | +660 | Mar Sun>=25 03:00 +600, Oct Sun>=1 02:00 +660 | 2009 Apr Sun>=1 03:00 +600, Oct Sun>=1 02:00 +660
+43 Guam, Port Moresby | +600
+44 Darwin | +570
+45 Beijing, Chongqing, Hong Kong SAR, Urumqi | +480
+46 Novosibirsk | +360 | Mar Sun>=25 02:00 +420, Oct Sun>=25 03:00 +360 | 2010 Mar 28 02:00 +420, Oct 31 03:00 +360, Dec 31 23:00 +420 | 2011 | 2014 Jan 1 00:00 +360 | 2015 | 2016 Dec 31 23:00 +420 | 2017
+47 Tashkent | +300
+48 Kabul | +270
+49 Cairo | +120 | Apr Fri>=24 00:00 +180, Sep Thu>=24 23:59 +120 | 2009 May 1 00:00 +180, Aug 28 00:00 +120 | 2010 Apr 30 00:00 +180, Oct 1 00:00 +120 | 2011 | 2014 May 16 00:00 +180, Jun 28 00:00 +120 | 2015 | 2023 Apr Fri>=24 00:00 +180, Oct Fri>=26 00:00 +120
+50 Harare, Pretoria | +120
+51 Moscow, St. Petersburg, Volgograd | +180 | Mar Sun>=25 02:00 +240, Oct Sun>=25 03:00 +180 | 2011 Jan 1 00:00 +240 | 2012 | 2014 Jan 1 01:00 +180 | 2015
+53 Cabo Verde | -60
+54 Baku | +240 | Mar Sun>=25 04:00 +300, Oct Sun>=25 05:00 +240 | 2016
+55 Central America | -360
+56 Nairobi | +180
+57 Sarajevo, Skopje, Warsaw, Zagreb | +60 | Mar Sun>=25 02:00 +120, Oct Sun>=25 03:00 +60
+58 Ekaterinburg | +300 | Mar Sun>=25 02:00 +360, Oct Sun>=25 03:00 +300 | 2011 Jan 1 00:00 +360 | 2012 | 2014 Jan 1 01:00 +300 | 2015
+59 Helsinki, Kyiv, Riga, Sofia, Tallinn, Vilnius | +120 | Mar Sun>=25 03:00 +180, Oct Sun>=25 04:00 +120
+60 Greenland | -180 | Apr Sun>=1 02:00 -120, Oct Sun>=25 02:00 -180 | 2009 Mar Sat>=22 22:00 -120, Oct Sat>=24 23:00 -180 | 2015 Mar Sat>=22 22:00 -120, Oct Sat>=25 23:00 -180
+61 Yangon (Rangoon) | +390
+62 Kathmandu | +345
+63 Irkutsk | +480 | Mar Sun>=25 02:00 +540, Oct Sun>=25 03:00 +480 | 2011 Jan 1 00:00 +540 | 2012 | 2014 Jan 1 01:00 +480 | 2015
+64 Krasnoyarsk | +420 | Mar Sun>=25 02:00 +480, Oct Sun>=25 03:00 +420 | 2011 Jan 1 00:00 +480 | 2012 | 2014 Jan 1 01:00 +420 | 2015
+65 Santiago | -180 | Mar Sat>=8 23:59 -240, Oct Sat>=8 23:59 -180 | 2008 Mar 30 00:00 -240, Oct 12 00:00 -180 | 2009 Mar Sun>=9 00:00 -240, Oct Sun>=8 00:00 -180 | 2015 | 2019 Apr Sun>=2 00:00 -240, Sep Sun>=2 00:00 -180
+66 Sri Jayawardenepura | +330
+67 Nuku'alofa | +780
+68 Vladivostok | +600 | Mar Sun>=25 02:00 +660, Oct Sun>=25 03:00 +600 | 2011 Jan 1 00:00 +660 | 2012 | 2014 Jan 1 01:00 +600 | 2015
+69 West Central Africa | +60
+70 Yakutsk | +540 | Mar Sun>=25 02:00 +600, Oct Sun>=25 03:00 +540 | 2011 Jan 1 00:00 +600 | 2012 | 2014 Jan 1 01:00 +540 | 2015
+71 Astana | +360
+72 Seoul | +540
+73 Perth | +480 | 2006 Jan 1 00:00 +540, Mar 26 03:00 +480, Oct 29 02:00 +540 | 2007 Mar Sun>=25 03:00 +480, Oct Sun>=22 02:00 +540 | 2010 Jan 1 01:00 +480 | 2011
+74 Kuwait, Riyadh | +180
+75 Taipei | +480
+76 Canberra, Melbourne, Sydney | +660 | Mar Sun>=25 03:00 +600, Oct Sun>=25 02:00 +660 | 2009 Apr Sun>=1 03:00 +600, Oct Sun>=1 02:00 +660
+77 Chihuahua, La Paz, Mazatlan | -420 | Apr Sun>=1 02:00 -360, Oct Sun>=25 02:00 -420 | 2023
+78 Baja California | -480 | Apr Sun>=1 02:00 -420, Oct Sun>=25 02:00 -480
+79 Amman | +120 | Mar Thu>=25 00:00 +180, Sep Fri>=24 01:00 +120 | 2009 Mar Fri>=26 00:00 +180, Oct Fri>=25 01:00 +120 | 2022 Feb Fri>=24 00:00 +180, Oct Fri>=25 01:00 +120 | 2029 Feb Fri>=23 00:00 +180, Oct Fri>=25 01:00 +120
+80 Beirut | +120 | Mar Sun>=25 00:00 +180, Oct Sun>=25 00:00 +120 | 2013 Mar Sun>=23 00:00 +180, Oct Sun>=26 00:00 +120
+81 Cuiaba | -180 | Mar Sun>=15 00:00 -240, Oct Sun>=15 00:00 -180 | 2009 Feb Sun>=15 00:00 -240, Oct Sun>=15 00:00 -180 | 2012 Feb Sun>=23 00:00 -240, Oct Sun>=15 00:00 -180 | 2017 Feb Sun>=15 00:00 -240, Oct Sun>=9 00:00 -180 | 2020 Jan 1 01:00 -240 | 2021
+82 Tbilisi | +180 | Apr Sun>=22 02:00 +240, Oct Sun>=22 03:00 +180 | 2009 Dec 31 23:00 +240 | 2010
+83 Windhoek | +120 | Apr Sun>=1 02:00 +60, Sep Sun>=1 02:00 +120 | 2011 Jan 1 01:00 +60, Apr 3 02:00 +120, Sep 4 02:00 +60 | 2012 Apr Sun>=1 02:00 +120, Sep Sun>=1 02:00 +60 | 2014 Jan 1 00:00 +120, Apr 6 02:00 +60, Sep 7 02:00 +120 | 2015 Apr Sun>=1 02:00 +60, Sep Sun>=1 02:00 +120
+84 Yerevan | +240 | Mar Sun>=25 02:00 +300, Oct Sun>=25 03:00 +240 | 2013
+85 Buenos Aires | -180 | 2008 Jan 1 00:00 -120, Mar 16 00:00 -180, Dec 28 00:00 -120 | 2009 Mar 15 00:00 -180, Oct 18 00:00 -120 | 2010 Jan 1 01:00 -180 | 2011
+86 Casablanca | +0 | 2008 Jun 1 00:00 +60, Sep 28 00:00 +0 | 2009 Jun 1 00:00 +60, Aug 21 00:00 +0 | 2010 | 2013 Apr Sun>=24 02:00 +60, Sep Sun>=24 03:00 +0
+87 Islamabad, Karachi | +300 | 2008 Jun 1 00:01 +360, Aug 31 00:01 +300 | 2009 Apr 15 00:00 +360, Nov 1 00:00 +300 | 2010
+88 Caracas | -240 | 2007 Jan 1 00:30 -270 | 2008
+89 Port Louis | +300 | Mar Sun>=25 02:00 +240, Oct Sun>=25 02:00 +300 | 2010 Jan 1 01:00 +240 | 2011
+90 Montevideo | -120 | Mar Sun>=8 02:00 -180, Oct Sun>=1 02:00 -120 | 2020 Jan 1 01:00 -180 | 2021
+91 Asuncion | -180 | Mar Sun>=2 00:00 -240, Oct Sun>=16 00:00 -180 | 2010 Apr Sun>=5 00:00 -240, Oct Sun>=1 00:00 -180 | 2016 Apr Sun>=2 00:00 -240, Oct Sun>=2 00:00 -180
+92 Petropavlovsk-Kamchatsky (old) | +720 | Mar Sun>=25 02:00 +780, Oct Sun>=25 03:00 +720
+93 Coordinated Universal Time | +0
+94 Ulaanbaatar | +480
+95 Coordinated Universal Time-11 | -660
+96 Coordinated Universal Time-02 | -120
+97 Coordinated Universal Time+12 | +720
+98 Damascus | +120 | Apr Fri>=2 00:00 +180, Oct Fri>=26 00:00 +120 | 2011 Apr Fri>=1 00:00 +180, Oct Fri>=26 00:00 +120 | 2016 Apr Fri>=2 00:00 +180, Oct Fri>=26 00:00 +120
+99 Magadan | +720 | 2014 Jan 1 02:00 +600 | 2015
+100 Kaliningrad | +120 | Mar Sun>=25 02:00 +180, Oct Sun>=25 03:00 +120 | 2011 Jan 1 00:00 +180 | 2012 | 2014 Jan 1 01:00 +120 | 2015
+101 Istanbul | +120 | Mar Sun>=25 03:00 +180, Oct Sun>=25 04:00 +120 | 2016 Mar 27 03:00 +180 | 2017
+102 Dhaka | +360
+103 Salvador | -120 | Jan Sat>=1 03:00 -180, Oct Sun>=16 00:00 -120 | 2019 Jan 1 01:00 -180 | 2020
+104 Eastern Europe | +120 | Mar Sun>=25 02:00 +180, Oct Sun>=25 03:00 +120
+106 Izhevsk, Samara | +240
+107 Chokurdakh | +660
+108 Anadyr, Petropavlovsk-Kamchatsky | +720
+109 Minsk | +180
+110 Astrakhan, Ulyanovsk | +240
+111 Barnaul, Gorno-Altaysk | +420
+112 Tomsk | +420
+114 Sakhalin | +660
+115 Omsk | +360
+116 Mountain Time (Alberta) | -420 | Apr Sun>=1 02:00 -360, Oct Sun>=25 02:00 -420 | 2007 Mar Sun>=8 02:00 -360, Nov Sun>=1 02:00 -420 | 2026 Mar 8 02:00 -360 | 2027
+117 Pacific Time (British Columbia) | -480 | Apr Sun>=1 02:00 -420, Oct Sun>=25 02:00 -480 | 2007 Mar Sun>=8 02:00 -420, Nov Sun>=1 02:00 -480 | 2026 Mar 8 02:00 -420 | 2027
+118 Manitoba | -360 | Apr Sun>=1 02:00 -300, Oct Sun>=25 02:00 -360 | 2007 Mar Sun>=8 02:00 -300, Nov Sun>=1 02:00 -360 | 2026 Mar 8 02:00 -300 | 2027

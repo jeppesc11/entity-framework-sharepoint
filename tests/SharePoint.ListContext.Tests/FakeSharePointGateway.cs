@@ -169,8 +169,8 @@ internal sealed class FakeSharePointGateway : ISharePointGateway
         }
     }
 
-    /// <summary>SharePoint's id of each Site's time zone, and the .NET time zone PnP.Core has for it; UTC (93) unless set.</summary>
-    public Dictionary<string, (int Id, string Name)> TimeZones { get; } = [];
+    /// <summary>SharePoint's id of each Site's time zone; UTC (93) unless set.</summary>
+    public Dictionary<string, int> TimeZones { get; } = [];
 
     /// <summary>The users SharePoint finds, by name whatever its case, with their ids on every Site.</summary>
     public Dictionary<string, int> Users { get; } = new(StringComparer.OrdinalIgnoreCase);
@@ -187,8 +187,7 @@ internal sealed class FakeSharePointGateway : ISharePointGateway
     public Task<SiteTimeZone> GetTimeZoneAsync(Uri site, CancellationToken cancellationToken)
     {
         EnsureConnected(site);
-        var (id, name) = TimeZones.GetValueOrDefault(site.ToString(), (93, "UTC"));
-        return Task.FromResult(new SiteTimeZone(site, id, () => TimeZoneInfo.FindSystemTimeZoneById(name)));
+        return Task.FromResult(new SiteTimeZone(site, TimeZones.GetValueOrDefault(site.ToString(), 93)));
     }
 
     /// <summary>Called with every CAML query before it is served, e.g. to delete an item between two requests.</summary>

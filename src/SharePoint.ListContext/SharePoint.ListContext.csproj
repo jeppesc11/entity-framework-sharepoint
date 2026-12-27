@@ -14,6 +14,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <EmbeddedResource Include="Gateway\TimeZones.txt" LogicalName="TimeZones.txt" />
+  </ItemGroup>
+
+  <ItemGroup>
     <InternalsVisibleTo Include="SharePoint.ListContext.Tests" />
     <InternalsVisibleTo Include="SharePoint.ListContext.IntegrationTests" />
     <InternalsVisibleTo Include="SharePoint.ListContext.Scaffolding.Tests" />

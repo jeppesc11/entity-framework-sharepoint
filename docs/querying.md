@@ -228,8 +228,9 @@ People and choices with several values are lists too, and are asked the same: wi
 - One that you save or filter on has to say whether it is `Utc` or `Local`. One that does not, as from a form or from JSON without a `Z`, is refused. SharePoint keeps whole
   seconds.
 - A `DateTimeOffset` works for the same columns. SharePoint keeps the instant but not the offset, so it is always read with offset `+00:00`.
-- A `DateOnly` holds the day a date-only column shows in the Site's own time zone. A filter compares whole days. It does not work on a Site in one of 14 time zones, such
-  as Caracas and Tehran, where SharePoint counts the hours in another way than .NET: a query or save says so. Map the column to a `DateTime` there.
+- A `DateOnly` holds the day a date-only column shows in the Site's own time zone. A filter compares whole days. The library goes by
+  SharePoint's own rules for the time zone, on every operating system. .NET's differ in some, and on Linux for older dates: if you convert the `DateTime` yourself there, 15 June 1960
+  on a Danish Site becomes the 14th.
 
 ## Items by id
 

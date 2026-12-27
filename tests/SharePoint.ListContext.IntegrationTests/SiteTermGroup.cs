@@ -87,19 +87,13 @@ public sealed record SiteTermGroup(Guid TermStoreId, Guid GroupId, Guid TermSetI
     private const string RegionalSettings =
         """<StaticProperty Id="1" TypeId="{3747adcd-a3c3-41b9-bfab-4a64dd2f1e0a}" Name="Current"/><Property Id="2" ParentId="1" Name="Web"/><Property Id="3" ParentId="2" Name="RegionalSettings"/>""";
 
-    /// <summary>Sets a Site's time zone, by SharePoint's id.</summary>
-    public static async Task SetTimeZoneAsync(PnPContext site, int id) =>
-        (await ProcessQueryAsync(site,
-            """<SetProperty Id="10" ObjectPathId="3" Name="TimeZone"><Parameter ObjectPathId="5"/></SetProperty><Method Name="Update" Id="11" ObjectPathId="3"/>""",
-            RegionalSettings + $"""<Property Id="4" ParentId="3" Name="TimeZones"/><Method Id="5" ParentId="4" Name="GetById"><Parameters><Parameter Type="Int32">{id}</Parameter></Parameters></Method>""")).Dispose();
-
-    /// <summary>What SharePoint makes of each UTC instant in the Site's time zone.</summary>
-    public static async Task<IReadOnlyList<DateTime>> ToLocalTimeAsync(PnPContext site, IReadOnlyList<DateTime> instants)
+    /// <summary>What SharePoint makes of each UTC instant in one of its time zones, by its id.</summary>
+    public static async Task<IReadOnlyList<DateTime>> ToLocalTimeAsync(PnPContext site, int zone, IReadOnlyList<DateTime> instants)
     {
         using var converted = await ProcessQueryAsync(site,
             string.Concat(instants.Select((instant, i) =>
-                $"""<Method Name="UTCToLocalTime" Id="{100 + i}" ObjectPathId="4"><Parameters><Parameter Type="DateTime">{instant.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture)}</Parameter></Parameters></Method>""")),
-            RegionalSettings + """<Property Id="4" ParentId="3" Name="TimeZone"/>""");
+                $"""<Method Name="UTCToLocalTime" Id="{100 + i}" ObjectPathId="5"><Parameters><Parameter Type="DateTime">{instant.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture)}</Parameter></Parameters></Method>""")),
+            RegionalSettings + $"""<Property Id="4" ParentId="3" Name="TimeZones"/><Method Id="5" ParentId="4" Name="GetById"><Parameters><Parameter Type="Int32">{zone}</Parameter></Parameters></Method>""");
 
         // A CSOM date is /Date(year,month,day,hour,minute,second,millisecond)/, its month counted from 0.
         return instants

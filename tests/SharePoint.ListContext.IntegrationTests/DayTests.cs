@@ -3,7 +3,6 @@ using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using PnP.Core.Model.SharePoint;
 using PnP.Core.Services;
-using SharePoint.Lists.Gateway;
 
 namespace SharePoint.Lists.IntegrationTests;
 
@@ -105,56 +104,6 @@ public sealed class DayTests(CrossSites sites, ITestOutputHelper output) : IAsyn
                     read.Where(d => inMemory(d.Day)).Select(d => d.Id).Order(),
                     (await context.Days.Where(inSharePoint).ToListAsync()).Select(d => d.Id).Order());
         }
-    }
-
-    [TenantFact]
-    public async Task Every_time_zone_of_SharePoint_either_gives_the_time_SharePoint_gives_or_is_refused()
-    {
-        var instants = new[] { 2024, 2026 }
-            .SelectMany(year => Enumerable.Range(1, 12).SelectMany(month => new[] { 1, 15 }.Select(day => new DateTime(year, month, day, 12, 0, 0, DateTimeKind.Utc))))
-            .ToList();
-        using var site = await _tenant.PnPContextAsync(sites.Customer2);
-        var zones = (await GetAsync(site, "_api/web/regionalsettings/timezones?$select=Id")).Select(z => z.GetProperty("Id").GetInt32()).ToList();
-        var original = site.Web.RegionalSettings.TimeZone.Id;
-        var (wrong, refused) = (new List<string>(), new List<int>());
-        try
-        {
-            foreach (var id in zones)
-            {
-                await SiteTermGroup.SetTimeZoneAsync(site, id);
-                var local = await SiteTermGroup.ToLocalTimeAsync(site, instants);
-
-                // As a List Context has it: PnP.Core reads the time zone when it opens a context.
-                using var opened = await _tenant.PnPContextAsync(sites.Customer2);
-                var zone = new SiteTimeZone(sites.Customer2, id, opened.Web.RegionalSettings.TimeZone.GetTimeZoneInfo);
-                Assert.Equal(id, opened.Web.RegionalSettings.TimeZone.Id);
-                try
-                {
-                    // The day of each instant, and that the day starts at midnight to SharePoint too.
-                    var starts = local.Select(l => zone.StartOf(DateOnly.FromDateTime(l))).ToList();
-                    var midnights = await SiteTermGroup.ToLocalTimeAsync(site, starts);
-                    for (var i = 0; i < instants.Count; i++)
-                    {
-                        if (zone.DayOf(instants[i]) != DateOnly.FromDateTime(local[i]) || midnights[i] != local[i].Date)
-                        {
-                            wrong.Add($"{id}: {instants[i]:u} is {local[i]:s} to SharePoint; its day starts {starts[i]:u} to the library, which is {midnights[i]:s} to SharePoint");
-                        }
-                    }
-                }
-                catch (NotSupportedException)
-                {
-                    refused.Add(id);
-                }
-            }
-        }
-        finally
-        {
-            await SiteTermGroup.SetTimeZoneAsync(site, original);
-        }
-
-        output.WriteLine($"Refused: {string.Join(", ", refused)}");
-        Assert.Empty(wrong);
-        Assert.Equal([7, 16, 25, 40, 60, 78, 79, 83, 86, 88, 90, 91, 98, 99], refused.Order());
     }
 
     private static async Task<IReadOnlyList<JsonElement>> GetAsync(PnPContext site, string request)

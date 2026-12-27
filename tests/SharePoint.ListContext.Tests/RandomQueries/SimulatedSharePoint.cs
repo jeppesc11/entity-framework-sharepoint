@@ -56,7 +56,7 @@ internal sealed class SimulatedSharePoint : ISharePointGateway
         Task.FromResult(new ListSchema(ListWith(list.Id).Columns));
 
     public Task<SiteTimeZone> GetTimeZoneAsync(Uri site, CancellationToken cancellationToken) =>
-        Task.FromResult(new SiteTimeZone(site, 93, () => TimeZoneInfo.Utc));
+        Task.FromResult(new SiteTimeZone(site, 93));
 
     public Task<CamlQueryPage> ExecuteCamlQueryAsync(CamlQueryRequest request, CancellationToken cancellationToken)
     {

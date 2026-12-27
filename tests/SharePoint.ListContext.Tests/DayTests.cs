@@ -32,7 +32,7 @@ public sealed class DayTests
 
     private static (FakeSharePointGateway Gateway, FakeSharePointGateway.FakeList List, JobsContext Context) Fake(string site = Copenhagen, bool dateOnly = true)
     {
-        var gateway = new FakeSharePointGateway { TimeZones = { [Copenhagen] = (3, "Romance Standard Time"), [Auckland] = (17, "New Zealand Standard Time") } };
+        var gateway = new FakeSharePointGateway { TimeZones = { [Copenhagen] = 3, [Auckland] = 17 } };
         var list = gateway.AddList(site, "Lists/Jobs")
             .Column("Title", FieldType.Text)
             .Column("Due", FieldType.DateTime, dateOnly: dateOnly)
@@ -160,55 +160,79 @@ public sealed class DayTests
         Assert.Empty(gateway.WriteBatches);
     }
 
-    [Fact]
-    public void A_day_whose_midnight_the_clock_skips_starts_at_the_first_time_it_has_and_one_with_two_at_the_first()
-    {
-        // Santiago's clocks went from 24:00 on 6 September 2025 to 01:00, and Havana's go from 01:00 back to 00:00.
-        var santiago = new SiteTimeZone(new Uri(Copenhagen), 65, () => TimeZoneInfo.FindSystemTimeZoneById("Pacific SA Standard Time"));
-        var havana = new SiteTimeZone(new Uri(Copenhagen), 1000, () => TimeZoneInfo.FindSystemTimeZoneById("Cuba Standard Time"));
-
-        Assert.Equal(new DateTime(2025, 9, 7, 4, 0, 0, DateTimeKind.Utc), santiago.StartOf(new DateOnly(2025, 9, 7)));
-        Assert.Equal(new DateTime(2025, 11, 2, 4, 0, 0, DateTimeKind.Utc), havana.StartOf(new DateOnly(2025, 11, 2)));
-        foreach (var zone in new[] { santiago, havana })
-        {
-            for (var day = new DateOnly(2025, 1, 1); day < new DateOnly(2027, 1, 1); day = day.AddDays(1))
-            {
-                Assert.Equal(day, zone.DayOf(zone.StartOf(day)));
-                Assert.Equal(day, zone.DayOf(zone.EndOf(day).AddSeconds(-1)));
-                Assert.Equal(day.AddDays(-1), zone.DayOf(zone.StartOf(day).AddSeconds(-1)));
-            }
-        }
-    }
-
-    [Fact]
-    public void Mountain_Time_has_summer_time_though_PnP_Core_takes_it_for_Arizonas()
-    {
-        var denver = new SiteTimeZone(new Uri(Copenhagen), 12, () => TimeZoneInfo.FindSystemTimeZoneById("US Mountain Standard Time"));
-
-        Assert.Equal(new DateTime(2026, 6, 15, 6, 0, 0, DateTimeKind.Utc), denver.StartOf(new DateOnly(2026, 6, 15)));
-        Assert.Equal(new DateTime(2026, 1, 15, 7, 0, 0, DateTimeKind.Utc), denver.StartOf(new DateOnly(2026, 1, 15)));
-    }
+    /// <summary>As SharePoint shows them (verified on a tenant), where .NET has other rules for the time zone, at least where it does not run on Windows.</summary>
+    [Theory]
+    [InlineData(3, "1960-06-14T22:00:00Z", "1960-06-15")] // Copenhagen has summer time in every year to SharePoint, and to .NET on Linux since 1976.
+    [InlineData(3, "1960-01-14T22:30:00Z", "1960-01-14")]
+    [InlineData(10, "2006-03-15T04:30:00Z", "2006-03-14")] // New York's summer time begins in March since 2007.
+    [InlineData(10, "2007-03-15T04:30:00Z", "2007-03-15")]
+    [InlineData(12, "2026-06-15T06:00:00Z", "2026-06-15")] // Denver has summer time, though PnP.Core takes it for Phoenix.
+    [InlineData(25, "2026-06-14T19:45:00Z", "2026-06-15")] // Tehran still has it to SharePoint,
+    [InlineData(80, "2026-10-25T21:30:00Z", "2026-10-26")] // Beirut has it for a week more,
+    [InlineData(88, "2026-06-15T04:15:00Z", "2026-06-14")] // and Caracas is still half an hour behind.
+    public void A_day_goes_by_SharePoints_own_rules(int zone, string instant, string day) =>
+        Assert.Equal(DateOnly.Parse(day, System.Globalization.CultureInfo.InvariantCulture), new SiteTimeZone(new Uri(Copenhagen), zone).DayOf(Utc(instant)));
 
     [Theory]
-    [InlineData(88, "Venezuela Standard Time")]
-    [InlineData(9999, "No such time zone")]
-    public void A_time_zone_that_could_give_another_day_than_SharePoint_shows_is_refused_once_a_day_is_needed(int id, string name)
+    [InlineData(29, "2026-03-29", "2026-03-29T01:00:00Z")] // The Azores' clocks go from 00:00 to 01:00,
+    [InlineData(29, "2026-10-25", "2026-10-25T00:00:00Z")] // and from 01:00 back to 00:00, which the day has twice.
+    [InlineData(80, "2026-11-01", "2026-10-31T22:00:00Z")] // Beirut's go from 24:00 back to 23:00, so the day comes an hour later.
+    public void A_day_starts_with_the_first_moment_it_has(int zone, string day, string instant) =>
+        Assert.Equal(Utc(instant), new SiteTimeZone(new Uri(Copenhagen), zone).StartOf(DateOnly.Parse(day, System.Globalization.CultureInfo.InvariantCulture)));
+
+    /// <summary>Of a place that turns back its clocks by more than it puts them forward, in its first year with summer time.</summary>
+    [Fact]
+    public void What_a_line_says_from_a_year_on_goes_for_each_year_after_it()
     {
-        var zone = new SiteTimeZone(new Uri(Copenhagen), id, () => TimeZoneInfo.FindSystemTimeZoneById(name));
+        var rules = new TimeZoneRules("0 Nowhere | +120 | 2030 Mar Sun>=25 02:00 +180, Oct Sun>=25 03:00 +60 | 2033 Jun 1 00:00 +0 | 2034");
+
+        Assert.Equal(
+            [120, 180, 60, 60, 180, 60, 60, 0, 0],
+            new[] { "2029-07-01", "2030-07-01", "2030-12-01", "2031-01-01", "2032-07-01", "2033-01-01", "2033-05-01", "2033-07-01", "2050-07-01" }
+                .Select(day => Utc($"{day}T00:00:00Z"))
+                .Select(instant => (int)(rules.LocalTimeOf(instant) - instant).TotalMinutes));
+    }
+
+    [Fact]
+    public void In_every_time_zone_each_day_starts_where_the_one_before_it_ends()
+    {
+        var wrong = new List<string>();
+        foreach (var zone in TimeZoneRules.Ids)
+        {
+            var site = new SiteTimeZone(new Uri(Copenhagen), zone);
+            for (var day = new DateOnly(2006, 1, 1); day.Year < 2030; day = day.AddDays(1))
+            {
+                var start = site.StartOf(day);
+                if (site.DayOf(start) != day || site.DayOf(start.AddSeconds(-1)) != day.AddDays(-1))
+                {
+                    wrong.Add($"{zone}: {day:O} at {start:O}");
+                }
+            }
+        }
+
+        Assert.Equal(114, TimeZoneRules.Ids.Count);
+        Assert.Empty(wrong);
+    }
+
+    [Fact]
+    public void A_time_zone_that_SharePoint_has_got_since_is_refused_once_a_day_is_needed()
+    {
+        var zone = new SiteTimeZone(new Uri(Copenhagen), 9999);
 
         var error = Assert.Throws<NotSupportedException>(() => zone.StartOf(new DateOnly(2026, 6, 15)));
 
-        Assert.Contains($"SharePoint's time zone {id}", error.Message);
+        Assert.Contains("SharePoint's time zone 9999", error.Message);
         Assert.Contains("Map the column to a DateTime", error.Message);
     }
 
     [Fact]
     public void The_first_and_last_days_there_are_do_not_overflow()
     {
-        var auckland = new SiteTimeZone(new Uri(Copenhagen), 17, () => TimeZoneInfo.FindSystemTimeZoneById("New Zealand Standard Time"));
-
-        Assert.Equal(DateTime.MinValue, auckland.StartOf(DateOnly.MinValue));
-        Assert.Equal(DateTime.MaxValue, auckland.EndOf(DateOnly.MaxValue));
+        foreach (var zone in new[] { 17, 39 }.Select(id => new SiteTimeZone(new Uri(Copenhagen), id))) // Auckland is ahead of UTC, and the date line behind.
+        {
+            Assert.Equal((DateOnly.MinValue, DateOnly.MaxValue), (zone.DayOf(zone.StartOf(DateOnly.MinValue)), zone.DayOf(zone.StartOf(DateOnly.MaxValue))));
+            Assert.Equal(DateTime.MaxValue, zone.EndOf(DateOnly.MaxValue));
+        }
     }
 
     public sealed class Meeting
