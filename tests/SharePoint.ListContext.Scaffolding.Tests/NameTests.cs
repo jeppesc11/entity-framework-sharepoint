@@ -232,10 +232,11 @@ public sealed class NameTests
     [Fact]
     public async Task Every_character_is_part_of_a_name_or_left_out_of_it()
     {
-        var columns = Enumerable.Range(0, char.MaxValue + 1).Select(c => (char)c).Chunk(100)
+        // Not with fewer in each: a call to HasColumnName for each of 656 columns is more than the compiler's stack holds on macOS.
+        var columns = Enumerable.Range(0, char.MaxValue + 1).Select(c => (char)c).Chunk(256)
             .Select((some, i) => new ColumnSchema($"field_{i}", new string(some), "Text"));
 
-        Assert.Equal(656, (await MappedPropertiesAsync(Orders([.. columns]))).Count);
+        Assert.Equal(256, (await MappedPropertiesAsync(Orders([.. columns]))).Count);
     }
 
     [Fact]
