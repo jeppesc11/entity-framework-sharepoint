@@ -1,0 +1,140 @@
+using Microsoft.Extensions.Hosting;
+
+namespace SharePoint.Lists.Scaffolding.Tests;
+
+/// <summary>The C# samples of the README or of the guides, compiled together with the files that their command scaffolds, so that they can be run.</summary>
+internal sealed class GuideSamples
+{
+    /// <summary>What an editor adds by itself above statements that are pasted into a program.</summary>
+    private const string UsedByStatements =
+        "using Contoso.Sales;\nusing Microsoft.Extensions.DependencyInjection;\nusing Microsoft.Extensions.Hosting;\nusing PnP.Core.Auth;\nusing SharePoint.Lists;";
+
+    /// <summary>The end of the statement in a program after which it has a List Context.</summary>
+    private const string CreatesContext = "await using var context = factory.Create();";
+
+    private GuideSamples(GeneratedAssembly assembly, IReadOnlyList<string> statements)
+    {
+        Assembly = assembly;
+        Statements = statements;
+    }
+
+    public GeneratedAssembly Assembly { get; }
+
+    /// <summary>The samples that are statements, in the order they come in: those of a program are what it does with its List Context.</summary>
+    public IReadOnlyList<string> Statements { get; }
+
+    /// <summary>Compiles the samples that use the model of a document's command.</summary>
+    /// <param name="model">The document.</param>
+    /// <param name="files">What its command wrote.</param>
+    /// <param name="samples">The samples; <c>null</c> for those of the document as they stand.</param>
+    /// <param name="andThen">What follows a sample's own statements, such as what prints what they found.</param>
+    public static GuideSamples Compile(
+        string model, IReadOnlyList<ScaffoldedFile> files, IReadOnlyList<string>? samples = null, Func<string, string>? andThen = null)
+    {
+        var own = (samples ?? Guides.SamplesUsing(model)).Where(s => !IsGenerated(s, files)).ToList();
+        var programs = own.Where(s => s.Contains(CreatesContext, StringComparison.Ordinal)).ToList();
+        var statements = own.Where(s => !IsFile(s) && !programs.Contains(s))
+            .Concat(programs.Select(p => p[(p.IndexOf(CreatesContext, StringComparison.Ordinal) + CreatesContext.Length)..]))
+            .ToList();
+        var assembly = GeneratedAssembly.Compile(
+            files,
+            [
+                // What a new console application imports by itself.
+                """
+                global using System;
+                global using System.Collections.Generic;
+                global using System.IO;
+                global using System.Linq;
+                global using System.Net.Http;
+                global using System.Threading;
+                global using System.Threading.Tasks;
+                """,
+                // A sample need not have the XML comments the generated files are checked for.
+                .. own.Where(IsFile).Select((s, i) => $"#pragma warning disable CS1591\n{ModelOf(s, i)}"),
+                WholeModel(own.Count(IsFile)),
+                .. programs.Select((p, i) => AsMethod($"WholeProgram{i}", p, "string[] args")),
+                .. statements.Select((s, i) => AsMethod(
+                    $"Sample{i}",
+                    $"{UsedByStatements}\n{s}\n{andThen?.Invoke(s)}",
+                    "SalesContext context, IListContextFactory<SalesContext> factory, HostApplicationBuilder builder")),
+            ]);
+
+        return new GuideSamples(assembly, statements);
+    }
+
+    /// <summary>Runs one of the statements, with a List Context and an application of its own, and gives what it prints.</summary>
+    /// <remarks>The console is the process's: no two may run at the same time, and what other tests print meanwhile is among it.</remarks>
+    public async Task<string> RunAsync(string statements, IListContextFactory<ListContext> factory)
+    {
+        var console = Console.Out;
+        var printed = new StringWriter();
+        Console.SetOut(printed);
+        try
+        {
+            await using var context = factory.Create();
+            var sample = Assembly.Type($"Sample{Statements.ToList().IndexOf(statements)}");
+            await (Task)sample.GetMethod("RunAsync")!.Invoke(null, [context, factory, Host.CreateApplicationBuilder()])!;
+        }
+        finally
+        {
+            Console.SetOut(console);
+        }
+
+        return printed.ToString().ReplaceLineEndings("\n");
+    }
+
+    /// <summary>The one of the statements that has these words in it.</summary>
+    public string StatementsWith(string words) => Statements.Single(s => s.Contains(words, StringComparison.Ordinal));
+
+    /// <summary>Whether a sample shows part of a generated file, however far that is indented.</summary>
+    public static bool IsGenerated(string sample, IEnumerable<ScaffoldedFile> files) =>
+        files.Any(f => Unindented(f.Content).Contains(Unindented(sample), StringComparison.Ordinal));
+
+    /// <summary>
+    /// A sample that is a file, with what it adds to the model in a method of its own: each guide shows its own <c>OnModelCreatingPartial</c>, of which a
+    /// class has only one.
+    /// </summary>
+    private static string ModelOf(string file, int number) =>
+        file.Replace("partial void OnModelCreatingPartial(ListModelBuilder model)", $"static partial void AddToModel{number}(ListModelBuilder model)");
+
+    /// <summary>The one <c>OnModelCreatingPartial</c>, with what every sample adds to the model.</summary>
+    private static string WholeModel(int files) =>
+        $$"""
+        using SharePoint.Lists;
+
+        namespace Contoso.Sales;
+
+        public partial class SalesContext
+        {
+            partial void OnModelCreatingPartial(ListModelBuilder model)
+            {
+        {{string.Join('\n', Enumerable.Range(0, files).Select(i => $"        AddToModel{i}(model);"))}}
+            }
+
+        {{string.Join('\n', Enumerable.Range(0, files).Select(i => $"    static partial void AddToModel{i}(ListModelBuilder model);"))}}
+        }
+        """;
+
+    /// <summary>Statements, and the usings before them, as a method of a class of its own.</summary>
+    private static string AsMethod(string className, string statements, string parameters)
+    {
+        var lines = statements.Split('\n');
+        var usings = lines.TakeWhile(l => l.StartsWith("using ", StringComparison.Ordinal)).ToList();
+        return $$"""
+            {{string.Join('\n', usings.Distinct())}}
+
+            internal static class {{className}}
+            {
+                public static async Task RunAsync({{parameters}})
+                {
+            {{string.Join('\n', lines.Skip(usings.Count))}}
+                }
+            }
+            """;
+    }
+
+    /// <summary>Whether a sample is a file of its own, rather than statements.</summary>
+    private static bool IsFile(string sample) => $"\n{sample}".Contains("\nnamespace ", StringComparison.Ordinal);
+
+    private static string Unindented(string code) => string.Join('\n', code.Split('\n').Select(l => l.Trim()));
+}

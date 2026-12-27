@@ -33,6 +33,12 @@
     <Compile Include="..\SharePoint.ListContext.Scaffolding.Tests\GeneratedAssembly.cs" Link="GeneratedAssembly.cs" />
   </ItemGroup>
 
+  <!-- The samples of the guides, which the unit tests run over a fake SharePoint. -->
+  <ItemGroup>
+    <Compile Include="..\SharePoint.ListContext.Scaffolding.Tests\Guides.cs" Link="Guides.cs" />
+    <Compile Include="..\SharePoint.ListContext.Scaffolding.Tests\GuideSamples.cs" Link="GuideSamples.cs" />
+  </ItemGroup>
+
   <!-- The random queries of the unit tests, without the SharePoint they simulate. -->
   <ItemGroup>
     <Compile Include="..\SharePoint.ListContext.Tests\RandomQueries\*.cs" Exclude="..\SharePoint.ListContext.Tests\RandomQueries\Simulated*.cs;..\SharePoint.ListContext.Tests\RandomQueries\LoggedRequests.cs;..\SharePoint.ListContext.Tests\RandomQueries\RandomQueryTests.cs" LinkBase="RandomQueries" />

@@ -1,0 +1,229 @@
+using System.Globalization;
+using System.Text;
+using System.Xml.Linq;
+using Microsoft.Extensions.DependencyInjection;
+using PnP.Core.Model;
+using PnP.Core.Model.SharePoint;
+using PnP.Core.QueryModel;
+using PnP.Core.Services;
+using SharePoint.Lists.Scaffolding.Tests;
+using SharePoint.Lists.Tool;
+
+namespace SharePoint.Lists.IntegrationTests;
+
+/// <summary>
+/// The samples of the guides, on the Lists and the items of the Playground's templates, with the model that the guides' own command scaffolds of them. The unit
+/// tests run the samples over a fake, which answers with the items it holds, whatever it is asked: these tell whether what they find is right.
+/// </summary>
+[Collection(CrossSitesCollection.Name)]
+public sealed class GuideTests(CrossSites sites, ITestOutputHelper log) : IDisposable
+{
+    /// <summary>
+    /// By words that only one sample has: statements to run after it, which print what it found or did, and all that is printed then. Those that are not here
+    /// have to run without an error.
+    /// </summary>
+    private static readonly (string Words, string AndThen, string Printed)[] Results =
+    [
+        ("await context.Contracts.Where(", "Print(contracts.Select(c => c.FileName));", "contract.txt"),
+        ("string? stage = \"Planned\";", "Print(found.Select(o => o.Title));",
+            "Cabinets, Chairs, Lamps, Shelves, Curtains, Chairs for the canteen, Tables for the meeting room"),
+        ("open.GroupBy(", "", "Planned: 7\nIn progress: 4"),
+        ("var lastId = 0;", "Print(page.Select(o => o.Id));", "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14"),
+        ("var last = new {", "Print(next.Select(o => o.Title));", "Chairs for the canteen, Tables for the meeting room"),
+        ("IListQueryable<Order> rest", "Print(untouched.Select(o => o.Id).Order());", "1, 3, 5, 7, 8, 11, 12"),
+        ("var orders = await context.Orders\n    .Include(o => o.Customer)\n    .Where(o => o.Customer!.City == \"Aarhus\")",
+            "Print(orders.OrderBy(o => o.Id).Select(o => $\"{o.Id} {o.Customer!.Title}\"));",
+            "1 Fabrikam, 3 Adventure Works, 4 Fabrikam, 5 Litware, 8 Adventure Works, 9 Fabrikam, 11 Litware"),
+        ("var rows = await context.Orders.Select(", "Print(rows.Where(r => r.City == null).Select(r => r.Title).Append($\"{rows.Count}\"));",
+            "From the old catalogue, Samples, 14"),
+        ("var withCustomer =", "Print(withCustomer.OrderBy(o => o.Id).Select(o => o.Customer!.Title).Distinct().Append($\"{withCustomer.Count}\"));",
+            "Fabrikam, Northwind, Adventure Works, Litware, Tailspin Toys, Wingtip Toys, Proseware, 12"),
+        ("var ordersOf =", "",
+            "Fabrikam: 3\nNorthwind: 2\nAdventure Works: 2\nTailspin Toys: 1\nWingtip Toys: 1\nLitware: 2\nProseware: 1\nCoho Vineyard: 0"),
+        ("var shipments =", "Print(shipments.Select(s => $\"{s.Title}: {string.Join('+', s.Orders!.Select(o => o.Customer!.Title))}\"));"
+            + "Print(cities.Select(s => $\"{s.Title}: {string.Join('+', s.Cities)}\"));",
+            "Aarhus: Fabrikam+Adventure Works, Copenhagen: Northwind+Northwind, Jutland: Litware+Wingtip Toys+Fabrikam, Nothing packed yet: \n" +
+            "Aarhus: Aarhus+Aarhus, Copenhagen: Copenhagen+Copenhagen, Jutland: Aarhus+Aalborg+Aarhus, Nothing packed yet: "),
+        ("var withOne =",
+            "foreach (var some in new[] { withOne, withAnyOfThese, withNoneOfThese, withPlanned, withNothing }) Print(some.OrderBy(s => s.Id).Select(s => s.Title));",
+            "Jutland\nAarhus, Jutland\nCopenhagen, Nothing packed yet\nAarhus, Copenhagen, Jutland\nNothing packed yet"),
+        ("await context.Orders.FindAsync(5); // null", "Print([one!.Title, .. many.OrderBy(o => o.Id).Select(o => o.Title)]);", "Shelves, Shelves, Cabinets, From the old catalogue"),
+
+        // From here on the samples write.
+        ("var order = new Order { Title = \"Chairs\"",
+            "await using var other = factory.Create(); var saved = await other.Orders.Include(o => o.Customer).SingleAsync(o => o.Id == order.Id); Print([saved.Title, saved.Stage, saved.Customer!.Title]);",
+            "Chairs, Planned, Fabrikam"),
+        ("var customer = new Customer {",
+            "var lamps = await context.Orders.Include(o => o.Customer).OrderByDescending(o => o.Id).FirstAsync(); Print([lamps.Title, lamps.Customer!.City]);",
+            "Lamps, Odense"),
+        ("var shipment = await context.Shipments.FirstAsync(", "Print((await context.Shipments.FindAsync(shipment.Id))!.OrdersIds!);", "1, 3, 8"),
+        ("late.ForEach(",
+            "Print([$\"{await context.Orders.AnyAsync(o => o.Stage == \"Planned\" && o.DueDate < DateTime.UtcNow)}\", .. (await context.Orders.OrderByDescending(o => o.Id).Take(2).ToListAsync()).Select(o => o.Title)]);",
+            "False, Lamps, Tables"),
+        ("context.DiscardPendingChange(order); // It is still registered", "Print([(await context.Orders.FindAsync(order.Id))!.Stage]);", "Closed"),
+        ("overwrite: true);", "await context.SaveChangesAsync(); var five = await context.Orders.FindAsync(5); Print([five!.Title, five.Stage]);", "Shelves, Closed"),
+        ("context.EnsureUsersAsync(", "Print([ids.Count]);", "0"),
+        ("Uri[] countries =", "Print(open.Single(o => o.country == countries[1]).orders.OrderBy(o => o.DueDate).Select(o => o.Title));", "Chairs, Lamps, Benches"),
+    ];
+
+    private readonly string _folder = Path.Combine(Path.GetTempPath(), $"listcontext-it-{Guid.NewGuid():N}");
+
+    public void Dispose()
+    {
+        if (Directory.Exists(_folder))
+        {
+            Directory.Delete(_folder, recursive: true);
+        }
+    }
+
+    [TenantFact]
+    public async Task Every_sample_of_the_guides_finds_and_saves_what_it_says()
+    {
+        var recorded = new RecordingOutput(log);
+        await using (var tenant = new Tenant(output: null))
+        {
+            await ProvisionAsync(tenant, "hub", sites.Hub);
+            await ProvisionAsync(tenant, "sales-denmark", sites.Customer1);
+            await ProvisionAsync(tenant, "sales-sweden", sites.Customer2);
+        }
+
+        var files = await ScaffoldAsync();
+        Assert.Equal(3, Guides.SamplesUsing(Guides.Scaffolding).Count(s => GuideSamples.IsGenerated(HereInsteadOfContoso(s), files)));
+
+        // The one left out signs in in the browser.
+        var samples = GuideSamples.Compile(
+            Guides.Scaffolding,
+            files,
+            Guides.SamplesUsing(Guides.Scaffolding).Where(s => !s.Contains("new InteractiveAuthenticationProvider(", StringComparison.Ordinal)).Select(HereInsteadOfContoso).ToList(),
+            sample => ResultOf(sample)?.AndThen is { Length: > 0 } andThen
+                ? $"{andThen}\nstatic void Print<T>(IEnumerable<T> found) => Console.WriteLine(string.Join(\", \", found));"
+                : "");
+        Assert.All(Results, result => samples.StatementsWith(result.Words));
+
+        var contextType = samples.Assembly.Type("Contoso.Sales.SalesContext");
+        await using var sales = new Tenant(recorded, services => ScaffoldTests.AddListContext(services, contextType, []));
+        await using var scope = sales.Scope();
+        var factory = (IListContextFactory<ListContext>)scope.ServiceProvider.GetRequiredService(typeof(IListContextFactory<>).MakeGenericType(contextType));
+
+        dynamic contracts = Activator.CreateInstance(samples.Assembly.Type("Contoso.Sales.ContractFiles"), scope.ServiceProvider.GetRequiredService<IPnPContextFactory>())!;
+        using (var content = new MemoryStream(Encoding.UTF8.GetBytes("Five desks, please.")))
+        {
+            await (Task)contracts.SaveAsync(sites.Customer1, 5, "contract.txt", content);
+        }
+
+        var wrong = new List<string>();
+        foreach (var statements in samples.Statements)
+        {
+            var printed = (await samples.RunAsync(statements, factory)).TrimEnd('\n');
+            log.WriteLine($"{statements}\n--> {printed}\n");
+            if (ResultOf(statements) is { } result && printed != result.Printed)
+            {
+                wrong.Add($"{statements}\nprinted:\n{printed}\ninstead of:\n{result.Printed}");
+            }
+        }
+
+        Assert.True(wrong.Count == 0, string.Join("\n\n", wrong));
+
+        // What the guides show of the log and of a Query Plan is what they give here too.
+        var shown = Guides.All.SelectMany(guide => Guides.Samples(guide, "text")).ToList();
+        Assert.All(shown.Single(s => s.StartsWith("Ran a query", StringComparison.Ordinal)).Split('\n'), line => Assert.Contains(recorded.Lines, l => l.EndsWith(line, StringComparison.Ordinal)));
+        var plan = await samples.RunAsync(samples.StatementsWith("ToQueryPlanAsync"), factory);
+        Assert.Contains(HereInsteadOfContoso(shown.Single(s => s.StartsWith("1. ", StringComparison.Ordinal))), plan);
+    }
+
+    private static (string Words, string AndThen, string Printed)? ResultOf(string sample) =>
+        Results.Where(r => sample.Contains(r.Words, StringComparison.Ordinal)).Select(r => ((string, string, string)?)r).SingleOrDefault();
+
+    /// <summary>A text of the guides, with the Sites of this run for those of the example.</summary>
+    private string HereInsteadOfContoso(string text) =>
+        text.Replace("https://contoso.sharepoint.com/sites/hub", $"{sites.Hub}")
+            .Replace("https://contoso.sharepoint.com/sites/sales-denmark", $"{sites.Customer1}")
+            .Replace("https://contoso.sharepoint.com/sites/sales-sweden", $"{sites.Customer2}");
+
+    /// <summary>What the guides' command writes, signed in with the certificate of <see cref="TenantSettings"/>. It must not warn of anything.</summary>
+    private async Task<IReadOnlyList<Scaffolding.ScaffoldedFile>> ScaffoldAsync()
+    {
+        await using var tenant = new Tenant(output: null);
+        var signIn = tenant.Configuration.GetSection("SignIn");
+        var (printed, error) = (new StringWriter(), new StringWriter());
+        var exitCode = await ScaffoldCommand.RunAsync(
+            [
+                .. Guides.ArgumentsOf(HereInsteadOfContoso(Guides.Commands(Guides.Scaffolding).First()), _folder),
+                "--tenant-id", signIn["TenantId"]!,
+                "--client-id", signIn["ClientId"]!,
+                "--certificate-thumbprint", signIn["CertificateThumbprint"]!,
+            ],
+            printed,
+            error,
+            _ => null,
+            SharePointSignIn.With);
+        log.WriteLine($"{printed}{error}");
+        Assert.Equal((0, ""), (exitCode, error.ToString()));
+        return Directory.GetFiles(_folder).Select(f => new Scaffolding.ScaffoldedFile(Path.GetFileName(f), File.ReadAllText(f))).ToList();
+    }
+
+    /// <summary>Makes the Lists of one of the Playground's templates, with their columns and their items.</summary>
+    private static async Task ProvisionAsync(Tenant tenant, string template, Uri site)
+    {
+        using var context = await tenant.PnPContextAsync(site);
+        var made = new Dictionary<string, Guid>();
+        foreach (var definition in Guides.ListsOf(template))
+        {
+            var title = definition.Attribute("Title")!.Value;
+            var list = definition.Attribute("TemplateType")!.Value == "101" ? await LibraryAsync(context) : await context.Web.Lists.AddAsync(title, ListTemplateType.GenericList);
+            made.Add(title, list.Id);
+            var columns = definition.Descendants("Field").ToDictionary(field => field.Attribute("Name")!.Value);
+            foreach (var column in columns.Values)
+            {
+                var xml = new XElement(column);
+                if (xml.Attribute("List") is { } looksUp)
+                {
+                    looksUp.Value = made[looksUp.Value["{listid:".Length..^1]].ToString("B");
+                }
+
+                await list.Fields.AddFieldAsXmlAsync(xml.ToString(), options: AddFieldOptionsFlags.AddFieldInternalNameHint);
+            }
+
+            foreach (var row in definition.Descendants().Where(element => element.Name.LocalName == "DataRow"))
+            {
+                await list.Items.AddAsync(row.Elements().ToDictionary(
+                    value => value.Attribute("FieldName")!.Value,
+                    value => ValueOf(value.Value, columns.GetValueOrDefault(value.Attribute("FieldName")!.Value)?.Attribute("Type")!.Value)));
+            }
+        }
+    }
+
+    /// <summary>The library that a Site in English comes with. In another language it has another address, so there one is made at this one.</summary>
+    private static async Task<IList> LibraryAsync(PnPContext site)
+    {
+        var url = $"{site.Uri.AbsolutePath}/Shared Documents";
+        await site.Web.LoadAsync(w => w.Lists.QueryProperties(l => l.Id, l => l.RootFolder.QueryProperties(f => f.ServerRelativeUrl)));
+        return site.Web.Lists.AsRequested().FirstOrDefault(l => l.RootFolder.ServerRelativeUrl == url) is not null
+            ? await site.Web.Lists.GetByServerRelativeUrlAsync(url, l => l.Id)
+            : await site.Web.Lists.AddAsync("Shared Documents", ListTemplateType.DocumentLibrary);
+    }
+
+    private static object ValueOf(string text, string? type) =>
+        type switch
+        {
+            "DateTime" => DateTime.Parse(text, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal),
+            "Currency" => double.Parse(text, CultureInfo.InvariantCulture),
+            "Lookup" => new FieldLookupValue(int.Parse(text, CultureInfo.InvariantCulture)),
+            "LookupMulti" => new FieldValueCollection(text.Split(',').Select(id => new FieldLookupValue(int.Parse(id, CultureInfo.InvariantCulture)))),
+            _ => text,
+        };
+
+    /// <summary>Keeps what is logged, besides writing it to the output of the test.</summary>
+    private sealed class RecordingOutput(ITestOutputHelper output) : ITestOutputHelper
+    {
+        public System.Collections.Concurrent.ConcurrentQueue<string> Lines { get; } = [];
+
+        public void WriteLine(string message)
+        {
+            Lines.Enqueue(message);
+            output.WriteLine(message);
+        }
+
+        public void WriteLine(string format, params object[] args) => WriteLine(string.Format(CultureInfo.InvariantCulture, format, args));
+    }
+}

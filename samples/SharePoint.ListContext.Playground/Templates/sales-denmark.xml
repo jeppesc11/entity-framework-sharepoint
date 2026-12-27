@@ -45,6 +45,10 @@
               <pnp:DataValue FieldName="Title">Proseware</pnp:DataValue>
               <pnp:DataValue FieldName="City">Esbjerg</pnp:DataValue>
             </pnp:DataRow>
+            <pnp:DataRow>
+              <pnp:DataValue FieldName="Title">Coho Vineyard</pnp:DataValue>
+              <pnp:DataValue FieldName="City">Aalborg</pnp:DataValue>
+            </pnp:DataRow>
           </pnp:DataRows>
         </pnp:ListInstance>
         <pnp:ListInstance Title="Orders" Url="Lists/Orders" TemplateType="100" EnableVersioning="true" OnQuickLaunch="true">

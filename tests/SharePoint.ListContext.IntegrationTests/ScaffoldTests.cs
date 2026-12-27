@@ -421,7 +421,8 @@ public sealed class ScaffoldTests(CrossSites sites, ITestOutputHelper log) : IDi
     }
 
     /// <summary>Registers a List Context whose type is known only at run time, bound to the Sites it was scaffolded from.</summary>
-    private static void AddListContext(IServiceCollection services, Type context, (string Role, Uri Url)[] siteRoles) =>
+    /// <summary>Registers a List Context of which the type is known only now, bound to these Sites, or to its own if there are none.</summary>
+    internal static void AddListContext(IServiceCollection services, Type context, (string Role, Uri Url)[] siteRoles) =>
         typeof(ListContextServiceCollectionExtensions)
             .GetMethods(BindingFlags.Public | BindingFlags.Static)
             .Single(m => m.Name == nameof(ListContextServiceCollectionExtensions.AddListContext) && m.GetParameters().Length == 2)

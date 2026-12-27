@@ -344,8 +344,8 @@ lets you see it happen, with Dev Proxy.
 ## Folders
 
 - A query returns the items in every folder of a List, but not the folders themselves. To get those too, map the Entity with `Scope(ListScope.ItemsAndFolders)`
-  (SharePoint's `RecursiveAll`; the default is its `Recursive`). A folder looks like any item: add a `string? ContentTypeId`, which starts with `0x0120` for folders and
-  document sets, to tell them apart.
+  (SharePoint's `RecursiveAll`; the default is its `Recursive`). A folder looks like any item: add a `string? ContentTypeId`, which starts with `0x0120` for folders, to tell
+  them apart. Document sets come along either way. Theirs starts with `0x0120D520`.
 - A lookup can point at a folder. `Include` gives you that folder in either scope, though `FindAsync` with its id gives `null` in the default one.
 
 ## Several queries at once

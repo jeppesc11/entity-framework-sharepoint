@@ -88,6 +88,12 @@ packages from the source into a temporary folder, install the tool from there, s
 run an application with the result. Everything NuGet and the .NET CLI write goes to that folder too, which is deleted afterwards:
 nothing is installed for the user, and the user's package cache is not used. They need nuget.org, for the packages' dependencies.
 
+`GuideTests` make the Lists of the Playground's templates on the three Sites, scaffold them with the command of the guides, and run every sample of the guides
+on them, in the order they come in. Each that finds or saves something has to give what the test says.
+
+`TimeZoneTests` hold the rules that the library has for SharePoint's time zones against what SharePoint answers, and only read. When they fail,
+SharePoint has changed a time zone or got another, and `TimeZones.txt` has to follow ([ADR 0012](../../docs/adr/0012-the-library-has-sharepoints-time-zones.md)).
+
 `RandomQueryTests` make a List for each Entity of a model, fill them with random items, and ask them random queries, each of which has to
 return what the same query does in memory. The unit tests ask the same queries of a SharePoint they simulate: these hold the simulation
 to what SharePoint does. `LISTCONTEXT_RANDOM_QUERIES=400` makes 400 of each kind instead of 50, in about five minutes.

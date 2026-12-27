@@ -209,7 +209,7 @@ When the Lists have changed, run the same command with `--force`.
 - Document libraries are not scaffolded, but you can [map one yourself](files.md#the-columns-of-files), and work with the columns of its files.
 - Calculated columns are left out, with a warning, but you can [read them](#your-own-code) all the same. Location and Image columns, and the other types not in the table, are
   left out too. So are the extra columns a lookup shows from its List: read those through the lookup, if it is a navigation.
-- A lookup to a List in another web of the same site collection is a value, not a navigation. No lookup can point outside its site collection.
+- A lookup to a List that is not on the same Site is a value, not a navigation.
 - Relationships that are not lookup columns are not found: add those [yourself](#your-own-code).
 - A relationship goes one way, from the List that holds the lookup or the number. There is no `customer.Orders`: query the orders whose `CustomerId` is the customer's. Nor is
   there a many-to-many: a List that connects two others has a lookup to each, and `Include` takes both.

@@ -42,7 +42,7 @@ To test your own application like this, set its environment variable `HTTPS_PROX
 | Site | List | Its columns | Items |
 |---|---|---|---|
 | `playground-hub` | `Lists/Products` | Title, Product number, Price | 10 |
-| `playground-sales-denmark` and `playground-sales-sweden` | `Lists/Customers` | Title, City | 7 and 3 |
+| `playground-sales-denmark` and `playground-sales-sweden` | `Lists/Customers` | Title, City | 8, one of them without orders, and 3 |
 | | `Lists/Orders` | Title, Due Date, Stage, Product number, Customer | 14 and 4 |
 | | `Lists/Shipments` | Title, Orders (several) | 4 and 2 |
 | | `Shared Documents` | OrderNumber, besides those of every library | none |

@@ -1,0 +1,229 @@
+using System.Net;
+using Microsoft.Extensions.DependencyInjection;
+using PnP.Core;
+using PnP.Core.Model.SharePoint;
+
+namespace SharePoint.Lists.IntegrationTests;
+
+/// <summary>An item of ItStatements, with a calculated column, multiple lines that allow formatting, a person, and lookups.</summary>
+public sealed class ItStatement
+{
+    public int Id { get; set; }
+    public string? Title { get; set; }
+    public string? Notes { get; set; }
+    public double? Amount { get; set; }
+    public double? Doubled { get; set; }
+    public int? Owner { get; set; }
+    public int? EngagementId { get; set; }
+    public ItTypedEngagement? Engagement { get; set; }
+    public IReadOnlyList<int>? EngagementsIds { get; set; }
+    public IReadOnlyList<ItTypedEngagement>? Engagements { get; set; }
+}
+
+/// <summary>The same with its person and its lookup as what they show.</summary>
+public sealed class ItShownStatement
+{
+    public int Id { get; set; }
+    public string? Title { get; set; }
+    public IFieldUserValue? Owner { get; set; }
+    public IFieldLookupValue? Engagement { get; set; }
+}
+
+public sealed class ItStatementsContext(ListContextOptions options) : ListContext(options)
+{
+    public ListSet<ItStatement> Statements { get; set; } = null!;
+    public ListSet<ItShownStatement> Shown { get; set; } = null!;
+
+    protected override void OnModelCreating(ListModelBuilder model)
+    {
+        model.Entity<ItTypedEngagement>().ToList("Lists/ItEngagements").InSiteRole("CustomerSite");
+        model.Entity<ItShownStatement>().ToList("Lists/ItStatements").InSiteRole("CustomerSite");
+        model.Entity<ItStatement>()
+            .ToList("Lists/ItStatements")
+            .InSiteRole("CustomerSite")
+            .HasOne(s => s.Engagement).ViaLookup("Engagement", s => s.EngagementId)
+            .HasMany(s => s.Engagements).ViaLookup("Engagements", s => s.EngagementsIds);
+    }
+}
+
+/// <summary>What the guides say of SharePoint that neither their samples nor another test shows, on a List of its own on customer Site 1.</summary>
+[Collection(CrossSitesCollection.Name)]
+public sealed class StatementTests(CrossSites sites, ITestOutputHelper output) : IAsyncLifetime
+{
+    private const int NoItem = 999_999;
+
+    private readonly Tenant _tenant = new(output, services => services.AddListContext<ItStatementsContext>());
+
+    /// <summary>Makes the List for the first of the tests.</summary>
+    public async Task InitializeAsync()
+    {
+        using var site = await _tenant.PnPContextAsync(sites.Customer1);
+        if (await site.Web.Lists.GetByTitleAsync("ItStatements") is not null)
+        {
+            return;
+        }
+
+        var engagements = (await site.Web.Lists.GetByTitleAsync("ItEngagements", l => l.Id)).Id;
+        var list = await site.Web.Lists.AddAsync("ItStatements", ListTemplateType.GenericList);
+        await list.Fields.AddMultilineTextAsync("Notes", new FieldMultilineTextOptions { RichText = true });
+        await list.Fields.AddNumberAsync("Amount", new FieldNumberOptions());
+        await list.Fields.AddCalculatedAsync("Doubled", new FieldCalculatedOptions { Formula = "=[Amount]*2", OutputType = FieldType.Number });
+        await list.Fields.AddUserAsync("Owner", new FieldUserOptions());
+        await list.Fields.AddLookupAsync("Engagement", new FieldLookupOptions { LookupListId = engagements, LookupFieldName = "Title" });
+        await list.Fields.AddLookupMultiAsync("Engagements", new FieldLookupOptions { LookupListId = engagements, LookupFieldName = "Title" });
+    }
+
+    public async Task DisposeAsync() => await _tenant.DisposeAsync();
+
+    [TenantFact]
+    public async Task A_calculated_column_is_read_filtered_and_ordered_by_and_never_written()
+    {
+        await using var context = Context();
+        await context.ValidateModelAsync();
+        await AddAsync(context, new[] { 1d, 3, 2 }.Select(amount => new ItStatement { Title = $"calculated {amount}", Amount = amount, Doubled = 100 }));
+
+        var found = await context.Statements.Where(s => s.Doubled > 2 && s.Title!.StartsWith("calculated")).OrderByDescending(s => s.Doubled).ToListAsync();
+        Assert.Equal([6d, 4], found.Select(s => s.Doubled));
+
+        found[0].Amount = 5;
+        context.Statements.Update(found[0]);
+        await context.SaveChangesAsync();
+        Assert.Equal(10, (await context.Statements.FindAsync(found[0].Id))!.Doubled);
+    }
+
+    [TenantFact]
+    public async Task Text_loses_what_follows_a_sharp_bracket_where_formatting_is_allowed_unless_it_is_encoded()
+    {
+        const string text = "less <than nothing";
+        await using var context = Context();
+        var (plain, encoded) = (new ItStatement { Title = "plain", Notes = text }, new ItStatement { Title = "encoded", Notes = WebUtility.HtmlEncode(text) });
+        await AddAsync(context, [plain, encoded]);
+
+        Assert.DoesNotContain("nothing", (await context.Statements.FindAsync(plain.Id))!.Notes);
+        Assert.Contains(text, WebUtility.HtmlDecode((await context.Statements.FindAsync(encoded.Id))!.Notes));
+    }
+
+    [TenantFact]
+    public async Task Nobody_checks_that_an_item_or_a_person_with_the_id_exists()
+    {
+        await using var context = Context();
+        var item = new ItStatement { Title = "nobody", Owner = NoItem, EngagementId = NoItem, EngagementsIds = [1, NoItem] };
+        await AddAsync(context, [item]);
+
+        var read = await context.Statements.Include(s => s.Engagement).Include(s => s.Engagements).SingleAsync(s => s.Id == item.Id);
+        Assert.Equal((NoItem, NoItem, null), (read.Owner, read.EngagementId, read.Engagement));
+        Assert.Equal([1], read.EngagementsIds);
+    }
+
+    [TenantTheory]
+    [InlineData("STRASSE 1", "Straße 1", "strasse 1")]
+    [InlineData("straße 1", "Straße 1", "strasse 1")]
+    [InlineData("æBLE", "Æble", "aeble")]
+    [InlineData("chairs", "Chairs", "chairs")]
+    [InlineData("Chairs   ", "Chairs", "chairs")]
+    [InlineData("ål", "Ål")]
+    public async Task Text_is_compared_without_regard_to_case_spaces_at_the_end_and_some_letters(string title, params string[] found)
+    {
+        await using var context = Context();
+        if (!await context.Statements.AnyAsync(s => s.Notes!.Contains("compared")))
+        {
+            await AddAsync(context, new[] { "Straße 1", "strasse 1", "Æble", "aeble", "Chairs", "chairs  ", "Ål", "Aal" }.Select(t => new ItStatement { Title = t, Notes = "compared" }));
+        }
+
+        Assert.Equal(
+            found.Order(StringComparer.Ordinal),
+            (await context.Statements.Where(s => s.Title == title && s.Notes!.Contains("compared")).ToListAsync()).Select(s => s.Title!.TrimEnd()).Order(StringComparer.Ordinal));
+        Assert.Empty(await context.Statements.Where(s => s.Title!.Contains("")).ToListAsync());
+    }
+
+    [TenantFact]
+    public async Task People_and_lookups_held_as_values_are_ordered_by_what_they_show()
+    {
+        // The engagements are called Contoso audit, Fabrikam setup, Orphan and No client, in the order of their ids.
+        await using var context = Context();
+        await AddAsync(context, new[] { 3, 4, 1, 2 }.Select((engagement, i) => new ItStatement { Title = "shown", EngagementId = engagement, Owner = sites.Customer1People[i % 2] }));
+
+        var byLookup = await context.Shown.Where(s => s.Title == "shown").OrderBy(s => s.Engagement).ToListAsync();
+        Assert.Equal(["Contoso audit", "Fabrikam setup", "No client", "Orphan"], byLookup.Select(s => s.Engagement!.LookupValue));
+
+        var people = (await context.Shown.Where(s => s.Title == "shown").OrderBy(s => s.Owner).ToListAsync()).Select(s => s.Owner!.LookupValue).ToList();
+        Assert.Equal(2, people.Distinct().Count());
+        Assert.Equal(people.Order(StringComparer.InvariantCultureIgnoreCase), people);
+    }
+
+    [TenantFact]
+    public async Task A_query_takes_some_150_conditions()
+    {
+        await using var context = Context();
+        await AddAsync(context, [new ItStatement { Title = "with conditions" }]);
+
+        Assert.NotEmpty(await WithoutAsync(150));
+        Assert.Contains("Cannot complete this action", (await Assert.ThrowsAnyAsync<PnPException>(() => WithoutAsync(300))).ToString());
+
+        Task<List<ItStatement>> WithoutAsync(int count) =>
+            Enumerable.Range(1, count).Select(number => $"No {number}").Aggregate((IListQueryable<ItStatement>)context.Statements, (query, title) => query.Where(s => s.Title != title)).ToListAsync();
+    }
+
+    [TenantFact]
+    public async Task For_an_item_that_is_gone_an_Update_is_answered_with_404_and_a_Remove_with_400()
+    {
+        await using var context = Context();
+        var gone = new ItStatement { Title = "gone" };
+        await AddAsync(context, [gone]);
+        await using (var other = Context())
+        {
+            other.Statements.Remove(new ItStatement { Id = gone.Id });
+            await other.SaveChangesAsync();
+        }
+
+        context.Statements.Update(gone, s => s.Title);
+        Assert.Equal(404, await RefusedWithAsync());
+        context.Statements.Remove(new ItStatement { Id = gone.Id });
+        Assert.Equal(400, await RefusedWithAsync());
+
+        async Task<int> RefusedWithAsync()
+        {
+            var change = Assert.Single((await Assert.ThrowsAsync<SaveChangesException>(() => context.SaveChangesAsync())).Changes);
+            context.DiscardPendingChange(change.Entity);
+            return change.Error!.StatusCode;
+        }
+    }
+
+    [TenantFact]
+    public async Task Of_changes_made_at_the_very_same_time_one_is_saved_and_the_others_are_conflicts()
+    {
+        var contexts = Enumerable.Range(0, 8).Select(_ => Context()).ToList();
+        var item = new ItStatement { Title = "race" };
+        await AddAsync(contexts[0], [item]);
+        var read = await Task.WhenAll(contexts.Select(context => context.Statements.SingleAsync(s => s.Id == item.Id)));
+
+        var failures = await Task.WhenAll(contexts.Select((context, i) =>
+        {
+            read[i].Amount = i;
+            context.Statements.Update(read[i], s => s.Amount);
+            return Record.ExceptionAsync(() => context.SaveChangesAsync());
+        }));
+
+        Assert.Single(failures, failure => failure is null);
+        Assert.All(failures.OfType<Exception>(), failure => Assert.True(Assert.Single(Assert.IsType<SaveChangesException>(failure).Changes).IsVersionConflict, failure.Message));
+        contexts.ForEach(context => context.Dispose());
+    }
+
+    [TenantFact]
+    public async Task An_address_that_is_no_Sites_gives_PnP_Cores_exception_with_404()
+    {
+        await using var context = Context(new Uri($"{sites.Customer1}-nosuchsite"));
+
+        var error = await Assert.ThrowsAsync<SharePointRestServiceException>(() => context.Statements.ToListAsync());
+
+        Assert.Equal(404, ((SharePointRestError)error.Error).HttpResponseCode);
+    }
+
+    private ItStatementsContext Context(Uri? site = null) => _tenant.Context<ItStatementsContext>(bind => bind.BindSiteRole("CustomerSite", site ?? sites.Customer1));
+
+    private static async Task AddAsync(ItStatementsContext context, IEnumerable<ItStatement> statements)
+    {
+        context.Statements.AddRange(statements);
+        await context.SaveChangesAsync();
+    }
+}

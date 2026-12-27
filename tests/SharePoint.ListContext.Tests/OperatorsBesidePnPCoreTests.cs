@@ -67,6 +67,7 @@ public sealed class OperatorsBesidePnPCoreTests
     {
         IList orders = await context.Web.Lists.GetByTitleAsync("Orders", l => l.Fields.QueryProperties(f => f.InternalName));
         await context.Web.Lists.QueryProperties(l => l.Title).ToListAsync();
+        await context.Web.Lists.AsQueryable().Where(l => l.Title == "Orders").ToListAsync(); // As the guide to files says, since the last ones here clash.
         _ = orders.Items.AsRequested().First();
 #if !NET10_0_OR_GREATER
         // Since .NET 10 these clash with System.Linq.AsyncEnumerable, with or without this library: PnP.Core's collections are
@@ -76,6 +77,18 @@ public sealed class OperatorsBesidePnPCoreTests
         await orders.Items.Take(5).ToListAsync();
 #endif
     }
+
+#if NET10_0_OR_GREATER
+    [Fact]
+    public async Task What_AsAsyncEnumerable_gives_is_counted_by_NET_itself_since_NET_10()
+    {
+        var (gateway, requests) = Projects.Fake();
+        requests.Row(1, ("Title", "A")).Row(2, ("Title", "B"));
+        await using var context = Projects.Context(gateway);
+
+        Assert.Equal(2, await context.ProjectRequests.Select(r => r.Title).AsAsyncEnumerable().CountAsync());
+    }
+#endif
 
     [Fact]
     public void Only_AsListQueryable_is_offered_on_a_query_of_another_library()
