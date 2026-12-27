@@ -160,6 +160,7 @@ internal static class CodeGenerator
         column is { FromBaseType: true, InternalName: "Created" or "Modified" or "Author" or "Editor" };
 
     private static string LeftOut(SelectedList list, ColumnSchema column, string why) =>
-        $"Column '{column.InternalName}' ('{column.DisplayName}') of List {list.Schema.Url} in Site Role {list.SiteRole}, of type {column.Type}, is left out: {why}" +
+        $"Column '{column.InternalName}' ('{column.DisplayName}') of List {list.Schema.Url} in Site Role {list.SiteRole}, of type {column.Type}" +
+        $"{(column.ResultType is null ? "" : $" ({column.ResultType})")}, is left out: {why}" +
         (column is { Required: true, ReadOnly: false } ? " It is required, so items can only be added through the model if it has a default value." : "");
 }

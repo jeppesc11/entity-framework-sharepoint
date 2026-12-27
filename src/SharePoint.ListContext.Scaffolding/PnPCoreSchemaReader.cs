@@ -81,6 +81,7 @@ internal sealed class PnPCoreSchemaReader(IPnPContextFactory contexts) : ISchema
     /// <summary>
     /// A column as SharePoint returned it. It returns choices only for Choice and MultiChoice columns, and what a lookup points
     /// at only for lookups and columns built on them; PnP.Core throws on reading either of another column (verified on a tenant).
+    /// What a column gives it tells only of a Calculated one.
     /// </summary>
     private static ColumnSchema ColumnOf(IField field, string displayName)
     {
@@ -92,6 +93,7 @@ internal sealed class PnPCoreSchemaReader(IPnPContextFactory contexts) : ISchema
             Required = field.Required,
             IsDateOnly = field.TypeAsString is "DateTime" && field.DisplayFormat == (int)DateTimeFieldFormatType.DateOnly,
             Choices = field.TypeAsString is "Choice" or "MultiChoice" ? field.Choices ?? [] : [],
+            ResultType = field.TypeAsString is "Calculated" ? field.OutputType.ToString() : null,
         };
         return !column.IsLookup ? column : column with
         {
@@ -192,7 +194,7 @@ internal sealed class PnPCoreSchemaReader(IPnPContextFactory contexts) : ISchema
                 l => l.Fields.QueryProperties(
                     f => f.Id, f => f.InternalName, f => f.Title,
                     f => f.TypeAsString, f => f.Hidden, f => f.ReadOnlyField, f => f.FromBaseType,
-                    f => f.Required, f => f.Choices, f => f.LookupList, f => f.IsDependentLookup, f => f.DisplayFormat))
+                    f => f.Required, f => f.Choices, f => f.LookupList, f => f.IsDependentLookup, f => f.DisplayFormat, f => f.OutputType))
                 .ConfigureAwait(false);
         }
         catch (Exception error) when (IsFailedRequest(error))

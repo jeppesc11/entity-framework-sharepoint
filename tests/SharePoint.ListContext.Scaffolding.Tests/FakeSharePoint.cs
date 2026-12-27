@@ -34,6 +34,7 @@ internal static class FakeSharePoint
             Choices = type is FieldType.Choice or FieldType.MultiChoice ? column.Choices : null,
             ReadOnlyField = column.ReadOnly,
             Hidden = column.Hidden,
+            ResultType = column.ResultType is null ? null : Enum.Parse<FieldType>(column.ResultType),
         };
     }
 }

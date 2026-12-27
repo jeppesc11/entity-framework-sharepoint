@@ -241,15 +241,16 @@ public sealed class LookupTests
     [InlineData("TaxonomyFieldTypeMulti", false)]
     [InlineData("Lookup", false)]
     [InlineData("LookupMulti", false)]
-    public async Task The_comment_of_a_navigation_tells_of_the_request_that_Include_takes_for_what_a_join_does_not_bring(string columnType, bool comesWithJoin)
+    [InlineData("Calculated", true, "Text")]
+    [InlineData("Calculated", false, "Number")]
+    public async Task The_comment_of_a_navigation_tells_of_the_request_that_Include_takes_for_what_a_join_does_not_bring(
+        string columnType, bool comesWithJoin, string? resultType = null)
     {
         // The second is a navigation of the customer's own, if the type is a lookup's.
         foreach (var points in new[] { (Guid?)null, Customers.Schema.Id })
         {
-            var customers = Customers with
-            {
-                Schema = Customers.Schema with { Columns = [new("Title", "Title", "Text"), new("Value", "Value", columnType) { LookupList = columnType.StartsWith("Lookup") ? points : null }] },
-            };
+            var value = new ColumnSchema("Value", "Value", columnType) { LookupList = columnType.StartsWith("Lookup") ? points : null, ResultType = resultType };
+            var customers = Customers with { Schema = Customers.Schema with { Columns = [new("Title", "Title", "Text"), value] } };
             var orders = Orders(new ColumnSchema("Customer", "Customer", "Lookup") { LookupList = customers.Schema.Id });
             var gateway = new FakeSharePointGateway();
             gateway.AddList(Site, customers.Schema);

@@ -516,7 +516,7 @@ public sealed class CrossSites : IAsyncLifetime
 
     /// <summary>
     /// A List for the scaffolding: Title, Reference (Text, shown as "Order reference"), Amount (Number) and
-    /// Doubled (Calculated, which the scaffolding leaves out), with one item.
+    /// Doubled (Calculated), with one item.
     /// </summary>
     private static async Task AddOrdersListAsync(PnPContext site)
     {
@@ -552,9 +552,9 @@ public sealed class CrossSites : IAsyncLifetime
     }
 
     /// <summary>
-    /// A List for the scaffolding with a column of every type, the ones it leaves out included: Doubled (Calculated),
+    /// A List for the scaffolding with a column of every type, the ones it leaves out included: Large (Calculated, yes or no),
     /// Place (Location), Picture (Image) and what Engagement projects. Due holds a time, and Day does not. Stage is required. One item fills every column of a
-    /// supported type; its lookups point at the Site's first and second ItEngagements.
+    /// supported type, but for StageText and Doubled, which SharePoint calculates; its lookups point at the Site's first and second ItEngagements.
     /// </summary>
     private static async Task AddColumnsListAsync(PnPContext site, SiteTermGroup terms, IReadOnlyList<int> people)
     {
@@ -579,7 +579,9 @@ public sealed class CrossSites : IAsyncLifetime
         await list.Fields.AddLookupMultiAsync("Engagements", new FieldLookupOptions { LookupListId = engagements, LookupFieldName = "Title" });
         await site.Web.ExecuteRequestAsync(new ApiRequest(HttpMethod.Post, ApiRequestType.SPORest,
             $"_api/web/lists(guid'{list.Id}')/fields/adddependentlookupfield(displayName='Engagement:Client',primaryLookupFieldId='{engagement.Id}',showField='ClientNumber')", ""));
+        await list.Fields.AddCalculatedAsync("StageText", new FieldCalculatedOptions { Formula = "=[Stage]", OutputType = FieldType.Text });
         await list.Fields.AddCalculatedAsync("Doubled", new FieldCalculatedOptions { Formula = "=[Amount]*2", OutputType = FieldType.Number });
+        await list.Fields.AddCalculatedAsync("Large", new FieldCalculatedOptions { Formula = "=[Amount]>10", OutputType = FieldType.Boolean });
         await list.Fields.AddFieldAsXmlAsync("""<Field Type="Location" Name="Place" DisplayName="Place" />""");
         await list.Fields.AddFieldAsXmlAsync("""<Field Type="Thumbnail" Name="Picture" DisplayName="Picture" />""");
 

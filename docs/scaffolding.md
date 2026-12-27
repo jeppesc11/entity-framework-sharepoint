@@ -135,6 +135,7 @@ public partial class Order
 | Choice with several values | `IReadOnlyList<string>?` |
 | Number, Currency, Integer, Yes/No | `double?`, `decimal?`, `int?`, `bool?` |
 | Date and time, date only | `DateTime?`, `DateOnly?` |
+| Calculated, that gives text or a number | `string?`, `double?` |
 | Person, several people | `int?`, `IReadOnlyList<int>?`: user ids on that Site |
 | Hyperlink | `IFieldUrlValue?` |
 | Managed metadata, with several terms | `IFieldTaxonomyValue?`, `IFieldValueCollection?` |
@@ -146,6 +147,7 @@ public partial class Order
   what follows a `<` otherwise, without an error.
 - **Choices** are text, since a choice such as `In progress` cannot be an enum member. In a class that you write yourself, an enum works for a column with one value, if every choice
   is a valid C# name, but you cannot order by it.
+- **A calculated column** is read, filtered and ordered by like any other, and never written.
 - **The types that start with `IField`** are PnP.Core's. To save a value, make it with the class of that name, from `PnP.Core.Model.SharePoint`:
   `new FieldUrlValue("https://contoso.com", "Contoso")`, `new FieldUserValue(userId)` or `new FieldTaxonomyValue(termId, "Label")`.
 - **An empty column of those types is not `null`.** It is a value that holds nothing: the `Url` of a hyperlink is `null`, the `TermId` of a term is `Guid.Empty`, and the
@@ -186,8 +188,8 @@ product has is still returned, with `Product` as `null`.
 
 - `OnModelCreatingPartial` runs last, so what it says wins. A class can have only one, so everything you add to the model goes in there, one statement after the other. The
   other guides add [a version](saving.md#an-edit-form) to it, and [a document library](files.md#the-columns-of-files).
-- A property with a setter is a column, by its internal name. That is how you read a calculated column, which the tool leaves out: for a column `Total` that gives a number, add
-  `public double? Total { get; set; }`. You can filter and order by it too. It is never written.
+- A property with a setter is a column, by its internal name. That is how you read a single system column, such as `public DateTime? Created { get; set; }`, if you
+  do not want all that `--system-columns` gives.
 - A property without a setter is yours alone, such as one that works something out from the others. Use it on items you have read: a query cannot.
 
 ## Scaffolding again
@@ -207,8 +209,8 @@ When the Lists have changed, run the same command with `--force`.
 ## What is left out
 
 - Document libraries are not scaffolded, but you can [map one yourself](files.md#the-columns-of-files), and work with the columns of its files.
-- Calculated columns are left out, with a warning, but you can [read them](#your-own-code) all the same. Location and Image columns, and the other types not in the table, are
-  left out too. So are the extra columns a lookup shows from its List: read those through the lookup, if it is a navigation.
+- Location and Image columns, calculated ones that give something else than text or a number, and the other types not in the table are left out, with a warning. So are the extra
+  columns a lookup shows from its List: read those through the lookup, if it is a navigation.
 - A lookup to a List that is not on the same Site is a value, not a navigation.
 - Relationships that are not lookup columns are not found: add those [yourself](#your-own-code).
 - A relationship goes one way, from the List that holds the lookup or the number. There is no `customer.Orders`: query the orders whose `CustomerId` is the customer's. Nor is

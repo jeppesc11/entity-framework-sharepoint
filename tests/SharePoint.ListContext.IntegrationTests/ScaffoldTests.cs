@@ -37,7 +37,7 @@ public sealed class ScaffoldTests(CrossSites sites, ITestOutputHelper log) : IDi
         Assert.Equal(0, exitCode);
         var files = WrittenFiles();
         Assert.Equal(["ItOrder.cs", "ScaffoldedContext.cs"], files.Select(f => f.Name));
-        Assert.StartsWith("warning: Column 'Doubled' ('Doubled') of List Lists/It orders", Assert.Single(Lines(_error)));
+        Assert.Empty(Lines(_error));
 
         var assembly = GeneratedAssembly.Compile(files, """
             using System.Threading.Tasks;
@@ -49,7 +49,7 @@ public sealed class ScaffoldTests(CrossSites sites, ITestOutputHelper log) : IDi
                 public static async Task<object> RunAsync(ScaffoldedContext context)
                 {
                     ItOrder order = (await context.ItOrders.ToListAsync())[0];
-                    return (order.Title, order.Reference, order.Amount);
+                    return (order.Title, order.Reference, order.Amount, order.Doubled);
                 }
             }
             """);
@@ -58,7 +58,7 @@ public sealed class ScaffoldTests(CrossSites sites, ITestOutputHelper log) : IDi
         var context = (ListContext)scope.ServiceProvider.GetRequiredService(assembly.Type("Scaffolded.ScaffoldedContext"));
 
         await context.ValidateModelAsync();
-        Assert.Equal(("Chairs", "R-1", (double?)12.5), await assembly.RunAsync(context));
+        Assert.Equal(("Chairs", "R-1", (double?)12.5, (double?)25), await assembly.RunAsync(context));
     }
 
     [TenantFact]
@@ -110,7 +110,7 @@ public sealed class ScaffoldTests(CrossSites sites, ITestOutputHelper log) : IDi
 
         var warnings = Lines(_error);
         Assert.Equal(
-            ["Doubled Calculated", "Engagement_x003a_Client Lookup", "Picture Thumbnail", "Place Location"],
+            ["Engagement_x003a_Client Lookup", "Large Calculated (Boolean)", "Picture Thumbnail", "Place Location"],
             warnings.Where(w => w.StartsWith("warning: Column", StringComparison.Ordinal)).Select(w => $"{w.Split('\'')[1]} {w.Split("of type ")[1].Split(',')[0]}").Order(StringComparer.Ordinal));
         var others = warnings.Where(w => !w.StartsWith("warning: Column", StringComparison.Ordinal)).ToList();
         Assert.StartsWith("warning: Entity ItColumn (List Lists/ItColumns in Site Role CustomerSite) cannot be added", others[0]);
@@ -191,6 +191,7 @@ public sealed class ScaffoldTests(CrossSites sites, ITestOutputHelper log) : IDi
             Assert.Equal(new DateTime(2026, 5, 4, 13, 30, 0, DateTimeKind.Utc), (DateTime)item.Due);
             Assert.Equal(new DateOnly(2026, 5, 4), (DateOnly)item.Day);
             Assert.Equal("In progress", (string)item.Stage);
+            Assert.Equal(("In progress", 25d), ((string)item.StageText, (double)item.Doubled));
             Assert.Equal(["Blue", "Red"], ((IReadOnlyList<string>)item.Tags).Order());
             Assert.Equal(sites.Customer1People[0], (int)item.Owner);
             Assert.Equal(sites.Customer1People.Order(), ((IReadOnlyList<int>)item.Reviewers).Order());

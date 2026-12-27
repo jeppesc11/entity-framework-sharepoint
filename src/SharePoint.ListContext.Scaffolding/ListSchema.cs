@@ -32,6 +32,9 @@ internal sealed record ColumnSchema(string InternalName, string DisplayName, str
     /// <summary>Whether a DateTime column holds days: SharePoint's forms take and show no time.</summary>
     public bool IsDateOnly { get; init; }
 
+    /// <summary>What a Calculated column gives, by the type of a column that holds the same, such as <c>Text</c>; <c>null</c> for any other column.</summary>
+    public string? ResultType { get; init; }
+
     /// <summary>A Choice or MultiChoice column's choices, in SharePoint's order; empty for any other column.</summary>
     public IReadOnlyList<string> Choices { get; init; } = [];
 

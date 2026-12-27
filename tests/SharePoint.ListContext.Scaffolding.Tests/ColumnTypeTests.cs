@@ -28,9 +28,11 @@ public sealed class ColumnTypeTests
     [InlineData("TaxonomyFieldTypeMulti", typeof(IFieldValueCollection))]
     [InlineData("Lookup", typeof(IFieldLookupValue))]
     [InlineData("LookupMulti", typeof(IFieldValueCollection))]
-    public async Task A_column_gets_a_nullable_property_of_its_type_which_validates_also_when_it_is_required(string columnType, Type propertyType)
+    [InlineData("Calculated", typeof(string), "Text")]
+    [InlineData("Calculated", typeof(double?), "Number")]
+    public async Task A_column_gets_a_nullable_property_of_its_type_which_validates_also_when_it_is_required(string columnType, Type propertyType, string? resultType = null)
     {
-        var orders = Orders(new ColumnSchema("Value", "Value", columnType) { Required = true });
+        var orders = Orders(new ColumnSchema("Value", "Value", columnType) { Required = true, ResultType = resultType });
         var gateway = new FakeSharePointGateway();
         gateway.AddList(Site, orders.Schema);
 
@@ -44,14 +46,15 @@ public sealed class ColumnTypeTests
     }
 
     [Fact]
-    public void A_propertys_comment_holds_the_display_name_whether_a_value_is_required_and_the_choices()
+    public void A_propertys_comment_holds_the_display_name_whether_a_value_is_required_and_the_choices_and_that_it_is_calculated()
     {
         var code = CodeGenerator.Generate(
             [
                 Orders(
                     new ColumnSchema("Due", "Due date", "DateTime") { Required = true },
                     new ColumnSchema("Stage", "Stage", "Choice") { Required = true, Choices = ["Planned", "In progress", "R&D, <other>"] },
-                    new ColumnSchema("Tags", "Tags", "MultiChoice") { Choices = ["Red", "Green"] }),
+                    new ColumnSchema("Tags", "Tags", "MultiChoice") { Choices = ["Red", "Green"] },
+                    new ColumnSchema("Total", "Total", "Calculated") { ReadOnly = true, ResultType = "Number" }),
             ],
             Options);
 
@@ -85,6 +88,10 @@ public sealed class ColumnTypeTests
                 /// <summary>Tags</summary>
                 /// <remarks>Choices: <c>Red</c>, <c>Green</c>.</remarks>
                 public IReadOnlyList<string>? Tags { get; set; }
+
+                /// <summary>Total</summary>
+                /// <remarks>Calculated by SharePoint, and never saved.</remarks>
+                public double? Total { get; set; }
             }
 
             """.ReplaceLineEndings("\n"),
@@ -92,6 +99,16 @@ public sealed class ColumnTypeTests
         GeneratedAssembly.Compile(code.Files);
     }
 
+    [Fact]
+    public void A_calculated_column_that_gives_neither_text_nor_a_number_is_left_out_with_a_warning_that_says_what_it_gives()
+    {
+        var code = CodeGenerator.Generate([Orders(new ColumnSchema("Paid", "Is paid", "Calculated") { ReadOnly = true, ResultType = "Boolean" })], Options);
+
+        Assert.DoesNotContain("Paid", code.Files[0].Content);
+        Assert.Equal(
+            ["Column 'Paid' ('Is paid') of List Lists/Orders in Site Role CustomerSite, of type Calculated (Boolean), is left out: columns of that type are not supported."],
+            code.Warnings);
+    }
 
     [Fact]
     public void A_required_column_left_out_is_reported_as_what_an_Add_cannot_fill()
@@ -175,9 +192,10 @@ public sealed class ColumnTypeTests
     [InlineData("TaxonomyFieldTypeMulti", false)]
     [InlineData("Lookup", false)]
     [InlineData("LookupMulti", false)]
-    public async Task An_Entity_whose_items_cannot_be_added_or_updated_whole_is_reported_and_no_other(string columnType, bool canBeSaved)
+    [InlineData("Calculated", true, "Text")]
+    public async Task An_Entity_whose_items_cannot_be_added_or_updated_whole_is_reported_and_no_other(string columnType, bool canBeSaved, string? resultType = null)
     {
-        var orders = Orders(new ColumnSchema("Value", "Value", columnType));
+        var orders = Orders(new ColumnSchema("Value", "Value", columnType) { ResultType = resultType });
         var code = CodeGenerator.Generate([orders], Options);
 
         Assert.Equal(canBeSaved, await SavesAsync(orders, code));
