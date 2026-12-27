@@ -52,7 +52,7 @@ These methods are not supported, nor are others that are not named above, such a
 compiler puts it as not being able to infer the type arguments of `AsyncEnumerable.ToListAsync` (CS0411). `Count()`, `ToList()` and `foreach` do compile, but throw when they
 run. What they are for can mostly be done.
 
-**Join**: follow the relationship, with `Include`, `ThenInclude` or a related column. [Those are joins](#related-items).
+**Join**: follow the relationship, with `Include`, `ThenInclude` or a related column. [Those are left joins](#related-items), and [others are possible](#inner-and-right-joins).
 
 **GroupBy, Count, Sum, Max**: read only the columns you need, and do it in memory. `ToListAsync` reads every item, however many there are:
 
@@ -152,6 +152,31 @@ returns whole.
 **SharePoint looks up at most 12 columns for one query.** These are the lookup that each `Include` follows (up to two for a `ThenInclude`), each lookup, person and managed
 metadata column that is read as a field value, and each that holds several values. The library fetches what is read past that in further requests, but a query with too
 many `Include`s is refused. Ids do not count: neither those that lookups hold, such as `o.CustomerId`, nor a person read as an `int?`.
+
+### Inner and right joins
+
+The library always asks SharePoint for a left join. An inner one would leave out the orders without a customer, and nothing would say so. SharePoint cannot promise that there are
+none, even if the column is required, since only its forms enforce that. Nor is an inner join faster. If you want only the orders whose customer is there, say so:
+
+```csharp
+var withCustomer = await context.Orders
+    .Include(o => o.Customer)
+    .Where(o => o.Customer != null)
+    .ToListAsync();
+```
+
+A filter that needs the customer does the same by itself, as `o.Customer!.City == "Aarhus"` does.
+
+SharePoint has no right join. For every customer with its orders, also those that have none, read both, and match them in memory:
+
+```csharp
+var customers = await context.Customers.ToListAsync();
+var ordersOf = (await context.Orders.ToListAsync()).ToLookup(o => o.CustomerId);
+foreach (var customer in customers)
+{
+    Console.WriteLine($"{customer.Title}: {ordersOf[customer.Id].Count()}");
+}
+```
 
 ## Lookups with several values
 
