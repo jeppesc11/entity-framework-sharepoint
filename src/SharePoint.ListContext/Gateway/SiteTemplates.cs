@@ -7,7 +7,7 @@ namespace SharePoint.Lists.Gateway;
 /// <remarks>
 /// <list type="bullet">
 /// <item>Concurrent first use of a Site shares one open, as a <see cref="SharedTask{T}"/>: a cancelled caller only stops
-/// waiting, and an open that failed is not kept, so the next copy opens again.</item>
+/// waiting, and an open that failed is not kept, so the next copy opens again. So does one that waited for another's.</item>
 /// <item>A template is kept for <c>lifetime</c> from when it was opened, then the next copy opens a new one. Copies
 /// already made are unaffected.</item>
 /// <item>Copies of one template are made one at a time, so copying needs only to be safe from one thread.</item>
@@ -27,46 +27,51 @@ internal sealed class SiteTemplates<T>(TimeSpan lifetime, TimeProvider clock)
         Func<T, Task<TCopy>> copy,
         CancellationToken cancellationToken)
     {
-        cancellationToken.ThrowIfCancellationRequested();
-        Entry? entry;
-        lock (_sync)
-        {
-            var now = clock.GetUtcNow();
-            if (!_templates.TryGetValue(site, out entry) || entry.ExpiresAt <= now)
-            {
-                entry = new Entry(new SharedTask<T>(_ => open(), failed => Forget(site, failed)), now + lifetime);
-                _templates[site] = entry;
-            }
-        }
-
-        var template = await entry.Template.WaitAsync(cancellationToken).ConfigureAwait(false);
-        await entry.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        var (template, gate) = await SharedTask.WaitAsync(() => FindOrKeep(site, open), cancellationToken).ConfigureAwait(false);
+        await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             return await copy(template).ConfigureAwait(false);
         }
         finally
         {
-            entry.Gate.Release();
+            gate.Release();
         }
     }
 
-    private void Forget(Uri site, SharedTask<T> failed)
+    private (SharedTask<Gated> Work, bool IsOwn) FindOrKeep(Uri site, Func<Task<T>> open)
     {
         lock (_sync)
         {
-            if (_templates.TryGetValue(site, out var current) && current.Template == failed)
+            var now = clock.GetUtcNow();
+            if (_templates.TryGetValue(site, out var kept) && now < kept.ExpiresAt)
+            {
+                return (kept.Open, IsOwn: false);
+            }
+
+            var opening = new SharedTask<Gated>(
+                async _ => new Gated(await open().ConfigureAwait(false), new SemaphoreSlim(1, 1)), failed => Forget(site, failed));
+            _templates[site] = new Entry(opening, now + lifetime);
+            return (opening, IsOwn: true);
+        }
+    }
+
+    private void Forget(Uri site, SharedTask<Gated> failed)
+    {
+        lock (_sync)
+        {
+            if (_templates.TryGetValue(site, out var current) && current.Open == failed)
             {
                 _templates.Remove(site);
             }
         }
     }
 
+    private sealed record Entry(SharedTask<Gated> Open, DateTimeOffset ExpiresAt);
+
+    /// <summary>A template, and what lets one copy of it be made at a time.</summary>
     /// <remarks>
     /// The gate is never disposed: a <see cref="SemaphoreSlim"/> holds nothing to release unless its wait handle is used.
     /// </remarks>
-    private sealed record Entry(SharedTask<T> Template, DateTimeOffset ExpiresAt)
-    {
-        public SemaphoreSlim Gate { get; } = new(1, 1);
-    }
+    private sealed record Gated(T Template, SemaphoreSlim Gate);
 }

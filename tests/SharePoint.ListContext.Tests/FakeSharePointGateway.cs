@@ -104,8 +104,11 @@ internal sealed class FakeSharePointGateway : ISharePointGateway
         return connection;
     }
 
-    public Task<IReadOnlyList<ResolvedList>> ResolveListsAsync(Uri site, IReadOnlyList<ListIdentity> lists, CancellationToken cancellationToken) =>
-        Serve(site, () => ResolveLists(site, lists));
+    public async Task<IReadOnlyList<ResolvedList>> ResolveListsAsync(Uri site, IReadOnlyList<ListIdentity> lists, CancellationToken cancellationToken)
+    {
+        await (ResolvesListsAfter ?? Task.CompletedTask);
+        return await Serve(site, () => ResolveLists(site, lists));
+    }
 
     private Task<IReadOnlyList<ResolvedList>> ResolveLists(Uri site, IReadOnlyList<ListIdentity> lists)
     {
@@ -119,7 +122,7 @@ internal sealed class FakeSharePointGateway : ISharePointGateway
 
         IReadOnlyList<ResolvedList> resolved = lists
             .Select(list => (List: list, Match: _lists.SingleOrDefault(l => l.Site == site && Matches(l, list))))
-            .Where(r => r.Match is not null)
+            .Where(r => r.Match is not null && r.Match.WebRelativeUrl != HiddenList)
             .Select(r => new ResolvedList(r.Match!.Id, r.List))
             .ToList();
         return Task.FromResult(resolved);
@@ -127,6 +130,12 @@ internal sealed class FakeSharePointGateway : ISharePointGateway
 
     private static bool Matches(FakeList fake, ListIdentity list) =>
         list.Value == (list.Kind == ListIdentityKind.Url ? fake.WebRelativeUrl : fake.Title);
+
+    /// <summary>When set, the user of this List Context may not see this List, by its URL: SharePoint answers as if there were none.</summary>
+    public string? HiddenList { get; set; }
+
+    /// <summary>When set, Lists are resolved only once this has completed.</summary>
+    public Task? ResolvesListsAfter { get; set; }
 
     /// <summary>When set, a schema is loaded only once this has completed, and is not if this fails.</summary>
     public Task? LoadsSchemaAfter { get; set; }

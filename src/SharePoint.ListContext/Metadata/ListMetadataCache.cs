@@ -45,7 +45,9 @@ internal sealed class ListMetadataCache
         Uri site,
         CancellationToken cancellationToken)
     {
-        var resolved = await SharedAsync(() => ResolutionFor(gateway, model, entity, site), cancellationToken).ConfigureAwait(false);
+        // A List that its user may not see is missing from another's.
+        var resolved = await SharedTask.WaitAsync(
+            () => ResolutionFor(gateway, model, entity, site), found => found.Any(l => l.Identity == entity.List), cancellationToken).ConfigureAwait(false);
         return resolved.FirstOrDefault(l => l.Identity == entity.List)
             ?? throw new InvalidOperationException(
                 $"List {entity.List} of Entity '{entity.Name}' (Site Role {entity.SiteRole}) does not exist on Site {site}.");
@@ -101,7 +103,7 @@ internal sealed class ListMetadataCache
         CancellationToken cancellationToken)
     {
         var key = KeyOf(model, entity, site);
-        return SharedAsync(FindOrKeep, cancellationToken);
+        return SharedTask.WaitAsync(FindOrKeep, cancellationToken);
 
         (SharedTask<ListSchema> Work, bool IsOwn) FindOrKeep()
         {
@@ -149,27 +151,6 @@ internal sealed class ListMetadataCache
         }
 
         return schema;
-    }
-
-    /// <summary>
-    /// The result of work the cache keeps for every List Context. It runs over the connections of the one that asked first, and may
-    /// fail for what is wrong with that one alone: it was disposed, or its Site refuses. So when another's fails, this caller looks
-    /// once more, and keeps work of its own, unless yet another was quicker.
-    /// </summary>
-    /// <param name="findOrKeep">Finds the work, or makes and keeps it. <c>IsOwn</c> tells which.</param>
-    /// <param name="cancellationToken">Ends the waiting, not the work.</param>
-    private static async Task<T> SharedAsync<T>(Func<(SharedTask<T> Work, bool IsOwn)> findOrKeep, CancellationToken cancellationToken)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        var (work, isOwn) = findOrKeep();
-        try
-        {
-            return await work.WaitAsync(cancellationToken).ConfigureAwait(false);
-        }
-        catch (Exception error) when (!isOwn && !cancellationToken.Caused(error))
-        {
-            return await findOrKeep().Work.WaitAsync(cancellationToken).ConfigureAwait(false);
-        }
     }
 
     private static SchemaKey KeyOf(ListModel model, EntityModel entity, Uri site) =>

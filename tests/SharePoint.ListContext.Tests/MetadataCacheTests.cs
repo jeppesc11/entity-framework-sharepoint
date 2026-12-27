@@ -179,6 +179,26 @@ public sealed class MetadataCacheTests
         Assert.Equal(new Uri(Portal.CustomerSiteUrl(2)), Assert.Single(gateway.SchemaRequests).Site);
     }
 
+    /// <summary>To a user who may not see a List, SharePoint says that there is none.</summary>
+    [Fact]
+    public async Task A_query_does_not_miss_a_List_because_the_one_that_resolves_it_for_both_may_not_see_it()
+    {
+        var gateway = Portal.Fake(1);
+        var answer = new TaskCompletionSource();
+        var hidden = gateway.ForAnotherListContext();
+        hidden.HiddenList = "Lists/Customers";
+        hidden.ResolvesListsAfter = answer.Task;
+        await using var ann = Portal.Context(hidden);
+        await using var bo = Portal.Context(gateway.ForAnotherListContext());
+        var failing = ann.Customers.ToListAsync();
+        var waiting = bo.Customers.ToListAsync();
+
+        answer.SetResult();
+
+        Assert.Contains("does not exist", (await Assert.ThrowsAsync<InvalidOperationException>(() => failing)).Message);
+        Assert.Equal("Contoso", Assert.Single(await waiting).Title);
+    }
+
     [Fact]
     public async Task A_query_does_not_fail_because_the_List_Context_reading_the_shared_schema_was_disposed()
     {

@@ -95,6 +95,56 @@ public sealed class ReusedConnectionTests
         Assert.Equal([Asks, LoadsAList, Asks], sharePoint.Sent);
     }
 
+    /// <summary>
+    /// A web API may read and save as the user who calls it, such as with PnP.Core's <c>OnBehalfOfAuthenticationProvider</c>. All sign in by that one, which
+    /// asks for each request whose it is, and so whoever opened the connection must not matter.
+    /// </summary>
+    [Fact]
+    public async Task A_connection_sends_each_request_as_the_user_it_is_for()
+    {
+        var user = new AsyncLocal<string>();
+        await using var sharePoint = Serving(HttpSharePoint.ForListContexts());
+        sharePoint.User = () => user.Value!;
+
+        foreach (var name in new[] { "Ann", "Bo", "Ann" })
+        {
+            user.Value = name;
+            sharePoint.Sent.Clear();
+            sharePoint.SentAs.Clear();
+            await ReadAndSaveAsync(sharePoint, name);
+            Assert.All(sharePoint.SentAs, sent => Assert.Equal(name, sent.User));
+        }
+
+        Assert.Equal([Asks, "_api/$batch"], sharePoint.Sent); // Over the connection that Bo used, and Ann opened.
+    }
+
+    [Fact]
+    public async Task Requests_of_many_users_at_the_same_time_are_each_sent_as_their_own()
+    {
+        var user = new AsyncLocal<string>();
+        await using var sharePoint = Serving(HttpSharePoint.ForListContexts());
+        sharePoint.User = () => user.Value!;
+
+        await Task.WhenAll(Enumerable.Range(0, 200).Select(number => Task.Run(async () =>
+        {
+            user.Value = $"user{number % 20}.";
+            await ReadAndSaveAsync(sharePoint, user.Value);
+        })));
+
+        var theirs = sharePoint.SentAs.Where(sent => sent.Body.Contains("user", StringComparison.Ordinal)).ToList();
+        Assert.Equal(400, theirs.Count); // A query and a save each. Opening the Site and loading the List say nothing of whom they are for.
+        Assert.All(theirs, sent => Assert.Contains(sent.User!, sent.Body));
+        Assert.InRange(sharePoint.Sent.Count, 402, 700); // Most came over a connection that another had opened.
+    }
+
+    private static async Task ReadAndSaveAsync(HttpSharePoint sharePoint, string name)
+    {
+        await using var context = sharePoint.CreateListContext();
+        await context.Notes.Where(note => note.Title == name).ToListAsync();
+        context.Notes.Add(new Note { Title = name });
+        await context.SaveChangesAsync();
+    }
+
     /// <summary>It may open each context for one user, whom nobody else may read as.</summary>
     [Fact]
     public async Task What_a_factory_of_the_applications_own_opens_is_handed_on_to_nobody()
@@ -129,7 +179,9 @@ public sealed class ReusedConnectionTests
         var notes = ListOf(NotesId, ("Title", FieldType.Text), ("Amount", FieldType.Number));
         var comments = ListOf(Guid.NewGuid(), ("Title", FieldType.Text), ("CommentNote", FieldType.Lookup));
         sharePoint.Items = """{"_ObjectType_":"SP.ListItem","Id":1,"Title":"A","Amount":2.5}""";
-        sharePoint.Answer = request => (HttpStatusCode.OK, request.Url.Contains("NoteComments", StringComparison.Ordinal) ? comments : notes);
+        sharePoint.Answer = request => request.Method == "POST"
+            ? (HttpStatusCode.Created, """{"odata.etag":"\"1\"","Id":2}""")
+            : (HttpStatusCode.OK, request.Url.Contains("NoteComments", StringComparison.Ordinal) ? comments : notes);
         sharePoint.AnswerAlone = path => path.EndsWith(LoadsAList, StringComparison.Ordinal) ? (HttpStatusCode.OK, $$"""{"value":[{{notes}}]}""") : null;
         return sharePoint;
     }

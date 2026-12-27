@@ -84,3 +84,40 @@ internal sealed class SharedTask<T>
         return work;
     }
 }
+
+/// <summary>How callers share work that is kept.</summary>
+internal static class SharedTask
+{
+    /// <inheritdoc cref="WaitAsync{T}(Func{ValueTuple{SharedTask{T}, bool}}, Func{T, bool}, CancellationToken)" />
+    public static Task<T> WaitAsync<T>(Func<(SharedTask<T> Work, bool IsOwn)> findOrKeep, CancellationToken cancellationToken) =>
+        WaitAsync(findOrKeep, _ => true, cancellationToken);
+
+    /// <summary>
+    /// The result of work that is kept for every List Context. It runs over the connections of the one that asked first, and as the user that one signs
+    /// in as. So it may fail, or lack something, for what is wrong with that one alone: it was disposed, its Site refuses, or its user may not see what
+    /// this caller's may. When another's will not do, this caller looks once more, and keeps work of its own, unless yet another was quicker.
+    /// </summary>
+    /// <param name="findOrKeep">Finds the work, or makes and keeps it. <c>IsOwn</c> tells which.</param>
+    /// <param name="willDo">Whether another's result has what this caller needs.</param>
+    /// <param name="cancellationToken">Ends the waiting, not the work.</param>
+    public static async Task<T> WaitAsync<T>(
+        Func<(SharedTask<T> Work, bool IsOwn)> findOrKeep, Func<T, bool> willDo, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var (work, isOwn) = findOrKeep();
+        try
+        {
+            var result = await work.WaitAsync(cancellationToken).ConfigureAwait(false);
+            if (isOwn || willDo(result))
+            {
+                return result;
+            }
+        }
+        catch (Exception error) when (!isOwn && !cancellationToken.Caused(error))
+        {
+            // Another's, so it says nothing of what this caller would get.
+        }
+
+        return await findOrKeep().Work.WaitAsync(cancellationToken).ConfigureAwait(false);
+    }
+}

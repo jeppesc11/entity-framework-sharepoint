@@ -74,6 +74,23 @@ public sealed class SiteTemplatesTests
         Assert.Single(opens);
     }
 
+    /// <summary>Whoever asks first opens it for all who wait, and may be a user whom the Site refuses.</summary>
+    [Fact]
+    public async Task A_copy_does_not_fail_because_the_one_it_waits_for_could_not_open_the_template()
+    {
+        var templates = new SiteTemplates<Template>(Lifetime, new Clock());
+        var opened = new TaskCompletionSource<Template>();
+        var opens = new List<Uri>();
+        var refused = templates.CopyAsync(Site, () => opened.Task, Copy, CancellationToken.None);
+        var waiting = templates.CopyAsync(Site, () => Open(opens, Site), Copy, CancellationToken.None);
+
+        opened.SetException(new HttpRequestException("Access denied."));
+
+        await Assert.ThrowsAsync<HttpRequestException>(() => refused);
+        await waiting;
+        Assert.Single(opens);
+    }
+
     [Fact]
     public async Task A_cancelled_caller_stops_waiting_but_the_template_still_opens_for_the_next()
     {

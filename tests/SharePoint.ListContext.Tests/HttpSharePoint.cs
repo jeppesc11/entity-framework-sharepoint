@@ -47,6 +47,9 @@ internal sealed partial class HttpSharePoint : HttpMessageHandler, IAsyncDisposa
     /// <summary>The URL of every request that was sent, from the Site's, in the order they were sent. A batch is one.</summary>
     public ConcurrentQueue<string> Sent { get; } = [];
 
+    /// <summary>Whom every request was sent as, by the token it had, and what it asked for, in the order they were sent.</summary>
+    public ConcurrentQueue<(string? User, string Body)> SentAs { get; } = [];
+
     /// <summary>Every request of every batch, in the order they were sent.</summary>
     public List<BatchedRequest> Batched { get; } = [];
 
@@ -73,6 +76,9 @@ internal sealed partial class HttpSharePoint : HttpMessageHandler, IAsyncDisposa
 
     /// <summary>Whether signing in fails from now on, as when a certificate has expired.</summary>
     public bool RefusesSignIn { get; set; }
+
+    /// <summary>Whom a request is signed in as. It is asked for each.</summary>
+    public Func<string> User { get; set; } = () => "app";
 
     /// <summary>Opens the Site.</summary>
     /// <param name="withListContext">Whether <c>AddListContext</c> is called too, which puts the library's handlers in PnP.Core's pipeline.</param>
@@ -107,6 +113,7 @@ internal sealed partial class HttpSharePoint : HttpMessageHandler, IAsyncDisposa
     {
         var path = request.RequestUri!.AbsolutePath;
         Sent.Enqueue(Uri.UnescapeDataString(path)[(Site.AbsolutePath.Length + 1)..]);
+        SentAs.Enqueue((request.Headers.Authorization?.Parameter, request.Content is { } content ? await content.ReadAsStringAsync(cancellationToken) : ""));
         if (path.EndsWith("/_vti_bin/client.svc/ProcessQuery", StringComparison.Ordinal))
         {
             // What it answers comes after the number of the query it answers.
@@ -127,7 +134,11 @@ internal sealed partial class HttpSharePoint : HttpMessageHandler, IAsyncDisposa
         }
 
         var requests = Parts(await request.Content!.ReadAsStringAsync(cancellationToken)).ToList();
-        Batched.AddRange(requests);
+        lock (Batched)
+        {
+            Batched.AddRange(requests);
+        }
+
         if (RefusesBatches is { } refusal)
         {
             var refused = Json(Error("-1, Microsoft.SharePoint.Client.InvalidClientQueryException", "Refused."));
@@ -198,11 +209,12 @@ internal sealed partial class HttpSharePoint : HttpMessageHandler, IAsyncDisposa
 
     private sealed class SignedIn(HttpSharePoint sharePoint) : IAuthenticationProvider
     {
-        public Task AuthenticateRequestAsync(Uri resource, HttpRequestMessage request) => GetAccessTokenAsync(resource);
+        public async Task AuthenticateRequestAsync(Uri resource, HttpRequestMessage request) =>
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", await GetAccessTokenAsync(resource));
 
         public Task<string> GetAccessTokenAsync(Uri resource, string[] scopes) => GetAccessTokenAsync(resource);
 
         public Task<string> GetAccessTokenAsync(Uri resource) =>
-            sharePoint.RefusesSignIn ? throw new InvalidOperationException("The certificate has expired.") : Task.FromResult("token");
+            sharePoint.RefusesSignIn ? throw new InvalidOperationException("The certificate has expired.") : Task.FromResult(sharePoint.User());
     }
 }
