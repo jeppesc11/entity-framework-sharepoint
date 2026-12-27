@@ -375,6 +375,48 @@ public sealed class ReverseWalkTests
         Assert.Empty(gateway.Requests);
     }
 
+    /// <summary>
+    /// The walk asks for the id as the item's own. It does not find an item that is gone, so an id that is enough by itself is a key whatever the walk finds,
+    /// and one that is not is asked of the items whose lookup leads to none.
+    /// </summary>
+    [Fact]
+    public async Task A_walked_condition_may_be_joined_by_Or_to_one_on_the_id_that_the_lookup_holds()
+    {
+        var (gateway, orders, accounts) = Accounts.Fake();
+        accounts.Row(3, ("Title", "Contoso"), ("Revenue", 2000d));
+        orders.Row(1, ("Title", "O1"), ("OrderAccount", Relations.Lookup(3)));
+        await using var context = Accounts.Context(gateway);
+        long[] ids = [3, 9];
+
+        await context.Orders.Where(o => o.Account!.Revenue > 1000 || ids.Contains(o.AccountId!.Value)).ToListAsync();
+        await context.Orders.Where(o => (o.Account!.Revenue == null && o.Account.Id == 9) || o.Account!.Tier == AccountTier.Gold).ToListAsync();
+
+        var sent = gateway.CamlRequests.Select(request => XElement.Parse(request.ViewXml).Element("Query")!.Element("Where")!.Elements().Single().ToString(SaveOptions.DisableFormatting)).ToList();
+        Assert.Equal(
+            [
+                """<Or><Gt><FieldRef Name="Revenue" /><Value Type="Number">1000</Value></Gt><In><FieldRef Name="ID" /><Values><Value Type="Counter">3</Value><Value Type="Counter">9</Value></Values></In></Or>""",
+                """<In><FieldRef Name="OrderAccount" LookupId="TRUE" /><Values><Value Type="Integer">3</Value><Value Type="Integer">9</Value></Values></In>""",
+                """<Or><And><IsNull><FieldRef Name="Revenue" /></IsNull><Eq><FieldRef Name="ID" /><Value Type="Counter">9</Value></Eq></And><Eq><FieldRef Name="Tier" /><Value Type="Choice">Gold</Value></Eq></Or>""",
+                """<Or><In><FieldRef Name="OrderAccount" LookupId="TRUE" /><Values><Value Type="Integer">3</Value></Values></In>""" +
+                """<And><IsNull><FieldRef Name="Account_owshiddenversion" /></IsNull><Eq><FieldRef Name="OrderAccount" LookupId="TRUE" /><Value Type="Lookup">9</Value></Eq></And></Or>""",
+            ],
+            sent);
+    }
+
+    /// <summary>SharePoint tells whether a lookup is empty only of a view that reads it by its id.</summary>
+    [Fact]
+    public async Task A_walked_condition_joined_by_Or_to_whether_the_lookup_is_empty_throws()
+    {
+        var (gateway, _, _) = Accounts.Fake();
+        await using var context = Accounts.Context(gateway);
+
+        var error = await Assert.ThrowsAsync<NotSupportedException>(
+            () => context.Orders.Where(o => o.Account!.Revenue > 1000 || o.AccountId == null).ToQueryPlanAsync());
+
+        Assert.Contains("but for the id that a lookup to that List holds", error.Message);
+        Assert.Empty(gateway.CamlRequests);
+    }
+
     [Fact]
     public async Task An_empty_collection_of_values_leaves_a_walked_filter_as_it_is()
     {

@@ -11,8 +11,17 @@ namespace SharePoint.Lists.Planning;
 /// </summary>
 internal sealed partial class QueryPlanner
 {
-    /// <summary>A condition on the Referenced List of <paramref name="Relationship"/>, with its columns on that List.</summary>
+    /// <summary>
+    /// A condition on the Referenced List of <paramref name="Relationship"/>, with its columns on that List, and <see cref="HeldId"/> for the id that the
+    /// lookup to it holds.
+    /// </summary>
     private sealed record ReverseWalkFilter(Relationship Relationship, Filter Filter);
+
+    /// <summary>
+    /// The id that the lookup to the walked List holds, as in <c>o.Customer!.Stage == "New" || ids.Contains(o.CustomerId)</c>. On that List it is the item's own
+    /// id. But a lookup also keeps the id of an item that is gone, which no walk finds.
+    /// </summary>
+    private static readonly FilterColumn HeldId = new("the id that the lookup holds", ValueKind.Lookup, IsNullable: true) { LookupId = true };
 
     /// <summary>
     /// Splits the conditions joined by <c>And</c> at the top of the query's filter into those that run in the query on the
@@ -54,7 +63,15 @@ internal sealed partial class QueryPlanner
 
     /// <summary>A condition on the items that a Relationship leads to as one on their own List.</summary>
     private static Filter OnItsOwnList(Filter condition) =>
-        (condition is AnyItemFilter any ? any.Condition : condition).MapColumns(column => column with { Via = null, RelatedColumn = null });
+        (condition is AnyItemFilter any ? any.Condition : condition).MapColumns(column => column.Via is null ? HeldId : column with { Via = null, RelatedColumn = null });
+
+    /// <summary>
+    /// Whether a condition compares the id that the lookup of a Relationship holds with others. Whether it holds any is not one of them: SharePoint tells
+    /// that only of a view that reads the lookup by its id (<see cref="CamlWhere.ReadById"/>).
+    /// </summary>
+    private static bool IsOnHeldId(ColumnFilter condition, Relationship relationship) =>
+        relationship is SingleLookupRelationship lookup && condition is not NullFilter
+        && condition.Column with { IsNullable = true } == FilterColumn.LookupIdOf(lookup, isNullable: true);
 
     /// <summary>A filter matching what all of these match; <c>null</c> for none.</summary>
     private static Filter? AllOf(IEnumerable<Filter> filters) =>
@@ -67,12 +84,13 @@ internal sealed partial class QueryPlanner
     {
         var related = condition.Columns.Where(c => c.Via is not null).ToList();
         var relationships = related.Select(c => c.Via!).Distinct().ToList();
-        if (relationships.Count > 1 || related.Count < condition.Columns.Count())
+        if (relationships.Count > 1 || condition.Leaves.Any(leaf => leaf.Column.Via is null && !IsOnHeldId(leaf, relationships[0])))
         {
             throw new NotSupportedException(
                 $"The filter on Entity '{_query.Root.Name}' combines a condition on {Describe(related)}, which needs a Reverse Walk, " +
                 "with conditions on other columns or Relationships in one Or or negation. A Reverse Walk filters the " +
-                "Referenced List on its own, so its condition must stand alone: join it to the rest of the filter with &&.");
+                "Referenced List on its own, so its condition must stand alone, but for the id that a lookup to that List holds: " +
+                "join it to the rest of the filter with &&.");
         }
 
         var crossed = relationships[0];
@@ -137,11 +155,11 @@ internal sealed partial class QueryPlanner
     private async Task<QueryRequests> RequestsAfterAsync(ReverseWalkFilter walk, Filter? filter, Segment segment)
     {
         var (relationship, referenced) = (walk.Relationship, walk.Relationship.Referenced);
-        var walkFilter = await TypeAsync(walk.Filter, referenced).ConfigureAwait(false);
+        var asked = await TypeAsync(walk.Filter, referenced).ConfigureAwait(false);
         var walkCaml = CamlView.Of(
             relationship is LookupRelationship ? CamlScope.ItemsAndFolders : CamlScope.Of(referenced),
             [new(EntityModel.KeyColumnName), new(relationship.ReferencedColumn)],
-            walkFilter);
+            asked.MapColumns(column => column == HeldId ? FilterColumn.Id : column));
         var walkStep = new ReverseWalkStep(relationship, _context.SiteFor(referenced.SiteRole), walkCaml, _allowIncrementalResults);
 
         // The column of the Referencing List that holds the keys the walk collects.
@@ -156,25 +174,37 @@ internal sealed partial class QueryPlanner
         {
             Around = keys => Caml(filter, segment.Joins, keys, areKeysOfSeveral: key.HoldsSeveral),
 
-            // Of a multi-value lookup that references nothing, no item meets the condition.
-            FirstChunkAlso = relationship is not MultiLookupRelationship && MatchesMissingItem(walkFilter) ? await ResolveRelatedColumnsAsync(Unreferencing(relationship), segment).ConfigureAwait(false) : null,
+            FirstChunkAlso = Unreferencing(relationship, asked) is { } unreferencing ? await ResolveRelatedColumnsAsync(unreferencing, segment).ConfigureAwait(false) : null,
         };
         return new QueryRequests.PerWalkedKeys(
-            await WithinThresholdAsync(walkStep).ConfigureAwait(false), fetch, IsOrdered: _query.Orderings.Count > 0);
+            await WithinThresholdAsync(walkStep).ConfigureAwait(false), fetch, IsOrdered: _query.Orderings.Count > 0)
+        {
+            Known = MetById(asked).ToList(),
+        };
     }
 
     /// <summary>
-    /// The items that reference nothing, for a filter that also matches those. A related column is empty when nothing is
+    /// The items that reference nothing and that a filter matches too; <c>null</c> for none. A related column is empty when nothing is
     /// referenced, as through a Server Join's LEFT join, so a condition such as <c>!=</c> or <c>== null</c> matches them, but
     /// the walk cannot find them. Over a Lookup Relationship they are the items whose lookup leads to no item, which a Server Join
     /// tells. Over a Logical Relationship they include items whose key no item holds, which no request can ask for, so it throws.
     /// </summary>
     /// <param name="relationship">The Relationship the walk crosses.</param>
-    private NullFilter Unreferencing(Relationship relationship)
+    /// <param name="asked">The filter, on the Referenced List.</param>
+    private Filter? Unreferencing(Relationship relationship, Filter asked)
     {
-        if (relationship is LookupRelationship)
+        // Of a multi-value lookup that references nothing, no item meets the condition.
+        var missing = relationship is MultiLookupRelationship ? Filter.Nothing : AskedOfMissingItem(asked);
+        var known = MetById(asked);
+        if (missing == Filter.Nothing || missing.Implies(leaf => leaf.Column == HeldId && MetById(leaf) is { Count: > 0 } ids && ids.IsSubsetOf(known)))
         {
-            return new NullFilter(FilterColumn.ItemOf(relationship), IsNull: true);
+            return null;
+        }
+
+        if (relationship is SingleLookupRelationship lookup)
+        {
+            var held = FilterColumn.LookupIdOf(lookup, isNullable: true);
+            return Filter.Both(new NullFilter(FilterColumn.ItemOf(relationship), IsNull: true), missing.MapColumns(column => column == HeldId ? held : column));
         }
 
         var referenced = relationship.Referenced;
@@ -185,14 +215,28 @@ internal sealed partial class QueryPlanner
             "Rewrite the condition so a missing item does not match it, e.g. compare with a value rather than null, or use < and > rather than !=.");
     }
 
-    /// <summary>Whether a filter matches an item whose columns are all empty.</summary>
-    private static bool MatchesMissingItem(Filter filter) =>
+    /// <summary>What a filter asks of an item that is missing. Its columns are all empty, but the lookup may still hold its id.</summary>
+    private static Filter AskedOfMissingItem(Filter filter) =>
         filter switch
         {
-            AndFilter and => MatchesMissingItem(and.Left) && MatchesMissingItem(and.Right),
-            OrFilter or => MatchesMissingItem(or.Left) || MatchesMissingItem(or.Right),
-            NullFilter isNull => isNull.IsNull,
-            ComparisonFilter { Operator: ComparisonOperator.Neq, Column.NeqFindsEmpty: true } => true,
-            _ => false,
+            AndFilter and => Filter.Both(AskedOfMissingItem(and.Left), AskedOfMissingItem(and.Right)),
+            OrFilter or => Filter.Either(AskedOfMissingItem(or.Left), AskedOfMissingItem(or.Right)),
+            ColumnFilter { Column: var column } when column == HeldId => filter,
+            NullFilter { IsNull: true } or ComparisonFilter { Operator: ComparisonOperator.Neq, Column.NeqFindsEmpty: true } => Filter.Everything,
+            _ => Filter.Nothing,
         };
+
+    /// <summary>The ids of which a lookup has only to hold one for the filter to match, whatever the item is, and whether there still is one or not.</summary>
+    private static HashSet<object> MetById(Filter filter) =>
+        filter switch
+        {
+            AndFilter and => [.. MetById(and.Left).Intersect(MetById(and.Right))],
+            OrFilter or => [.. MetById(or.Left).Union(MetById(or.Right))],
+            ComparisonFilter { Operator: ComparisonOperator.Eq } one when one.Column == HeldId => [AsFound(one.Value)],
+            InFilter some when some.Column == HeldId => [.. some.Values.Select(AsFound)],
+            _ => [],
+        };
+
+    /// <summary>An id as a walk finds it, so that one that the filter names as a <c>long</c> is not asked for twice.</summary>
+    private static object AsFound(object id) => id is long and >= int.MinValue and <= int.MaxValue ? (int)(long)id : id;
 }

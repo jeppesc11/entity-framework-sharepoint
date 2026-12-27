@@ -113,6 +113,28 @@ internal sealed class RandomQuery(ListModel model, RandomItems items, Random ran
         return random.Next(2) == 0 ? Expression.AndAlso(one, other) : Expression.OrElse(one, other);
     }
 
+    /// <summary>What the item of a lookup holds and which it is, in one condition: x.Office.Capacity > 5 || ids.Contains(x.OfficeId).</summary>
+    private Expression OnOneLookup(Expression from, SingleLookupRelationship lookup, int depth)
+    {
+        if (depth == 0)
+        {
+            var id = lookup.IdProperty is { } own && random.Next(2) == 0
+                ? (Expression)Expression.Property(from, own)
+                : Expression.Convert(Expression.Property(Expression.Property(from, lookup.Navigation), lookup.Referenced.IdProperty), typeof(int?));
+            return random.Next(4) switch
+            {
+                0 or 1 => Related(from, lookup),
+                2 => Expression.MakeBinary(random.Pick(random.Next(4) == 0 ? Inequalities : Equalities), id, Expression.Constant(AnId(), typeof(int?))),
+                _ => Expression.Call(typeof(Enumerable), nameof(Enumerable.Contains), [typeof(int?)], Expression.Constant(new int?[] { AnId(), AnId() }), id),
+            };
+        }
+
+        var (one, other) = (OnOneLookup(from, lookup, depth - 1), OnOneLookup(from, lookup, random.Next(depth)));
+        return random.Next(3) == 0 ? Expression.AndAlso(one, other) : Expression.OrElse(one, other);
+
+        int? AnId() => random.Next(1, RandomItems.Each + RandomItems.Gone + 1);
+    }
+
     private Expression Comparison(Expression from, EntityModel entity)
     {
         // Only one that follows a lookup can be compared with null.
@@ -138,8 +160,11 @@ internal sealed class RandomQuery(ListModel model, RandomItems items, Random ran
                     : Expression.OrElse(Expression.Equal(Expression.Property(from, lookup.Navigation), none), there);
 
             // A filter follows one Relationship at most.
-            case 3 or 4 or 5 when singles.Count > 0:
+            case 3 or 4 when singles.Count > 0:
                 return Related(from, random.Pick(singles));
+
+            case 5 when lookups.Count > 0:
+                return OnOneLookup(from, random.Pick(lookups), random.Next(1, 3));
 
             default:
                 return Comparison(from, entity, random.Pick(ValuesOf(entity)));

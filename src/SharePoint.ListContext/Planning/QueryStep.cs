@@ -72,6 +72,9 @@ internal abstract record QueryRequests
     /// <param name="IsOrdered">Whether the query is ordered, which SharePoint does per request, so only within one chunk.</param>
     public sealed record PerWalkedKeys(ReverseWalkStep Walk, KeyedFetch Fetch, bool IsOrdered) : QueryRequests(Fetch.CamlTemplate)
     {
+        /// <summary>Keys that the filter names itself, and that belong to what it matches whatever the walk finds.</summary>
+        public IReadOnlyList<object> Known { get; init; } = [];
+
         public override int? Count => null;
 
         public override FilterColumn AskedInParts => Fetch.Key;
