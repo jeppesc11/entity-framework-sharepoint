@@ -1,5 +1,5 @@
 using System.Collections.Concurrent;
-using System.Linq.Expressions;
+using System.Runtime.CompilerServices;
 using PnP.Core;
 using PnP.Core.Model.SharePoint;
 using PnP.Core.QueryModel;
@@ -9,32 +9,26 @@ namespace SharePoint.Lists.Gateway;
 
 /// <summary>
 /// The production gateway: SharePoint through PnP.Core (ADR 0001), reusing its authentication, throttling and retry
-/// handling. One instance serves one List Context and holds that List Context's <see cref="PnPContext"/>s, one per
+/// handling. One instance serves one List Context and holds the <see cref="PnPCoreSite"/>s that List Context has open, one per
 /// connected Site. Every item fetch runs through <see cref="IList.LoadItemsByCamlQueryViaCsomAsync"/>. Resolving Lists, writing
 /// and looking up users are modules of their own, <see cref="PnPCoreListResolution"/>, <see cref="PnPCoreWriteBatch"/> and
 /// <see cref="PnPCoreUsers"/>, given the context of the Site.
 /// </summary>
 /// <remarks>
-/// The unit tests replace this gateway with a fake. Its writes and user lookups are tested with PnP.Core over a stubbed connection;
-/// how it reads Lists and items is verified by the integration suite, against a tenant.
+/// The unit tests replace this gateway with a fake. Its writes, its user lookups and which requests it saves are tested with PnP.Core over a stubbed
+/// connection; how it reads Lists and items is verified by the integration suite, against a tenant.
 /// </remarks>
 /// <param name="contextFactory">Returns PnP.Core's <see cref="IPnPContextFactory"/>; called only when a Site is connected.</param>
-/// <param name="metadataScope">The singleton of the service provider: the scope of the metadata cache and of the Site templates.</param>
+/// <param name="metadataScope">The singleton of the service provider: the scope of the metadata cache, of the Site templates and of the idle Sites.</param>
 internal sealed class PnPCoreSharePointGateway(Func<IPnPContextFactory> contextFactory, PnPCoreMetadataScope metadataScope) : ISharePointGateway
 {
     /// <summary>
-    /// What every List is loaded with: its id, its content types, and the field properties PnP.Core needs to read CAML results,
-    /// which are also the List's schema. With the fields loaded up front, reading the first page costs no extra Fields request.
+    /// The most Sites kept open while no List Context uses them: enough for a busy server to find one each time. One takes some 0.2 MB for each List
+    /// loaded (measured on a tenant, with 86 columns).
     /// </summary>
-    private static readonly Expression<Func<IList, object>>[] ListProperties =
-    [
-        l => l.Id,
-        l => l.ContentTypes.QueryProperties(c => c.StringId, c => c.Name),
-        l => l.Fields.QueryProperties(
-            f => f.InternalName, f => f.FieldTypeKind, f => f.TypeAsString, f => f.Title,
-            f => f.Required, f => f.ReadOnlyField, f => f.Hidden, f => f.DefaultValue, f => f.Choices, f => f.FillInChoice,
-            f => f.DisplayFormat, f => f.IsDependentLookup),
-    ];
+    private const int MostIdle = 64;
+
+    private static readonly ConditionalWeakTable<PnPCoreMetadataScope, IdleConnections<PnPCoreSite>> IdleSites = new();
 
     private readonly ConcurrentDictionary<Uri, SiteConnection> _sites = new();
 
@@ -47,17 +41,30 @@ internal sealed class PnPCoreSharePointGateway(Func<IPnPContextFactory> contextF
         // The query's token is deliberately not passed to PnP.Core: it keeps the token given to CreateAsync for every
         // later request on the context, so one cancelled query would fail every later query on the Site. Cancellation is
         // checked between requests instead. Nor does opening stop for it: the List Context shares one connection per
-        // Site among its concurrent queries. A Site the process has opened before is cloned, sending no request.
-        var context = await PnPContextTemplates.CreateAsync(contextFactory(), site, metadataScope).ConfigureAwait(false);
-        var connection = new SiteConnection(this, site, context);
+        // Site among its concurrent queries. A Site the process has opened before is idle or cloned, sending no request.
+        var factory = contextFactory();
+        var idle = IdleSitesOf(factory);
+        var opened = await idle.TakeAsync(site, OpenAsync).ConfigureAwait(false);
+        var connection = new SiteConnection(this, idle, OpenAsync, opened);
         if (!_sites.TryAdd(site, connection))
         {
-            context.Dispose();
+            idle.GiveBack(opened);
             throw new InvalidOperationException($"The SharePoint gateway is already connected to Site {site}.");
         }
 
         return connection;
+
+        async Task<PnPCoreSite> OpenAsync() => new(await PnPContextTemplates.CreateAsync(factory, site, metadataScope).ConfigureAwait(false));
     }
+
+    /// <summary>
+    /// The Sites that List Contexts have opened and are done with. Like the templates they are kept only for PnP.Core's own factory: any other may open
+    /// each for one user, and then nobody else gets them.
+    /// </summary>
+    private IdleConnections<PnPCoreSite> IdleSitesOf(IPnPContextFactory factory) =>
+        PnPContextTemplates.ClonesFromTemplates(factory)
+            ? IdleSites.GetValue(metadataScope, _ => new(PnPContextTemplates.Lifetime, MostIdle, TimeProvider.System))
+            : new(TimeSpan.Zero, most: 0, TimeProvider.System);
 
     /// <summary>
     /// Resolves the Lists in one batch that also loads each with its fields, and keeps them on the connection: a Site
@@ -65,17 +72,17 @@ internal sealed class PnPCoreSharePointGateway(Func<IPnPContextFactory> contextF
     /// </summary>
     /// <remarks>
     /// A List Context that finds a Site's List ids and schemas already in the process-wide metadata cache never resolves
-    /// them, so it still loads each List it queries once, by id, on its own connection: PnP.Core lists belong to one
+    /// them. If no idle connection was left for it, it loads each List it queries once, by id, on its own: PnP.Core lists belong to one
     /// <see cref="PnPContext"/>, and the cache holds only ids and schemas.
     /// </remarks>
     public async Task<IReadOnlyList<ResolvedList>> ResolveListsAsync(Uri site, IReadOnlyList<ListIdentity> lists, CancellationToken cancellationToken)
     {
-        var connection = Connected(site);
-        var resolved = await PnPCoreListResolution.ResolveListsAsync(connection.Context, lists, ListProperties, cancellationToken)
+        var open = Connected(site).Site;
+        var resolved = await PnPCoreListResolution.ResolveListsAsync(open.Context, lists, PnPCoreSite.ListProperties, cancellationToken)
             .ConfigureAwait(false);
         foreach (var (_, list) in resolved)
         {
-            connection.Loaded(list);
+            open.Loaded(list);
         }
 
         return resolved.Select(r => r.Resolved).ToList();
@@ -84,21 +91,14 @@ internal sealed class PnPCoreSharePointGateway(Func<IPnPContextFactory> contextF
     public async Task<ListSchema> LoadSchemaAsync(Uri site, ResolvedList list, bool again, CancellationToken cancellationToken)
     {
         var connection = Connected(site);
-        if (!again || !connection.Has(list.Id))
+        if (again)
         {
-            return SchemaOf(await connection.GetListAsync(list.Id, cancellationToken).ConfigureAwait(false));
+            cancellationToken.ThrowIfCancellationRequested();
+            await connection.ForgetAsync(list.Id).ConfigureAwait(false);
         }
 
-        // Through a context of its own, which knows nothing of the List yet: the connection's list keeps the fields it was
-        // loaded with, and may be in use by a query still streaming. Opening it is a clone of the Site's template.
-        cancellationToken.ThrowIfCancellationRequested();
-        using var context = await PnPContextTemplates.CreateAsync(contextFactory(), site, metadataScope).ConfigureAwait(false);
-        return SchemaOf(await LoadListAsync(context, site, list.Id).ConfigureAwait(false));
+        return SchemaOf(await connection.Site.GetListAsync(list.Id, cancellationToken).ConfigureAwait(false));
     }
-
-    private static async Task<IList> LoadListAsync(PnPContext context, Uri site, Guid id) =>
-        await context.Web.Lists.GetByIdAsync(id, ListProperties).ConfigureAwait(false)
-        ?? throw new InvalidOperationException($"List {id} does not exist on Site {site}.");
 
     private static ListSchema SchemaOf(IList list) =>
         new(list.Fields.AsRequested()
@@ -134,18 +134,19 @@ internal sealed class PnPCoreSharePointGateway(Func<IPnPContextFactory> contextF
         typeAsString is "LookupMulti" or "UserMulti" or ColumnSchema.MultiTaxonomyType;
 
     public async Task<IReadOnlyList<int?>> EnsureUsersAsync(Uri site, IReadOnlyList<string> names, CancellationToken cancellationToken) =>
-        await PnPCoreUsers.EnsureAsync(Connected(site).Context, names, cancellationToken).ConfigureAwait(false);
+        await PnPCoreUsers.EnsureAsync(Connected(site).Site.Context, names, cancellationToken).ConfigureAwait(false);
 
     /// <remarks>PnP.Core reads a Web's regional settings when it opens a context, and copies them to its clones.</remarks>
     public Task<SiteTimeZone> GetTimeZoneAsync(Uri site, CancellationToken cancellationToken)
     {
-        var zone = Connected(site).Context.Web.RegionalSettings.TimeZone;
+        var zone = Connected(site).Site.Context.Web.RegionalSettings.TimeZone;
         return Task.FromResult(new SiteTimeZone(site, zone.Id, zone.GetTimeZoneInfo));
     }
 
     public async Task<CamlQueryPage> ExecuteCamlQueryAsync(CamlQueryRequest request, CancellationToken cancellationToken)
     {
-        var list = await Connected(request.Site).GetListAsync(request.ListId, cancellationToken).ConfigureAwait(false);
+        var open = Connected(request.Site).Site;
+        var list = await open.GetListAsync(request.ListId, cancellationToken).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
 
         // PnP.Core merges every page into the list's Items and never removes values from an item, so each page starts
@@ -173,13 +174,14 @@ internal sealed class PnPCoreSharePointGateway(Func<IPnPContextFactory> contextF
 
         var rows = result.Items.Select(item => new SharePointRow(item.Id, Snapshot(item.Values))).ToList();
         list.Items.Clear();
+        await open.LetGoOfAnswersAsync().ConfigureAwait(false);
         return new CamlQueryPage(rows, result.PagingInfo);
     }
 
     public async Task<IReadOnlyList<WriteResponse>> SendWriteBatchAsync(Uri site, IReadOnlyList<WriteRequest> requests, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        return await PnPCoreWriteBatch.SendAsync(() => Connected(site).Context, requests).ConfigureAwait(false);
+        return await PnPCoreWriteBatch.SendAsync(() => Connected(site).Site.Context, requests).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -214,48 +216,36 @@ internal sealed class PnPCoreSharePointGateway(Func<IPnPContextFactory> contextF
             ? connection
             : throw new InvalidOperationException($"The SharePoint gateway is not connected to Site {site}.");
 
-    /// <summary>One Site's <see cref="PnPContext"/>, and the PnP.Core lists loaded through it.</summary>
-    private sealed class SiteConnection(PnPCoreSharePointGateway gateway, Uri site, PnPContext context) : IDisposable
+    /// <summary>A Site for as long as the List Context has it open. Then it is idle.</summary>
+    private sealed class SiteConnection(
+        PnPCoreSharePointGateway gateway, IdleConnections<PnPCoreSite> idle, Func<Task<PnPCoreSite>> open, Opened<PnPCoreSite> opened) : IDisposable
     {
-        // A PnP.Core list belongs to the context it was loaded through, so lists are kept per connection, never shared.
-        private readonly ConcurrentDictionary<Guid, IList> _lists = new();
+        private Opened<PnPCoreSite> _opened = opened;
 
-        public PnPContext Context { get; } = context;
+        public PnPCoreSite Site => _opened.Connection;
 
         /// <summary>
-        /// Keeps a list loaded with <see cref="ListProperties"/> through this connection's context, if its fields and content
-        /// types came back: a list without them would yield an empty schema, which the metadata cache would keep. One without them is
-        /// loaded again by id when first used.
+        /// Has the List loaded as it is now when it is next used, by this List Context and by those that come after it, and not as a connection loaded
+        /// it before. If this one has, it takes a new context, which is a clone of the Site's template.
         /// </summary>
-        public void Loaded(IList list)
+        public async Task ForgetAsync(Guid list)
         {
-            if (list.IsPropertyAvailable(l => l.Fields) && list.Fields.Requested &&
-                list.IsPropertyAvailable(l => l.ContentTypes) && list.ContentTypes.Requested)
+            idle.Forget(_opened.Site);
+            if (Site.Has(list))
             {
-                _lists.TryAdd(list.Id, list);
+                var old = _opened;
+                _opened = await idle.OpenAsync(old.Site, open).ConfigureAwait(false);
+                idle.GiveBack(old);
             }
-        }
-
-        /// <summary>Whether the connection has loaded the list, and so would return it as it was then.</summary>
-        public bool Has(Guid id) => _lists.ContainsKey(id);
-
-        public async Task<IList> GetListAsync(Guid id, CancellationToken cancellationToken)
-        {
-            if (_lists.TryGetValue(id, out var list))
-            {
-                return list;
-            }
-
-            cancellationToken.ThrowIfCancellationRequested();
-            list = await LoadListAsync(Context, site, id).ConfigureAwait(false);
-            return _lists.GetOrAdd(id, list);
         }
 
         public void Dispose()
         {
-            gateway._sites.TryRemove(new KeyValuePair<Uri, SiteConnection>(site, this));
-            _lists.Clear();
-            Context.Dispose();
+            // Given back twice, it would go to two List Contexts at the same time.
+            if (gateway._sites.TryRemove(new KeyValuePair<Uri, SiteConnection>(_opened.Site, this)))
+            {
+                idle.GiveBack(_opened);
+            }
         }
     }
 }

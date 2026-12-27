@@ -1,6 +1,4 @@
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Options;
 using PnP.Core.Services;
 using SharePoint.Lists.Gateway;
 
@@ -28,7 +26,7 @@ public sealed class PnPContextTemplatesTests
     public async Task A_factory_of_its_own_opens_every_context_itself_even_one_derived_from_PnP_Cores()
     {
         await using var services = PnPCore();
-        var derived = ActivatorUtilities.CreateInstance<DerivedFactory>(services);
+        var derived = ActivatorUtilities.CreateInstance<DerivedContextFactory>(services);
 
         Assert.False(PnPContextTemplates.ClonesFromTemplates(derived));
     }
@@ -40,13 +38,4 @@ public sealed class PnPContextTemplatesTests
         services.AddPnPCore(options => options.DisableTelemetry = true);
         return services.BuildServiceProvider();
     }
-
-    private sealed class DerivedFactory(
-        ILogger<PnPContext> logger,
-        SharePointRestClient sharePointRestClient,
-        MicrosoftGraphClient microsoftGraphClient,
-        IOptions<PnPContextFactoryOptions> contextOptions,
-        IOptions<PnPGlobalSettingsOptions> globalOptions,
-        EventHub eventHub)
-        : PnPContextFactory(logger, sharePointRestClient, microsoftGraphClient, contextOptions, globalOptions, eventHub);
 }

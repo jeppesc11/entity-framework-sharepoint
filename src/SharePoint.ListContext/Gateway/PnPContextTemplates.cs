@@ -26,7 +26,8 @@ namespace SharePoint.Lists.Gateway;
 /// <para>
 /// A clone also sends its requests through the template's HTTP clients, from the <see cref="IHttpClientFactory"/>. A
 /// template is kept for <see cref="Lifetime"/>, the default lifetime of that factory's handlers, so a clone's handler is
-/// at most about twice that old when the clone is made, where a new context's is at most that old. The values a
+/// at most about twice that old when the clone is made, where a new context's is at most that old. A clone is handed on
+/// for as long again (<see cref="IdleConnections{T}"/>). The values a
 /// template copies (Web and Site ids, the Site's URL casing, regional settings) change only when the Site is recreated,
 /// which also invalidates the list ids in the metadata cache; PnP.Core reads regional settings only to write items. A
 /// replaced template is left to the garbage collector: <see cref="PnPContext.Dispose()"/> frees nothing.

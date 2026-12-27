@@ -206,7 +206,7 @@ public sealed class PnPCoreGatewayTests
     {
         await using var sharePoint = await HttpSharePoint.ConnectAsync();
         sharePoint.Answer = request => Found(request.Url);
-        sharePoint.AnswerAlone = Found;
+        sharePoint.AnswerAlone = url => Found(url);
 
         var resolved = await sharePoint.Gateway.ResolveListsAsync(HttpSharePoint.Site, [.. lists.Select(ListIdentity.Url)], CancellationToken.None);
 

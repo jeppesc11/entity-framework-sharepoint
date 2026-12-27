@@ -303,8 +303,8 @@ Expected requests: 1 (one per step, and one per further page of a step's items, 
 To see that of every query while your application runs, and what every save sends, log the categories `SharePoint.Lists.Query` and `SharePoint.Lists.Save` at `Debug`. They
 then have the values that a query filters on, but never those that you save. Turn `Debug` on for these two only: PnP.Core's own log has the saved values.
 
-Queries go to SharePoint through CSOM, and saves through its REST API. The first query of a context on a List also reads which columns the List has, and the first on a Site
-opens the Site. Neither the plan nor the log counts those requests.
+Queries go to SharePoint through CSOM, and saves through its REST API. The first query on a Site also opens it, and reads which columns its Lists have. A context that is disposed
+hands that on to the next one on the Site, for up to two minutes. Neither the plan nor the log counts those requests.
 
 ## When SharePoint is busy
 

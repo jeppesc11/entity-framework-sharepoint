@@ -19,7 +19,8 @@ internal interface ISharePointGateway
     /// <summary>
     /// Connects to a Site: the PnP.Core gateway creates the Site's <c>PnPContext</c> from <c>IPnPContextFactory</c>.
     /// Every other operation on a Site needs an open connection to it. The List Context connects lazily, at most once
-    /// per Site, and disposes its connections when it is disposed.
+    /// per Site, and disposes its connections when it is disposed, each once no request to its Site is under way: the PnP.Core gateway
+    /// then keeps what it opened for the next List Context.
     /// </summary>
     Task<IDisposable> ConnectAsync(Uri site, CancellationToken cancellationToken);
 
@@ -36,8 +37,8 @@ internal interface ISharePointGateway
     /// <param name="site">The Site.</param>
     /// <param name="list">The List, resolved on that Site.</param>
     /// <param name="again">
-    /// Whether to read the schema as it is in SharePoint now, never one the connection has kept: a long-lived List Context
-    /// may have loaded the List before its schema changed.
+    /// Whether to read the schema as it is in SharePoint now, never one the connection has kept: it may have loaded the List
+    /// before its schema changed, for this List Context or for one before it.
     /// </param>
     /// <param name="cancellationToken">Cancels the load before it is sent.</param>
     Task<ListSchema> LoadSchemaAsync(Uri site, ResolvedList list, bool again, CancellationToken cancellationToken);

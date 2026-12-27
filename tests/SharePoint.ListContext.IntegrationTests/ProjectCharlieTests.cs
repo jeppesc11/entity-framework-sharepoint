@@ -1,4 +1,5 @@
 using Microsoft.Extensions.DependencyInjection;
+using PnP.Core.Services;
 
 namespace SharePoint.Lists.IntegrationTests;
 
@@ -75,6 +76,43 @@ public sealed class ProjectCharlieTests(ITestOutputHelper output) : IAsyncLifeti
         await using var second = _tenant.Scope();
         var later = second.ServiceProvider.GetRequiredService<CharlieContext<Small>>();
         Assert.Equal(51, (await later.Customers.ToListAsync()).Count);
+    }
+
+    [TenantFact]
+    public async Task The_next_List_Context_on_a_Site_sends_nothing_but_its_queries()
+    {
+        var sent = new SentRequests();
+        await using var tenant = new Tenant(output, services => services.AddHttpClient(nameof(SharePointRestClient)).AddHttpMessageHandler(() => new Counting(sent)));
+
+        Assert.Equal((51, 4), await ReadAsync()); // It opens the Site with two requests, and finds and loads its Lists with one.
+        Assert.Equal((51, 1), await ReadAsync());
+        Assert.Equal((51, 1), await ReadAsync());
+
+        async Task<(int Customers, int Requests)> ReadAsync()
+        {
+            var before = sent.Count;
+            await using var charlie = tenant.Charlie<Small>();
+            return ((await charlie.Customers.ToListAsync()).Count, sent.Count - before);
+        }
+    }
+
+    [TenantFact]
+    public async Task List_Contexts_that_follow_each_other_several_at_a_time_each_read_what_they_ask_for()
+    {
+        // Each takes over the connection of one that is done with it, and PnP.Core keeps what a query read on that.
+        await using var charlie = _tenant.Charlie<Large>();
+        var orders = (await charlie.Orders.ToListAsync()).ToDictionary(o => o.Id, o => (o.Title, o.CustomerId));
+
+        await Parallel.ForEachAsync(Enumerable.Range(0, 200), new ParallelOptions { MaxDegreeOfParallelism = 8 }, async (seed, _) =>
+        {
+            var random = new Random(seed);
+            var ids = orders.Keys.OrderBy(_ => random.Next()).Take(20).Order().ToList();
+            await using var context = _tenant.Charlie<Large>();
+
+            var found = await context.Orders.Where(o => ids.Contains(o.Id)).ToListAsync();
+
+            Assert.Equal(ids.Select(id => (id, orders[id].Title, orders[id].CustomerId)), found.OrderBy(o => o.Id).Select(o => (o.Id, o.Title, o.CustomerId)));
+        });
     }
 
     [TenantFact]
@@ -427,5 +465,24 @@ public sealed class ProjectCharlieTests(ITestOutputHelper output) : IAsyncLifeti
         Assert.Equal(50, rows.Count);
         Assert.All(rows.Where(r => r.CustomerId is not null),
             r => Assert.Equal(customers[r.CustomerId!.Value].CustomerName, r.Name));
+    }
+
+    private sealed class SentRequests
+    {
+        private int _count;
+
+        public int Count => Volatile.Read(ref _count);
+
+        public void Add() => Interlocked.Increment(ref _count);
+    }
+
+    /// <summary>Counts every request that PnP.Core sends to SharePoint.</summary>
+    private sealed class Counting(SentRequests sent) : DelegatingHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            sent.Add();
+            return base.SendAsync(request, cancellationToken);
+        }
     }
 }

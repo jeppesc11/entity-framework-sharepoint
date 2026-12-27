@@ -4,7 +4,7 @@ namespace SharePoint.Lists.Gateway;
 
 /// <summary>
 /// The gateway as one List Context sees it: before the first operation on a Site it connects to that Site, once,
-/// and it disposes every connection it opened when the List Context is disposed.
+/// and it disposes every connection it opened when the List Context is disposed, though not before a request under way on it is answered.
 /// Sites a query never touches are never connected to.
 /// It sends each Site one request at a time, whatever runs concurrently on the List Context: a <c>PnPContext</c> is not
 /// thread-safe, and PnP.Core keeps the items a query read on its list, where another query on the List would clear or
@@ -63,7 +63,7 @@ internal sealed class SiteConnections(ISharePointGateway gateway) : ISharePointG
 
     public void Dispose()
     {
-        List<SharedTask<IDisposable>> connections;
+        List<KeyValuePair<Uri, SharedTask<IDisposable>>> connections;
         lock (_sync)
         {
             if (_disposed)
@@ -72,16 +72,30 @@ internal sealed class SiteConnections(ISharePointGateway gateway) : ISharePointG
             }
 
             _disposed = true;
-            connections = [.. _connections.Values];
+            connections = [.. _connections];
             _connections.Clear();
         }
 
-        foreach (var connection in connections)
+        foreach (var (site, connection) in connections)
         {
             // One still opening is released once it is open.
-            connection.WhenDone(open => open.Dispose());
+            connection.WhenDone(open => _ = ReleaseAsync(site, open));
         }
     }
+
+    /// <summary>
+    /// Disposes a connection when its turn comes. The gateway hands on what it has opened to the next List Context, and one that was cancelled may leave a
+    /// request behind, such as one for a schema that others wait for.
+    /// </summary>
+    private Task<bool> ReleaseAsync(Uri site, IDisposable connection) =>
+        InTurnAsync(
+            site,
+            () =>
+            {
+                connection.Dispose();
+                return Task.FromResult(true);
+            },
+            CancellationToken.None);
 
     /// <summary>Sends a request over the connection to its Site, opened if need be, when its turn comes.</summary>
     private async Task<T> RequestAsync<T>(Uri site, Func<Task<T>> request, CancellationToken cancellationToken)

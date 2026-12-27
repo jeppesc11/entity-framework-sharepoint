@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
@@ -18,7 +19,7 @@ internal sealed partial class HttpSharePoint : HttpMessageHandler, IAsyncDisposa
 
     private readonly ServiceProvider _services;
 
-    private HttpSharePoint(bool withListContext)
+    private HttpSharePoint(bool withListContext, Action<IServiceCollection>? register = null)
     {
         var services = new ServiceCollection();
         services.AddLogging();
@@ -35,6 +36,7 @@ internal sealed partial class HttpSharePoint : HttpMessageHandler, IAsyncDisposa
         }
 
         services.AddHttpClient(nameof(SharePointRestClient)).ConfigurePrimaryHttpMessageHandler(() => this);
+        register?.Invoke(services);
         _services = services.BuildServiceProvider();
         Gateway = new PnPCoreSharePointGateway(_services.GetRequiredService<IPnPContextFactory>, new PnPCoreMetadataScope());
     }
@@ -42,14 +44,23 @@ internal sealed partial class HttpSharePoint : HttpMessageHandler, IAsyncDisposa
     /// <summary>The production gateway, connected to <see cref="Site"/>.</summary>
     public PnPCoreSharePointGateway Gateway { get; }
 
+    /// <summary>The URL of every request that was sent, from the Site's, in the order they were sent. A batch is one.</summary>
+    public ConcurrentQueue<string> Sent { get; } = [];
+
     /// <summary>Every request of every batch, in the order they were sent.</summary>
     public List<BatchedRequest> Batched { get; } = [];
 
     /// <summary>Answers one request of a batch with its status and, unless empty, a JSON body.</summary>
     public Func<BatchedRequest, (HttpStatusCode Status, string Json)> Answer { get; set; } = _ => (HttpStatusCode.NoContent, "");
 
-    /// <summary>When set, answers a request that PnP.Core sends by itself, as it does the only one of a batch that reads, with its status and a JSON body.</summary>
-    public Func<string, (HttpStatusCode Status, string Json)>? AnswerAlone { get; set; }
+    /// <summary>
+    /// Answers a request that PnP.Core sends by itself, as it does the only one of a batch that reads, with its status and a JSON body; <c>null</c> for one
+    /// that opens the Site.
+    /// </summary>
+    public Func<string, (HttpStatusCode Status, string Json)?> AnswerAlone { get; set; } = _ => null;
+
+    /// <summary>What every query finds: items in JSON, as CSOM has them, with a comma between.</summary>
+    public string Items { get; set; } = "";
 
     /// <summary>When set, SharePoint refuses every batch as a whole with this status.</summary>
     public HttpStatusCode? RefusesBatches { get; set; }
@@ -72,6 +83,22 @@ internal sealed partial class HttpSharePoint : HttpMessageHandler, IAsyncDisposa
         return sharePoint;
     }
 
+    /// <summary>The gateway of one more List Context of the application's, which has opened no Site yet.</summary>
+    public PnPCoreSharePointGateway CreateGateway() =>
+        new(_services.GetRequiredService<IPnPContextFactory>, _services.GetRequiredService<PnPCoreMetadataScope>());
+
+    /// <summary>One that no gateway has opened the Site of yet, for List Contexts of the application's.</summary>
+    /// <param name="register">Registers what the application has besides PnP.Core and the List Contexts.</param>
+    public static HttpSharePoint ForListContexts(Action<IServiceCollection>? register = null) => new(withListContext: true, register);
+
+    /// <summary>A List Context as the application gets one, whose Site Role is this Site.</summary>
+    public NotesContext CreateListContext(Action<ListContextOptions>? configure = null) =>
+        _services.GetRequiredService<IListContextFactory<NotesContext>>().Create(options =>
+        {
+            options.BindSiteRole("CustomerSite", Site);
+            configure?.Invoke(options);
+        });
+
     /// <summary>SharePoint's error, as a refused request of a batch carries it.</summary>
     public static string Error(string code, string message) =>
         $$$$"""{"odata.error":{"code":"{{{{code}}}}","message":{"lang":"en-US","value":"{{{{message}}}}"}}}""";
@@ -79,16 +106,23 @@ internal sealed partial class HttpSharePoint : HttpMessageHandler, IAsyncDisposa
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
         var path = request.RequestUri!.AbsolutePath;
+        Sent.Enqueue(Uri.UnescapeDataString(path)[(Site.AbsolutePath.Length + 1)..]);
+        if (path.EndsWith("/_vti_bin/client.svc/ProcessQuery", StringComparison.Ordinal))
+        {
+            // What it answers comes after the number of the query it answers.
+            var number = QueryNumber().Match(await request.Content!.ReadAsStringAsync(cancellationToken)).Groups["number"].Value;
+            return Json($$"""[{"ErrorInfo":null},{{number}},{"_ObjectType_":"SP.ListItemCollection","ListItemCollectionPosition":null,"_Child_Items_":[{{Items}}]}]""");
+        }
+
         if (!path.EndsWith("/_api/$batch", StringComparison.Ordinal))
         {
-            if (AnswerAlone is { } answer)
+            if (AnswerAlone(Uri.UnescapeDataString(path)) is var (status, json))
             {
-                var (status, json) = answer(Uri.UnescapeDataString(path));
                 return new HttpResponseMessage(status) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
             }
 
             return Json(path.EndsWith("/_api/Web", StringComparison.Ordinal)
-                ? $$$$"""{"Id":"22222222-2222-2222-2222-222222222222","Url":"{{{{Site}}}}","RegionalSettings":{"TimeZone":{"Id":93}}}"""
+                ? $$$$"""{"Id":"22222222-2222-2222-2222-222222222222","Url":"{{{{Site}}}}","RegionalSettings":{"AM":"AM","TimeZone":{"Id":93}}}"""
                 : """{"Id":"33333333-3333-3333-3333-333333333333","GroupId":"00000000-0000-0000-0000-000000000000"}""");
         }
 
@@ -144,6 +178,9 @@ internal sealed partial class HttpSharePoint : HttpMessageHandler, IAsyncDisposa
 
     [GeneratedRegex(@"^(?<method>[A-Z]+) (?<url>https://\S+) HTTP/1\.1\n(?<headers>(?:[^\n]+\n)*)(?<body>.*?)(?=^--)", RegexOptions.Multiline | RegexOptions.Singleline)]
     private static partial Regex RequestPart();
+
+    [GeneratedRegex("<Query Id=\"(?<number>[0-9]+)\"")]
+    private static partial Regex QueryNumber();
 
     public async ValueTask DisposeAsync() => await _services.DisposeAsync();
 

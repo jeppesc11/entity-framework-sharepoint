@@ -148,6 +148,25 @@ public sealed class SiteConnectionTests
         Assert.Equal(1, opening.DisposeCount);
     }
 
+    /// <summary>The gateway hands on what a connection has opened, so nobody may be using it any more.</summary>
+    [Fact]
+    public async Task Disposing_the_List_Context_while_a_request_is_under_way_disposes_the_connection_once_that_is_answered()
+    {
+        var gateway = await FakeWithKnownSchemas();
+        var answered = new TaskCompletionSource();
+        gateway.AnswersQueriesAfter = answered.Task;
+        var context = Portal.Context(gateway);
+        var query = context.Customers.ToListAsync();
+
+        await context.DisposeAsync();
+        var connection = Assert.Single(gateway.Connections, c => !c.Disposed);
+        answered.SetResult();
+
+        Assert.Equal("Contoso", Assert.Single(await query).Title);
+        await connection.Disposal.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal(1, connection.DisposeCount);
+    }
+
     /// <summary>
     /// A fake whose Lists' schemas an earlier List Context has read, so that a query connects for its own request alone rather than
     /// to read a schema, which every query on the List waits for and none can cancel.

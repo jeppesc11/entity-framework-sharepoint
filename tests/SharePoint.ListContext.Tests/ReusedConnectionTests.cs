@@ -1,0 +1,156 @@
+using System.Net;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Time.Testing;
+using PnP.Core.Model.SharePoint;
+using PnP.Core.Services;
+using SharePoint.Lists.Gateway;
+using SharePoint.Lists.Modeling;
+
+namespace SharePoint.Lists.Tests;
+
+/// <summary>
+/// The requests that one List Context saves the next, with PnP.Core over a stubbed connection: the Site it opened, and the Lists it loaded there, are
+/// handed on. Without that, every List Context takes one more request for each List it queries, for the columns PnP.Core reads the items by.
+/// </summary>
+[Collection(nameof(ReusedConnectionTests))]
+public sealed class ReusedConnectionTests
+{
+    private const string LoadsAList = "_api/web/lists";
+    private const string Asks = "_vti_bin/client.svc/ProcessQuery";
+
+    private static readonly Guid NotesId = new("11111111-1111-1111-1111-111111111111");
+
+    [Fact]
+    public async Task The_next_List_Context_on_a_Site_sends_nothing_but_its_queries()
+    {
+        await using var sharePoint = Serving(HttpSharePoint.ForListContexts());
+
+        await ReadAsync(sharePoint);
+        var first = sharePoint.Sent.ToList();
+        sharePoint.Sent.Clear();
+        await ReadAsync(sharePoint);
+        await ReadAsync(sharePoint);
+
+        Assert.Equal(["_api/Web", "_api/Site", "_api/$batch", Asks], first);
+        Assert.Equal([Asks, Asks], sharePoint.Sent);
+    }
+
+    [Fact]
+    public async Task List_Contexts_open_at_the_same_time_have_a_connection_each()
+    {
+        await using var sharePoint = Serving(HttpSharePoint.ForListContexts());
+        await using var first = sharePoint.CreateListContext();
+        await first.Notes.ToListAsync();
+        sharePoint.Sent.Clear();
+
+        await using var second = sharePoint.CreateListContext();
+        await second.Notes.ToListAsync();
+        await first.Notes.ToListAsync();
+        await second.Notes.ToListAsync();
+
+        Assert.Equal([LoadsAList, Asks, Asks, Asks], sharePoint.Sent);
+    }
+
+    /// <summary>PnP.Core's contexts are not thread-safe, so two that use the same one would get each other's answers.</summary>
+    [Fact]
+    public async Task A_connection_disposed_twice_goes_to_one_List_Context_all_the_same()
+    {
+        await using var sharePoint = Serving(HttpSharePoint.ForListContexts());
+        var notes = new ResolvedList(NotesId, ListIdentity.Url("Lists/Notes"));
+        var connection = await sharePoint.CreateGateway().ConnectAsync(HttpSharePoint.Site, CancellationToken.None);
+        connection.Dispose();
+        connection.Dispose();
+        sharePoint.Sent.Clear();
+
+        foreach (var gateway in new[] { sharePoint.CreateGateway(), sharePoint.CreateGateway() })
+        {
+            await gateway.ConnectAsync(HttpSharePoint.Site, CancellationToken.None);
+            await gateway.LoadSchemaAsync(HttpSharePoint.Site, notes, again: false, CancellationToken.None);
+        }
+
+        Assert.Equal([LoadsAList, LoadsAList], sharePoint.Sent);
+    }
+
+    /// <summary>What was loaded before has the columns as they were, whether it is idle or the List Context has loaded it itself.</summary>
+    [Fact]
+    public async Task A_List_whose_schema_is_read_again_is_loaded_again_and_nobody_gets_it_as_it_was()
+    {
+        await using var sharePoint = Serving(HttpSharePoint.ForListContexts());
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        await using var context = sharePoint.CreateListContext(options => options.UseClock(clock));
+        await context.Notes.ToListAsync();
+        await ReadAsync(sharePoint, clock);
+        sharePoint.Sent.Clear();
+
+        clock.Advance(ListContextOptions.DefaultSchemaLifetime);
+        await context.Notes.ToListAsync();
+        Assert.Equal([LoadsAList, Asks], sharePoint.Sent);
+        await context.DisposeAsync();
+        sharePoint.Sent.Clear();
+
+        // The next one gets what was loaded then. There is nothing for the one after it, though a connection has been idle since before.
+        await using var next = sharePoint.CreateListContext(options => options.UseClock(clock));
+        await next.Notes.ToListAsync();
+        await ReadAsync(sharePoint, clock);
+        Assert.Equal([Asks, LoadsAList, Asks], sharePoint.Sent);
+    }
+
+    /// <summary>It may open each context for one user, whom nobody else may read as.</summary>
+    [Fact]
+    public async Task What_a_factory_of_the_applications_own_opens_is_handed_on_to_nobody()
+    {
+        await using var sharePoint = Serving(HttpSharePoint.ForListContexts(services => services.AddTransient<IPnPContextFactory, DerivedContextFactory>()));
+        await ReadAsync(sharePoint);
+        sharePoint.Sent.Clear();
+
+        await ReadAsync(sharePoint);
+
+        Assert.Equal(["_api/Web", "_api/Site", LoadsAList, Asks], sharePoint.Sent);
+    }
+
+    /// <summary>PnP.Core keeps what a context has read until it sends its next batch, and one that is handed on may wait for minutes.</summary>
+    [Fact]
+    public async Task What_has_been_read_does_not_stay_in_memory_until_the_connection_is_used_again()
+    {
+        await using var sharePoint = Serving(HttpSharePoint.ForListContexts());
+        sharePoint.Items = $$"""{"_ObjectType_":"SP.ListItem","Id":1,"Title":"{{new string('x', 10_000_000)}}"}""";
+        await using var context = sharePoint.CreateListContext();
+        await context.Notes.ToListAsync();
+        sharePoint.Items = "";
+        var after = GC.GetTotalMemory(forceFullCollection: true);
+
+        // Whatever PnP.Core had kept is gone now.
+        await context.Notes.ToListAsync();
+        Assert.InRange(after - GC.GetTotalMemory(forceFullCollection: true), long.MinValue, 5_000_000);
+    }
+
+    private static HttpSharePoint Serving(HttpSharePoint sharePoint)
+    {
+        var notes = ListOf(NotesId, ("Title", FieldType.Text), ("Amount", FieldType.Number));
+        var comments = ListOf(Guid.NewGuid(), ("Title", FieldType.Text), ("CommentNote", FieldType.Lookup));
+        sharePoint.Items = """{"_ObjectType_":"SP.ListItem","Id":1,"Title":"A","Amount":2.5}""";
+        sharePoint.Answer = request => (HttpStatusCode.OK, request.Url.Contains("NoteComments", StringComparison.Ordinal) ? comments : notes);
+        sharePoint.AnswerAlone = path => path.EndsWith(LoadsAList, StringComparison.Ordinal) ? (HttpStatusCode.OK, $$"""{"value":[{{notes}}]}""") : null;
+        return sharePoint;
+    }
+
+    /// <summary>A List with its columns, as SharePoint gives them to PnP.Core.</summary>
+    private static string ListOf(Guid id, params (string Name, FieldType Type)[] columns)
+    {
+        var fields = columns.Select(column =>
+            $$"""{"Id":"{{Guid.NewGuid()}}","InternalName":"{{column.Name}}","Title":"{{column.Name}}","FieldTypeKind":{{(int)column.Type}},"TypeAsString":"{{column.Type}}",""" +
+            """ "Required":false,"ReadOnlyField":false,"Hidden":false,"DefaultValue":null,"IsDependentLookup":false}""");
+        return $$"""{"Id":"{{id}}","ContentTypes":[],"Fields":[{{string.Join(",", fields)}}]}""";
+    }
+
+    private static async Task ReadAsync(HttpSharePoint sharePoint, TimeProvider? clock = null)
+    {
+        await using var context = sharePoint.CreateListContext(options => options.UseClock(clock ?? TimeProvider.System));
+        var note = Assert.Single(await context.Notes.ToListAsync());
+        Assert.Equal((1, "A", 2.5), (note.Id, note.Title, note.Amount));
+    }
+
+    /// <summary>They run when no other test does, since one measures the memory of the process.</summary>
+    [CollectionDefinition(nameof(ReusedConnectionTests), DisableParallelization = true)]
+    public sealed class Alone;
+}
