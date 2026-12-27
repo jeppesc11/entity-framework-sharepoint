@@ -5,9 +5,9 @@ namespace SharePoint.Lists.Planning;
 
 /// <summary>
 /// Reverse Walks: a condition on a related List's columns that SharePoint cannot evaluate inside the query on the
-/// Referencing List, because it crosses a Logical Relationship or a multi-value lookup, or reads a related column that is not a
-/// Text column, runs on the Referenced List first. The ids or keys of the items it finds are passed, in chunks of at most 500, into the
-/// query on the Referencing List. Both requests filter on the server; no List is loaded whole.
+/// Referencing List, because it crosses a Logical Relationship or a multi-value lookup, or asks something of a related column that a
+/// Server Join does not tell, runs on the Referenced List first. The ids or keys of the items it finds are passed, in chunks of at most 500,
+/// into the query on the Referencing List. Both requests filter on the server; no List is loaded whole.
 /// </summary>
 internal sealed partial class QueryPlanner
 {
@@ -17,8 +17,8 @@ internal sealed partial class QueryPlanner
     /// <summary>
     /// Splits the conditions joined by <c>And</c> at the top of the query's filter into those that run in the query on the
     /// Referencing List, and those that need a Reverse Walk, which must all cross one Relationship and are joined into one
-    /// filter on its Referenced List. Over a Lookup Relationship, a condition runs inside the Server Join when every
-    /// related column it reads is a Text column (<see cref="FiltersThroughJoin"/>), told apart by the Referenced List's schema, and
+    /// filter on its Referenced List. Over a Lookup Relationship, a condition runs inside the Server Join when all that it asks of
+    /// related columns does (<see cref="FiltersThroughJoin"/>), told apart by the Referenced List's schema, and
     /// so does one on whether there is a related item, unless a Reverse Walk is needed anyway.
     /// </summary>
     private async Task<(Filter? Remaining, ReverseWalkFilter? Walk)> SplitOffReverseWalkAsync()
@@ -101,8 +101,9 @@ internal sealed partial class QueryPlanner
 
     private async Task<bool> NeedsReverseWalkAsync(Filter condition)
     {
-        foreach (var column in condition.Columns.Where(c => c.Via is not null))
+        foreach (var leaf in condition.Leaves.Where(l => l.Column.Via is not null))
         {
+            var column = leaf.Column;
             if (column.Via is not SingleLookupRelationship lookup)
             {
                 return true;
@@ -114,7 +115,7 @@ internal sealed partial class QueryPlanner
                 continue;
             }
 
-            if (column.RelatedColumn is null || !FiltersThroughJoin((await ColumnTypesAsync(lookup).ConfigureAwait(false))[column.RelatedColumn]))
+            if (column.RelatedColumn is null || !FiltersThroughJoin(leaf, (await ReferencedColumnsAsync(lookup).ConfigureAwait(false))[column.RelatedColumn]))
             {
                 return true;
             }

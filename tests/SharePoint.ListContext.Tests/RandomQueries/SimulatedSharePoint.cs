@@ -130,7 +130,7 @@ internal sealed class SimulatedList(Uri site, ListIdentity identity)
 
     public List<SimulatedItem> Items { get; } = [];
 
-    public void AddColumn(string name, FieldType type) => _columns.Add(new ColumnSchema(name, type));
+    public void AddColumn(string name, FieldType type) => _columns.Add(new ColumnSchema(name, type) { ResultType = type is FieldType.Calculated ? FieldType.Text : null });
 
     public void AddLookup(LookupRelationship lookup, SimulatedList target)
     {

@@ -133,9 +133,9 @@ var orders = await context.Orders
     .ToListAsync();
 ```
 
-SharePoint can join across lookup columns, and take columns with a line of text, a number, an amount or a date along from the related List. The library fetches the rest in
-further queries, and matches it itself: other types of columns, a choice among them, lookups with several values, and [relationships of your own](scaffolding.md#your-own-code),
-such as those to another Site. You write the same either way, and [the log](#seeing-what-is-sent) says which of the two it came to.
+SharePoint can join across lookup columns, and take columns with a line of text, a number, an amount or a date along from the related List, and calculated ones that give text.
+The library fetches the rest in further queries, and matches it itself: other types of columns, a choice among them, lookups with several values, and
+[relationships of your own](scaffolding.md#your-own-code), such as those to another Site. You write the same either way, and [the log](#seeing-what-is-sent) says which of the two it came to.
 
 `Include` reads every column of the related item. **A `Select` reads only the columns it names**, by each relationship those that it names by that one, so it may save a
 query. This is one, whatever other columns a customer has:
@@ -152,9 +152,9 @@ returns whole.
 - There is no lazy loading: use `Include` and `ThenInclude`, or read the related columns in a `Select`.
 - A relationship goes one way. For the orders of a customer, query the orders: `context.Orders.Where(o => o.CustomerId == customer.Id)`.
 - A filter can follow one relationship, as in `o.Customer!.City`, but not a second one from there: find the customers' ids first, and use `ids.Contains(o.CustomerId!.Value)`.
-- A filter on a related text column is part of the join. For any other type, a choice among them, and across a relationship of your own, the library finds the related items
-  first, and then asks for the items that point at them. Such a condition can be combined with others by `&&`, but by `||` only with one on the same related item. A query can
-  have it across one relationship only, and throws if it is ordered while more than 500 related items match.
+- A filter on a related text column is part of the join, and so is `==` on a calculated one that gives text. For any other type, a choice among them, and across a relationship
+  of your own, the library finds the related items first, and then asks for the items that point at them. Such a condition can be combined with others by `&&`, but by `||` only
+  with one on the same related item. A query can have it across one relationship only, and throws if it is ordered while more than 500 related items match.
 - Across a relationship of your own, `o.Product == null` is refused, and so are `!=` and `== null` on the columns of `Product`: they would find the orders without a product, which
   SharePoint cannot be asked for. `Include` the product, and look for `null` in memory.
 - A filter on `o.CustomerId`, or on `o.Customer!.Id`, goes by the id the lookup holds. `o.Customer == null` goes by the customer, as `Include` does: it finds the orders

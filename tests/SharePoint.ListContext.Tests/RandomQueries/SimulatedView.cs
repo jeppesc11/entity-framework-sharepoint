@@ -123,8 +123,13 @@ internal sealed class SimulatedView
                 return joined?.Version;
             }
 
-            // SharePoint compares a projected number or date wrongly, without an error.
-            return _joins[projected.Alias].To.Column(projected.Column).Type is FieldType.Text ? joined?.Values[projected.Column] : throw Refused(field);
+            // SharePoint compares a projected number or date wrongly, without an error, and looks for no part of what a projected calculated column gives.
+            return _joins[projected.Alias].To.Column(projected.Column).Type switch
+            {
+                FieldType.Text => joined?.Values[projected.Column],
+                FieldType.Calculated when field.Parent!.Name.LocalName is not ("Contains" or "BeginsWith") => joined?.Values[projected.Column],
+                _ => throw Refused(field),
+            };
         }
 
         if (name == EntityModel.KeyColumnName)
@@ -229,7 +234,7 @@ internal sealed class SimulatedView
         return (list.Column(column).Type, item.Values[column]) switch
         {
             (FieldType.Text or FieldType.Number or FieldType.Currency or FieldType.DateTime, null) => null,
-            (FieldType.Text, string text) => text,
+            (FieldType.Text or FieldType.Calculated, string text) => text,
             (FieldType.Number or FieldType.Currency, double number) => number.ToString("0.00000000000", CultureInfo.InvariantCulture),
             (FieldType.DateTime, DateTime instant) => Instants.TextOf(instant),
             _ => throw new InvalidOperationException($"SharePoint projects no column like '{column}' of List {list.Identity}."),

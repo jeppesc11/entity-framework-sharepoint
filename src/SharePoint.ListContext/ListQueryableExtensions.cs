@@ -227,7 +227,7 @@ public static class ListQueryableExtensions
     /// A navigation of a Lookup Relationship runs as a Server Join: one CAML query that joins the Referenced List and
     /// projects its columns. The navigation is <c>null</c> where the item references nothing, or an item that is deleted or in
     /// the recycle bin, and an item referenced by many rows is one instance within the query result. Text, Number, Currency
-    /// and DateTime columns travel through a Server Join (Projectable Columns); the included Entity's other columns are fetched
+    /// and DateTime columns, and calculated ones that give text, travel through a Server Join (Projectable Columns); the included Entity's other columns are fetched
     /// by id from the Referenced List in a follow-up step,
     /// in chunks of at most 500 ids, and merged into the same instances before they are returned. A navigation of a
     /// Logical Relationship runs as an In-Memory Join: the Referenced List, possibly on another Site, is fetched by the

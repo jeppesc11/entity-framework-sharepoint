@@ -112,6 +112,7 @@ internal sealed class PnPCoreSharePointGateway(Func<IPnPContextFactory> contextF
                 FillInChoice = IsChoice(f) && f.FillInChoice,
                 IsDateOnly = f.FieldTypeKind == FieldType.DateTime && f.DisplayFormat == (int)DateTimeFieldFormatType.DateOnly,
                 IsDependentLookup = f.FieldTypeKind == FieldType.Lookup && f.IsDependentLookup, // PnP.Core throws on reading it of another column.
+                ResultType = f.FieldTypeKind == FieldType.Calculated ? f.OutputType : null,
             })
             .ToList())
         {

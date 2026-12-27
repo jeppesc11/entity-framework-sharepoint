@@ -1,6 +1,7 @@
 using System.Linq.Expressions;
 using System.Xml.Linq;
 using PnP.Core.Model.SharePoint;
+using SharePoint.Lists.Gateway;
 using SharePoint.Lists.Modeling;
 using SharePoint.Lists.Querying;
 
@@ -20,11 +21,11 @@ namespace SharePoint.Lists.Planning;
 /// </remarks>
 internal sealed partial class QueryPlanner
 {
-    /// <summary>What <see cref="Projects"/> comes to, as the log says it.</summary>
-    public const string ProjectsOnly = "a join brings only lines of text, numbers, amounts and dates";
+    /// <summary>What <see cref="ProjectedAs"/> comes to, as the log says it.</summary>
+    public const string ProjectsOnly = "a join brings only lines of text, numbers, amounts, dates and calculated text";
 
     /// <summary>What <see cref="FiltersThroughJoin"/> comes to, as the log says it.</summary>
-    public const string FiltersOnly = "SharePoint filters through a join only by a line of text";
+    public const string FiltersOnly = "SharePoint filters through a join only by a line of text, or the whole of a calculated one";
 
     private readonly LogicalQuery _query;
     private readonly ListContext _context;
@@ -201,7 +202,7 @@ internal sealed partial class QueryPlanner
 
     /// <summary>
     /// An included lookup of one item becomes a Server Join that projects the Referenced Entity's Projectable Columns,
-    /// told apart by the Referenced List's schema (<see cref="Projects"/>). Every other column, and the ids of the
+    /// told apart by the Referenced List's schema (<see cref="ProjectedAs"/>). Every other column, and the ids of the
     /// included Entity's own lookups, come from a follow-up fetch by id. A <c>ThenInclude</c> under the include continues the
     /// same Server Join from the joined List, so a chain of Lookup Relationships is one CAML query; joins are added parent
     /// first. The join that continues over a lookup tells its id as well, unless it finds no item there.
@@ -209,16 +210,16 @@ internal sealed partial class QueryPlanner
     private async Task ServerJoinAsync(IncludeNode include, SingleLookupRelationship lookup, Segment segment, ServerJoin? parent)
     {
         // A Select may read only some of the Referenced Entity's columns.
-        var types = await ColumnTypesAsync(lookup).ConfigureAwait(false);
-        var read = types.Where(c => include.Selection.Columns.Contains(c.Key)).ToList();
-        var projected = read.Where(c => Projects(c.Value)).Select(c => (c.Key, c.Value));
+        var columns = await ReferencedColumnsAsync(lookup).ConfigureAwait(false);
+        var read = columns.Where(c => include.Selection.Columns.Contains(c.Key)).ToList();
+        var projected = read.Where(c => ProjectedAs(c.Value) is not null).Select(c => (c.Key, ProjectedAs(c.Value)!.Value));
         var join = ServerJoinOver(segment, lookup, projected, await NamesAsync(segment).ConfigureAwait(false), parent) with { Selection = include.Selection };
         segment.Joins.Add(join);
 
         var followUp = new FollowUp(
             segment,
             join,
-            include.Selection with { Columns = read.Where(c => !Projects(c.Value)).Select(c => c.Key).ToList(), NavigationIds = [] });
+            include.Selection with { Columns = read.Where(c => ProjectedAs(c.Value) is null).Select(c => c.Key).ToList(), NavigationIds = [] });
         if (!followUp.Fills.IsEmpty)
         {
             segment.FollowUps[join.Path] = followUp;
@@ -290,33 +291,41 @@ internal sealed partial class QueryPlanner
         (relationship is not LogicalRelationship logical || followUp.Fills.Columns.Any(c => c.ColumnName == logical.ReferencingKey.ColumnName));
 
     /// <summary>
-    /// Whether a Server Join projects a column of this type: SharePoint projects Text, Number, Currency and DateTime
+    /// The type a Server Join projects a column's values as; <c>null</c> if it projects none. SharePoint projects Text, Number, Currency and DateTime
     /// values as text in a fixed format the library reads exactly (invariant numbers with 15 significant digits,
-    /// as a direct read returns them too; ISO 8601 UTC dates), verified against a live tenant. Other types
-    /// come from a follow-up fetch by id.
+    /// as a direct read returns them too; ISO 8601 UTC dates), and a calculated column that gives text, but refuses one that
+    /// gives anything else, verified against a live tenant. Other types come from a follow-up fetch by id.
     /// </summary>
-    private static bool Projects(FieldType type) =>
-        type is FieldType.Text or FieldType.Number or FieldType.Currency or FieldType.DateTime;
+    private static FieldType? ProjectedAs(ColumnSchema column) =>
+        column switch
+        {
+            { Type: FieldType.Text or FieldType.Number or FieldType.Currency or FieldType.DateTime } => column.Type,
+            { Type: FieldType.Calculated, ResultType: FieldType.Text } => FieldType.Text,
+            _ => null,
+        };
 
     /// <summary>
-    /// Whether a filter on a related column of this type runs on its projected field inside the Server Join. Only Text:
+    /// Whether a condition on a related column runs on its projected field inside the Server Join. Only one on text does:
     /// SharePoint compares projected Number, Currency and DateTime values wrongly without an error (an <c>Eq</c> finds
     /// nothing, a Currency comparison finds nothing, a DateTime <c>Gt</c> acts as <c>Geq</c>), so a filter on
-    /// them takes a Reverse Walk, which compares them on their own List.
+    /// them takes a Reverse Walk, which compares them on their own List. So does one on a part of what a calculated column gives, which
+    /// SharePoint answers with an error of its database (verified on a tenant).
     /// </summary>
-    private static bool FiltersThroughJoin(FieldType type) => type is FieldType.Text;
+    private static bool FiltersThroughJoin(ColumnFilter condition, ColumnSchema column) =>
+        ProjectedAs(column) is FieldType.Text
+        && (column.Type is FieldType.Text || condition is not ComparisonFilter { Operator: ComparisonOperator.Contains or ComparisonOperator.BeginsWith });
 
     /// <summary>
-    /// The types of the Referenced Entity's columns, in model order, from the Referenced List's schema, without the Optional
+    /// The Referenced Entity's columns, in model order, with their schemas from the Referenced List, without the Optional
     /// Columns it lacks. A Lookup Relationship never leaves its Site Role, so the Referenced List is on the same Site.
     /// </summary>
-    private async Task<Dictionary<ColumnMapping, FieldType>> ColumnTypesAsync(SingleLookupRelationship lookup)
+    private async Task<Dictionary<ColumnMapping, ColumnSchema>> ReferencedColumnsAsync(SingleLookupRelationship lookup)
     {
         var referenced = lookup.Referenced;
         var (site, _, schema) = await _context.Metadata.GetAsync(referenced, _cancellationToken).ConfigureAwait(false);
         return referenced.Columns.Where(column => !referenced.Lacks(column.ColumnName, schema)).ToDictionary(
             column => column,
-            column => (schema.FindColumn(column.ColumnName) ?? throw referenced.NoSuchColumn(column, site)).Type);
+            column => schema.FindColumn(column.ColumnName) ?? throw referenced.NoSuchColumn(column, site));
     }
 
     /// <summary>
@@ -365,8 +374,8 @@ internal sealed partial class QueryPlanner
     /// <summary>
     /// Resolves the filter's columns of related Entities to the fields their Server Joins project them as. A filter on a
     /// navigation that is not included joins its List just to filter, without loading the navigation. Every related
-    /// column left in the filter is a Text column over a Lookup Relationship, or the item it leads to: any other went to a
-    /// Reverse Walk.
+    /// column left in the filter is one over a Lookup Relationship that <see cref="FiltersThroughJoin"/>, or the item it leads to: any
+    /// other went to a Reverse Walk.
     /// </summary>
     private async Task<Filter> ResolveRelatedColumnsAsync(Filter filter, Segment segment)
     {

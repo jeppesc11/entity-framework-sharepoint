@@ -25,7 +25,7 @@ internal sealed class PnPCoreSite(PnPContext context) : IDisposable
         l => l.Fields.QueryProperties(
             f => f.InternalName, f => f.FieldTypeKind, f => f.TypeAsString, f => f.Title,
             f => f.Required, f => f.ReadOnlyField, f => f.Hidden, f => f.DefaultValue, f => f.Choices, f => f.FillInChoice,
-            f => f.DisplayFormat, f => f.IsDependentLookup),
+            f => f.DisplayFormat, f => f.IsDependentLookup, f => f.OutputType),
     ];
 
     private readonly ConcurrentDictionary<Guid, IList> _lists = new();

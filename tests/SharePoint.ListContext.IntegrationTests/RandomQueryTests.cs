@@ -80,6 +80,7 @@ public sealed class RandomQueryTests(CrossSites sites) : IAsyncLifetime
             FieldType.Boolean => list.Fields.AddBooleanAsync(column.ColumnName, new FieldBooleanOptions()),
             FieldType.DateTime => list.Fields.AddDateTimeAsync(column.ColumnName, new FieldDateTimeOptions { DisplayFormat = DateTimeFieldFormatType.DateTime }),
             FieldType.Currency => list.Fields.AddCurrencyAsync(column.ColumnName, new FieldCurrencyOptions()),
+            FieldType.Calculated => list.Fields.AddCalculatedAsync(column.ColumnName, new FieldCalculatedOptions { Formula = AgencyContext.LabelFormula, OutputType = FieldType.Text }),
 
             // The ids of people too, who are made up.
             _ => list.Fields.AddNumberAsync(column.ColumnName, new FieldNumberOptions()),
@@ -92,7 +93,8 @@ public sealed class RandomQueryTests(CrossSites sites) : IAsyncLifetime
         {
             foreach (var original in items.Of(entity))
             {
-                var values = RandomItems.OwnColumnsOf(entity).ToDictionary(column => column.ColumnName, column => Written(column.Property.GetValue(original)));
+                var values = RandomItems.OwnColumnsOf(entity).Where(column => RandomItems.TypeOf(column) is not FieldType.Calculated)
+                    .ToDictionary(column => column.ColumnName, column => Written(column.Property.GetValue(original)));
                 added.Add((entity, original, await list.Items.AddBatchAsync(values.Where(value => value.Value is not null).ToDictionary(value => value.Key, value => value.Value!))));
             }
 

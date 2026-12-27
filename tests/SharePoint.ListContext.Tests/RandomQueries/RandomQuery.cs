@@ -53,7 +53,7 @@ internal sealed class RandomQuery(ListModel model, RandomItems items, Random ran
     /// <summary>Up to two columns to order by, and whether down.</summary>
     public IReadOnlyList<(PropertyInfo Property, bool Descending)> Orderings(EntityModel entity)
     {
-        var sorted = entity.Columns.Where(column => IsOrdered(column) || RandomItems.TypeOf(column) is FieldType.Text).Select(column => column.Property).ToList();
+        var sorted = entity.Columns.Where(column => IsOrdered(column) || RandomItems.TypeOf(column) is FieldType.Text or FieldType.Calculated).Select(column => column.Property).ToList();
         return Enumerable.Range(0, random.Next(3)).Select(_ => random.Pick(sorted)).Distinct().Select(property => (property, random.Next(2) == 0)).ToList();
     }
 

@@ -786,7 +786,8 @@ internal sealed class FakeSharePointGateway : ISharePointGateway
             bool hidden = false,
             string? defaultValue = null,
             bool dateOnly = false,
-            bool dependentLookup = false)
+            bool dependentLookup = false,
+            FieldType? resultType = null)
         {
             Columns.Add(new ColumnSchema(internalName, type, allowsMultipleValues, typeAsString)
             {
@@ -798,6 +799,7 @@ internal sealed class FakeSharePointGateway : ISharePointGateway
                 DefaultValue = defaultValue,
                 IsDateOnly = dateOnly,
                 IsDependentLookup = dependentLookup,
+                ResultType = resultType,
             });
             return this;
         }

@@ -40,7 +40,7 @@ internal sealed class RandomItems
         {
             foreach (var column in OwnColumnsOf(entity))
             {
-                column.Property.SetValue(instance, ValueFor(column));
+                column.Property.SetValue(instance, TypeOf(column) is FieldType.Calculated ? AgencyContext.LabelOf(instance) : ValueFor(column));
             }
         });
 

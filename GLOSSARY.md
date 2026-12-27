@@ -65,11 +65,11 @@ Following a Relationship by fetching each List separately and matching the items
 _Avoid_: Client-side join, manual join
 
 **Projectable Column**:
-A column of a Referenced List that a Server Join reads: Text, Number, Currency and DateTime columns. SharePoint projects their values as text in a fixed format, verified against a live tenant, which the library reads back into exactly the value a direct read gives. Other columns of a Referenced List are fetched separately. Only a Text Projectable Column can be filtered inside the Server Join: SharePoint compares projected Number, Currency and DateTime values wrongly without an error, so a filter on them takes a Reverse Walk.
+A column of a Referenced List that a Server Join reads: Text, Number, Currency and DateTime columns, and calculated ones that give text. SharePoint projects their values as text in a fixed format, verified against a live tenant, which the library reads back into exactly the value a direct read gives. Other columns of a Referenced List are fetched separately. Only one that holds text can be filtered inside the Server Join, and a calculated one only compared, not searched for a part: SharePoint compares projected Number, Currency and DateTime values wrongly without an error, so a filter on them takes a Reverse Walk.
 _Avoid_: Joinable column
 
 **Reverse Walk**:
-Filtering the Referenced List first and passing the matching ids or keys into the query on the Referencing List. Used when a filter crosses a Logical Relationship or a multi-value lookup, or targets a related column that is not a Text column.
+Filtering the Referenced List first and passing the matching ids or keys into the query on the Referencing List. Used when a filter crosses a Logical Relationship or a multi-value lookup, or targets a related column that cannot be filtered inside a Server Join.
 _Avoid_: Reverse traversal, key pushdown
 
 **Query Plan**:

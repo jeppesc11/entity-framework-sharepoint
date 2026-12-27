@@ -64,6 +64,9 @@ public sealed class Office
     public int Id { get; set; }
     public string? Title { get; set; }
     public string? City { get; set; }
+
+    /// <summary>What SharePoint calculates of the city, by <see cref="AgencyContext.LabelFormula"/>.</summary>
+    public string? Label { get; set; }
     public int? Capacity { get; set; }
     public DateTime? Opened { get; set; }
     public int? FrontDeskId { get; set; }
@@ -125,6 +128,7 @@ internal sealed class AgencyContext(ListContextOptions options) : ListContext(op
     /// <summary>The types of the columns that the type of their property does not tell.</summary>
     public static readonly IReadOnlyDictionary<string, FieldType> ColumnTypes = new Dictionary<string, FieldType>
     {
+        ["Label"] = FieldType.Calculated,
         ["RegionName"] = FieldType.Choice,
         ["Kind"] = FieldType.Choice,
         ["AccountId"] = FieldType.User,
@@ -134,6 +138,12 @@ internal sealed class AgencyContext(ListContextOptions options) : ListContext(op
         ["SecurityId"] = FieldType.User,
         ["SupportId"] = FieldType.User,
     };
+
+    /// <summary>The formula of an office's label, which gives text. It is not empty where the city is.</summary>
+    public const string LabelFormula = "=[City]&\"!\"";
+
+    /// <summary>What <see cref="LabelFormula"/> gives.</summary>
+    public static string LabelOf(object office) => $"{((Office)office).City}!";
 
     protected override void OnModelCreating(ListModelBuilder model)
     {
