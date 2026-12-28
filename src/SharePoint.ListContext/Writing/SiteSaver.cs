@@ -5,7 +5,7 @@ namespace SharePoint.Lists.Writing;
 /// <summary>What saving one Site's changes came to.</summary>
 /// <param name="Outcomes">The outcome of each change sent.</param>
 /// <param name="Cancelled">Whether it stopped early because the save was cancelled.</param>
-/// <param name="Stopped">Why it stopped early, if for another reason: a batch never left, got no response, or could not be applied.</param>
+/// <param name="Stopped">Why it stopped early, if for another reason: a batch never left, came to an Unknown Outcome, or could not be applied.</param>
 /// <param name="Throttled">Why the last batch that SharePoint refused each time was given up, if there was one. That does not stop a save.</param>
 internal sealed record SiteSave(IReadOnlyDictionary<PlannedChange, ChangeResult> Outcomes, bool Cancelled, Exception? Stopped, Exception? Throttled);
 
@@ -25,7 +25,7 @@ internal sealed class SiteSaver(ListContext context, Uri site, IReadOnlyList<IRe
     private Exception? _throttled;
 
     /// <summary>
-    /// Sends the batches until they are all sent, the save is cancelled, or a batch never left, got no response, or its
+    /// Sends the batches until they are all sent, the save is cancelled, or a batch never left, came to an Unknown Outcome, or its
     /// responses could not be applied: then the later batches are not sent, rather than risk more Unknown Outcomes.
     /// </summary>
     public async Task<SiteSave> SaveAsync(CancellationToken cancellationToken)
@@ -66,8 +66,8 @@ internal sealed class SiteSaver(ListContext context, Uri site, IReadOnlyList<IRe
     }
 
     /// <summary>
-    /// Sends one batch and records its changes' outcomes. Returns why the Site's save stops, when the batch never left, its
-    /// response never arrived, or its responses could not all be applied.
+    /// Sends one batch and records its changes' outcomes. Returns why the Site's save stops, when the batch never left, one of its
+    /// changes has an Unknown Outcome, or its responses could not all be applied.
     /// </summary>
     private async Task<Exception?> SendAsync(int index, CancellationToken cancellationToken)
     {
@@ -88,7 +88,7 @@ internal sealed class SiteSaver(ListContext context, Uri site, IReadOnlyList<IRe
         catch (Exception lost) when (!cancellationToken.Caused(lost))
         {
             // Any other error means the batch may have been carried out (ISharePointGateway.SendWriteBatchAsync).
-            Unanswered(batch);
+            InDoubt(batch);
             _log.Lost(index, lost);
             return lost;
         }
@@ -99,16 +99,12 @@ internal sealed class SiteSaver(ListContext context, Uri site, IReadOnlyList<IRe
     }
 
     /// <summary>
-    /// Records and applies what SharePoint answered for each change, whatever happens to the others; one it did not answer for has
-    /// an Unknown Outcome. Returns the first thing that went wrong, if anything did.
+    /// Records and applies what SharePoint answered for each change, whatever happens to the others; one whose answer is missing, or does
+    /// not tell, has an Unknown Outcome. Returns the first thing that went wrong, if anything did.
     /// </summary>
     private Exception? Answered(IReadOnlyList<PlannedChange> batch, IReadOnlyList<WriteResponse> responses)
     {
-        var answered = responses.Count(response => response is not (WriteResponse.Unanswered or WriteResponse.Lost));
-        Exception? stopped = answered == batch.Count
-            ? null
-            : responses.OfType<WriteResponse.Lost>().FirstOrDefault()?.Reason ?? new InvalidOperationException(
-                $"The SharePoint gateway answered a write batch of {batch.Count} requests to Site {site} with {answered} responses.");
+        var stopped = WhyUnknown(batch.Count, responses);
         foreach (var (planned, response) in batch.Zip(responses))
         {
             try
@@ -121,8 +117,30 @@ internal sealed class SiteSaver(ListContext context, Uri site, IReadOnlyList<IRe
             }
         }
 
-        Unanswered(batch.Skip(responses.Count));
+        InDoubt(batch.Skip(responses.Count));
         return stopped;
+    }
+
+    /// <summary>Why changes of a batch that came back have an Unknown Outcome all the same; <c>null</c> if none has.</summary>
+    private Exception? WhyUnknown(int sent, IReadOnlyList<WriteResponse> responses)
+    {
+        if (responses.OfType<WriteResponse.Lost>().FirstOrDefault() is { } lost)
+        {
+            return lost.Reason;
+        }
+
+        var timedOut = responses.OfType<WriteResponse.TimedOut>().Select(response => response.Error.StatusCode).ToList();
+        if (timedOut.Count > 0)
+        {
+            return new WriteOutcomeUnknownException(
+                $"SharePoint answered {timedOut.Count} of {sent} changes to Site {site} with {string.Join(" and ", timedOut.Distinct())}: something took too long, which does " +
+                "not tell whether it carried them out. They are not sent again.");
+        }
+
+        var answered = responses.Count(response => response is not WriteResponse.Unanswered);
+        return answered == sent
+            ? null
+            : new InvalidOperationException($"The SharePoint gateway answered a write batch of {sent} requests to Site {site} with {answered} responses.");
     }
 
     /// <summary>Records what SharePoint answered for a change, which stands even if the change's Entity cannot be updated then.</summary>
@@ -145,13 +163,13 @@ internal sealed class SiteSaver(ListContext context, Uri site, IReadOnlyList<IRe
                 break;
 
             default:
-                Unanswered([planned]);
+                InDoubt([planned]);
                 break;
         }
     }
 
-    /// <summary>Marks changes that were sent and not answered for as having an Unknown Outcome.</summary>
-    private void Unanswered(IEnumerable<PlannedChange> changes)
+    /// <summary>Marks changes that SharePoint may or may not have carried out as having an Unknown Outcome.</summary>
+    private void InDoubt(IEnumerable<PlannedChange> changes)
     {
         foreach (var planned in changes)
         {

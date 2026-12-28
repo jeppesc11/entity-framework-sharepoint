@@ -11,8 +11,8 @@ namespace SharePoint.Lists;
 /// <summary>
 /// The Item Version of every instance a List Context materialized or saved, kept per instance (by reference), and on the
 /// Entity's mapped version property if it has one: what an Update or permanent delete sends as <c>If-Match</c>. With it goes
-/// which item the instance is, since a version says nothing of another. It also remembers which instances were read only partly,
-/// through a <c>Select</c>, which an Update must not send whole, and the ids that multi-value lookups were read with, which it
+/// which item the instance is, since a version says nothing of another. It also remembers which instances hold only some of what
+/// their item does, which an Update must not send whole, and the ids that multi-value lookups were read with, which it
 /// must not send back, as they may lack a Hidden Reference. And it remembers which items are folders, which a permanent delete must
 /// not take for any other.
 /// </summary>
@@ -55,8 +55,8 @@ internal sealed class ItemVersions
     public int? KnownAs(object instance) => _items.TryGetValue(instance, out var known) ? known.Id : null;
 
     /// <summary>
-    /// Remembers that this List Context read an instance only partly, through a <c>Select</c> that reads only some of its
-    /// columns, or added it naming only some: the others hold defaults, not the item's values, so an Update of the whole instance would overwrite them.
+    /// Remembers that this List Context knows an instance only partly, as a <c>Select</c> made it, or it was added naming only some of its
+    /// columns: the others hold defaults, not the item's values, so an Update of the whole instance would overwrite them.
     /// </summary>
     public void RecordReadPartly(object instance)
     {
@@ -77,7 +77,7 @@ internal sealed class ItemVersions
         }
     }
 
-    /// <summary>Whether this List Context read an instance only partly, or added it naming only some of its columns.</summary>
+    /// <summary>Whether this List Context knows an instance only partly, as a <c>Select</c> made it, or it was added naming only some of its columns.</summary>
     public bool WasReadPartly(object instance) => _readPartly.TryGetValue(instance, out _);
 
     /// <summary>Remembers that an item is a folder, as a document set is too.</summary>

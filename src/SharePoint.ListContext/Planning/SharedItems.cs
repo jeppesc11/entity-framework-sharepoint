@@ -9,7 +9,7 @@ namespace SharePoint.Lists.Planning;
 /// </summary>
 /// <remarks>
 /// An item is one instance in what a query returns, so the paths to an Entity that is read whole share its instances. So do the paths that go on
-/// from there by one navigation, since that is one property of each instance, and so on from those. Every other path has instances of its own, that
+/// from there by one navigation, since that leads from an instance to one item, or one collection, and so on from those. Every other path has instances of its own, that
 /// hold what a <c>Select</c> reads by it. If those were shared too, a path would have to read what the selector only names by another, and that may
 /// take a request of its own.
 /// </remarks>
@@ -84,7 +84,7 @@ internal sealed class SharedItems
         /// <summary>The query's own, if they are read partly.</summary>
         public sealed record OfQuery : Instances;
 
-        /// <summary>Those that a property of other instances leads to, if they are read partly.</summary>
+        /// <summary>Those that a navigation of other instances leads to, if they are read partly.</summary>
         public sealed record Through(Instances From, Relationship Navigation) : Instances;
     }
 }

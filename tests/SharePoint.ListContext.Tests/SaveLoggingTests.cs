@@ -110,6 +110,25 @@ public sealed class SaveLoggingTests
         Assert.All(log.Entries, e => Assert.DoesNotContain("Secret", e.Message));
     }
 
+    [Fact]
+    public async Task A_change_that_took_SharePoint_too_long_is_logged_as_Unknown_with_the_status_that_said_so()
+    {
+        var log = new RecordingLoggerProvider();
+        using var loggerFactory = LoggerFactory.Create(logging => logging.AddProvider(log).SetMinimumLevel(LogLevel.Debug));
+        var (gateway, _) = Notes.Fake();
+        gateway.AnswerWith = responses => [new Gateway.WriteResponse.TimedOut(new SharePointError(504, null, "Secret")), .. responses.Skip(1)];
+        await using var context = Notes.Context(gateway, loggerFactory);
+        context.Notes.AddRange([new Note { Title = "Secret" }, new Note { Title = "Secret" }]);
+
+        await Assert.ThrowsAsync<SaveChangesException>(() => context.SaveChangesAsync());
+
+        var entries = log.Entries.Where(e => e.Category == "SharePoint.Lists.Save").ToList();
+        Assert.Equal(
+            ["Add of Note to List Lists/Notes: Unknown, 504", "Add of Note to List Lists/Notes: Succeeded, item 2, Item Version 1"],
+            Lines(entries[^1].Message).Skip(1));
+        Assert.All(log.Entries, e => Assert.DoesNotContain("Secret", e.Message));
+    }
+
     private static string[] Lines(string message) => message.Split(Environment.NewLine);
 
     [Fact]

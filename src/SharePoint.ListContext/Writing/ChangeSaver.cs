@@ -43,8 +43,8 @@ internal static class ChangeSaver
         var sites = await Task.WhenAll(savers.Select(site => site.SaveAsync(cancellationToken))).ConfigureAwait(false);
         var outcomes = sites.SelectMany(site => site.Outcomes).ToDictionary(o => o.Key, o => o.Value);
 
-        // Why the first Site, in registration order, that stopped early did: a batch that never left, or whose response
-        // never arrived. If none did, why one gave up a batch that SharePoint refused each time.
+        // Why the first Site, in registration order, that stopped early did: a batch that never left, or one with an Unknown
+        // Outcome. If none did, why one gave up a batch that SharePoint refused each time.
         var reason = sites.Select(site => site.Stopped).FirstOrDefault(stopped => stopped is not null)
             ?? sites.Select(site => site.Throttled).FirstOrDefault(throttled => throttled is not null);
         if (sites.Any(site => site.Cancelled))
@@ -76,8 +76,8 @@ internal static class ChangeSaver
         if (unknown.Count > 0)
         {
             throw new InvalidOperationException(
-                $"{unknown.Count} Pending Changes have an Unknown Outcome: they were sent, but SharePoint's response never arrived, so " +
-                "they may or may not have been carried out. The library does not send them again. Read their items again to see " +
+                $"{unknown.Count} Pending Changes have an Unknown Outcome: they were sent, but SharePoint's answer never arrived, or does " +
+                "not tell whether it carried them out. The library does not send them again. Read their items again to see " +
                 "what happened, then call DiscardPendingChange(entity) for each, which drops all that is registered for the object, " +
                 "and register again what should still be made. Nothing was sent:" +
                 string.Concat(unknown.Select(c =>

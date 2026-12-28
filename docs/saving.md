@@ -143,7 +143,7 @@ catch (SaveChangesException failure)
 | `Succeeded` | SharePoint made the change. |
 | `Failed` | SharePoint refused it. `Error` has its `StatusCode`, `Code` and `Message`, and `IsVersionConflict` tells whether it was because someone else changed the item. |
 | `NotSent` | It was never sent: a batch before it got no answer, SharePoint throttles your application, or the save was cancelled. |
-| `Unknown` | [SharePoint's answer never arrived](#when-no-answer-arrives), so nobody knows whether it made the change. |
+| `Unknown` | [SharePoint's answer never arrived, or does not tell](#when-no-answer-arrives), so nobody knows whether it made the change. |
 
 Either way, what was not saved stays registered, and the next save tries it again. Correct it, drop it with `context.DiscardPendingChange(entity)`, or go on with a new context.
 If you update the object again, that is one change with the update that is still registered. `DiscardPendingChange` drops all that is registered for the object: to keep one of
@@ -319,6 +319,14 @@ themselves, and no save sends anything until you have dealt with them:
 3. If it was not made, make it again, for an update on the object that you just read.
 
 The `InnerException` of the `SaveChangesException` says why there was no answer, and after how many seconds if [a time limit](querying.md#when-sharepoint-is-busy) ended the request.
+
+Some answers do not tell either, and the `InnerException` has their status:
+
+- **For a whole batch**, any error that is no refusal, such as a 500, a 504, or a 503 that does not say how long to wait. A gateway between your application and SharePoint may
+  answer so when it has lost the connection to SharePoint. All changes of the batch are `Unknown` then.
+- **For a single change**, a 408 or a 504: something took too long. An `Add`, or a `Remove` to the recycle bin, is `Unknown` then. An update or a permanent delete is `Failed`: it
+  may have been made too, but it does no harm to save it again. The update is then refused as [a version conflict](#when-somebody-else-was-faster), or writes the same once
+  more if it overwrites, and the delete fails, since the item is gone.
 
 ## People
 

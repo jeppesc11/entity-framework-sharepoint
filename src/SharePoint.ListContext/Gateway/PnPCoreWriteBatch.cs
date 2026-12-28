@@ -49,7 +49,7 @@ internal static class PnPCoreWriteBatch
     }
 
     /// <summary>
-    /// Whether a write that was refused can do no harm if it was carried out after all: one that names the version it changes is refused then, and an overwrite
+    /// Whether a write can do no harm if it is sent again although it was carried out: one that names the version it changes is refused then, and an overwrite
     /// writes the same once more. An Add would make a second item, and a recycle would fail for an item that is gone.
     /// </summary>
     private static bool MayBeSentTwice(WriteRequest request) => request is WriteRequest.Update or WriteRequest.Overwrite or WriteRequest.Delete;
@@ -71,7 +71,7 @@ internal static class PnPCoreWriteBatch
         }
         catch (Exception error) when (!write.MayHaveBeenCarriedOut && write.Refusal is { } refusal)
         {
-            // Refused every time before SharePoint did anything (429, 503), until PnP.Core gave up retrying.
+            // Refused every time before SharePoint did anything, until PnP.Core gave up retrying.
             return Each(requests, new WriteResponse.Throttled(new SharePointError((int)refusal, null, "SharePoint throttles the application."), error));
         }
         catch (SharePointRestServiceException error) when (error.Error is SharePointRestError refused && DidNothing(refused.HttpResponseCode, requests.Count))
@@ -104,16 +104,23 @@ internal static class PnPCoreWriteBatch
     {
         if (answer.Refusal is { } refusal)
         {
-            return Failed(refusal);
+            return AnsweredWith(ErrorOf(refusal), request);
         }
 
         return status switch
         {
             null => new WriteResponse.Unanswered(),
             >= HttpStatusCode.OK and < HttpStatusCode.Ambiguous => CarriedOut(request, answer),
-            { } refused => new WriteResponse.Failed(new SharePointError((int)refused, null, "SharePoint gave no reason.")),
+            { } failed => AnsweredWith(new SharePointError((int)failed, null, "SharePoint gave no reason."), request),
         };
     }
+
+    /// <summary>
+    /// What an error to a write comes to. It is a refusal, but a <c>408</c> and a <c>504</c> say only that something took too long: a write that must not be sent twice may have been carried
+    /// out then. A <c>500</c> can leave that open too, but SharePoint gives it for ordinary refusals.
+    /// </summary>
+    private static WriteResponse AnsweredWith(SharePointError error, WriteRequest request) =>
+        error.StatusCode is 408 or 504 && !MayBeSentTwice(request) ? new WriteResponse.TimedOut(error) : new WriteResponse.Failed(error);
 
     /// <summary>
     /// Whether SharePoint carried out nothing of a batch it answered with this status as a whole. It refuses a batch it may
@@ -200,10 +207,10 @@ internal static class PnPCoreWriteBatch
 
     private static List<WriteResponse> Each(IReadOnlyList<WriteRequest> requests, WriteResponse response) => Enumerable.Repeat(response, requests.Count).ToList();
 
-    private static WriteResponse.Failed Failed(BatchResult refusal) =>
-        new(refusal.Error is SharePointRestError error
+    private static SharePointError ErrorOf(BatchResult refusal) =>
+        refusal.Error is SharePointRestError error
             ? ErrorOf(error, (int)refusal.StatusCode)
-            : new SharePointError((int)refusal.StatusCode, refusal.Error?.Code, refusal.Error?.Message ?? refusal.ApiResponse ?? ""));
+            : new SharePointError((int)refusal.StatusCode, refusal.Error?.Code, refusal.Error?.Message ?? refusal.ApiResponse ?? "");
 
     private static SharePointError ErrorOf(SharePointRestError error, int statusCode) =>
         new(statusCode, error.ServerErrorCode != 0 ? $"{error.ServerErrorCode}, {error.Code}" : error.Code, error.Message ?? "");

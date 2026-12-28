@@ -1,7 +1,9 @@
+using System.Text.RegularExpressions;
+
 namespace SharePoint.Lists.Scaffolding;
 
 /// <summary>Chooses which Lists of which Sites to scaffold, and reads them.</summary>
-internal static class ListSelection
+internal static partial class ListSelection
 {
     /// <summary>Reads the Lists asked for: first which Lists every Site has, then the columns of those chosen.</summary>
     /// <param name="reader">Reads from SharePoint.</param>
@@ -54,6 +56,15 @@ internal static class ListSelection
     /// </summary>
     public static string OptionToAdd(string siteRole, SiteList list, bool everyVisibleList) =>
         $"{(everyVisibleList ? $"--list \"{siteRole}:*\" " : "")}--list \"{siteRole}:{list.Url}\"";
+
+    /// <summary>
+    /// A List's URL for a <c>--list</c> that is printed to be pasted. Everything is percent-encoded that a shell may read as its own, also between quotes, and the
+    /// <c>=</c>, after which the option has a name. <see cref="Named"/> finds the List all the same.
+    /// </summary>
+    public static string UrlToPaste(string url) => NotPlain().Replace(url, text => Uri.EscapeDataString(text.Value));
+
+    [GeneratedRegex(@"[^\p{L}\p{Nd} /_.-]+")]
+    private static partial Regex NotPlain();
 
     /// <summary>The Lists named; what is wrong with the others is added to <paramref name="problems"/>.</summary>
     private static List<(SiteList List, string? EntityName)> Named(

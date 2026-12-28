@@ -170,37 +170,33 @@ public sealed class UpdateEntitiesTests
         Assert.Equal(isConflict, change.ToString().Contains("Version Conflict"));
     }
 
+    /// <summary>Of a comment that a Select returns, everything is read. So it is of its note, if that is returned too. Beside its title alone, the comment has none.</summary>
     [Fact]
-    public async Task A_whole_Update_of_an_instance_read_only_partly_through_a_Select_fails_before_anything_is_sent_but_naming_columns_works()
+    public async Task An_Entity_that_a_Select_returns_is_whole_so_a_whole_Update_empties_nothing()
     {
         var gateway = new FakeSharePointGateway();
         var notes = gateway.AddList(Notes.CustomerSiteUrl, "Lists/Notes").Column("Title", FieldType.Text).Column("Amount", FieldType.Number)
             .Row(5, ("Title", "N5"), ("Amount", 9d), ("owshiddenversion", 3));
         gateway.AddList(Notes.CustomerSiteUrl, "Lists/NoteComments").Column("Title", FieldType.Text).Column("CommentNote", FieldType.Lookup)
             .Row(1, ("Title", "C1"), ("CommentNote", Relations.Lookup(5)), ("owshiddenversion", 1),
-                ("Note_owshiddenversion", new Projected(5, "3")), ("Note_Title", new Projected(5, "N5")));
+                ("Note_owshiddenversion", new Projected(5, "3")), ("Note_Title", new Projected(5, "N5")), ("Note_Amount", new Projected(5, "9.00000000000000")));
         await using var context = Notes.Context(gateway);
 
-        // The comment is read whole, but of its note only the Title: its Amount reads as null.
-        var read = Assert.Single(await context.Comments.Select(c => new { Comment = c, NoteTitle = c.Note!.Title }).ToListAsync());
-        var note = read.Comment.Note!;
-        Assert.Null(note.Amount);
-        note.Title = "N5, edited";
-        context.Notes.Update(note);
+        var beside = Assert.Single(await context.Comments.Select(c => new { Comment = c, NoteTitle = c.Note!.Title }).ToListAsync());
+        var returned = Assert.Single(await context.Comments.Select(c => new { Comment = c, c.Note }).ToListAsync());
+        Assert.Equal("N5", beside.NoteTitle);
+        Assert.Null(beside.Comment.Note);
+        Assert.Same(returned.Note, returned.Comment.Note);
 
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+        beside.Comment.Title = "C1, edited";
+        returned.Note!.Title = "N5, edited";
+        context.Comments.Update(beside.Comment);
+        context.Notes.Update(returned.Note);
+        await context.SaveChangesAsync();
 
-        Assert.Contains("Note item 5", error.Message);
-        Assert.Contains("Lists/Notes", error.Message);
-        Assert.Contains("Select", error.Message);
-        Assert.Empty(gateway.WriteBatches);
-
-        await using var other = Notes.Context(gateway);
-        var partly = Assert.Single(await other.Comments.Select(c => new { Comment = c, NoteTitle = c.Note!.Title }).ToListAsync()).Comment.Note!;
-        partly.Title = "N5, edited";
-        other.Notes.Update(partly, n => new { n.Title });
-        await other.SaveChangesAsync();
-        Assert.Equal("""{"Title":"N5, edited"}""", Assert.Single(Assert.Single(gateway.WriteBatches).Requests).Body);
+        Assert.Equal(
+            ["""{"Title":"C1, edited","CommentNoteId":5}""", """{"Title":"N5, edited","Amount":9}"""],
+            gateway.WriteBatches.SelectMany(batch => batch.Requests).Select(request => request.Body));
         Assert.Equal(9d, notes.Rows.Single().Values["Amount"]);
     }
 

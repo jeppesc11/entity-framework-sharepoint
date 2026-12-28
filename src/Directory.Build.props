@@ -8,9 +8,23 @@
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
   </PropertyGroup>
 
-  <!-- What the packages say of themselves. A release has the version of its tag instead: see CONTRIBUTING.md. -->
+  <!-- The next release, and the last one on NuGet. Raise both after a release: see CONTRIBUTING.md. The packages of a release have the version of its tag. -->
   <PropertyGroup>
-    <VersionPrefix>0.1.0</VersionPrefix>
+    <VersionPrefix>0.2.0</VersionPrefix>
+    <PackageValidationBaselineVersion>0.1.1</PackageValidationBaselineVersion>
+  </PropertyGroup>
+
+  <!--
+    dotnet pack compares each library with its last release, and fails if something public is gone or was changed. The name of a parameter counts as well, since an application
+    may write it, as in Remove(order, permanently: true).
+  -->
+  <PropertyGroup>
+    <EnablePackageValidation>true</EnablePackageValidation>
+    <ApiCompatEnableRuleCannotChangeParameterName>true</ApiCompatEnableRuleCannotChangeParameterName>
+  </PropertyGroup>
+
+  <!-- What the packages say of themselves. -->
+  <PropertyGroup>
     <Authors>Jeppe Mastrup Spanggaard</Authors>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <PackageProjectUrl>https://github.com/jeppesc11/entity-framework-sharepoint</PackageProjectUrl>
