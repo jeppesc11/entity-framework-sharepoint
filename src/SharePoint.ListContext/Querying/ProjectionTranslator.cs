@@ -63,9 +63,13 @@ internal static partial class ProjectionTranslator
         };
     }
 
-    /// <summary>The lookup that a member reads the id through, as <c>r.Customer.Id</c> does; <c>null</c> for any other, or if it is not of the query's Entity.</summary>
+    /// <summary>
+    /// The lookup that a member reads the id through, as <c>r.Customer.Id</c> does; <c>null</c> for any other, or if it is not of the query's Entity. It has to be
+    /// read of the navigation itself: an operator that gives the same customer may also find none.
+    /// </summary>
     private static SingleLookupRelationship? LookupReadForItsId(MemberExpression node, SelectorPaths paths) =>
         node.Expression is { } navigation && paths.ToOne(navigation) is [SingleLookupRelationship lookup] && node.Member.Name == lookup.Referenced.IdProperty.Name
+        && MemberPath.WithoutCasts(navigation) is MemberExpression { Expression: { } from } && MemberPath.WithoutCasts(from) is ParameterExpression
             ? lookup
             : null;
 

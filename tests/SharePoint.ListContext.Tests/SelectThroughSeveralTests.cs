@@ -101,6 +101,40 @@ public sealed class SelectThroughSeveralTests
         Assert.Equal(["PaintPaintbcdefghiklmno"], Assert.Single(await query.ToListAsync()));
     }
 
+    [Fact]
+    public async Task A_default_that_is_an_Entity_of_the_query_is_read_as_what_it_is()
+    {
+        await AssertGivesAsync(["Move in"], p => new List<string?> { p.Jobs!.Where(j => j.Id > 9).FirstOrDefault(p.Main!).Title });
+        await AssertGivesAsync(["Move in"], p => new List<string?> { p.Jobs!.LastOrDefault(j => j.Id > 9, p.Main!).Title });
+        await AssertGivesAsync(["Paint"], p => new List<string?> { p.Jobs!.SingleOrDefault(p.Main!).Title });
+        await AssertGivesAsync(["Ann"], p => new List<string?> { p.Jobs!.FirstOrDefault(NoJob).Owner!.Title });
+        await AssertGivesAsync(["nobody"], p => new List<string?> { p.Jobs!.FirstOrDefault(j => j.Id > 9, NoJob).Owner!.Title });
+    }
+
+    [Fact]
+    public async Task A_result_that_may_be_a_default_of_the_query_cannot_be_followed()
+    {
+        var sharePoint = new SimulatedSharePoint();
+        await using var context = Open(sharePoint);
+
+        var error = await Assert.ThrowsAsync<NotSupportedException>(() => context.Plans.Select(p => p.Jobs!.FirstOrDefault(j => j.Id > 9, p.Main!).Owner!.Title).ToListAsync());
+
+        Assert.Contains("The projection reads 'Job.Owner' of ", error.Message);
+        Assert.Equal(0, sharePoint.Requests);
+    }
+
+    /// <summary>The lookup column of the plan holds an id all the same.</summary>
+    [Fact]
+    public async Task The_id_of_what_an_operator_does_not_find_is_none()
+    {
+        await using var context = Open();
+
+        Assert.Equal<int?>([null], await context.Plans.Select(p => (int?)p.Jobs!.Where(j => j.Id > 9).Select(j => p.Owner).FirstOrDefault()!.Id).ToListAsync());
+        Assert.Equal<int?>([1], await context.Plans.Select(p => (int?)p.Jobs!.Select(j => p.Owner).FirstOrDefault()!.Id).ToListAsync());
+    }
+
+    private static readonly Job NoJob = new() { Title = "nothing", Owner = new Person { Title = "nobody" } };
+
     private static async Task AssertGivesAsync(string?[] expected, Expression<Func<Plan, IEnumerable<string?>>> selector)
     {
         await using var context = Open();

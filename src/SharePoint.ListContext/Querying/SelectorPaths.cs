@@ -12,7 +12,7 @@ namespace SharePoint.Lists.Querying;
 /// <param name="parameter">The selector's parameter.</param>
 internal sealed class SelectorPaths(EntityModel root, ParameterExpression parameter)
 {
-    /// <summary>The operators whose result holds no Entities but those of their one source, whatever it takes them as.</summary>
+    /// <summary>The operators whose result holds no Entities but those of their one source, whatever it takes them as, unless they are given a default of the query.</summary>
     private static readonly HashSet<string> Passing =
     [
         nameof(Enumerable.AsEnumerable), nameof(Queryable.AsQueryable), nameof(Enumerable.Cast), nameof(Enumerable.OfType), nameof(Enumerable.ToList), nameof(Enumerable.ToArray), nameof(Enumerable.ToHashSet),
@@ -145,8 +145,13 @@ internal sealed class SelectorPaths(EntityModel root, ParameterExpression parame
         var passes = IsOperator(call.Method)
             ? Passing.Contains(call.Method.Name) || (call.Method.Name == nameof(Enumerable.GroupBy) && call.Arguments.Count == 2)
             : call is { Object: not null, Method.Name: "get_Item" };
-        return passes ? To(call.Object ?? call.Arguments[0]) : null;
+        return passes && !HasDefaultOfQuery(call) ? To(call.Object ?? call.Arguments[0]) : null;
     }
+
+    /// <summary>Whether a call gives an Entity of the query where it finds none, as <c>p.Topics.FirstOrDefault(p.MainTopic)</c> does, which came by another path.</summary>
+    private bool HasDefaultOfQuery(MethodCallExpression call) =>
+        call.Method.Name is nameof(Enumerable.FirstOrDefault) or nameof(Enumerable.LastOrDefault) or nameof(Enumerable.SingleOrDefault)
+        && call.Arguments.Skip(1).Any(argument => argument.Type == call.Type && IsOfQuery(argument));
 
     /// <summary>Whether no Entity that a path leads to fits the type of the expression, as after an <c>OfType</c> of another class, so that it yields none.</summary>
     private bool HoldsNone(Expression expression) => To(expression) is { } path && !Holds(expression.Type, EntityAt(path).ClrType);
