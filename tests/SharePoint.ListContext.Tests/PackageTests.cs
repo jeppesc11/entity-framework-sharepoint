@@ -44,6 +44,16 @@ public sealed class PackageTests
             exported);
     }
 
+    /// <summary>What an application catches, its own tests have to be able to throw.</summary>
+    [Fact]
+    public void Every_public_exception_has_a_public_constructor()
+    {
+        var exceptions = typeof(ListContext).Assembly.GetExportedTypes().Where(type => type.IsAssignableTo(typeof(Exception))).ToList();
+
+        Assert.NotEmpty(exceptions);
+        Assert.All(exceptions, type => Assert.NotEmpty(type.GetConstructors()));
+    }
+
     /// <summary>It names Entity Framework, which does track changes, and whoever finds the package reads it before anything else.</summary>
     [Fact]
     public void The_description_on_NuGet_says_that_changes_are_not_tracked() =>
