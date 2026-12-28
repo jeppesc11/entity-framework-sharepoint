@@ -194,6 +194,29 @@ public sealed partial class DocumentationTests : IDisposable
         Assert.All(lines, line => Assert.InRange(line.Length, 0, 180));
     }
 
+    /// <summary>Whoever chooses the library reads it first, so it stays half a page.</summary>
+    [Fact]
+    public void What_you_can_count_on_is_said_in_at_most_30_lines_that_the_README_leads_to()
+    {
+        var lines = Guides.Text(Guides.Maintenance).TrimEnd('\n').Split('\n');
+
+        Assert.InRange(lines.Length, 1, 30);
+        Assert.Contains($"]({Guides.Maintenance})", Guides.Text(Guides.Readme));
+    }
+
+    [Theory]
+    [InlineData(Guides.Readme)]
+    [InlineData(Guides.Maintenance)]
+    public void The_versions_of_dotnet_that_are_named_are_those_that_the_library_is_built_for(string document)
+    {
+        var project = XDocument.Load(Path.Combine(Guides.Repository, "src", "SharePoint.ListContext", "SharePoint.ListContext.csproj"));
+        var builtFor = project.Descendants("TargetFrameworks").Single().Value.Split(';').Select(framework => framework.Replace("net", ".NET ").Replace(".0", ""));
+
+        var named = DotnetVersion().Matches(Guides.Prose(document)).Select(m => m.Value).Distinct();
+
+        Assert.Equal(builtFor.Order(StringComparer.Ordinal), named.Order(StringComparer.Ordinal));
+    }
+
     /// <summary>
     /// Whoever knows Entity Framework leaves the <c>Update</c> out, and no error follows. So it is said before anybody has read, or copied, more than the first sample.
     /// </summary>
@@ -588,6 +611,9 @@ public sealed partial class DocumentationTests : IDisposable
         Heading().Matches(Guides.Prose(document)).Select(m => Punctuation().Replace(m.Groups[1].Value.ToLowerInvariant(), "").Replace(' ', '-'));
 
     /// <summary>The List Context's section of a settings file, without the comma after it.</summary>
+    [GeneratedRegex(@"\.NET \d+")]
+    private static partial Regex DotnetVersion();
+
     [GeneratedRegex(@"^  ""SalesContext"": \{$.*?^  \}", RegexOptions.Multiline | RegexOptions.Singleline)]
     private static partial Regex Section();
 
