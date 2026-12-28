@@ -1,3 +1,4 @@
+using System.Net;
 using SharePoint.Lists.Gateway;
 
 namespace SharePoint.Lists.Writing;
@@ -167,10 +168,9 @@ internal sealed class SiteSaver(ListContext context, Uri site, IReadOnlyList<IRe
 
             case WriteResponse.Failed { Error: var error }:
                 _outcomes[planned] = planned.Result(ChangeOutcome.Failed, error);
-                if (!error.IsVersionConflict)
+                if (MayBeForAListThatIsGone(planned.Request, error))
                 {
-                    // Whatever SharePoint says, the List may have been made again. The next save goes to the new one. This one does not start over: its changes name items by
-                    // the ids that they had in the List before.
+                    // It may have been made again. The next save goes to the new one. This one does not start over: its changes name items by the ids that they had in the List before.
                     context.Metadata.Doubt(planned.Change.Model, planned.Request.ListId);
                 }
 
@@ -186,6 +186,13 @@ internal sealed class SiteSaver(ListContext context, Uri site, IReadOnlyList<IRe
                 break;
         }
     }
+
+    /// <summary>
+    /// Whether SharePoint may have refused a change since its List is gone. A new item is answered with <c>404</c> then (verified on a tenant), and an application that adds items one by one,
+    /// and leaves it to a unique column to refuse those that are there, is not to pay a request for each. How a change of an item is answered then has not been tried.
+    /// </summary>
+    private static bool MayBeForAListThatIsGone(WriteRequest request, SharePointError error) =>
+        request is WriteRequest.Add ? error.StatusCode == (int)HttpStatusCode.NotFound : !error.IsVersionConflict && !error.IsDuplicate;
 
     /// <summary>Marks changes that SharePoint may or may not have carried out as having an Unknown Outcome.</summary>
     private void InDoubt(IEnumerable<PlannedChange> changes)

@@ -276,6 +276,40 @@ public sealed class ListMadeAgainTests
         Assert.Single(_gateway.ResolveRequests);
     }
 
+    /// <summary>
+    /// Such as an import that leaves it to a unique column to refuse what is there already. A new item for a List that is gone is answered with 404 (verified on a tenant). What a change of an
+    /// item is answered with then is not known, so for that the List is looked up, unless the answer is one that only a List that is there can give.
+    /// </summary>
+    [Theory]
+    [InlineData(false, 400, "-2130575169, Microsoft.SharePoint.SPDuplicateValuesFoundException", false)]
+    [InlineData(false, 403, "-2147024891, System.UnauthorizedAccessException", false)]
+    [InlineData(false, 404, "-2130575322, Microsoft.SharePoint.SPException", true)]
+    [InlineData(true, 400, "-2130575169, Microsoft.SharePoint.SPDuplicateValuesFoundException", false)]
+    [InlineData(true, 400, "-2147467261, System.ArgumentNullException", true)]
+    [InlineData(true, 404, "-2130575338, System.ArgumentException", true)]
+    public async Task Only_after_a_change_that_may_have_failed_since_the_List_is_gone_is_it_looked_up_again(bool isUpdate, int status, string code, bool isLookedUp)
+    {
+        await using var sharePoint = ReusedConnectionTests.Serving(HttpSharePoint.ForListContexts());
+        sharePoint.Items = """{"_ObjectType_":"SP.ListItem","Id":1,"Title":"A","owshiddenversion":3}""";
+        await using var context = sharePoint.CreateListContext();
+        var note = Assert.Single(await context.Notes.ToListAsync());
+        if (isUpdate)
+        {
+            context.Notes.Update(note);
+        }
+        else
+        {
+            context.Notes.Add(new Note { Title = "a" });
+        }
+
+        sharePoint.Answer = _ => ((HttpStatusCode)status, HttpSharePoint.Error(code, "Refused."));
+        await Assert.ThrowsAsync<SaveChangesException>(() => context.SaveChangesAsync());
+        sharePoint.Sent.Clear();
+        await context.Notes.ToListAsync();
+
+        Assert.Equal(isLookedUp ? ["_api/web/getlist('/sites/a/Lists/Notes')", "_vti_bin/client.svc/ProcessQuery"] : ["_vti_bin/client.svc/ProcessQuery"], sharePoint.Sent);
+    }
+
     [Fact]
     public async Task A_query_or_a_save_after_a_validation_finds_the_Lists_that_this_found()
     {

@@ -208,6 +208,9 @@ public sealed class SharePointError
     /// </summary>
     private const string NoNumberOfItsOwn = "-2147467259";
 
+    /// <summary>What SharePoint calls its error for a value that has to be unique and is not (verified on a tenant).</summary>
+    private const string Duplicate = "SPDuplicateValuesFoundException";
+
     /// <summary>Makes an error of SharePoint's, for an application's own tests.</summary>
     /// <param name="statusCode">The HTTP status code, e.g. 412 for a Version Conflict.</param>
     /// <param name="code">SharePoint's own code, or <c>null</c> if it gave none.</param>
@@ -243,6 +246,9 @@ public sealed class SharePointError
 
     /// <summary>Whether SharePoint refused the change because the item is not at the version it was read at, or no longer was when it came to saving.</summary>
     internal bool IsVersionConflict => StatusCode == 412 || (StatusCode == 409 && SaveConflicts.Contains(Number));
+
+    /// <summary>Whether another item holds a value that has to be unique, which only a List that is there can tell.</summary>
+    internal bool IsDuplicate => Code?.Contains(Duplicate, StringComparison.Ordinal) == true;
 
     /// <summary>Whether SharePoint may take the change if it is sent again, or say then what is wrong with it.</summary>
     internal bool IsWorthAnotherTry => StatusCode == 500 && Number == NoNumberOfItsOwn;
