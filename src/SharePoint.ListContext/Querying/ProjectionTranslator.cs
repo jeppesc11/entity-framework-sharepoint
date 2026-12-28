@@ -305,6 +305,13 @@ internal static partial class ProjectionTranslator
         {
             foreach (var source in SelectorPaths.SourcesOf(call))
             {
+                if (paths.ReadUnseen(call, source) is { } entity)
+                {
+                    throw new NotSupportedException(
+                        $"The projection gives '{call.Method.Name}' an expression that is made from the item, '{SelectorCode.Of(source)}'. That is not there before the query runs, so " +
+                        $"the library cannot tell what it reads of '{entity.Name}', nor what to fetch. Write the lambda itself there, or make the projection in memory once the query has run.");
+                }
+
                 if (areUsedWhole || paths.To(source) is null)
                 {
                     Visit(source);

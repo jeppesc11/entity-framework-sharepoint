@@ -101,6 +101,15 @@ internal sealed class SelectorPaths(EntityModel root, ParameterExpression parame
     /// <summary>Whether a value of a type may hold Entities of a class whose instances are equal by what they hold.</summary>
     public bool ComparesByValue(Type type) => _reachable.Keys.Any(entity => Holds(type, entity) && IsEqualByValue(entity));
 
+    /// <summary>
+    /// The Entity that a call reads something of, by a lambda that a method makes from the item, as in <c>Where(IsIn(p.Region))</c>: what it reads cannot be told before the
+    /// query runs. <c>null</c> if the call has none such, or if the Entity has no navigation that it may go by.
+    /// </summary>
+    public EntityModel? ReadUnseen(MethodCallExpression call, Expression lambda) =>
+        lambda.Type.IsAssignableTo(typeof(LambdaExpression)) && IsOfQuery(lambda) && SourcesOf(call).Any(source => source != lambda && BringsEntity(source))
+            ? _reachable.Values.FirstOrDefault(entity => entity.Relationships.Count > 0 && Holds(lambda.Type, entity.ClrType))
+            : null;
+
     /// <summary>Whether a value of a type can be an instance of a class, or hold some: as a sequence, or as anything else made with it as a type argument.</summary>
     public static bool Holds(Type type, Type entity) => HeldIn(type).Any(held => held.IsAssignableFrom(entity));
 
@@ -168,7 +177,7 @@ internal sealed class SelectorPaths(EntityModel root, ParameterExpression parame
     private bool HoldsNone(Expression expression) => To(expression) is { } path && !Holds(expression.Type, EntityAt(path).ClrType);
 
     /// <summary>Whether what an expression yields comes from the query, whatever the way.</summary>
-    private bool IsOfQuery(Expression expression) => QueryFinder.IsIn(expression, this, isForEntities: false);
+    public bool IsOfQuery(Expression expression) => QueryFinder.IsIn(expression, this, isForEntities: false);
 
     /// <summary>
     /// Whether an Entity that an expression yields may be one of the query. A number or a text brings none along, such as the key by which something is looked up in a

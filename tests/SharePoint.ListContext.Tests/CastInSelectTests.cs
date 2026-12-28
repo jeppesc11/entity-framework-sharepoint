@@ -141,6 +141,25 @@ public sealed class CastInSelectTests
         Assert.Equal([["Chairs"], ["Chairs", "Tables"], []], sorted);
     }
 
+    /// <summary>
+    /// What a method makes of the item is not there before the query runs, so nobody can tell what it reads. It read null through a navigation. Entity Framework
+    /// refuses it too.
+    /// </summary>
+    [Fact]
+    public async Task An_expression_that_is_made_from_the_item_is_refused_before_anything_is_sent()
+    {
+        var gateway = Fake();
+        await using var context = Context(gateway);
+
+        var error = await Assert.ThrowsAsync<NotSupportedException>(() => context.Shipments.Select(s => s.Orders!.AsQueryable().Where(IsIn(s.Title)).Select(o => o.Title).ToList()).ToListAsync());
+        await Assert.ThrowsAsync<NotSupportedException>(() => context.Shipments.Select(s => s.Orders!.AsQueryable().WhereIf(true, IsIn(s.Title)).Count()).ToListAsync());
+
+        Assert.Contains("CastInSelectTests.IsIn(s.Title)", error.Message);
+        Assert.Contains("reads of 'Order'", error.Message);
+        Assert.Contains("Write the lambda itself there", error.Message);
+        Assert.Empty(gateway.Requests);
+    }
+
     [Fact]
     public async Task An_OfType_that_no_item_fits_gives_nothing()
     {
@@ -239,6 +258,8 @@ public sealed class CastInSelectTests
     }
 
     private static Expression<Func<Order, bool>> IsInAarhus => o => o.Customer!.City == "Aarhus";
+
+    private static Expression<Func<Order, bool>> IsIn(string? city) => o => o.Customer!.City == city;
 
     private static async Task<(List<T> Found, List<string> Asked)> RunAsync<T>(Expression<Func<Shipment, T>> selector)
     {

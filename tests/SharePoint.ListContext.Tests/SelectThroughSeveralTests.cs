@@ -1,4 +1,5 @@
 using System.Linq.Expressions;
+using PnP.Core.Model.SharePoint;
 using SharePoint.Lists.Tests.RandomQueries;
 
 namespace SharePoint.Lists.Tests;
@@ -226,15 +227,34 @@ public sealed class SelectThroughSeveralTests
     [Fact]
     public async Task An_Entity_whose_class_compares_by_what_it_holds_can_be_compared_with_one_from_elsewhere()
     {
-        var gateway = new FakeSharePointGateway();
-        gateway.AddList(Site.AbsoluteUri, "Lists/Marks").Column("Title", PnP.Core.Model.SharePoint.FieldType.Text).Row(1, ("Title", "New")).Row(2, ("Title", "Old"));
-        gateway.AddList(Site.AbsoluteUri, "Lists/Boxes").Column("Marks", PnP.Core.Model.SharePoint.FieldType.Lookup, allowsMultipleValues: true).Row(1, ("Marks", Catalog.Lookups(1, 2)));
-        await using var context = new BoxesContext(new ListContextOptions().BindSiteRole("Plans", Site).UseGateway(gateway));
+        await using var context = OpenBoxes();
         var (isNew, other) = (new Mark { Id = 1, Title = "New" }, new Mark { Id = 1, Title = "Other" });
 
         var found = await context.Boxes.Select(b => new[] { b.Marks!.Contains(isNew), b.Marks!.Contains(other), b.Marks!.Any(m => m == isNew), b.Marks!.First().Equals(isNew) }).ToListAsync();
 
         Assert.Equal([true, false, true, true], Assert.Single(found));
+    }
+
+    /// <summary>An item without navigations is read whole, so that an expression that nobody can look into has all that it can ask for.</summary>
+    [Fact]
+    public async Task An_expression_that_is_made_from_the_item_can_read_what_leads_nowhere()
+    {
+        await using var context = OpenBoxes();
+
+        var found = await context.Boxes.Select(b => b.Marks!.AsQueryable().Where(After(b.Id)).Select(m => m.Title).ToList()).ToListAsync();
+
+        Assert.Equal(["Old"], Assert.Single(found));
+    }
+
+    private static Expression<Func<Mark, bool>> After(int id) => m => m.Id > id;
+
+    /// <summary>One box, with a new mark and an old one.</summary>
+    private static BoxesContext OpenBoxes()
+    {
+        var gateway = new FakeSharePointGateway();
+        gateway.AddList(Site.AbsoluteUri, "Lists/Marks").Column("Title", FieldType.Text).Row(1, ("Title", "New")).Row(2, ("Title", "Old"));
+        gateway.AddList(Site.AbsoluteUri, "Lists/Boxes").Column("Marks", FieldType.Lookup, allowsMultipleValues: true).Row(1, ("Marks", Catalog.Lookups(1, 2)));
+        return new BoxesContext(new ListContextOptions().BindSiteRole("Plans", Site).UseGateway(gateway));
     }
 
     private static Job? Find(List<Job> jobs, string? title) => title == "Move in" ? jobs[0] : null;
