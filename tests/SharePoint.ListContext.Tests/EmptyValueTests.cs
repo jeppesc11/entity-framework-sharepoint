@@ -50,6 +50,15 @@ public sealed class EmptyValueTests
         await AssertOrdersAsync([true, false, false], o => CountsArray.Contains(o.Count!.Value));
     }
 
+    /// <summary>The condition has its answer before the cast, so there is no value missing, unlike what <c>(bool?)o.Done!.Value</c> reads.</summary>
+    [Fact]
+    public async Task A_condition_on_an_empty_column_is_not_met_as_a_bool_that_can_be_null_either()
+    {
+        await AssertOrdersAsync<bool?>([true, false, true], o => (bool?)o.Stage!.Contains("e"));
+        await AssertOrdersAsync<bool?>([true, false, false], o => (bool?)(o.Stage!.Length > 3));
+        await AssertOrdersAsync<bool?>([true, null, null], o => (bool?)o.Done!.Value);
+    }
+
     /// <summary>As C# compares values that can be null, and as Entity Framework does.</summary>
     [Fact]
     public async Task What_is_missing_equals_only_what_is_missing_too()
