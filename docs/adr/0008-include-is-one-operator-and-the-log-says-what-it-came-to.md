@@ -8,6 +8,8 @@ All queries on a Site go to one address, so this line is also the only one that 
 
 A query that took more than 20 requests is a warning. That many look through 100,000 items, so an index may be missing, and an index can be added. The line links to the part of the guide that says how. An application that reads as much on purpose sets another limit, with `WarnOfMoreRequestsThan`.
 
+An order that SharePoint refuses past 5,000 items is a warning too, once the List has more than 2,500. It works until then, and one day it throws, however few items the query finds. That can be put right as well: with an index, by ordering by one column and not two, or with a condition on an indexed column. The Query Plan says it of a List of any size. The log waits, since most Lists never grow so large. It warns once for each List and order while the application runs, as Entity Framework warns once of a query, since the second warning would say nothing new. To tell, an ordered query needs the columns of its List before it is planned. They come with the request that finds the List, so running it takes no more requests. A plan that is made without a connection, as in an application's own tests, does not say it.
+
 A save that has nothing to save logs a line at Information too, in `SharePoint.Lists.Save`. Changes are not tracked, so an item that was changed without an `Update` is not saved, and there is no error. To somebody who knows Entity Framework the code looks right, and few look at the 0 that the save returns. So the line says that nothing is registered, and what a changed item needs. It is no warning: code that saves at the end of every request often has nothing to save, and then nothing is wrong.
 
 A save that has something to save tells of itself in the same way: one line at Information once it has ended, however it did, with how many changes had which outcome. A change that no answer tells the outcome of is an error, since somebody has to look it up by hand, and an application that did not note the exception would have no trace of it. One that SharePoint refused, or that was not sent, is a warning. A Version Conflict is neither, since an application has to expect it, and nor is what was not sent because the caller cancelled. These lines name each change by its item, with SharePoint's status, code and request id, and never a value, nor a message, which may quote one. There is one for each batch, and not for each change, so that a lost connection is one error. A save that the library refuses logs nothing, as a query that it refuses.
@@ -18,7 +20,7 @@ An application that reads traces is told the same there, since .NET's activity o
 
 - **An operator to opt in with, like Entity Framework's `AsSplitQuery`**, or one of another name: a database can do both, so there the developer has a choice. SharePoint leaves none, so it would only be one more thing to know before an `Include` works.
 - **Only the Query Plan, and the log at Debug**, as it was at first: both tell more, but only those who already know that there is something to ask.
-- **A warning where a query takes requests of its own**: there is nothing to put right, and a log that warns of what is as it should be is soon read by nobody. So only the number of requests gives a warning, not what they were for.
+- **A warning where a query takes requests of its own**: there is nothing to put right, and a log that warns of what is as it should be is soon read by nobody. So the number of requests gives a warning, not what they were for.
 
 ## Consequences
 

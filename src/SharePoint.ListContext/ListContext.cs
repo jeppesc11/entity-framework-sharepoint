@@ -84,6 +84,9 @@ public abstract class ListContext : IDisposable, IAsyncDisposable
         }
     }
 
+    /// <summary>Whether there is one to create: without it, only what the model alone tells is known.</summary>
+    internal bool HasGateway => _options.CreateGateway is not null;
+
     /// <summary>The List ids and schemas the List Context reads, from the process-wide cache; created on first use, like <see cref="Gateway"/>.</summary>
     internal ListMetadataSource Metadata =>
         _metadata ??= new ListMetadataSource(Gateway, Model, SiteFor, _options.SchemaLifetime, Clock);

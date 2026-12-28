@@ -431,6 +431,21 @@ public sealed partial class DocumentationTests : IDisposable
         Assert.Contains(Assert.Single(Guides.All.SelectMany(g => Guides.Samples(g, "text")), s => s.StartsWith("1. ", StringComparison.Ordinal)), printed);
     }
 
+    [Fact]
+    public async Task The_warning_the_guide_shows_of_an_order_is_what_the_first_query_of_the_README_gives_once_the_List_is_half_as_large_as_it_may_be()
+    {
+        var samples = GuideSamples.Compile(
+            Guides.Scaffolding, (await ScaffoldAsync(Guides.Commands(Guides.Scaffolding).First())).Files, [$"{GuideSamples.FirstQueryOfTheReadme}.ToListAsync();"]);
+        await using var services = Services(samples.Assembly, out var factory, out var orders);
+        orders.ItemCount = 2_501;
+
+        await samples.RunAsync(samples.Statements.Single(), factory);
+
+        Assert.Equal(
+            Assert.Single(Guides.Samples(Guides.Querying, "text"), sample => sample.Contains(" is ordered by ", StringComparison.Ordinal)),
+            Assert.Single(Logged(services), entry => entry.Level == LogLevel.Warning).Message);
+    }
+
     /// <summary>
     /// Queries past the limits that the guide to querying says are refused, by words of their rows in its table. The model of the guides cannot pass those of <see cref="LimitsPastTheModel"/>.
     /// </summary>
@@ -588,7 +603,8 @@ public sealed partial class DocumentationTests : IDisposable
     {
         const string repository = "https://github.com/jeppesc11/entity-framework-sharepoint/blob/main/";
 
-        var link = Assert.Single(Guides.Samples(Guides.Querying, "text").SelectMany(sample => sample.Split(' ', '\n')), word => word.StartsWith(repository, StringComparison.Ordinal));
+        var link = Assert.Single(
+            Guides.Samples(Guides.Querying, "text").SelectMany(sample => sample.Split(' ', '\n')).Where(word => word.StartsWith(repository, StringComparison.Ordinal)).Distinct());
 
         var parts = link[repository.Length..].Split('#');
         Assert.Contains(parts[1], Anchors(parts[0]));

@@ -518,6 +518,15 @@ You index a column in SharePoint, in the List's settings, under *Indexed columns
 **The indexed column to order by past 5,000 items cannot be a lookup or a person.** Any other order throws, however few items the query finds. If `Modified` is indexed, `OrderBy(o => o.Modified)` works, but not with `.ThenBy(o => o.Id)` after it. With a
 condition as above in the filter, you can order by anything.
 
+You are told while the List is still small. The [Query Plan](#seeing-what-is-sent) says it of a List of any size. The log warns once the List has more than 2,500 items, one time for each List and order
+while your application runs:
+
+```text
+A query on List Lists/Orders on Site https://contoso.sharepoint.com/sites/sales-denmark is ordered by DueDate. SharePoint refuses that once the List has more than 5,000 items, since column 'Due_x0020_Date' (DueDate) has no index. The List has 2501. Index that column, or start the filter with a condition on an indexed column, one that leaves at most 5,000 items. See https://github.com/jeppesc11/entity-framework-sharepoint/blob/main/docs/querying.md#large-lists
+```
+
+Neither knows how many items your condition on an indexed column leaves. If that is more than 5,000, the order throws all the same.
+
 **`AsAsyncEnumerable` holds a page of up to 5,000 items in memory at a time.** Related items are kept until the query ends, since each is one object. With an `Include` that leads to
 the same List, so are all items. To hold less, [go on by the id](#instead-of-the-linq-methods-join-groupby-count-and-skip), with `Take(1000)`.
 
@@ -561,6 +570,7 @@ A query on List Lists/Orders on Site https://contoso.sharepoint.com/sites/sales-
 - The List and the Site are those that the query starts from, also if it fails on another.
 - A line of its own, also a `Warning`, names each item whose [key](scaffolding.md#your-own-code) has a character that no request can carry. It leaves out the text.
 - No line has a value that you filter on. The message of an exception of PnP.Core may quote one, so it is not there.
+- One more `Warning` tells of an order that [SharePoint will refuse](#large-lists) once the List has grown.
 - A query that is [refused](#the-limits) logs nothing.
 
 To see only what failed or was costly, set the category to `Warning`. If your application reads much on purpose, as an export does, let a query take more requests before the log
@@ -571,8 +581,8 @@ builder.Services.AddListContext<SalesContext>(options => options.WarnOfMoreReque
 ```
 
 `ToQueryPlanAsync` shows all that a query sends to SharePoint, without fetching any items. It needs a connection where the CAML goes by the columns
-that a List has: if SharePoint joins another List, or for a filter on an enum or a `DateOnly`, for example. For many other queries,
-[it needs none](testing.md#what-a-query-sends-without-a-connection).
+that a List has: if SharePoint joins another List, or for a filter on an enum or a `DateOnly`, for example. It also connects to tell whether SharePoint will
+[refuse an order](#large-lists) on a large List. For many other queries, [it needs none](testing.md#what-a-query-sends-without-a-connection).
 
 ```csharp
 var limit = new DateTime(2026, 12, 31, 0, 0, 0, DateTimeKind.Utc);
@@ -586,10 +596,11 @@ Console.WriteLine(await next.ToQueryPlanAsync());
 var rows = await next.ToListAsync();
 ```
 
-This one is a single request, in which SharePoint filters on the customer's city, orders and takes the first 50:
+This one is a single request, in which SharePoint filters on the customer's city, orders and takes the first 50. That works until there are more than 5,000 orders, since their due date has no index:
 
 ```text
 1. Query List Lists/Orders (Order) on Site https://contoso.sharepoint.com/sites/sales-denmark (Sales) with Server Join over Customer
+   Order: SharePoint refuses it once the List has more than 5,000 items, since column 'Due_x0020_Date' (DueDate) has no index. Index that column, or start the filter with a condition on an indexed column, one that leaves at most 5,000 items.
    Incremental results: allowed
    <View Scope="Recursive"><Query><Where><And><And><Or><Neq><FieldRef Name="Stage" /><Value Type="Text">Closed</Value></Neq><IsNull><FieldRef Name="Stage" /></IsNull></Or><Leq><FieldRef Name="Due_x0020_Date" /><Value Type="DateTime" IncludeTimeValue="TRUE" StorageTZ="TRUE">2026-12-31T00:00:00Z</Value></Leq></And><Eq><FieldRef Name="Customer_City" /><Value Type="Lookup">Aarhus</Value></Eq></And></Where><OrderBy><FieldRef Name="Due_x0020_Date" /></OrderBy></Query><ViewFields><FieldRef Name="ID" /><FieldRef Name="owshiddenversion" /><FieldRef Name="Title" /><FieldRef Name="Due_x0020_Date" /><FieldRef Name="Customer_owshiddenversion" /><FieldRef Name="Customer_Title" /><FieldRef Name="Customer_City" /><FieldRef Name="Customer" LookupId="TRUE" /></ViewFields><Joins><Join Type="LEFT" ListAlias="Customer"><Eq><FieldRef Name="Customer" RefType="Id" /><FieldRef List="Customer" Name="ID" /></Eq></Join></Joins><ProjectedFields><Field Name="Customer_owshiddenversion" Type="Lookup" List="Customer" ShowField="owshiddenversion" /><Field Name="Customer_Title" Type="Lookup" List="Customer" ShowField="Title" /><Field Name="Customer_City" Type="Lookup" List="Customer" ShowField="City" /></ProjectedFields><RowLimit Paged="TRUE">50</RowLimit></View>
 Expected requests: 1 (one per step, and one per further page of a step's items, or 5,000 items to look through)

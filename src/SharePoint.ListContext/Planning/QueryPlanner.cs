@@ -11,7 +11,7 @@ namespace SharePoint.Lists.Planning;
 /// Turns a <see cref="LogicalQuery"/> into a <see cref="QueryPlan"/>, from the model, the Site bindings and, where the
 /// strategy or the CAML depends on column types, the List schemas in the process-wide metadata cache. It never fetches
 /// items, and it loads metadata only where it needs it: a query on one List alone sends no request to plan, unless it
-/// filters on an enum property, whose column may be a Choice or a Text column.
+/// filters on an enum property, whose column may be a Choice or a Text column, or is ordered, and the List Context has a connection.
 /// </summary>
 /// <remarks>
 /// The include tree is split into Server Join segments: a segment is the List a step reads and the chain of Lookup
@@ -97,7 +97,24 @@ internal sealed partial class QueryPlanner
             Joins = segment.Joins,
             Selection = _query.Selection,
             ShownApart = filter is null ? [] : ShownApart(filter),
+            RefusedOrder = await RefusedOrderAsync(filter, (requests as QueryRequests.PerWalkedKeys)?.Fetch).ConfigureAwait(false),
         };
+    }
+
+    /// <summary>
+    /// The query's order, if SharePoint will refuse it once the List is large. Only the List's schema tells. An application's own tests plan queries without a connection, and are to go on
+    /// doing so, so such a plan does not say. Nor does that of a List which the Site does not have: the query says so when it runs.
+    /// </summary>
+    private async Task<RefusedOrder?> RefusedOrderAsync(Filter? filter, KeyedFetch? keys)
+    {
+        if (!RefusedOrder.MayBe(_query.Orderings) || !_context.HasGateway)
+        {
+            return null;
+        }
+
+        return await _context.Metadata.FindAsync(_query.Root, _cancellationToken).ConfigureAwait(false) is { Schema: var schema }
+            ? RefusedOrder.Of(_query.Root, _query.Orderings, filter, keys, schema)
+            : null;
     }
 
     /// <summary>

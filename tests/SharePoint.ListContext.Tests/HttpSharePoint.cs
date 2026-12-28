@@ -177,6 +177,7 @@ internal sealed partial class HttpSharePoint : HttpMessageHandler, IAsyncDisposa
         new JsonObject
         {
             ["Id"] = id,
+            ["ItemCount"] = 0,
             ["EnableModeration"] = requiresApproval,
             ["ContentTypes"] = new JsonArray(new JsonObject { ["StringId"] = "0x0100A1", ["Name"] = "Item" }),
             ["Fields"] = new JsonArray([.. fields.Select(field => field.ToJson())]),
@@ -461,6 +462,8 @@ internal sealed partial class HttpSharePoint : HttpMessageHandler, IAsyncDisposa
         /// <summary>Whether a lookup column only shows more of the item that another one leads to.</summary>
         public bool IsDependentLookup { get; init; }
 
+        public bool Indexed { get; init; }
+
         public JsonNode ToJson()
         {
             var json = new JsonObject
@@ -475,6 +478,7 @@ internal sealed partial class HttpSharePoint : HttpMessageHandler, IAsyncDisposa
                 ["Hidden"] = Hidden,
                 ["FromBaseType"] = FromBaseType,
                 ["DefaultValue"] = DefaultValue,
+                ["Indexed"] = Indexed,
             };
             if (FieldTypeKind is FieldType.Choice or FieldType.MultiChoice)
             {

@@ -192,7 +192,7 @@ public sealed class OrderQueryTests
 }
 ```
 
-This tells that the query can be translated, and into what, but not what it finds. Not every query has a plan without a connection. These are the most common:
+This tells that the query can be translated, and into what, but not what it finds, nor whether SharePoint will [refuse its order](querying.md#large-lists) on a large List. Not every query has a plan without a connection. These are the most common:
 
 | Query | Without a connection |
 |---|---|

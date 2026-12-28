@@ -187,6 +187,12 @@ internal sealed record ColumnSchema(string InternalName, FieldType Type, bool Al
     /// </summary>
     public bool IsDependentLookup { get; init; }
 
+    /// <summary>
+    /// Whether SharePoint has an index of the column, by which it finds and orders items past its list view threshold. It always has one of the id,
+    /// whatever this says of it.
+    /// </summary>
+    public bool Indexed { get; init; }
+
     /// <summary>Whether the column is a managed metadata (Taxonomy) column, holding one term or several.</summary>
     public bool IsTaxonomy => TypeAsString is "TaxonomyFieldType" or MultiTaxonomyType;
 
@@ -204,6 +210,9 @@ internal sealed record ListSchema(IReadOnlyList<ColumnSchema> Columns)
 {
     public ColumnSchema? FindColumn(string internalName) =>
         Columns.FirstOrDefault(c => string.Equals(c.InternalName, internalName, StringComparison.Ordinal));
+
+    /// <summary>How many items the List had when its schema was read, folders included.</summary>
+    public int ItemCount { get; init; }
 
     /// <summary>The List's content types.</summary>
     public IReadOnlyList<ContentTypeSchema> ContentTypes { get; init; } = [];
