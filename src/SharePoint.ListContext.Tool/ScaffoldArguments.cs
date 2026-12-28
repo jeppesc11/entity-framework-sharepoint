@@ -60,6 +60,7 @@ internal sealed partial record ScaffoldArguments(
           - {BrowserSignIn.PermissionNeeded}
         PnP PowerShell makes one that has both, and prints its client id:
           {BrowserSignIn.RegisterAppCommand("contoso.onmicrosoft.com")}
+        {BrowserSignIn.NeededToSave}
         You also need access to the Site yourself: the permission only lets the tool read what you can read.
         """;
 
@@ -190,8 +191,8 @@ internal sealed partial record ScaffoldArguments(
             ?? BrowserSignIn.DefaultClientId(environment)
             ?? throw new ScaffoldingException(
                 $"Option --client-id is missing, and the environment variable {string.Join(" or ", BrowserSignIn.ClientIdVariables)} is not set either. " +
-                "Give the client id of an app registration of your own. If you have none, PnP PowerShell makes one, and prints its client id: " +
-                BrowserSignIn.RegisterAppCommand(tenantId));
+                "Give the client id of an app registration of your own. If you have none, PnP PowerShell makes one that is enough for this tool, and prints its client id. " +
+                $"{BrowserSignIn.NeededToSave} The command: {BrowserSignIn.RegisterAppCommand(tenantId)}");
         return new BrowserSignIn(tenantId, clientId);
     }
 
