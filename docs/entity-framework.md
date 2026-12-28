@@ -14,7 +14,7 @@ Most of it is as you know it. This is what is not:
 | `customer.Orders` | Relationships go one way: `context.Orders.Where(o => o.CustomerId == customer.Id)` |
 | `o.Customer == customer`, `s.Orders.Contains(order)` | `o.CustomerId == customer.Id`, `s.Orders!.Any(o => o.Id == order.Id)`. To compare with an item that you have read before throws, in a `Where` and in a `Select` |
 | `OnDelete` | [A setting of the lookup column](saving.md#when-a-customer-is-removed), which the library neither reads nor changes. Without it, the orders stay when their customer is removed, and keep its id |
-| `Join` | `Include`, `ThenInclude`, or a related column in a `Where` or `Select`: those are joins |
+| `Join`, `LeftJoin`, `RightJoin`, `GroupJoin` | `Include`, `ThenInclude`, or a related column in a `Where` or `Select`: those are joins |
 | Many-to-many, as `shipment.Orders` | [A lookup with several values](querying.md#lookups-with-several-values). From the other side: `context.Shipments.Where(s => s.OrdersIds!.Contains(order.Id))` |
 | `Include(s => s.Orders!.Where(...))` | `Include` them all, or filter them in a `Select`, as in `new { s.Title, Planned = s.Orders!.Where(o => o.Stage == "Planned").ToList() }` |
 | `AsSplitQuery`, `AsSingleQuery` | Nothing to choose: SharePoint joins what it can, the rest is fetched separately, and [the log says](querying.md#seeing-what-is-sent) which it was |

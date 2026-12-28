@@ -157,7 +157,7 @@ internal sealed class FakeSharePointGateway : ISharePointGateway
     /// <summary>When set, a schema is loaded only once this has completed, and is not if this fails.</summary>
     public Task? LoadsSchemaAfter { get; set; }
 
-    public async Task<ListSchema?> LoadSchemaAsync(Uri site, ResolvedList list, bool again, CancellationToken cancellationToken)
+    public async Task<ListSchema?> LoadSchemaAsync(Uri site, ResolvedList list, bool again, ListSchema? kept, CancellationToken cancellationToken)
     {
         await (LoadsSchemaAfter ?? Task.CompletedTask);
         return await Serve(site, () => LoadSchema(site, list, again));
@@ -819,10 +819,10 @@ internal sealed class FakeSharePointGateway : ISharePointGateway
         }
 
         /// <summary>
-        /// Whether the List takes two texts for one. That is what was seen on a tenant, unless a test says otherwise: nobody knows all that SharePoint
-        /// takes for one text, nor whether it does so everywhere.
+        /// Whether the List takes two texts for one. That is what was seen on an English Site, unless a test says that it is of another, or something that
+        /// nobody has seen: nobody knows all that SharePoint takes for one text.
         /// </summary>
-        public Func<string, string, bool> AreOneText { get; set; } = SharePointText.Comparer.Equals;
+        public Func<string, string, bool> AreOneText { get; set; } = SharePointText.English.Equals;
 
         /// <summary>
         /// Whether a view finds an item, as far as its <c>In</c>s say, with which the library asks for items by key: SharePoint finds none that holds

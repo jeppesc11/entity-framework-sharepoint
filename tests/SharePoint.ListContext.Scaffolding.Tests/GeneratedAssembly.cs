@@ -44,15 +44,16 @@ public sealed class GeneratedAssembly
             .Concat(handWritten.Select((code, i) => CSharpSyntaxTree.ParseText(code, parse, $"HandWritten{i}.cs")))
             .ToList();
         var isProgram = trees.Any(t => t.GetCompilationUnitRoot().Members.Any(m => m is GlobalStatementSyntax));
+
+        // The .NET SDK turns the first two off for every project: a reference in a newer version than another reference asks for.
+        KeyValuePair<string, ReportDiagnostic>[] turnedOff = [new("CS1701", ReportDiagnostic.Suppress), new("CS1702", ReportDiagnostic.Suppress), .. ObsoleteInAnotherPnPCore];
         var compilation = CSharpCompilation.Create(
             $"Generated_{Guid.NewGuid():N}",
             trees,
             references.Select(path => MetadataReference.CreateFromFile(path)),
             new CSharpCompilationOptions(isProgram ? OutputKind.ConsoleApplication : OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable)
                 .WithWarningLevel(9999)
-
-                // The .NET SDK turns these off for every project: a reference in a newer version than another reference asks for.
-                .WithSpecificDiagnosticOptions([new("CS1701", ReportDiagnostic.Suppress), new("CS1702", ReportDiagnostic.Suppress), .. ObsoleteInAnotherPnPCore]));
+                .WithSpecificDiagnosticOptions(turnedOff));
 
         using var image = new MemoryStream();
         using var documentation = new MemoryStream();

@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Microsoft.Extensions.DependencyInjection;
 using PnP.Core.Services;
 
@@ -94,6 +95,21 @@ public sealed class ProjectCharlieTests(ITestOutputHelper output) : IAsyncLifeti
             await using var charlie = tenant.Charlie<Small>();
             return ((await charlie.Customers.ToListAsync()).Count, sent.Count - before);
         }
+    }
+
+    /// <summary>
+    /// Microsoft writes so. If it does tell, PnP.Core waits by itself when little is left, for all tenants together, and the guide to signing in has to say so where it is about several of them.
+    /// </summary>
+    [TenantFact]
+    public async Task No_answer_of_SharePoints_tells_how_much_is_left_of_what_it_allows()
+    {
+        var told = new ConcurrentBag<string>();
+        await using var tenant = new Tenant(output, services => services.AddHttpClient(nameof(SharePointRestClient)).AddHttpMessageHandler(() => new ReadsHeaders("RateLimit", told)));
+        await using var charlie = tenant.Charlie<Small>();
+
+        Assert.Equal(51, (await charlie.Customers.ToListAsync()).Count);
+
+        Assert.Empty(told);
     }
 
     [TenantFact]
@@ -563,6 +579,21 @@ public sealed class ProjectCharlieTests(ITestOutputHelper output) : IAsyncLifeti
         public int Count => Volatile.Read(ref _count);
 
         public void Add() => Interlocked.Increment(ref _count);
+    }
+
+    /// <summary>Notes the headers of SharePoint's answers whose names begin with a word.</summary>
+    private sealed class ReadsHeaders(string name, ConcurrentBag<string> found) : DelegatingHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var response = await base.SendAsync(request, cancellationToken);
+            foreach (var header in response.Headers.Where(header => header.Key.StartsWith(name, StringComparison.OrdinalIgnoreCase)))
+            {
+                found.Add($"{header.Key}: {string.Join(", ", header.Value)}");
+            }
+
+            return response;
+        }
     }
 
     /// <summary>Counts every request that PnP.Core sends to SharePoint.</summary>

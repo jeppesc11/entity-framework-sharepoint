@@ -29,7 +29,7 @@ public sealed class Packages : IAsyncLifetime
     {
         if (OfTheWorkflow is null)
         {
-            await PackAsync(_temporary.FullName);
+            await PackAsync("SharePoint.ListContext.slnx", _temporary.FullName, "--no-build");
         }
 
         foreach (var file in Directory.EnumerateFiles(OfTheWorkflow ?? _temporary.FullName, "*.nupkg"))
@@ -53,14 +53,20 @@ public sealed class Packages : IAsyncLifetime
     /// <summary>
     /// What is public has a check of its own, so it is not compared here. The version is a prerelease, since the tests may have one of PnP.Core, which a release cannot ask for.
     /// </summary>
-    private static async Task PackAsync(string folder)
+    /// <param name="project">The path in the repository of what to pack.</param>
+    /// <param name="folder">Where the packages go.</param>
+    /// <param name="built">Where what is packed was built, or is to be.</param>
+    public static async Task PackAsync(string project, string folder, params string[] built)
     {
         var configuration = typeof(Packages).Assembly.GetCustomAttribute<AssemblyConfigurationAttribute>()!.Configuration;
         using var pack = Process.Start(new ProcessStartInfo(
             "dotnet",
             [
-                "pack", Path.Combine(Repository.Folder, "SharePoint.ListContext.slnx"), "--no-build", "--configuration", configuration, "--output", folder,
+                "pack", Path.Combine(Repository.Folder, project), .. built, "--configuration", configuration, "--output", folder,
                 "-p:EnablePackageValidation=false", "-p:Version=99.0.0-test",
+
+                // MSBuild's helpers would stay for the next build, and hold on to the output, which is read to its end here.
+                "-nodeReuse:false",
             ])
         {
             RedirectStandardOutput = true,
@@ -87,6 +93,11 @@ public sealed class Package : IDisposable
     /// <summary>The paths of the DLLs that this repository builds. A tool has those of PnP.Core and others beside them.</summary>
     public IEnumerable<string> OwnDlls => _file.Entries
         .Where(entry => entry.Name.StartsWith("SharePoint.ListContext", StringComparison.Ordinal) && entry.Name.EndsWith(".dll", StringComparison.Ordinal))
+        .Select(entry => entry.FullName);
+
+    /// <summary>The paths of the documentation that an editor shows of a DLL.</summary>
+    public IEnumerable<string> Documentation => _file.Entries
+        .Where(entry => entry.Name.StartsWith("SharePoint.ListContext", StringComparison.Ordinal) && entry.Name.EndsWith(".xml", StringComparison.Ordinal))
         .Select(entry => entry.FullName);
 
     /// <summary>What the package says of itself, such as its <c>description</c>, or empty if it does not say.</summary>

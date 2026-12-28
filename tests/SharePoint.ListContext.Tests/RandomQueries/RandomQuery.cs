@@ -522,15 +522,20 @@ internal static class RandomQueryExtensions
         return (IListQueryable<T>)query.Provider.CreateQuery<T>(expression);
     }
 
-    /// <summary>Orders Entities, of which <paramref name="id"/> gives the id, as SharePoint does: by id where the orderings do not tell.</summary>
-    public static IEnumerable<T> By<T>(this IEnumerable<T> entities, IReadOnlyList<(PropertyInfo Property, bool Descending)> orderings, Func<T, int> id)
+    /// <summary>
+    /// Orders Entities, of which <paramref name="id"/> gives the id, as SharePoint does on a Site in <paramref name="language"/>: by id where the orderings
+    /// do not tell.
+    /// </summary>
+    public static IEnumerable<T> By<T>(
+        this IEnumerable<T> entities, IReadOnlyList<(PropertyInfo Property, bool Descending)> orderings, Func<T, int> id, SharePointText language)
     {
+        var order = new FieldOrder(language);
         var ordered = entities.OrderBy(_ => 0);
         foreach (var (property, descending) in orderings)
         {
             ordered = descending
-                ? ordered.ThenByDescending(entity => property.GetValue(entity), FieldOrder.Instance)
-                : ordered.ThenBy(entity => property.GetValue(entity), FieldOrder.Instance);
+                ? ordered.ThenByDescending(entity => property.GetValue(entity), order)
+                : ordered.ThenBy(entity => property.GetValue(entity), order);
         }
 
         return ordered.ThenBy(id);
@@ -557,10 +562,8 @@ internal static class RandomQueryExtensions
 }
 
 /// <summary>The order SharePoint sorts the values of a column in: empty ones first, and text as <see cref="SharePointText"/> compares it.</summary>
-internal sealed class FieldOrder : IComparer<object?>
+internal sealed class FieldOrder(SharePointText language) : IComparer<object?>
 {
-    public static readonly FieldOrder Instance = new();
-
     public int Compare(object? x, object? y) =>
-        x is string left && y is string right ? SharePointText.Comparer.Compare(left, right) : Comparer<object>.Default.Compare(x, y);
+        x is string left && y is string right ? language.Compare(left, right) : Comparer<object>.Default.Compare(x, y);
 }

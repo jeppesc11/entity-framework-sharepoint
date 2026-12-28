@@ -92,12 +92,15 @@ SharePoint goes by the name, or by what the lookup shows.
 
 ### Instead of the LINQ methods Join, GroupBy, Count and Skip
 
-The compiler refuses the common ones (CS0619), and what to write instead: `Join`, `GroupBy`, `Count`,
+The compiler refuses the common ones (CS0619), and what to write instead: `Join`, `LeftJoin`, `RightJoin`, `GroupJoin`, `GroupBy`, `Count`,
 `Sum`, `Max`, `Min`, `Average`, `Skip`, `ElementAt`, `Last`, `All`, `Contains` and `Distinct`, and Entity Framework Core's own, such as `AsNoTracking`, `TagWith`, `ForEachAsync`,
 `ExecuteUpdate`, `ExecuteDelete` and `Include("Customer")`. After another, such as `SkipWhile`,
 `ToListAsync` does not compile: its type arguments cannot be inferred (CS0411), or it is not found (CS1061). On .NET 10, the error may name `AsyncEnumerable.ToListAsync`.
 
-**Join**: follow the relationship, with `Include`, `ThenInclude` or a related column. [Those are left joins](#related-items), and [others are possible](#inner-and-right-joins).
+If you write one of the asynchronous ones yourself, such as a `CountAsync` that counts in memory, have it take an `IListQueryable<T>`: the compiler then uses yours. If it takes an
+`IQueryable<T>`, you still get the error.
+
+**Join, LeftJoin, RightJoin, GroupJoin**: follow the relationship, with `Include`, `ThenInclude` or a related column. [Those are left joins](#related-items), and [others are possible](#inner-and-right-joins).
 
 **GroupBy, Count, Sum, Max, Min, Average, Distinct**: read only the columns you need, and do it in memory. `ToListAsync` reads every item, however many there are:
 
@@ -158,8 +161,9 @@ Call `AsListQueryable()` on the query first, or declare it as an `IListQueryable
   the property of that name in the class.
 - A value whose type has an `==` of its own is refused, such as the `StringValues` that `Request.Query["city"]` gives. Put it in a `string?` first, which is `null` where the
   parameter is missing.
-- Text is compared as SharePoint does it, without regard to upper and lower case or to spaces at the end: `o.Title == "chairs"` finds `Chairs` too. Nor does it tell `æ` from
-  `ae`, or `ß` from `ss`. In memory they differ, so group by a text with `StringComparer.OrdinalIgnoreCase`.
+- Text is compared as SharePoint does it, without regard to upper and lower case or to spaces at the end: `o.Title == "chairs"` finds `Chairs` too. Nor does it tell `ß` from
+  `ss`, or `œ` from `oe`. The rest depends on the language of the Site: an English one finds `Kærby` by `Kaerby`, and a Danish one does not. In memory they all differ, so group
+  by a text with `StringComparer.OrdinalIgnoreCase`.
 - Every text contains the empty one, as in C#: `o.Title!.Contains("")` finds the orders that have a title.
 - `string.IsNullOrEmpty(o.Title)` works, and `!` before it. `string.IsNullOrWhiteSpace` is refused, since CAML has nothing for a text of spaces alone.
 - A text that was cut after 20 characters may end in half an emoji. The error names the property and the character, such as
@@ -680,6 +684,7 @@ tenant then wait that long, and are sent again. So a query that takes long need 
   the save sends no more to that Site.
 - **SharePoint is slow to answer**, or the connection has gone silent, as when a firewall drops it: a query throws a `TimeoutException`, and the next one asks again. A save has
   [an Unknown Outcome](saving.md#when-no-answer-arrives), or has sent nothing if it was still opening the Site.
+- **An HTTP handler of your own did not pass the request on**: that is a `TimeoutException` too, and its message says so. SharePoint has not been asked anything then.
 
 Neither is an `OperationCanceledException`, so code that ignores a cancelled query misses neither. PnP.Core's `options.HttpRequests.Timeout`, in
 `AddPnPCore`, sets the limit: [a job can wait longer](sign-in.md#more-settings).

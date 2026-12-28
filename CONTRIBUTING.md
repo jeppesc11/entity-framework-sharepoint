@@ -76,7 +76,8 @@ dotnet pack -p:ApiCompatGenerateSuppressionFile=true
 - This writes it into `CompatibilitySuppressions.xml`, next to the project file, and the build passes. The file gets every break there is, so look through it. Commit it with your
   change, so that whoever reviews that sees the break.
 - A break takes [a new minor version](#branches-and-releases).
-- Some breaks are not noticed: a default value that changes or goes away, and a value that may be `null` from now on. Say so in your pull request.
+- Some breaks are not noticed: a default value that changes or goes away, a value that may be `null` from now on, and a new extension method of a name that applications may have
+  given one of their own, such as `CountAsync`: their calls get the new one, or become ambiguous. Say so in your pull request.
 
 ## What the packages hold
 

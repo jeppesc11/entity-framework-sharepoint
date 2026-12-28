@@ -10,6 +10,11 @@ internal static class LargeObjects
 {
     private const int Large = 1_000_000;
 
+    /// <summary>
+    /// What an asynchronous method of .NET 11's own waits with; <c>null</c> on an older .NET, which has a class for each method instead. .NET gives neither the type of one nor what it holds.
+    /// </summary>
+    private static readonly Type? Continuation = typeof(object).Assembly.GetType("System.Runtime.CompilerServices.Continuation");
+
     /// <summary>The way to each of them, by the types that lead there.</summary>
     public static IReadOnlyList<string> HeldBy(object root)
     {
@@ -42,6 +47,7 @@ internal static class LargeObjects
         value switch
         {
             string or Pointer or MemberInfo or Assembly or Module => [],
+            _ when Continuation?.IsInstanceOfType(value) is true => [],
             _ when value.GetType().IsPrimitive => [],
             Array array => array.GetType().GetElementType()!.IsPrimitive ? [] : array.Cast<object?>().OfType<object>(),
             _ => FieldsOf(value.GetType()).Select(field => field.GetValue(value)).OfType<object>(),

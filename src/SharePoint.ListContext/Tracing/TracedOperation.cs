@@ -8,10 +8,9 @@ namespace SharePoint.Lists.Tracing;
 /// OpenTelemetry's where it has one that fits, and begin with <c>sharepoint.</c> elsewhere. None has a value that is saved or filtered on, so of an exception there is the type, and not the
 /// message, which may quote one.
 /// </summary>
-internal sealed class TracedOperation
+internal sealed class TracedOperation : FlowMark<TracedOperation>
 {
     private static readonly ActivitySource Source = new("SharePoint.ListContext");
-    private static readonly AsyncLocal<TracedOperation?> Latest = new();
 
     private readonly Activity _activity;
     private readonly ThrottledTime _throttled = new();
@@ -22,7 +21,7 @@ internal sealed class TracedOperation
     public static bool IsListenedTo => Source.HasListeners();
 
     /// <summary>How long the requests of the query or save that this async flow is part of wait because of throttling; <c>null</c> if it is part of none that is traced.</summary>
-    public static ThrottledTime? ThrottledInFlow => Latest.Value?._throttled;
+    public static ThrottledTime? ThrottledInFlow => Current?._throttled;
 
     /// <summary>Begins one, and marks the rest of the calling async flow as part of it. Only an async method may call it: .NET gives whoever called that their own activity back.</summary>
     /// <param name="operation">What it is, such as <c>query</c>.</param>
@@ -46,7 +45,7 @@ internal sealed class TracedOperation
     public void Resume()
     {
         Activity.Current = _activity;
-        Latest.Value = this;
+        Mark();
     }
 
     public void Tell(string tag, object? value) => _activity.SetTag(tag, value);
@@ -72,5 +71,6 @@ internal sealed class TracedOperation
         Tell("sharepoint.requests", requests);
         Tell("sharepoint.throttled_ms", (long)_throttled.Total.TotalMilliseconds);
         _activity.Stop();
+        End();
     }
 }

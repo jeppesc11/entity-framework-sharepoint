@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using PnP.Core.Model.SharePoint;
 using SharePoint.Lists.Gateway;
 using SharePoint.Lists.Metadata;
@@ -27,9 +28,13 @@ internal sealed class QueryRun(
 {
     private readonly QueryItems _items = new(versions);
     private readonly Sent _sent = new(sentBefore);
+    private readonly ConcurrentDictionary<EntityModel, Guid> _lists = [];
 
     /// <summary>Where the navigations lead that it follows for the <c>Select</c> alone.</summary>
     public UnfilledNavigations Unfilled => _items.Unfilled;
+
+    /// <summary>The Lists that it has read, or was about to, by the ids that it asks for them by.</summary>
+    public IReadOnlyDictionary<EntityModel, Guid> Lists => _lists;
 
     /// <summary>The step that SharePoint has refused, other than for a threshold; <c>null</c> for none.</summary>
     public QueryPlanStep? Refused => _sent.Refused;
@@ -117,11 +122,11 @@ internal sealed class QueryRun(
     /// </summary>
     private async Task<IReadOnlyList<object>> WalkAsync(ReverseWalkStep walk)
     {
-        var (_, list, schema) = await metadata.GetAsync(walk.Entity, cancellationToken).ConfigureAwait(false);
-        walk.CheckColumns(schema);
+        var list = await ListOfAsync(walk.Entity).ConfigureAwait(false);
+        walk.CheckColumns(list.Schema);
         var keys = new List<object>();
         var seen = new HashSet<object>(KeyComparer.ButForCase);
-        await foreach (var page in new StepReader(gateway, walk, list.Id, _sent).PagesAsync(walk.Caml, cancellationToken).ConfigureAwait(false))
+        await foreach (var page in new StepReader(gateway, walk, list, _sent).PagesAsync(walk.Caml, cancellationToken).ConfigureAwait(false))
         {
             keys.AddRange(page.Rows.Select(KeyIn).OfType<object>().Where(seen.Add));
         }
@@ -209,7 +214,7 @@ internal sealed class QueryRun(
     /// <param name="selection">What its items are filled with.</param>
     private async Task<(ListSchema Schema, StepReader Reader, Materializer Materializer)> PrepareAsync(QueryPlanStep step, Selection selection)
     {
-        var found = await metadata.GetAsync(step.Entity, cancellationToken).ConfigureAwait(false);
+        var found = await ListOfAsync(step.Entity).ConfigureAwait(false);
         var readsDays = step.Entity.HasDays || step.Joins.Any(join => join.Relationship.Referenced.HasDays);
         var zone = readsDays ? await gateway.GetTimeZoneAsync(step.Site, cancellationToken).ConfigureAwait(false) : null;
         var materializer = new Materializer(step, selection, found, _items, zone);
@@ -220,12 +225,19 @@ internal sealed class QueryRun(
         foreach (var join in step.Joins)
         {
             // The Referenced List is on the same Site (one Site Role), so it comes with its schema from the same cache.
-            var referenced = await metadata.GetAsync(join.Relationship.Referenced, cancellationToken).ConfigureAwait(false);
+            var referenced = await ListOfAsync(join.Relationship.Referenced).ConfigureAwait(false);
             var from = join.Parent is null ? materializer : joined[join.Parent.Path];
             joined.Add(join.Path, from.AddJoin(join, referenced));
         }
 
-        return (found.Schema, new StepReader(gateway, step, found.List.Id, _sent), materializer);
+        return (found.Schema, new StepReader(gateway, step, found, _sent), materializer);
+    }
+
+    private async Task<ListMetadata> ListOfAsync(EntityModel entity)
+    {
+        var found = await metadata.GetAsync(entity, cancellationToken).ConfigureAwait(false);
+        _lists[entity] = found.List.Id;
+        return found;
     }
 
     /// <summary>

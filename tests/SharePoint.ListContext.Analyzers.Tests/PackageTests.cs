@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using System.Reflection;
 using System.Reflection.Metadata;
 using System.Reflection.PortableExecutable;
@@ -12,6 +13,8 @@ public sealed class PackageTests(Packages packages) : IClassFixture<Packages>
     private const string Library = "SharePoint.ListContext";
     private const string Scaffolding = "SharePoint.ListContext.Scaffolding";
     private const string Tool = "SharePoint.ListContext.Tool";
+
+    private const string Analyzer = "analyzers/dotnet/cs/SharePoint.ListContext.Analyzers.dll";
 
     private const string OnGitHub = "https://github.com/jeppesc11/entity-framework-sharepoint";
 
@@ -54,8 +57,35 @@ public sealed class PackageTests(Packages packages) : IClassFixture<Packages>
     [Fact]
     public void The_package_of_the_library_has_the_analyzer_where_the_compiler_looks_and_depends_on_no_other_for_it()
     {
-        Assert.Equal(["analyzers/dotnet/cs/SharePoint.ListContext.Analyzers.dll"], packages[Library].OwnDlls.Where(path => path.Contains("Analyzers")));
+        Assert.Equal([Analyzer], packages[Library].OwnDlls.Where(path => path.Contains("Analyzers")));
         Assert.DoesNotContain("SharePoint.ListContext.Analyzers", packages[Library].Element("dependencies")!.ToString());
+    }
+
+    /// <summary>
+    /// Such as in a temporary folder, or in one that all projects have in common. One that is left from another build may lie where a build is by default, so the version tells which it is.
+    /// </summary>
+    [Fact]
+    public async Task The_analyzer_is_in_the_package_wherever_it_was_built()
+    {
+        var folder = Directory.CreateTempSubdirectory("listcontext-");
+        try
+        {
+            await Packages.PackAsync($"src/{Library}", folder.FullName, "--artifacts-path", Path.Combine(folder.FullName, "built"));
+
+            using var package = new Package(ZipFile.OpenRead(Assert.Single(folder.GetFiles("*.nupkg")).FullName));
+            Assert.Equal([Analyzer], package.OwnDlls.Where(path => path.Contains("Analyzers")));
+            Assert.Equal(new Version(99, 0, 0, 0), VersionOf(package.Read(Analyzer)));
+        }
+        finally
+        {
+            folder.Delete(recursive: true);
+        }
+    }
+
+    private static Version VersionOf(byte[] dll)
+    {
+        using var image = new PEReader([.. dll]);
+        return image.GetMetadataReader().GetAssemblyDefinition().Version;
     }
 
     [Theory]
@@ -67,6 +97,14 @@ public sealed class PackageTests(Packages packages) : IClassFixture<Packages>
         Assert.Equal(dlls, packages[id].OwnDlls.Count());
         Assert.All(packages[id].OwnDlls, path => Assert.NotEmpty(new Symbols(packages[id].Read(path)).Files));
     }
+
+    /// <summary>No one programs against the tool, and it holds a copy of the library that it is built on.</summary>
+    [Theory]
+    [InlineData(Library, 2)]
+    [InlineData(Scaffolding, 2)]
+    [InlineData(Tool, 0)]
+    public void The_documentation_is_in_the_packages_of_the_libraries_and_not_in_that_of_the_tool(string id, int files) =>
+        Assert.Equal(files, packages[id].Documentation.Count());
 
     /// <summary>What an application logs of an exception, and what its developer reports, then says where in the library it was. It takes no setting, and no file beside the DLL.</summary>
     [Fact]
