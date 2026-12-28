@@ -5,7 +5,7 @@ namespace SharePoint.Lists.Tests;
 
 /// <summary>
 /// A property of an Entity or of a List Context counts the same whether the class itself or a base class declares it, also when only that class can set it. Reflection
-/// hides such a setter from whoever reads the property through the class that inherits it.
+/// hides such a setter from whoever reads the property through the class that inherits it, or that overrides its getter.
 /// </summary>
 public sealed class InheritedSetterTests
 {
@@ -149,6 +149,43 @@ public sealed class InheritedSetterTests
 
         Assert.Equal("Desks", Assert.Single(await context.Orders.ToListAsync()).Title);
         Assert.Same(context.Set<Order>(), context.Orders);
+        Assert.Same(context.Set<Customer>(), context.Customers);
+    }
+
+    /// <summary>A class between them may override the setter alone, so that no class but the first has both.</summary>
+    [Fact]
+    public async Task A_property_that_overrides_the_getter_alone_is_a_column_with_the_setter_of_the_base_class()
+    {
+        var (gateway, list) = Fake();
+        list.Row(3, ("Subject", " Desks "), ("Stage", "Open"), ("Customer", Relations.Lookup(9)), ("owshiddenversion", 1));
+        await using var context = Context<TidyContext>(gateway);
+
+        var order = Assert.Single(await context.Orders.Where(o => o.Subject == " Desks ").ToListAsync());
+        Assert.Equal((3, "Desks", "OPEN", 9), (order.Id, order.Subject, order.Stage, order.CustomerId));
+        var filtered = Assert.Single(gateway.CamlRequests).ViewXml;
+        Assert.Contains("""<Where><Eq><FieldRef Name="Subject" /><Value Type="Text"> Desks </Value></Eq></Where>""", filtered);
+        Assert.Equal(["Desks"], await context.Orders.Select(o => o.Subject).ToListAsync());
+
+        order.Subject = " Tables";
+        context.Orders.Update(order);
+        await context.SaveChangesAsync();
+        context.Orders.Update(order, o => o.Subject);
+        await context.SaveChangesAsync();
+
+        Assert.Equal(
+            ["""{"Subject":"Tables","Stage":"OPEN","CustomerId":9}""", """{"Subject":"Tables"}"""],
+            gateway.WriteBatches.SelectMany(b => b.Requests).Cast<WriteRequest.Update>().Select(update => update.Body));
+    }
+
+    [Fact]
+    public async Task A_property_that_overrides_one_without_a_setter_is_no_column()
+    {
+        var (gateway, _) = Fake();
+        await using var context = Context<LabelledContext>(gateway);
+
+        var step = Assert.Single((await context.Orders.ToQueryPlanAsync()).Steps);
+
+        Assert.Contains("""<ViewFields><FieldRef Name="ID" /><FieldRef Name="owshiddenversion" /><FieldRef Name="Stage" /></ViewFields>""", step.Caml);
     }
 
     /// <summary>The Orders, whose title is in the column Subject, with Customers and Tags for their lookups.</summary>
@@ -260,6 +297,51 @@ public sealed class InheritedSetterTests
         public void Open() => Stage = "Open";
     }
 
+    public abstract class Plain<TCustomerId>
+    {
+        public virtual int Id { get; private set; }
+        public virtual string? Subject { get; set; }
+        public virtual string? Stage { get; set; }
+        public virtual TCustomerId? CustomerId { get; set; }
+        public virtual Customer? Customer { get; set; }
+    }
+
+    public abstract class Upper : Plain<int?>
+    {
+        public override string? Stage { set => base.Stage = value?.ToUpperInvariant(); }
+    }
+
+    public sealed class Tidy : Upper
+    {
+        public override int Id => base.Id;
+        public override string? Subject => base.Subject?.Trim();
+        public override string? Stage => base.Stage;
+        public override int? CustomerId => base.CustomerId;
+        public override Customer? Customer => base.Customer;
+    }
+
+    public abstract class Unlabelled
+    {
+        public string? Shown { get; private set; }
+        public virtual string? Label => Shown;
+
+        public void Show() => Shown = "Shown";
+    }
+
+    /// <summary>Its property <c>Shown</c> is another than the one that it hides, so that one's setter is not its own.</summary>
+    public abstract class Relabelled : Unlabelled
+    {
+        public int Id { get; set; }
+        public string? Stage { get; set; }
+        public new virtual string? Shown => "Always";
+    }
+
+    public sealed class Labelled : Relabelled
+    {
+        public override string? Label => "Label";
+        public override string? Shown => "Never";
+    }
+
     public sealed class Keyless
     {
         public string? Title { get; set; }
@@ -283,12 +365,19 @@ public sealed class InheritedSetterTests
     public abstract class BaseContext(ListContextOptions options) : ListContext(options)
     {
         public ListSet<Order> Orders { get; private set; } = null!;
+        public virtual ListSet<Customer> Customers { get; private set; } = null!;
 
-        protected override void OnModelCreating(ListModelBuilder model) =>
+        protected override void OnModelCreating(ListModelBuilder model)
+        {
+            model.Entity<Customer>().ToList("Lists/Customers").InSiteRole("CustomerSite");
             model.Entity<Order>().ToList("Lists/Orders").InSiteRole("CustomerSite").HasColumnName(o => o.Title, "Subject").Ignore(o => o.IsDirty);
+        }
     }
 
-    public sealed class DerivedContext(ListContextOptions options) : BaseContext(options);
+    public sealed class DerivedContext(ListContextOptions options) : BaseContext(options)
+    {
+        public override ListSet<Customer> Customers => base.Customers;
+    }
 
     public sealed class UnignoredContext(ListContextOptions options) : ListContext(options)
     {
@@ -325,6 +414,24 @@ public sealed class InheritedSetterTests
         public ListSet<Hiding> Hidings { get; set; } = null!;
 
         protected override void OnModelCreating(ListModelBuilder model) => model.Entity<Hiding>().ToList("Lists/Orders").InSiteRole("CustomerSite");
+    }
+
+    public sealed class TidyContext(ListContextOptions options) : ListContext(options)
+    {
+        public ListSet<Tidy> Orders { get; set; } = null!;
+
+        protected override void OnModelCreating(ListModelBuilder model)
+        {
+            model.Entity<Customer>().ToList("Lists/Customers").InSiteRole("CustomerSite");
+            model.Entity<Tidy>().ToList("Lists/Orders").InSiteRole("CustomerSite").HasOne(o => o.Customer).ViaLookup("Customer");
+        }
+    }
+
+    public sealed class LabelledContext(ListContextOptions options) : ListContext(options)
+    {
+        public ListSet<Labelled> Orders { get; set; } = null!;
+
+        protected override void OnModelCreating(ListModelBuilder model) => model.Entity<Labelled>().ToList("Lists/Orders").InSiteRole("CustomerSite");
     }
 
     public sealed class KeylessContext(ListContextOptions options) : ListContext(options)
