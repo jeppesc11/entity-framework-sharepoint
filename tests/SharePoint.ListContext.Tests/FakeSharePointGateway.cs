@@ -135,7 +135,7 @@ internal sealed class FakeSharePointGateway : ISharePointGateway
     }
 
     private static bool Matches(FakeList fake, ListIdentity list) =>
-        list.Value == (list.Kind == ListIdentityKind.Url ? fake.WebRelativeUrl : fake.Title);
+        list.Name == (list.Kind == ListIdentityKind.Url ? fake.WebRelativeUrl : fake.Title);
 
     /// <summary>When set, the user of this List Context may not see this List, by its URL: SharePoint answers as if there were none.</summary>
     public string? HiddenList { get; set; }

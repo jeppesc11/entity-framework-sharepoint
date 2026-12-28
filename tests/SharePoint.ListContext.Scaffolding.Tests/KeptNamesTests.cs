@@ -63,6 +63,50 @@ public sealed class KeptNamesTests : IDisposable
         Assert.Single(others.Rows);
     }
 
+    /// <summary>The library decodes an address, since the browser gives it encoded. One that has a <c>%20</c> of its own is another List than the one with a space.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_List_whose_own_address_looks_encoded_is_the_one_that_is_read_and_keeps_its_names(bool isWrittenBy011)
+    {
+        _sites.Add(Sales, "Lists/A%20B");
+        await ScaffoldAsync("--site", SalesSite, "--context", "SalesContext");
+        var names = NamesIn("SalesContext");
+        if (isWrittenBy011) // It wrote the address as it is.
+        {
+            var file = Path.Combine(_folder, "SalesContext.cs");
+            await File.WriteAllTextAsync(file, (await File.ReadAllTextAsync(file)).Replace("%2520", "%20", StringComparison.Ordinal));
+        }
+
+        foreach (var url in new[] { "Lists/A B", "Lists/A 20B" })
+        {
+            _sites.Add(Sales, url);
+        }
+
+        await ScaffoldAsync("--site", SalesSite, "--context", "SalesContext");
+
+        Assert.Superset(names.ToHashSet(), NamesIn("SalesContext").ToHashSet());
+        var gateway = new FakeSharePointGateway();
+        foreach (var url in new[] { "Lists/A%20B", "Lists/A B", "Lists/A 20B" })
+        {
+            gateway.AddList(Sales, _sites.Schema(Sales, url)).Rows.Add(new SharePointRow(1, new Dictionary<string, object?> { ["Title"] = url }));
+        }
+
+        var assembly = GeneratedAssembly.Compile(Files(), """
+            using System.Threading.Tasks;
+            using Contoso.Sales;
+            using SharePoint.Lists;
+
+            internal static class Program
+            {
+                public static async Task<object> RunAsync(SalesContext context) => (await context.A20B.SingleAsync()).Title!;
+            }
+            """);
+        await using var context = assembly.CreateContext("Contoso.Sales.SalesContext", new ListContextOptions().UseGateway(gateway));
+
+        Assert.Equal("Lists/A%20B", await assembly.RunAsync(context));
+    }
+
     /// <summary>Without <c>--context</c>, a second Site gives the List Context another name too, and its file is a new one.</summary>
     [Theory]
     [InlineData("SalesContext", "--site", SalesSite, "--site", ArchiveSite, "--context", "SalesContext")]

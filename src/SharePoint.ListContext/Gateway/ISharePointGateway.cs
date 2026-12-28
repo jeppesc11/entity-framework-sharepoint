@@ -105,15 +105,16 @@ internal enum ListIdentityKind
 /// </summary>
 internal sealed record ListIdentity(ListIdentityKind Kind, string Value)
 {
-    private readonly string _name = Kind == ListIdentityKind.Url ? Uri.UnescapeDataString(Value) : Value;
+    /// <summary>The title or the web-relative URL as SharePoint shows it, with nothing encoded.</summary>
+    public string Name { get; } = Kind == ListIdentityKind.Url ? Uri.UnescapeDataString(Value) : Value;
 
     public static ListIdentity Url(string webRelativeUrl) => new(ListIdentityKind.Url, webRelativeUrl);
 
     public static ListIdentity Title(string title) => new(ListIdentityKind.Title, title);
 
-    public bool Equals(ListIdentity? other) => other is not null && Kind == other.Kind && string.Equals(_name, other._name, StringComparison.OrdinalIgnoreCase);
+    public bool Equals(ListIdentity? other) => other is not null && Kind == other.Kind && string.Equals(Name, other.Name, StringComparison.OrdinalIgnoreCase);
 
-    public override int GetHashCode() => HashCode.Combine(Kind, StringComparer.OrdinalIgnoreCase.GetHashCode(_name));
+    public override int GetHashCode() => HashCode.Combine(Kind, StringComparer.OrdinalIgnoreCase.GetHashCode(Name));
 
     public override string ToString() => Kind == ListIdentityKind.Url ? Value : $"title '{Value}'";
 }
