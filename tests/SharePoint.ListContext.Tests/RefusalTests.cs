@@ -235,6 +235,23 @@ public sealed class RefusalTests
         await AssertRefusedAsync(gateway, context.Orders.OrderBy(o => o.Customer!.City), Instead);
         await AssertRefusedAsync(gateway, context.Orders.OrderBy(o => o.Title).ThenByDescending(o => o.CustomerId), Instead);
         await AssertRefusedAsync(gateway, context.Orders.OrderBy(o => o.Title!.Length), Instead);
+        await AssertRefusedAsync(gateway, context.Orders.OrderBy(o => o.DueDate!.Value.Year), Instead);
+        await AssertRefusedAsync(gateway, context.Orders.OrderBy(o => o.CustomerId!.Value), Instead);
+    }
+
+    /// <summary>As in a filter, and in Entity Framework.</summary>
+    [Fact]
+    public async Task The_Value_of_a_column_that_may_be_empty_is_the_column_itself_in_an_order_too()
+    {
+        var (_, context) = Sales();
+        await using var _ = context;
+
+        Assert.Equal(
+            (await context.Orders.OrderBy(o => o.DueDate).ThenBy(o => o.Total).ToQueryPlanAsync()).Steps[0].Caml,
+            (await context.Orders.OrderBy(o => o.DueDate!.Value).ThenBy(o => o.Total!.Value).ToQueryPlanAsync()).Steps[0].Caml);
+        Assert.Equal(
+            (await context.Orders.OrderByDescending(o => o.DueDate).ThenByDescending(o => o.ProductNumber).ToQueryPlanAsync()).Steps[0].Caml,
+            (await context.Orders.OrderByDescending(o => (object)o.DueDate!.Value).ThenByDescending(o => (decimal)o.ProductNumber!.Value).ToQueryPlanAsync()).Steps[0].Caml);
     }
 
     [Fact]

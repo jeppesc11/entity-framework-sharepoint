@@ -879,15 +879,7 @@ internal sealed partial class PredicateTranslator
     /// </summary>
     private FilterColumn? ColumnOf(Expression expression)
     {
-        expression = StripConversions(expression);
-
-        // r.Cost.Value is the column itself.
-        if (expression is MemberExpression { Member.Name: nameof(Nullable<int>.Value), Expression: { } nullable }
-            && Nullable.GetUnderlyingType(nullable.Type) is not null)
-        {
-            return ColumnOf(nullable);
-        }
-
+        expression = WhatIsStored(expression);
         if (MemberPath.From(expression, _parameter) is not { } members)
         {
             return null;
@@ -1065,6 +1057,18 @@ internal sealed partial class PredicateTranslator
             && IsLossless(convert.Operand.Type, convert.Type))
         {
             expression = convert.Operand;
+        }
+
+        return expression;
+    }
+
+    /// <summary>The property itself, behind conversions that keep every value of it, and behind the <c>Value</c> of a nullable one: <c>r.Cost.Value</c> is the column.</summary>
+    internal static Expression WhatIsStored(Expression expression)
+    {
+        expression = StripConversions(expression);
+        while (expression is MemberExpression { Member.Name: nameof(Nullable<int>.Value), Expression: { } nullable } && Nullable.GetUnderlyingType(nullable.Type) is not null)
+        {
+            expression = StripConversions(nullable);
         }
 
         return expression;

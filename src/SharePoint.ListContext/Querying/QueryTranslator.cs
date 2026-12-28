@@ -346,7 +346,7 @@ internal static class QueryTranslator
         var body = selector.Body is UnaryExpression { NodeType: ExpressionType.Convert } boxed && boxed.Type == typeof(object)
             ? boxed.Operand
             : selector.Body;
-        if (MemberPath.From(PredicateTranslator.StripConversions(body), selector.Parameters[0]) is not [var member])
+        if (MemberPath.From(PredicateTranslator.WhatIsStored(body), selector.Parameters[0]) is not [var member])
         {
             return null;
         }
