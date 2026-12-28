@@ -91,7 +91,7 @@ internal static class ScaffoldCommand
     {
         try
         {
-            return await signIn(scaffold.SignIn).ScaffoldAsync(scaffold.Sites, scaffold.Options);
+            return await signIn(scaffold.SignIn).ScaffoldAsync(scaffold.Sites, scaffold.Options, () => scaffold.Force ? OutputFolder.Read(scaffold.Output) : []);
         }
         catch (MsalException refused) when (scaffold.SignIn is BrowserSignIn)
         {

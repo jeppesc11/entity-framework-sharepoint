@@ -1,20 +1,24 @@
 namespace SharePoint.Lists.Scaffolding;
 
-/// <summary>Generates the Entities and the List Context of a set of Lists: the same Lists give the same files.</summary>
+/// <summary>Generates the Entities and the List Context of a set of Lists: the same Lists, and the same names before, give the same files.</summary>
 internal static class CodeGenerator
 {
     /// <summary>Generates one file per List and one for the List Context.</summary>
     /// <param name="lists">The Lists.</param>
     /// <param name="options">What the generated code is called.</param>
+    /// <param name="earlier">What the names in the files stand for that this replaces; <c>null</c> if it replaces none.</param>
     /// <exception cref="ScaffoldingException">A name asked for cannot be used in C#.</exception>
-    public static ScaffoldedCode Generate(IReadOnlyList<SelectedList> lists, ScaffoldOptions options)
+    public static ScaffoldedCode Generate(IReadOnlyList<SelectedList> lists, ScaffoldOptions options, EarlierNames? earlier = null)
     {
+        earlier ??= EarlierNames.None;
         Names.Check(options);
 
         var warnings = new List<string>();
-        var entityNames = Names.Entities(lists, options, warnings);
-        var setNames = Names.Sets(lists, entityNames, options, warnings);
-        var entities = lists.Select((list, i) => EntityOf(list, entityNames[i], setNames[i], lookup => EntityReferencedBy(list, lookup), options, warnings)).ToList();
+        var entityNames = Names.Entities(lists, options, earlier, warnings);
+        var setNames = Names.Sets(lists, entityNames, options, earlier, warnings);
+        var entities = lists
+            .Select((list, i) => EntityOf(list, entityNames[i], setNames[i], lookup => EntityReferencedBy(list, lookup), options, earlier.PropertiesOf(list), warnings))
+            .ToList();
         return new ScaffoldedCode(
             [
                 .. entities.Select(e => new ScaffoldedFile($"{e.Name}.cs", EntityFile.Write(e, entities, options))),
@@ -32,9 +36,16 @@ internal static class CodeGenerator
     /// <param name="setName">The name of its <c>ListSet</c>.</param>
     /// <param name="referencedBy">The name of the Entity of the List a lookup column points at; <c>null</c> for any other column, or if that List is not scaffolded.</param>
     /// <param name="options">What is part of the generated code.</param>
+    /// <param name="earlier">What its properties stand for in the files that were generated earlier.</param>
     /// <param name="warnings">Where the warnings are added.</param>
     private static ScaffoldedEntity EntityOf(
-        SelectedList list, string name, string setName, Func<ColumnSchema, string?> referencedBy, ScaffoldOptions options, List<string> warnings)
+        SelectedList list,
+        string name,
+        string setName,
+        Func<ColumnSchema, string?> referencedBy,
+        ScaffoldOptions options,
+        IReadOnlyList<EarlierProperty> earlier,
+        List<string> warnings)
     {
         var properties = new List<ScaffoldedProperty>();
         var columns = list.Schema.Columns.Where(c => IsPartOfModel(c) || (options.SystemColumns && IsSystemColumn(c))).ToList();
@@ -63,7 +74,7 @@ internal static class CodeGenerator
                 : new ScaffoldedProperty(column, property, type));
         }
 
-        var entity = new ScaffoldedEntity(list, name, setName, WithUniqueNames(list, name, properties, warnings));
+        var entity = new ScaffoldedEntity(list, name, setName, WithUniqueNames(list, name, properties, earlier, warnings));
         if (NotSavedWhole(entity) is { } warning)
         {
             warnings.Add(warning);
@@ -79,23 +90,30 @@ internal static class CodeGenerator
 
     /// <summary>Gives every property a name of its own, a navigation's id property included.</summary>
     private static List<ScaffoldedProperty> WithUniqueNames(
-        SelectedList list, string entityName, List<ScaffoldedProperty> properties, List<string> warnings)
+        SelectedList list, string entityName, List<ScaffoldedProperty> properties, IReadOnlyList<EarlierProperty> earlier, List<string> warnings)
     {
-        var names = new Queue<string>(Names.Properties(list, entityName, properties.SelectMany(WantedBy).ToList(), warnings));
+        var names = new Queue<string>(Names.Properties(list, entityName, properties.SelectMany(WantedBy).ToList(), earlier, warnings));
         return properties
             .Select(p => p with { Name = names.Dequeue(), Ids = p.Ids is null ? null : p.Ids with { Name = names.Dequeue() } })
             .ToList();
 
-        static IEnumerable<WantedName> WantedBy(ScaffoldedProperty property)
+        IEnumerable<WantedName> WantedBy(ScaffoldedProperty property)
         {
             var column = $"column '{property.Column.InternalName}' ('{property.Column.DisplayName}')";
-            yield return new WantedName(property.Name, property.Column.InternalName, property.Ids is null ? column : $"the navigation of lookup {column}");
+            yield return new WantedName(
+                property.Name, property.Column.InternalName, property.Ids is null ? column : $"the navigation of lookup {column}", EarlierNamesOf(property.Column, holdsIds: false));
             if (property.Ids is { } ids)
             {
                 yield return new WantedName(
-                    ids.Name, property.Column.InternalName, $"the {(ColumnTypes.IsMultiValueLookup(property.Column) ? "ids" : "id")} of lookup {column}");
+                    ids.Name,
+                    property.Column.InternalName,
+                    $"the {(ColumnTypes.IsMultiValueLookup(property.Column) ? "ids" : "id")} of lookup {column}",
+                    EarlierNamesOf(property.Column, holdsIds: true));
             }
         }
+
+        IReadOnlyList<string> EarlierNamesOf(ColumnSchema column, bool holdsIds) =>
+            earlier.Where(p => p.Column == column.InternalName && p.HoldsIds == holdsIds).Select(p => p.Name).ToList();
     }
 
     /// <summary>The warning about an Entity holding a property the library does not write; <c>null</c> for any other.</summary>
