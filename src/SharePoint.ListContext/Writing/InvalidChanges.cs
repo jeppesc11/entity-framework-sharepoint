@@ -97,7 +97,7 @@ internal static class InvalidChanges
     {
         foreach (var relationship in change.Model.Relationships)
         {
-            if (relationship.Navigation.GetValue(change.Entity) is { } navigation && RefusalOf(change, site, relationship, navigation) is { } refusal)
+            if (relationship.HeldBy(change.Entity) is { } navigation && RefusalOf(change, site, relationship, navigation) is { } refusal)
             {
                 throw refusal;
             }

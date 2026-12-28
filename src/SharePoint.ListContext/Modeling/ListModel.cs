@@ -229,8 +229,11 @@ internal abstract class Relationship(EntityModel referencing, PropertyInfo navig
     /// <summary>Why SharePoint cannot join the Referenced List through it, as the log says it; <c>null</c> if it can.</summary>
     public virtual string? NotJoined => null;
 
+    /// <summary>What an Entity's navigation holds; <c>null</c> for nothing, also if its getter throws then.</summary>
+    public object? HeldBy(object referencing) => Navigation.TryRead(referencing, out var held) ? held : null;
+
     /// <summary>Whether an Entity's navigation holds nothing.</summary>
-    public virtual bool IsEmpty(object referencing) => Navigation.GetValue(referencing) is null;
+    public virtual bool IsEmpty(object referencing) => HeldBy(referencing) is null;
 
     public override string ToString() => $"{Referencing.Name}.{Navigation.Name}";
 }
@@ -358,7 +361,7 @@ internal sealed class MultiLookupRelationship(
     public override string NotJoined => "SharePoint cannot join through a lookup with several values";
 
     /// <summary>Also when its collection has no items, as one the Entity initializes.</summary>
-    public override bool IsEmpty(object referencing) => !ItemsOf(Navigation.GetValue(referencing)).Any();
+    public override bool IsEmpty(object referencing) => !ItemsOf(HeldBy(referencing)).Any();
 
     public override bool PointsAt(object referencing, object? referenced) =>
         IdProperty is null || IdsOf(referencing).ToHashSet().SetEquals(ItemsOf(referenced).Select(Referenced.IdOf));

@@ -22,10 +22,12 @@ internal sealed class UnfilledNavigations
     /// <param name="referenced">The Entity it leads to, or a collection of several; <c>null</c> for none.</param>
     public void Note(object entity, Relationship navigation, object? referenced) => _referenced.GetOrAdd(navigation, _ => []).TryAdd(entity, referenced);
 
-    /// <summary>What a navigation of an Entity leads to; <c>null</c> for nothing.</summary>
+    /// <summary>
+    /// What a navigation of an Entity leads to; <c>null</c> for nothing. What the Entity itself holds in it counts only if the run does not follow it, as where the List lacks the
+    /// lookup column. It is not asked otherwise: its getter may throw while it is empty, or make something to hold.
+    /// </summary>
     /// <param name="entity">The Entity.</param>
     /// <param name="navigation">The navigation.</param>
-    /// <param name="held">What the Entity itself holds in it, which is what counts if the run does not follow it: the List may lack the lookup column.</param>
-    public object? Follow(object entity, Relationship navigation, object? held) =>
-        _referenced.TryGetValue(navigation, out var known) && known.TryGetValue(entity, out var referenced) ? referenced : held;
+    public object? Follow(object entity, Relationship navigation) =>
+        _referenced.TryGetValue(navigation, out var known) && known.TryGetValue(entity, out var referenced) ? referenced : navigation.HeldBy(entity);
 }
