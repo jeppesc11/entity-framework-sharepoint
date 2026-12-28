@@ -27,11 +27,7 @@ public sealed class ItNoticesContext(ListContextOptions options) : ListContext(o
 /// <summary>
 /// A List that requires approval, on customer Site 1: which of its items the app gets, which has full control there, and what an Update does to their status.
 /// </summary>
-/// <remarks>
-/// Not verified on a tenant yet, so what the tests expect of SharePoint is a guess: that the app gets every item, that SharePoint takes the filter, that it takes a status by
-/// REST, and that an item has to be approved again after any change. Each test writes what it saw before it compares. Until they have run, the guides to querying and saving say
-/// that this has not been tried.
-/// </remarks>
+/// <remarks>The guides to querying and saving count on them. What an app with fewer permissions gets has not been tried.</remarks>
 [Collection(CrossSitesCollection.Name)]
 public sealed class ApprovalTests(CrossSites sites, ITestOutputHelper output) : IAsyncLifetime
 {

@@ -550,7 +550,7 @@ public sealed class ListMadeAgainTests
 
     /// <summary>
     /// PnP.Core reads by a List that it has loaded, so SharePoint is asked for the items of the one that is gone, and refuses. A List Context without it looks for it among the Lists of the
-    /// Site first. Which words SharePoint has for it is unverified, and nothing goes by them.
+    /// Site first. SharePoint says "List does not exist" (verified on a tenant), but nothing goes by its words.
     /// </summary>
     [Theory]
     [InlineData(true)]
