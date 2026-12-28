@@ -862,7 +862,7 @@ internal sealed class FakeSharePointGateway : ISharePointGateway
         private bool Holds(object? held, string asked, bool byId) =>
             held switch
             {
-                null => false,
+                null or FailedFormula => false, // Whatever it is compared with (verified on a tenant).
                 string text => AreOneText(text, asked),
                 IFieldLookupValue lookup => byId ? lookup.LookupId == int.Parse(asked, CultureInfo.InvariantCulture) : Holds(lookup.LookupValue, asked, byId),
                 IFieldValueCollection several => several.Values.Any(one => Holds(one, asked, byId)),

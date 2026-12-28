@@ -47,8 +47,9 @@ A query on List Lists/Orders on Site https://contoso.sharepoint.com/sites/sales-
 - **The time is how long your code waited**, also for the Site to open, and [while SharePoint was busy](#when-sharepoint-is-busy). What your code does between two items of
   `AsAsyncEnumerable` is not in it.
 - The List and the Site are those that the query starts from, also if it fails on another.
-- Two more lines at `Warning` tell of an order that [SharePoint will refuse](querying.md#large-lists) once the List has grown, and of an item whose
-  [key](scaffolding.md#your-own-code) has a character that no query can carry.
+- Three more lines at `Warning` tell of an order that [SharePoint will refuse](querying.md#large-lists) once the List has grown, of an item whose
+  [key](scaffolding.md#your-own-code) has a character that no query can carry, and of a calculated column whose formula fails, with how many items it fails for and the first of
+  them.
 - A query that is [refused](querying.md#the-limits) logs nothing.
 
 To see only what failed or was costly, set the category to `Warning`. If your application reads much on purpose, as an export does, let a query take more requests before the log
