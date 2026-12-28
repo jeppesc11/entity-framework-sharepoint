@@ -1,6 +1,7 @@
 # Saving
 
-**Changes are not tracked: an item that you changed is saved only if you call `Update` for it.** No error tells you [if you forget](#if-you-forget-an-update).
+**Changes are not tracked: an item that you changed is saved only if you call `Update` for it.** No error tells you [if you forget](#if-you-forget-an-update),
+at most a warning when you build.
 
 `Add`, `Update` and `Remove` register a change. Nothing is sent until `SaveChangesAsync`, which sends the changes in batches of up to 100, and below the 2 MB SharePoint
 takes in one request. What is saved is what your objects hold at that moment. The examples use [the model from Scaffolding](scaffolding.md).
@@ -15,8 +16,22 @@ Afterwards an object has its new id, but not what SharePoint filled in or rounde
 
 ## If you forget an `Update`
 
-The change is lost, without an error. The number that `SaveChangesAsync` returns can tell you. It is how many changes were saved, one for each item, and it is 0 if nothing was
-registered. What you forgot is not counted: if you change two orders, and call `Update` for one of them, it is 1.
+The change is lost, without an error. When you build, the compiler warns of it, if it can see that the item was read, changed and not registered before the save:
+
+```text
+warning SPLC001: What is set in 'Order.Stage' is not saved: no Update is registered for the item. Changes are not tracked, so an item that was changed needs an Update.
+```
+
+The warning comes with the package. It is silent when in doubt, so not every change that is lost gets one:
+
+- **Found**: an item, or the items of a list, that one method reads and changes, and does not register before it saves, whatever else it saves.
+- **Missed**: an item that is changed or saved in another method, or changed by a mapper. Any method of yours that gets the item may register it, so nothing is said of it then. The
+  same goes if you put it in a field or in a list, or use it in a lambda. Of several items that were read together, all pass if one is registered.
+- **Missed too**: a related item, as in `order.Customer.City = "Odense"`, and a value that you add to a list that a property holds.
+- **Not lost at all**: if you change an item only to show it, and save something else, you get the warning as well. Turn it off there with `#pragma warning disable SPLC001`.
+
+What the compiler misses, the number that `SaveChangesAsync` returns can tell you. It is how many changes were saved, one for each item, and it is 0 if nothing was registered.
+What you forgot is not counted: if you change two orders, and call `Update` for one of them, it is 1.
 
 A save with nothing registered also writes a line to the log, at `Information` in the category `SharePoint.Lists.Save`:
 
