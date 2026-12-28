@@ -23,7 +23,8 @@ Two kinds of reason need more than a comment:
 
 What cannot be done exactly as asked is refused before anything is sent. Exceptions are the library's contract with the application (ADR 0002, ADR 0005), so a message names the Entity, the property, the List and the Site, and says what to do instead.
 Applications log them, so a message quotes no value: not what an item holds or is to hold, a key included, nor what a filter compares with, nor SharePoint's own words, which may quote it. An id
-of an item, a person or a content type may stand there, and so may the choices of a column. An inner exception of .NET's may quote the value too. `MessagesWithoutValuesTests` hold it.
+of an item, a person or a content type may stand there, and so may the choices of a column. An inner exception of .NET's may quote the value too, and so does an
+expression that .NET prints, where a record stands in it: `ExpressionText` shows that by its type. `MessagesWithoutValuesTests` hold it.
 
 Inside, a check returns its reason, or `null` for none, and the edge throws it: see `WrittenValues`.
 

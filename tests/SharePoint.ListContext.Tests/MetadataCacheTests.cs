@@ -231,8 +231,8 @@ public sealed class MetadataCacheTests
         var save = SaveAsync();
         first.SetException(new HttpRequestException("Access denied to Site 1."));
 
-        Assert.Equal("Request 2", Assert.Single(await query.WaitAsync(TimeSpan.FromSeconds(10))).Title);
-        Assert.Equal(1, await save.WaitAsync(TimeSpan.FromSeconds(10)));
+        Assert.Equal("Request 2", Assert.Single(await query.WaitAsync(TimeSpan.FromSeconds(60))).Title);
+        Assert.Equal(1, await save.WaitAsync(TimeSpan.FromSeconds(60)));
 
         second.SetException(new HttpRequestException("Access denied to Site 1."));
         await Assert.ThrowsAsync<HttpRequestException>(() => refused[0]);

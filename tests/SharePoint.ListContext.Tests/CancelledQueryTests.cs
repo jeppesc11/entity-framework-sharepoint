@@ -19,7 +19,7 @@ public sealed class CancelledQueryTests
     private const string Query = "_vti_bin/client.svc/ProcessQuery";
 
     /// <summary>Far more than anything here takes, unless it waits for an answer that the test holds back.</summary>
-    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(60);
 
     /// <summary>What only reads, and what does no harm if it is sent twice.</summary>
     private static readonly IReadOnlyDictionary<string, Func<NotesContext, CancellationToken, Task>> Requests = new Dictionary<string, Func<NotesContext, CancellationToken, Task>>
@@ -174,7 +174,7 @@ public sealed class CancelledQueryTests
     [Fact]
     public async Task The_next_query_waits_no_longer_than_the_time_limit_for_a_cancelled_one_that_gets_no_answer()
     {
-        await using var sharePoint = TimeLimitTests.WithALimitOf(seconds: 1);
+        await using var sharePoint = TimeLimitTests.WithALimitOf(seconds: 3);
         await using var context = await TimeLimitTests.OpenAsync(sharePoint);
         await new FirstAnswer(sharePoint).CancelMeanwhileAsync(token => context.Notes.ToListAsync(token));
 

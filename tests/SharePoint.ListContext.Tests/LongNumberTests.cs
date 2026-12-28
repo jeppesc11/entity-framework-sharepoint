@@ -1,4 +1,5 @@
 using PnP.Core.Model.SharePoint;
+using SharePoint.Lists.Gateway;
 
 namespace SharePoint.Lists.Tests;
 
@@ -80,6 +81,44 @@ public sealed class LongNumberTests
         Assert.Equal(1, await context.SaveChangesAsync());
     }
 
+    /// <summary>PnP.Core gives a <c>double</c>, which holds 370734000012345984, and SharePoint shows and finds 370734000012346000.</summary>
+    [Fact]
+    public async Task A_number_past_what_a_double_counts_by_ones_is_read_as_SharePoint_shows_it_and_can_be_saved_again()
+    {
+        var gateway = Fake();
+        gateway.ListAt("Lists/Pallets").Row(
+            2, ("ItsCode", -370734000012346000d), ("ItsSerial", 12345678901234600000d), ("ItsPrice", 370734000012346000d), ("Weight", 370734000012346000d), ("owshiddenversion", 1));
+        await using var context = Context(gateway);
+
+        var pallet = (await context.Pallets.ToListAsync()).Single(p => p.Id == 2);
+
+        Assert.Equal((-370734000012346000L, 12345678901234600000UL, 370734000012346000m, 370734000012346000d), (pallet.Code, pallet.Serial, pallet.Price, pallet.Weight));
+        Assert.Equal([7, -370734000012346000], await context.Pallets.Select(p => p.Code).ToListAsync());
+        context.Pallets.Update(pallet);
+        Assert.Equal(1, await context.SaveChangesAsync());
+        var saved = Assert.IsType<WriteRequest.Update>(Assert.Single(Assert.Single(gateway.WriteBatches).Requests)).Body;
+        Assert.Contains("""
+            "ItsCode":-370734000012346000,"ItsSerial":12345678901234600000,"ItsPrice":370734000012346000,
+            """, saved);
+    }
+
+    [Theory]
+    [InlineData("370734000012346000")]
+    [InlineData("3.70734000012346E+17")]
+    public async Task So_is_one_that_comes_through_a_Server_Join(string text)
+    {
+        var gateway = Fake();
+        gateway.AddList(Notes.CustomerSiteUrl, "Lists/Deliveries").Column("Pallet", FieldType.Lookup).Row(
+            1, ("Pallet", Relations.Lookup(1)), ("Pallet_ItsCode", new Projected(1, text)), ("Pallet_ItsSerial", new Projected(1, text)), ("Pallet_ItsPrice", new Projected(1, text)),
+            ("Pallet_Weight", new Projected(1, "")));
+        await using var context = Context(gateway);
+
+        var pallet = Assert.Single(await context.Deliveries.Include(d => d.Pallet).ToListAsync()).Pallet!;
+
+        Assert.Equal((370734000012346000L, 370734000012346000UL, 370734000012346000m), (pallet.Code, pallet.Serial, pallet.Price));
+        Assert.Equal(370734000012346000, Assert.Single(await context.Deliveries.Select(d => d.Pallet!.Code).ToListAsync()));
+    }
+
     private static FakeSharePointGateway Fake()
     {
         var gateway = new FakeSharePointGateway();
@@ -104,16 +143,26 @@ public sealed class LongNumberTests
         public double? Weight { get; set; }
     }
 
+    public sealed class Delivery
+    {
+        public int Id { get; set; }
+        public Pallet? Pallet { get; set; }
+    }
+
     private sealed class PalletsContext(ListContextOptions options) : ListContext(options)
     {
         public ListSet<Pallet> Pallets { get; set; } = null!;
+        public ListSet<Delivery> Deliveries { get; set; } = null!;
 
-        protected override void OnModelCreating(ListModelBuilder model) =>
+        protected override void OnModelCreating(ListModelBuilder model)
+        {
+            model.Entity<Delivery>().ToList("Lists/Deliveries").InSiteRole("CustomerSite").HasOne(d => d.Pallet).ViaLookup("Pallet");
             model.Entity<Pallet>()
                 .ToList("Lists/Pallets")
                 .InSiteRole("CustomerSite")
                 .HasColumnName(p => p.Code, "ItsCode")
                 .HasColumnName(p => p.Serial, "ItsSerial")
                 .HasColumnName(p => p.Price, "ItsPrice");
+        }
     }
 }

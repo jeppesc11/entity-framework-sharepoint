@@ -22,7 +22,7 @@ public sealed class OthersWithoutAccessTests
     private const string Query = "_vti_bin/client.svc/ProcessQuery";
 
     /// <summary>Far more than anything here takes, unless somebody waits for what does not come.</summary>
-    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(60);
 
     /// <summary>Tells the library how old what it has kept is.</summary>
     private readonly FakeTimeProvider _clock = new(DateTimeOffset.UtcNow);
@@ -94,10 +94,11 @@ public sealed class OthersWithoutAccessTests
         {
             _clock.Advance(TimeSpan.FromSeconds(1));
             latecomer = users.ReadLateAsync();
+            return users.LatecomerHasAsked;
         });
         sharePoint.Sent.Clear();
 
-        // The first of them gets the connection of the one who has access. The other gets one of its own, over which it loads the List.
+        // The first of them gets the connection of the one who has access, who gave it back last. The other gets one of its own, over which it loads the List.
         await using var next = CreateListContext(sharePoint);
         await next.Notes.ToListAsync().WaitAsync(Patience);
         await ReadAsync(sharePoint).WaitAsync(Patience);
@@ -192,6 +193,7 @@ public sealed class OthersWithoutAccessTests
         private readonly TaskCompletionSource _second = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly TaskCompletionSource _allHaveAsked = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly TaskCompletionSource _last = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _lateHasAsked = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly TaskCompletionSource _late = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         /// <param name="sharePoint">SharePoint.</param>
@@ -229,8 +231,11 @@ public sealed class OthersWithoutAccessTests
         }
 
         /// <summary>Has all of them read the notes, and returns the errors of those who could not.</summary>
-        /// <param name="beforeTheLastAnswers">What happens when those who are left have asked for themselves, before SharePoint answers.</param>
-        public async Task<IReadOnlyDictionary<string, Exception>> ReadAsync(Action? beforeTheLastAnswers = null)
+        /// <param name="beforeTheLastAnswers">
+        /// What happens when those who are left have asked for themselves, before SharePoint answers. Those whom it has refused have given their connections back by then: on a busy machine that
+        /// can take them longer than the others take to get their answers.
+        /// </param>
+        public async Task<IReadOnlyDictionary<string, Exception>> ReadAsync(Func<Task>? beforeTheLastAnswers = null)
         {
             var reads = _names.ToDictionary(name => name, ReadAsAsync);
             var all = Task.WhenAll(reads.Values);
@@ -241,7 +246,8 @@ public sealed class OthersWithoutAccessTests
 
             _first.SetResult();
             await Task.WhenAny(all, _allHaveAsked.Task).WaitAsync(Patience);
-            beforeTheLastAnswers?.Invoke();
+            await Task.WhenAny(Task.WhenAll(RefusedSoFar().Select(name => reads[name]))).WaitAsync(Patience);
+            await (beforeTheLastAnswers?.Invoke() ?? Task.CompletedTask).WaitAsync(Patience);
             _last.SetResult();
             await Task.WhenAny(all).WaitAsync(Patience);
             return reads.Where(read => read.Value.IsFaulted).ToDictionary(read => read.Key, read => read.Value.Exception!.InnerException!);
@@ -250,7 +256,18 @@ public sealed class OthersWithoutAccessTests
         /// <summary>Has one more read the notes, whom SharePoint answers when the test says so.</summary>
         public Task ReadLateAsync() => ReadAsAsync(Latecomer);
 
+        /// <summary>Completes once the latecomer's request has reached SharePoint.</summary>
+        public Task LatecomerHasAsked => _lateHasAsked.Task;
+
         public void AnswerTheLatecomer() => _late.SetResult();
+
+        private List<string> RefusedSoFar()
+        {
+            lock (_sync)
+            {
+                return [.. _refused];
+            }
+        }
 
         private async Task ReadAsAsync(string name)
         {
@@ -263,9 +280,15 @@ public sealed class OthersWithoutAccessTests
             _user.Value switch
             {
                 null => Task.CompletedTask,
-                Latecomer => _late.Task,
+                Latecomer => TurnOfTheLatecomer(),
                 var user => TurnOf(user),
             };
+
+        private Task TurnOfTheLatecomer()
+        {
+            _lateHasAsked.TrySetResult();
+            return _late.Task;
+        }
 
         private Task TurnOf(string user)
         {

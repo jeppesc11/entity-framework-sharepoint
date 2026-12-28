@@ -50,6 +50,15 @@ public sealed class EmptyValueTests
         await AssertOrdersAsync([true, false, false], o => CountsArray.Contains(o.Count!.Value));
     }
 
+    /// <summary>The condition has its answer before the cast, so there is no value missing, unlike what <c>(bool?)o.Done!.Value</c> reads.</summary>
+    [Fact]
+    public async Task A_condition_on_an_empty_column_is_not_met_as_a_bool_that_can_be_null_either()
+    {
+        await AssertOrdersAsync<bool?>([true, false, true], o => (bool?)o.Stage!.Contains("e"));
+        await AssertOrdersAsync<bool?>([true, false, false], o => (bool?)(o.Stage!.Length > 3));
+        await AssertOrdersAsync<bool?>([true, null, null], o => (bool?)o.Done!.Value);
+    }
+
     /// <summary>As C# compares values that can be null, and as Entity Framework does.</summary>
     [Fact]
     public async Task What_is_missing_equals_only_what_is_missing_too()
@@ -69,6 +78,24 @@ public sealed class EmptyValueTests
         AssertSays(await OrdersErrorAsync(o => (int)o.Count!), 2, "'o.Count' of type int", "'o.Count' is null");
         AssertSays(await OrdersErrorAsync(o => o.Done!.Value), 2, "'o.Done.Value' of type bool", "(bool?)o.Done.Value");
         AssertSays(await OrdersErrorAsync(o => o.Stage!.Length + o.Count!.Value), 2, "'o.Stage' or 'o.Count' is null", "(int?)(o.Stage.Length + o.Count.Value)");
+    }
+
+    /// <summary>What the compiler makes of a cast is no C#, and a cast to <c>decimal</c> is a call of a method to it.</summary>
+    [Fact]
+    public async Task The_error_shows_a_cast_as_the_selector_has_it()
+    {
+        AssertSays(await OrdersErrorAsync(o => (decimal)o.Customer!.Id), 2, "'o.Customer.Id' of type int", "(int?)o.Customer.Id,", "'o.Customer' for null");
+        AssertSays(await OrdersErrorAsync(o => (decimal)o.Count!), 2, "'o.Count' of type int", "(int?)o.Count,");
+        AssertSays(await OrdersErrorAsync(o => (Pieces)o.Customer!.Id), 2, "'o.Customer.Id' of type int", "(int?)o.Customer.Id,");
+        AssertSays(
+            await OrdersErrorAsync(o => (decimal)o.Stage!.Length * 2),
+            2,
+            "'((decimal)o.Stage.Length * 2)' of type decimal", "(decimal?)((decimal)o.Stage.Length * 2),");
+        AssertSays(await OrdersErrorAsync(o => ((IFormattable)o.Count!.Value).GetHashCode()), 2, "'((IFormattable)o.Count.Value).GetHashCode()' of type int");
+        AssertSays(
+            await OrdersErrorAsync(o => (decimal?)Math.Round((decimal)o.Count!.Value)),
+            2,
+            "'Math.Round((decimal)o.Count.Value)' cannot take null", "o.Count == null ? null : (decimal?)Math.Round((decimal)o.Count.Value)");
     }
 
     /// <summary>C# makes two casts of <c>(long?)</c>, one to <c>long</c> before it, and writes them itself for a property of type <c>long?</c>.</summary>
@@ -104,6 +131,33 @@ public sealed class EmptyValueTests
         AssertSays(await OrdersErrorAsync(o => o.Customer!.City!.Length), 2, "'o.Customer.City' for null", "(int?)o.Customer.City.Length");
         AssertSays(await OrdersErrorAsync(o => o.Customer!.Regular), 2, "'o.Customer' for null", "(bool?)o.Customer.Regular");
         AssertSays(await OrdersErrorAsync(o => o.Customer!.Id), 2, "'o.Customer' for null", "(int?)o.Customer.Id");
+    }
+
+    /// <summary>Order 2 has a title and no stage, and nothing by which .NET could look for it.</summary>
+    [Fact]
+    public async Task A_method_of_NETs_that_takes_no_null_is_not_called_with_an_empty_column()
+    {
+        await AssertOrdersAsync([false, false, false], o => o.Title!.Contains(o.Stage!));
+        await AssertOrdersAsync([true, true, true], o => !o.Title!.StartsWith(o.Stage!));
+        await AssertOrdersAsync([false, false, false], o => o.Title!.Contains(o.Customer!.City!));
+        await AssertOrdersAsync<int?>([-1, null, -1], o => (int?)o.Title!.IndexOf(o.Stage!));
+        await AssertOrdersAsync<string?>(["ActiveDesks", null, "NewLamps"], o => o.Title!.Insert(0, o.Stage!));
+        await AssertOrdersAsync<string?>(["running", null, null], o => Meanings[o.Stage!]);
+        await AssertOrdersAsync<int?>([3, null, null], o => (int?)o.Title!.Take(3).Concat(o.Stage!).Take(o.Count!.Value).Count());
+
+        AssertSays(await OrdersErrorAsync(o => o.Title!.IndexOf(o.Stage!)), 2, "'o.Title.IndexOf(o.Stage)' of type int", "'o.Stage' is null", "(int?)o.Title.IndexOf(o.Stage)");
+    }
+
+    /// <summary>What .NET makes of a null, such as an order, counts.</summary>
+    [Fact]
+    public async Task A_method_of_NETs_that_takes_a_null_is_called_with_an_empty_column()
+    {
+        await AssertOrdersAsync<string?>(["Dks", "Chairs", "Lamps"], o => o.Title!.Replace("es", o.Marks!.FirstOrDefault(m => m == "c")));
+        await AssertOrdersAsync([false, true, false], o => o.Title!.CompareTo(o.Stage) > 0 && o.Stage == null);
+        await AssertOrdersAsync([false, false, false], o => o.Title!.Equals(o.Stage));
+        await AssertOrdersAsync([true, true, false], o => Stages.Contains(o.Stage));
+        await AssertOrdersAsync([true, true, false], o => StagesArray.Contains(o.Stage));
+        await AssertOrdersAsync([1, 1, 1], o => o.Title!.Split(o.Stage, StringSplitOptions.None).Length);
     }
 
     [Fact]
@@ -225,6 +279,12 @@ public sealed class EmptyValueTests
     private static readonly List<int> Counts = [3, 4];
 
     private static readonly int[] CountsArray = [3, 4];
+
+    private static readonly List<string?> Stages = ["Active", null];
+
+    private static readonly string?[] StagesArray = ["Active", null];
+
+    private static readonly Dictionary<string, string?> Meanings = new() { ["Active"] = "running", ["New"] = null };
 
     private static string OrNone(string? text) => text ?? "(none)";
 
@@ -348,6 +408,11 @@ public sealed class EmptyValueTests
     {
         public int? Length { get; set; }
         public string? City { get; set; }
+    }
+
+    public readonly record struct Pieces(int Count)
+    {
+        public static explicit operator Pieces(int count) => new(count);
     }
 
     public sealed class Totals

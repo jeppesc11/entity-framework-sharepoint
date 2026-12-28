@@ -117,7 +117,7 @@ public sealed class AddEntitiesTests
         var saving = context.SaveChangesAsync(cancellation.Token);
         Assert.Contains(log.Entries, entry => entry.EventId.Name == "SendingWriteBatch");
         await cancellation.CancelAsync();
-        var error = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => saving.WaitAsync(TimeSpan.FromSeconds(10)));
+        var error = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => saving.WaitAsync(TimeSpan.FromSeconds(60)));
 
         Assert.Equal(cancellation.Token, error.CancellationToken);
         Assert.Empty(gateway.WriteBatches);

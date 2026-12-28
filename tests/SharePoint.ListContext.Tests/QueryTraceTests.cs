@@ -192,7 +192,7 @@ public sealed class QueryTraceTests
     }
 
     /// <summary>
-    /// One is refused, and the other comes to the gate a second later. Each has the time that it waited itself, and neither that of both.
+    /// One is refused, and the other comes to the gate a second later. Each has the time that it waited itself, and neither that of both, which is longer than it took.
     /// </summary>
     [Fact]
     public async Task When_SharePoint_throttles_each_of_two_queries_has_the_time_that_it_waited_itself()
@@ -205,18 +205,25 @@ public sealed class QueryTraceTests
         var asked = 0;
         sharePoint.Refuses = _ => Interlocked.Increment(ref asked) == 1 ? (HttpStatusCode.TooManyRequests, TimeSpan.FromSeconds(3)) : null;
 
-        var isRefused = first.Notes.ToListAsync();
+        var isRefused = TimeAsync(first);
         await ThrottledTests.HeldAsync(sharePoint);
         await Task.Delay(TimeSpan.FromSeconds(1));
-        await Task.WhenAll(isRefused, second.Notes.ToListAsync());
+        var took = (await Task.WhenAll(isRefused, TimeAsync(second))).Order().ToList();
         await first.Notes.ToListAsync();
 
         // The one that has waited for less may still end first.
         var waited = trace.Ended.Skip(opened).Select(query => int.Parse(Tag(query, "sharepoint.throttled_ms")!, null)).Order().ToList();
         Assert.Equal(3, waited.Count);
         Assert.Equal(0, waited[0]);
-        Assert.InRange(waited[1], 1, 2800);
-        Assert.InRange(waited[2], 2900, 20_000);
+        Assert.InRange(waited[1], 1, took[0]);
+        Assert.InRange(waited[2], 2900, took[1]);
+
+        static async Task<int> TimeAsync(NotesContext context)
+        {
+            var begun = Stopwatch.GetTimestamp();
+            await context.Notes.ToListAsync();
+            return (int)Stopwatch.GetElapsedTime(begun).TotalMilliseconds;
+        }
     }
 
     [Fact]

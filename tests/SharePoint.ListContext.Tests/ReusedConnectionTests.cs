@@ -13,7 +13,6 @@ namespace SharePoint.Lists.Tests;
 /// The requests that one List Context saves the next, with PnP.Core over a stubbed connection: the Site it opened, and the Lists it loaded there, are
 /// handed on. Without that, every List Context takes one more request for each List it queries, for the columns PnP.Core reads the items by.
 /// </summary>
-[Collection(nameof(ReusedConnectionTests))]
 public sealed class ReusedConnectionTests
 {
     private const string LoadsAList = "_api/web/lists";
@@ -290,15 +289,20 @@ public sealed class ReusedConnectionTests
     public async Task What_has_been_read_does_not_stay_in_memory_until_the_connection_is_used_again()
     {
         await using var sharePoint = Serving(HttpSharePoint.ForListContexts());
-        sharePoint.Items = $$"""{"_ObjectType_":"SP.ListItem","Id":1,"Title":"{{new string('x', 10_000_000)}}"}""";
-        await using var context = sharePoint.CreateListContext();
-        await context.Notes.ToListAsync();
-        sharePoint.Items = "";
-        var after = GC.GetTotalMemory(forceFullCollection: true);
+        var note = sharePoint.Items;
+        sharePoint.Items = $$"""{"_ObjectType_":"SP.ListItem","Id":1,"Title":"{{new string('x', 2_000_000)}}"}""";
+        await using (var context = sharePoint.CreateListContext())
+        {
+            await context.Notes.ToListAsync();
+        }
 
-        // Whatever PnP.Core had kept is gone now.
-        await context.Notes.ToListAsync();
-        Assert.InRange(after - GC.GetTotalMemory(forceFullCollection: true), long.MinValue, 5_000_000);
+        sharePoint.Items = note;
+        sharePoint.Sent.Clear();
+        var next = sharePoint.CreateGateway();
+        using var connection = await next.ConnectAsync(HttpSharePoint.Site, CancellationToken.None);
+
+        Assert.Empty(sharePoint.Sent);
+        Assert.Empty(LargeObjects.HeldBy(connection));
     }
 
     /// <summary>Gives it the Lists of <see cref="NotesContext"/>, and a note that every query finds.</summary>
@@ -329,8 +333,4 @@ public sealed class ReusedConnectionTests
         var note = Assert.Single(await context.Notes.ToListAsync());
         Assert.Equal((1, "A", 2.5), (note.Id, note.Title, note.Amount));
     }
-
-    /// <summary>They run when no other test does, since one measures the memory of the process.</summary>
-    [CollectionDefinition(nameof(ReusedConnectionTests), DisableParallelization = true)]
-    public sealed class Alone;
 }

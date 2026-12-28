@@ -64,12 +64,20 @@ internal sealed class FakeSharePointGateway : ISharePointGateway
     /// </summary>
     public TimeSpan? Latency { get; set; }
 
+    /// <summary>
+    /// When set, the first request of these is answered only once a second one is in flight too, and fails if none comes: of two that the List Context sends in parallel, a busy machine may
+    /// otherwise have the one answered before the other is sent, whatever the <see cref="Latency"/>. It is asked for each CAML query and each write batch.
+    /// </summary>
+    public Func<object, bool>? AnswersInCompany { get; set; }
+
     /// <summary>The most requests, to any Sites, that were in flight at once.</summary>
     public int MostRequestsInFlight { get; private set; }
 
     /// <summary>The most requests to one Site that were in flight at once: a PnPContext is not thread-safe.</summary>
     public int MostRequestsInFlightToOneSite { get; private set; }
 
+    private readonly TaskCompletionSource _company = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private int _needCompany;
     private readonly Dictionary<Uri, int> _inFlight = [];
     private readonly Dictionary<Guid, ListSchema> _keptSchemas = [];
 
@@ -213,7 +221,7 @@ internal sealed class FakeSharePointGateway : ISharePointGateway
     public async Task<CamlQueryPage> ExecuteCamlQueryAsync(CamlQueryRequest request, CancellationToken cancellationToken)
     {
         await (AnswersQueriesAfter ?? Task.CompletedTask);
-        return await Serve(request.Site, () => ExecuteCamlQuery(request));
+        return await Serve(request.Site, () => ExecuteCamlQuery(request), request);
     }
 
     private Task<CamlQueryPage> ExecuteCamlQuery(CamlQueryRequest request)
@@ -328,16 +336,18 @@ internal sealed class FakeSharePointGateway : ISharePointGateway
     /// Serves a write batch as SharePoint does: each request on its own, an Add creating an item with the next id and
     /// Item Version 1, unless its List refuses it (<see cref="FakeList.RefusesAdd"/>), which leaves the others alone.
     /// </summary>
-    public Task<IReadOnlyList<WriteResponse>> SendWriteBatchAsync(Uri site, IReadOnlyList<WriteRequest> requests, CancellationToken cancellationToken) =>
-        Serve(site, () => SendWriteBatch(site, requests));
-
-    private Task<IReadOnlyList<WriteResponse>> SendWriteBatch(Uri site, IReadOnlyList<WriteRequest> requests)
+    public Task<IReadOnlyList<WriteResponse>> SendWriteBatchAsync(Uri site, IReadOnlyList<WriteRequest> requests, CancellationToken cancellationToken)
     {
-        EnsureConnected(site);
         var batch = new WriteBatchRequest(site, requests);
+        return Serve(site, () => SendWriteBatch(batch), batch);
+    }
+
+    private Task<IReadOnlyList<WriteResponse>> SendWriteBatch(WriteBatchRequest batch)
+    {
+        EnsureConnected(batch.Site);
         Record(batch);
         OnWriteBatch?.Invoke(batch);
-        IReadOnlyList<WriteResponse> responses = requests.Select(request => Find(site, request.ListId)?.Write(request) ?? NoList).ToList();
+        IReadOnlyList<WriteResponse> responses = batch.Requests.Select(request => Find(batch.Site, request.ListId)?.Write(request) ?? NoList).ToList();
         responses = AnswerWith?.Invoke(responses) ?? responses;
         return Task.FromResult(responses);
     }
@@ -362,11 +372,14 @@ internal sealed class FakeSharePointGateway : ISharePointGateway
         }
     }
 
-    private Task<T> Serve<T>(Uri site, Func<Task<T>> respond) =>
-        Latency is { } latency ? ServeLateAsync(site, latency, respond) : respond();
+    private Task<T> Serve<T>(Uri site, Func<Task<T>> respond, object? request = null)
+    {
+        var needsCompany = request is not null && AnswersInCompany?.Invoke(request) == true;
+        return Latency is null && !needsCompany ? respond() : ServeLateAsync(site, Latency ?? TimeSpan.Zero, needsCompany, respond);
+    }
 
-    /// <summary>Serves a request after <see cref="Latency"/>, counting it as in flight to its Site meanwhile.</summary>
-    private async Task<T> ServeLateAsync<T>(Uri site, TimeSpan latency, Func<Task<T>> respond)
+    /// <summary>Serves a request after <see cref="Latency"/>, and in the company that it needs, counting it as in flight to its Site meanwhile.</summary>
+    private async Task<T> ServeLateAsync<T>(Uri site, TimeSpan latency, bool needsCompany, Func<Task<T>> respond)
     {
         lock (_inFlight)
         {
@@ -377,6 +390,11 @@ internal sealed class FakeSharePointGateway : ISharePointGateway
 
         try
         {
+            if (needsCompany)
+            {
+                await CompanyAsync();
+            }
+
             await Task.Delay(latency);
             return await respond();
         }
@@ -387,6 +405,16 @@ internal sealed class FakeSharePointGateway : ISharePointGateway
                 _inFlight[site]--;
             }
         }
+    }
+
+    private Task CompanyAsync()
+    {
+        if (Interlocked.Increment(ref _needCompany) == 2)
+        {
+            _company.SetResult();
+        }
+
+        return _company.Task.WaitAsync(TimeSpan.FromSeconds(60));
     }
 
     /// <summary>The answer to a change of a List that is gone. SharePoint's own has not been seen on a tenant.</summary>

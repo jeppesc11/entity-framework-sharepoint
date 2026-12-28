@@ -87,14 +87,14 @@ internal sealed class EntitiesReturned : ExpressionVisitor
             Visit(source);
         }
 
-        foreach (var lambda in node.Arguments.OfType<LambdaExpression>())
+        foreach (var lambda in SelectorPaths.LambdasOf(node))
         {
             foreach (var parameter in lambda.Parameters)
             {
                 _given[parameter] = [.. HeldBy(parameter.Type)];
             }
 
-            if (SelectorPaths.Projects(node) && lambda == node.Arguments[^1])
+            if (SelectorPaths.Projects(node) && lambda == SelectorPaths.LambdaIn(node.Arguments[^1]))
             {
                 _held = [];
             }

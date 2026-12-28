@@ -46,6 +46,7 @@ public sealed class PackageTests
                 "SharePoint.Lists.TermValue",
                 "SharePoint.Lists.ThrottledException",
                 "SharePoint.Lists.UnsupportedQueryableExtensions",
+                "SharePoint.Lists.UnsupportedSetters`1",
             },
             exported);
     }

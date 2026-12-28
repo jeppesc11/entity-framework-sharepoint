@@ -213,6 +213,7 @@ public sealed class MixedChainTests
             .Row(80, ("Title", "Fabrikam"), ("ClientNumber", "C-2"), ("ClientRegion", Relations.NoLookup()));
         lists.Ledgers.Row(5, ("Title", "Sales"), ("LedgerNumber", 4100d));
         gateway.Latency = TimeSpan.FromMilliseconds(50);
+        gateway.AnswersInCompany = request => request is Gateway.CamlQueryRequest query && (query.ListId == lists.Clients.Id || query.ListId == lists.Projects.Id);
         await using var context = Context(gateway);
 
         // The Visit's Client and the Project's Client are In-Memory Joins on the hub, the Project's follow-up fetch is on

@@ -105,14 +105,18 @@ public static class ListQueryableExtensions
     /// queries of any library, as the <see cref="IListQueryable{TEntity}"/> it is, so it can be run.
     /// </summary>
     /// <param name="source">The query.</param>
-    /// <exception cref="InvalidOperationException">The query does not start from a <see cref="ListSet{TEntity}"/>.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The query does not start from a <see cref="ListSet{TEntity}"/>, or another library has wrapped it, as <c>Include</c> of Entity Framework Core with a lambda does.
+    /// </exception>
     public static IListQueryable<TEntity> AsListQueryable<TEntity>(this IQueryable<TEntity> source)
     {
         ArgumentNullException.ThrowIfNull(source);
         return source as IListQueryable<TEntity>
-            ?? throw new InvalidOperationException(
-                $"The query of {typeof(TEntity).Name} does not start from a ListSet<{typeof(TEntity).Name}>, so this library cannot run it. " +
-                "Use the operators of the library it comes from; PnP.Core's are in the namespace PnP.Core.QueryModel.");
+            ?? throw new InvalidOperationException(source.Provider is ListQueryProvider
+                ? $"The query of {typeof(TEntity).Name} starts from a ListSet<{typeof(TEntity).Name}>, but another library has wrapped it, as Include of Entity Framework Core does " +
+                  "with a lambda, and this library cannot tell what that asks for. Go over to this library's operators first: query.AsListQueryable().Include(o => o.Customer)."
+                : $"The query of {typeof(TEntity).Name} does not start from a ListSet<{typeof(TEntity).Name}>, so this library cannot run it. " +
+                  "Use the operators of the library it comes from; PnP.Core's are in the namespace PnP.Core.QueryModel.");
     }
 
     /// <summary>Runs the query and returns its Entities.</summary>
