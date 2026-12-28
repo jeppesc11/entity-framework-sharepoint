@@ -21,7 +21,16 @@ var sweden = new Uri("https://contoso.sharepoint.com/sites/sales-sweden");
 await using var swedish = factory.Create(sites => sites.BindSiteRole("Sales", sweden));
 ```
 
-**If you forget to bind it, the Site you scaffolded from is read, and written to.** To get an error instead, leave [the Sites out of the code](#without-sites-in-the-code).
+**The Lists must be alike in three things**, as those made from one template are:
+
+- **The address of each List**, such as `Lists/Orders`. For the library that a Site comes with, that depends on [the language of the Site](files.md#the-columns-of-files).
+- **The internal names of its columns**, such as `Due_x0020_Date`.
+- **The choices that your code names.** Where `Planned` is called `Planlagt`, a filter on `"Planned"` finds nothing, without an error.
+
+[`ValidateModelAsync`](#sites-that-are-not-quite-alike) finds a difference in the first two, but not in the choices: compare those yourself. Lists that were made by hand often
+differ. If yours do, see [Lists that are called something else](#lists-that-are-called-something-else).
+
+**If you forget to bind `Sales`, the Site you scaffolded from is read, and written to.** To get an error instead, leave [the Sites out of the code](#without-sites-in-the-code).
 
 A context is one unit of work, and keeps its Sites. For another Site, create another context.
 
@@ -106,6 +115,58 @@ Mark a column that only some Sites have in [`OnModelCreatingPartial`](scaffoldin
 `model.Entity<Customer>().HasOptionalColumn(c => c.Segment)`. On a Site without it, a query then gives `null` for it, and a customer can still be added. Filtering on it, or saving a
 value in it, is refused before anything is sent: where it matters, ask `context.Customers.HasColumnAsync(c => c.Segment)` first. Every column that is not marked must be on every
 Site.
+
+## Lists that are called something else
+
+If the Lists of some Sites have other addresses, or their columns other internal names, write a class for those Sites that derives from the scaffolded one, and says only what
+differs:
+
+```csharp
+using SharePoint.Lists;
+
+namespace Contoso.Sales;
+
+public sealed class ImportedSalesContext(ListContextOptions options) : SalesContext(options)
+{
+    protected override void OnModelCreating(ListModelBuilder model)
+    {
+        base.OnModelCreating(model);
+        model.Entity<Customer>().ToList("Lists/Kunder");
+        model.Entity<Order>()
+            .ToList("Lists/Ordrer")
+            .HasColumnName(o => o.DueDate, "field_7")
+            .HasOne(o => o.Customer).ViaLookup("Kunde", o => o.CustomerId);
+    }
+}
+```
+
+Register it beside the other one. If you give that one a section or code, give this one the same:
+
+```csharp
+builder.Services.AddListContext<SalesContext>();
+builder.Services.AddListContext<ImportedSalesContext>();
+```
+
+Its factory is an `IListContextFactory<SalesContext>` too, so only the code that chooses between them has to know of it:
+
+```csharp
+using SharePoint.Lists;
+
+namespace Contoso.Sales;
+
+public sealed class SalesSites(IListContextFactory<SalesContext> scaffolded, IListContextFactory<ImportedSalesContext> imported)
+{
+    public SalesContext Create(Uri site, bool isImported)
+    {
+        IListContextFactory<SalesContext> factory = isImported ? imported : scaffolded;
+        return factory.Create(sites => sites.BindSiteRole("Sales", site));
+    }
+}
+```
+
+- **Do not map by something that the constructor is given, such as the customer.** `OnModelCreating` runs once for each class, and not for each context. All customers would get
+  the model of the first, without an error. Each way that the Lists can differ needs a class of its own.
+- A class cannot make up for other choices. Give the Lists the same ones, or have your code compare with what that Site calls them.
 
 ## Relating Lists on different Sites
 

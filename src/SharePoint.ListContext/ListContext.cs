@@ -124,6 +124,12 @@ public abstract class ListContext : IDisposable, IAsyncDisposable
     }
 
     /// <summary>Configures the model: the Entities, the List each maps to and the Site Role it lives in.</summary>
+    /// <remarks>
+    /// It runs once for each class, when the first List Context of that class is created, and all later ones share the model. So do not
+    /// let the model depend on what your constructor is given, such as a customer: every customer would get the model of the first, without
+    /// an error. Where the Lists of some Sites are called something else, derive a class for those Sites: it has a model of its own.
+    /// </remarks>
+    /// <param name="model">What to configure it on.</param>
     protected abstract void OnModelCreating(ListModelBuilder model);
 
     /// <summary>

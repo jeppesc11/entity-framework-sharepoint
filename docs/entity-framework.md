@@ -29,6 +29,7 @@ Most of it is as you know it. This is what is not:
 | A property that cannot be `null`, for a required column | [Every property but the id is nullable](scaffolding.md#what-you-get), as in `bool? Done`: a required column can be empty too |
 | `null` for an empty value in a `Select`, as in `o.Customer!.City!.ToUpper()` | [The same](querying.md#empty-values-in-a-select), and for a value that cannot be `null` the same exception. Only a static method such as `Math.Round` needs a check for `null` first |
 | `[Column]`, `[NotMapped]` | Not read. Use `HasColumnName` and `Ignore` in `OnModelCreating`, as in `model.Entity<Order>().HasColumnName(o => o.DueDate, "Due_x0020_Date").Ignore(o => o.Note)` |
+| `OnModelCreating` runs once for each class, unless you replace `IModelCacheKeyFactory` | It always runs once for each class, and nothing replaces that. Where some Sites have [other names for their Lists or columns](sites.md#lists-that-are-called-something-else), derive a class for them |
 | Lazy loading | `Include`, or the columns you need in a `Select` |
 | `FromSql` | None. Have [CAML of your own](querying.md#caml-of-your-own) find the ids, through PnP.Core, and the library read the items |
 | The in-memory provider, or SQLite, in tests | None. [Put an interface of your own in between](testing.md), and try the queries on a test Site |
