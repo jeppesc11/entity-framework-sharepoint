@@ -221,8 +221,8 @@ internal sealed class SelectorPaths(EntityModel root, ParameterExpression parame
             nameof(Enumerable.GroupBy) when lambda.Parameters.Count == 2 => lambda == LambdaAt(2) ? source : LambdaAt(2)?.Body,
             nameof(Enumerable.Zip) => arguments[at],
 
-            // The key of the one, the key of the other, and what is made of both. The last two are not in every .NET.
-            nameof(Enumerable.Join) or nameof(Enumerable.GroupJoin) or "LeftJoin" or "RightJoin" =>
+            // The key of the one, the key of the other, and what is made of both. The last three are not in every .NET.
+            nameof(Enumerable.Join) or nameof(Enumerable.GroupJoin) or "LeftJoin" or "RightJoin" or "FullJoin" =>
                 lambda == LambdaAt(2) || (lambda != LambdaAt(3) && at == 0) ? source : arguments[1],
             nameof(Enumerable.Aggregate) or "AggregateBy" when lambda.Parameters.Count == 2 => at == 1 ? source : null,
 
