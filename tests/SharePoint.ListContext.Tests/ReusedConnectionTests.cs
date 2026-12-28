@@ -272,7 +272,7 @@ public sealed class ReusedConnectionTests
     }
 
     /// <summary>The columns that the List of notes has from now on.</summary>
-    internal static void GiveNotes(HttpSharePoint sharePoint, params ColumnSchema[] columns)
+    internal static void GiveNotes(HttpSharePoint sharePoint, params HttpSharePoint.Field[] columns)
     {
         var notes = HttpSharePoint.ListOf(NotesId, columns);
         var comments = HttpSharePoint.ListOf(Guid.NewGuid(), new("Title", FieldType.Text), new("CommentNote", FieldType.Lookup));

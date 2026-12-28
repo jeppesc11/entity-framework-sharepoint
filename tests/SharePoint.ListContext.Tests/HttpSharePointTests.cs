@@ -1,4 +1,7 @@
-using PnP.Core.Services;
+using System.Net;
+using PnP.Core;
+using PnP.Core.Model.SharePoint;
+using PnP.Core.QueryModel;
 
 namespace SharePoint.Lists.Tests;
 
@@ -21,5 +24,31 @@ public sealed class HttpSharePointTests
         var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.ExecuteAsync());
 
         Assert.Contains("GET _api/web/lists/getbytitle('Notes')", error.Message);
+    }
+
+    /// <summary>As on a tenant. So a test is red when the library reads something that it has forgotten to ask for.</summary>
+    [Theory]
+    [InlineData("Notes")]
+    [InlineData("Notes", "NoteComments")]
+    public async Task What_a_request_does_not_select_is_not_in_its_answer(params string[] titles)
+    {
+        await using var sharePoint = HttpSharePoint.ForListContexts();
+        using var context = await sharePoint.CreatePnPContextAsync();
+        sharePoint.Answer = _ => (HttpStatusCode.OK, HttpSharePoint.ListOf(Guid.NewGuid(), new HttpSharePoint.Field("Title", FieldType.Text)));
+        sharePoint.AnswerAlone = _ => sharePoint.Answer(null!);
+        var lists = new List<IList>();
+        foreach (var title in titles)
+        {
+            lists.Add(await context.Web.Lists.GetByTitleBatchAsync(title, list => list.Id, list => list.Fields.QueryProperties(field => field.InternalName)));
+        }
+
+        await context.ExecuteAsync();
+
+        Assert.All(lists, list =>
+        {
+            var column = Assert.Single(list.Fields.AsRequested());
+            Assert.Equal("Title", column.InternalName);
+            Assert.Throws<ClientException>(() => column.Required);
+        });
     }
 }

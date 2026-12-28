@@ -4,8 +4,10 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Sockets;
 using System.Text;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.DependencyInjection;
+using PnP.Core.Model.SharePoint;
 using PnP.Core.Services;
 using SharePoint.Lists.Gateway;
 
@@ -61,9 +63,12 @@ internal sealed partial class HttpSharePoint : HttpMessageHandler, IAsyncDisposa
 
     /// <summary>
     /// Answers a request that PnP.Core sends by itself, as it does the only one of a batch that reads, with its status and a JSON body; <c>null</c> for one
-    /// that it has no answer to. That fails, unless it is one of the two that open the Site.
+    /// that it has no answer to. That fails, unless it is one of the two that open the Site, or asks for one of <see cref="Lists"/>.
     /// </summary>
     public Func<string, (HttpStatusCode Status, string Json)?> AnswerAlone { get; set; } = _ => null;
+
+    /// <summary>The Lists that are found by their ids, each as <see cref="ListOf"/> describes it. PnP.Core asks for one at a time, by itself.</summary>
+    public Dictionary<Guid, string> Lists { get; } = [];
 
     /// <summary>What the regional settings of every Site call the morning. They come with the Site when it is opened.</summary>
     public string Morning { get; set; } = "AM";
@@ -122,6 +127,10 @@ internal sealed partial class HttpSharePoint : HttpMessageHandler, IAsyncDisposa
     public static HttpSharePoint ForListContexts(Action<IServiceCollection>? register = null, bool isDevelopment = false) =>
         new(withListContext: true, register, isDevelopment);
 
+    /// <summary>One for a program that uses PnP.Core without <c>AddListContext</c>, as the scaffold tool does.</summary>
+    /// <param name="register">Registers what the program has besides PnP.Core.</param>
+    public static HttpSharePoint ForPnPCoreAlone(Action<IServiceCollection>? register = null) => new(withListContext: false, register);
+
     /// <summary>The application's root service provider.</summary>
     public IServiceProvider Services => _services;
 
@@ -136,17 +145,14 @@ internal sealed partial class HttpSharePoint : HttpMessageHandler, IAsyncDisposa
     /// <summary>A context of PnP.Core's own on the Site, as an application has one for what it does without the library.</summary>
     public Task<PnPContext> CreatePnPContextAsync() => _services.GetRequiredService<IPnPContextFactory>().CreateAsync(Site);
 
-    /// <summary>A List with its columns, as SharePoint gives them to PnP.Core.</summary>
-    public static string ListOf(Guid id, params ColumnSchema[] columns)
-    {
-        var fields = columns.Select(column =>
-            $$"""{"Id":"{{Guid.NewGuid()}}","InternalName":"{{column.InternalName}}","Title":"{{column.InternalName}}","FieldTypeKind":{{(int)column.Type}},""" +
-            $$""" "TypeAsString":"{{column.TypeAsString ?? $"{column.Type}"}}","Required":false,"ReadOnlyField":false,"Hidden":false,"DefaultValue":null,"IsDependentLookup":false{{ChoicesOf(column)}}}""");
-        return $$"""{"Id":"{{id}}","ContentTypes":[],"Fields":[{{string.Join(",", fields)}}]}""";
-
-        static string ChoicesOf(ColumnSchema column) =>
-            column.Choices is null ? "" : $""","FillInChoice":false,"Choices":[{string.Join(",", column.Choices.Select(choice => $"\"{choice}\""))}]""";
-    }
+    /// <summary>A List with its columns and its one content type, as SharePoint gives them to PnP.Core.</summary>
+    public static string ListOf(Guid id, params Field[] fields) =>
+        new JsonObject
+        {
+            ["Id"] = id,
+            ["ContentTypes"] = new JsonArray(new JsonObject { ["StringId"] = "0x0100A1", ["Name"] = "Item" }),
+            ["Fields"] = new JsonArray([.. fields.Select(field => field.ToJson())]),
+        }.ToJsonString();
 
     /// <summary>SharePoint's error, as a refused request of a batch carries it.</summary>
     public static string Error(string code, string message) =>
@@ -155,8 +161,9 @@ internal sealed partial class HttpSharePoint : HttpMessageHandler, IAsyncDisposa
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
         var path = request.RequestUri!.AbsolutePath;
-        var site = new Uri(request.RequestUri, path[..path.IndexOf("/_", StringComparison.Ordinal)]); // Site, unless a test binds another.
-        var url = Uri.UnescapeDataString(path)[(site.AbsolutePath.Length + 1)..];
+        var end = path.IndexOf("/_", StringComparison.Ordinal);
+        var site = new Uri(request.RequestUri, path[..Math.Max(end, 1)]); // Site, unless a test binds another. The path of the root Site is "/".
+        var url = Uri.UnescapeDataString(path[(end + 1)..]);
         Sent.Enqueue(url);
         var arrival = Arrives(url);
         await WorkAsync(Takes(url), AnswersAfter(url), cancellationToken);
@@ -205,17 +212,15 @@ internal sealed partial class HttpSharePoint : HttpMessageHandler, IAsyncDisposa
 
         if (!path.EndsWith("/_api/$batch", StringComparison.Ordinal))
         {
-            if (AnswerAlone(Uri.UnescapeDataString(path)) is var (status, json))
-            {
-                return new HttpResponseMessage(status) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
-            }
-
-            return Json(url switch
+            var query = Uri.UnescapeDataString(request.RequestUri.Query);
+            var (status, json) = AnswerAlone(Uri.UnescapeDataString(path)) ?? (HttpStatusCode.OK, url switch
             {
                 "_api/Web" => $$$$"""{"Id":"22222222-2222-2222-2222-222222222222","Url":"{{{{site}}}}","RegionalSettings":{{{{RegionalSettings}}}}}""",
                 "_api/Site" => """{"Id":"33333333-3333-3333-3333-333333333333","GroupId":"00000000-0000-0000-0000-000000000000"}""",
-                _ => throw NoAnswerTo($"{request.Method} {url}{Uri.UnescapeDataString(request.RequestUri.Query)}", nameof(AnswerAlone)),
+                "_api/web/lists" when Lists.Count > 0 && ListId().Match(query) is { Success: true } id => $$"""{"value":[{{Lists.GetValueOrDefault(Guid.Parse(id.Groups["id"].ValueSpan))}}]}""",
+                _ => throw NoAnswerTo($"{request.Method} {url}{query}", nameof(AnswerAlone)),
             });
+            return new HttpResponseMessage(status) { Content = new StringContent(Selected(status, json, query), Encoding.UTF8, "application/json") };
         }
 
         var requests = Parts(await request.Content!.ReadAsStringAsync(cancellationToken)).ToList();
@@ -238,10 +243,11 @@ internal sealed partial class HttpSharePoint : HttpMessageHandler, IAsyncDisposa
         }
 
         var answers = new StringBuilder();
-        foreach (var (status, json) in requests.Select(Answer).Take(AnswersAtMost ?? requests.Count))
+        foreach (var asked in requests.Take(AnswersAtMost ?? requests.Count))
         {
+            var (status, json) = Answer(asked);
             answers.Append("--batchresponse_1\r\nContent-Type: application/http\r\nContent-Transfer-Encoding: binary\r\n\r\n");
-            answers.Append($"HTTP/1.1 {(int)status} {status}\r\nCONTENT-TYPE: application/json;odata=minimalmetadata;streaming=true;charset=utf-8\r\n\r\n{json}\r\n");
+            answers.Append($"HTTP/1.1 {(int)status} {status}\r\nCONTENT-TYPE: application/json;odata=minimalmetadata;streaming=true;charset=utf-8\r\n\r\n{Selected(status, json, Uri.UnescapeDataString(asked.Url))}\r\n");
         }
 
         if (AnswersAtMost is null)
@@ -272,6 +278,44 @@ internal sealed partial class HttpSharePoint : HttpMessageHandler, IAsyncDisposa
     private string RegionalSettings =>
         $$$"""{"AM":"{{{Morning}}}","DateFormat":0,"DateSeparator":"/","DecimalSeparator":".","TimeZone":{"Id":93}}""";
 
+    /// <summary>
+    /// An answer with only what its request selects, as SharePoint gives it. PnP.Core throws on reading what it did not get, so if the library reads something without asking for it, that fails
+    /// here too, and not only on a tenant.
+    /// </summary>
+    private static string Selected(HttpStatusCode status, string json, string url)
+    {
+        if (status != HttpStatusCode.OK || Selection().Match(url) is not { Success: true } selection)
+        {
+            return json;
+        }
+
+        var answer = JsonNode.Parse(json)!;
+        KeepOnly(selection.Groups["names"].Value.Split(','), answer["value"] ?? answer);
+        return answer.ToJsonString();
+    }
+
+    /// <summary>Takes out of an object, or of each in an array, what is not selected. What is selected within a property is named after it, as in <c>Fields/Title</c>.</summary>
+    private static void KeepOnly(IReadOnlyList<string> selected, JsonNode? value)
+    {
+        foreach (var one in value as JsonArray ?? [])
+        {
+            KeepOnly(selected, one);
+        }
+
+        foreach (var (name, inner) in (value as JsonObject)?.ToList() ?? [])
+        {
+            var within = selected.Where(path => path.StartsWith($"{name}/", StringComparison.Ordinal)).Select(path => path[(name.Length + 1)..]).ToList();
+            if (within.Count > 0)
+            {
+                KeepOnly(within, inner);
+            }
+            else if (!selected.Contains(name) && !selected.Contains("*"))
+            {
+                value!.AsObject().Remove(name);
+            }
+        }
+    }
+
     private static HttpResponseMessage Json(string json) =>
         new(HttpStatusCode.OK) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
 
@@ -292,6 +336,12 @@ internal sealed partial class HttpSharePoint : HttpMessageHandler, IAsyncDisposa
     [GeneratedRegex(@"^(?<method>[A-Z]+) (?<url>https://\S+) HTTP/1\.1\n(?<headers>(?:[^\n]+\n)*)(?<body>.*?)(?=^--)", RegexOptions.Multiline | RegexOptions.Singleline)]
     private static partial Regex RequestPart();
 
+    [GeneratedRegex(@"[?&]\$select=(?<names>[^&]+)")]
+    private static partial Regex Selection();
+
+    [GeneratedRegex(@"[?&]\$filter=Id\+eq\+\(guid'(?<id>[^']+)'\)")]
+    private static partial Regex ListId();
+
     [GeneratedRegex("<Query Id=\"(?<number>[0-9]+)\"")]
     private static partial Regex QueryNumber();
 
@@ -304,6 +354,91 @@ internal sealed partial class HttpSharePoint : HttpMessageHandler, IAsyncDisposa
     protected override void Dispose(bool disposing)
     {
         // The handler factory disposes it when its lifetime ends; the test's requests go on.
+    }
+
+    /// <summary>
+    /// A column as SharePoint gives it to PnP.Core, by the names that SharePoint has for what it says. Some of that it says only of columns of some types, and PnP.Core throws on
+    /// reading it of any other (verified on a tenant).
+    /// </summary>
+    /// <param name="InternalName">Its internal name.</param>
+    /// <param name="FieldTypeKind">Its kind. That is the same for one value and for several, and <see cref="FieldType.Invalid"/> for managed metadata (verified on a tenant).</param>
+    /// <param name="TypeAsString">Its type by name, if that says more than its kind, such as <c>LookupMulti</c>.</param>
+    public sealed record Field(string InternalName, FieldType FieldTypeKind, string? TypeAsString = null)
+    {
+        public Guid Id { get; init; } = Guid.NewGuid();
+
+        /// <summary>What it is called in the language of the one who asks; its internal name, if a test does not care.</summary>
+        public string? Title { get; init; }
+
+        public bool Required { get; init; }
+
+        public bool ReadOnlyField { get; init; }
+
+        public bool Hidden { get; init; }
+
+        /// <summary>Whether it comes with the type of List, as <c>Title</c> does.</summary>
+        public bool FromBaseType { get; init; }
+
+        public string? DefaultValue { get; init; }
+
+        /// <summary>The choices of a Choice column, for one value or several.</summary>
+        public IReadOnlyList<string> Choices { get; init; } = [];
+
+        /// <summary>Whether a Choice column takes other values too.</summary>
+        public bool FillInChoice { get; init; }
+
+        /// <summary>How a DateTime column shows its values: 0 for the date only, 1 with the time. Other columns have something else here, such as a Number column its decimals.</summary>
+        public int DisplayFormat { get; init; } = 1;
+
+        /// <summary>What a Calculated column gives.</summary>
+        public FieldType OutputType { get; init; } = FieldType.Text;
+
+        /// <summary>The List that a lookup column points at, in the format that the column was made with. SharePoint has a name here for some columns of its own.</summary>
+        public string LookupList { get; init; } = "";
+
+        /// <summary>Whether a lookup column only shows more of the item that another one leads to.</summary>
+        public bool IsDependentLookup { get; init; }
+
+        public JsonNode ToJson()
+        {
+            var json = new JsonObject
+            {
+                ["Id"] = Id,
+                ["InternalName"] = InternalName,
+                ["Title"] = Title ?? InternalName,
+                ["FieldTypeKind"] = (int)FieldTypeKind,
+                ["TypeAsString"] = TypeAsString ?? $"{FieldTypeKind}",
+                ["Required"] = Required,
+                ["ReadOnlyField"] = ReadOnlyField,
+                ["Hidden"] = Hidden,
+                ["FromBaseType"] = FromBaseType,
+                ["DefaultValue"] = DefaultValue,
+            };
+            if (FieldTypeKind is FieldType.Choice or FieldType.MultiChoice)
+            {
+                json["Choices"] = new JsonArray([.. Choices.Select(choice => JsonValue.Create(choice))]);
+                json["FillInChoice"] = FillInChoice;
+            }
+
+            if (FieldTypeKind is FieldType.DateTime or FieldType.Number or FieldType.Currency or FieldType.Calculated or FieldType.URL)
+            {
+                json["DisplayFormat"] = DisplayFormat;
+            }
+
+            if (FieldTypeKind is FieldType.Calculated)
+            {
+                json["OutputType"] = (int)OutputType;
+            }
+
+            // Columns for people and managed metadata are lookups too, in how SharePoint makes them.
+            if (FieldTypeKind is FieldType.Lookup or FieldType.User || json["TypeAsString"]!.GetValue<string>().StartsWith("TaxonomyFieldType", StringComparison.Ordinal))
+            {
+                json["LookupList"] = LookupList;
+                json["IsDependentLookup"] = IsDependentLookup;
+            }
+
+            return json;
+        }
     }
 
     /// <summary>One request of a batch, as it was sent.</summary>
