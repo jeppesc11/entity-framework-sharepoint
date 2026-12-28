@@ -7,15 +7,14 @@ namespace SharePoint.Lists.Validation;
 
 /// <summary>Checks the model against the concrete Sites a <see cref="ListContext"/> binds.</summary>
 /// <remarks>
-/// Lists and schemas are read from each Site directly, not from the metadata cache, which may hold them as they were before the
-/// Site was changed.
+/// Lists and schemas are read from each Site again, whatever the metadata cache holds, which may be as they were before the
+/// Site was changed. From then on it holds what was read here.
 /// </remarks>
 internal static class ModelValidator
 {
     public static async Task ValidateAsync(
         ListContext context,
         ListModel model,
-        ISharePointGateway gateway,
         CancellationToken cancellationToken)
     {
         // Every Site Role the model uses must be bound before anything is requested.
@@ -28,12 +27,12 @@ internal static class ModelValidator
         foreach (var (site, entities) in siteRoles)
         {
             var lists = entities.Select(e => e.List).Distinct().ToList();
-            var found = await gateway.ResolveListsAsync(site, lists, cancellationToken).ConfigureAwait(false);
+            var found = await context.Metadata.LookAgainAsync(site, lists, cancellationToken).ConfigureAwait(false);
 
             foreach (var group in entities.GroupBy(e => e.List))
             {
                 var schema = found.FirstOrDefault(l => l.Identity == group.Key) is { } list
-                    ? await gateway.LoadSchemaAsync(site, list, again: true, cancellationToken).ConfigureAwait(false)
+                    ? await context.Metadata.ReloadSchemaAsync(site, list, cancellationToken).ConfigureAwait(false)
                     : null;
                 deviations.AddRange(group.SelectMany(entity => schema is null ? [entity.NoList(site)] : DeviationsOf(entity, schema, site)));
             }

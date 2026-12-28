@@ -17,7 +17,8 @@ internal sealed record ListMetadata(Uri Site, ResolvedList List, ListSchema Sche
 /// too old for every List Context that has used it is dropped when another is kept, since an application may go through
 /// thousands of Sites (ADR 0011);</item>
 /// <item>the list id, resolved for all Lists of the Site's Site Role at once the first
-/// time a query touches the Site (ADR 0003).</item>
+/// time a query touches the Site (ADR 0003), and again once it is as old as a schema may get: the List may have been deleted and
+/// made again, or its title given to another.</item>
 /// </list>
 /// </summary>
 /// <remarks>
@@ -39,19 +40,22 @@ internal sealed class ListMetadataCache
         Caches.GetValue(gateway.MetadataScope, _ => new ListMetadataCache());
 
     /// <summary>
-    /// Returns the id of an Entity's List on a Site, resolving every List of its Site Role if the Site is new; <c>null</c> if the Site does not have the List.
+    /// Returns the id of an Entity's List on a Site, resolving every List of its Site Role if the Site is new, or the ids are older than <paramref name="lifetime"/>; <c>null</c> if the Site
+    /// does not have the List.
     /// </summary>
     public async Task<ResolvedList?> ResolveAsync(
         ISharePointGateway gateway,
         ListModel model,
         EntityModel entity,
         Uri site,
+        TimeSpan lifetime,
+        DateTimeOffset now,
         CancellationToken cancellationToken)
     {
         // A List that its user may not see is missing from another's.
         var resolved = await SharedTask.WaitAsync(
-            () => ResolutionFor(gateway, model, entity, site),
-            () => ResolveAloneAsync(gateway, model, entity, site),
+            () => ResolutionFor(gateway, model, entity, site, lifetime, now),
+            () => ResolveAloneAsync(gateway, model, entity, site, lifetime, now),
             found => found.Any(l => l.Identity == entity.List),
             cancellationToken).ConfigureAwait(false);
         return resolved.FirstOrDefault(l => l.Identity == entity.List);
@@ -59,16 +63,16 @@ internal sealed class ListMetadataCache
 
     /// <summary>Finds the resolution an Entity's List on a Site is part of, or keeps one of every List of its Site Role: one batch, not one request each.</summary>
     private (SharedTask<IReadOnlyList<ResolvedList>> Work, bool IsOwn) ResolutionFor(
-        ISharePointGateway gateway, ListModel model, EntityModel entity, Uri site)
+        ISharePointGateway gateway, ListModel model, EntityModel entity, Uri site, TimeSpan lifetime, DateTimeOffset now)
     {
         lock (_sync)
         {
-            if (_resolutions.TryGetValue(new ListOnSite(site, entity.List), out var kept))
+            if (Kept(new ListOnSite(site, entity.List), lifetime, now) is { } kept)
             {
                 return (kept.Work, IsOwn: false);
             }
 
-            var lists = ListsWith(entity, model).Where(l => !_resolutions.ContainsKey(new ListOnSite(site, l))).ToList();
+            var lists = ListsWith(entity, model).Where(l => Kept(new ListOnSite(site, l), lifetime, now) is null).ToList();
             var resolution = new SharedTask<IReadOnlyList<ResolvedList>>(
                 async resolving =>
                 {
@@ -79,11 +83,7 @@ internal sealed class ListMetadataCache
                     return found;
                 },
                 failed => EvictResolutions(failed, _ => true));
-            foreach (var list in lists)
-            {
-                _resolutions.Add(new ListOnSite(site, list), new Resolution(resolution, IsSchemaRead: false));
-            }
-
+            Keep(site, lists, resolution, lifetime, now);
             return (resolution, IsOwn: true);
         }
     }
@@ -92,31 +92,91 @@ internal sealed class ListMetadataCache
     /// Resolves an Entity's List on a Site for one caller, along with those of its Site Role that nobody has found yet. Those it finds are kept, in place of what others are still
     /// looking for: they may not see them.
     /// </summary>
-    private async Task<IReadOnlyList<ResolvedList>> ResolveAloneAsync(ISharePointGateway gateway, ListModel model, EntityModel entity, Uri site)
+    private async Task<IReadOnlyList<ResolvedList>> ResolveAloneAsync(
+        ISharePointGateway gateway, ListModel model, EntityModel entity, Uri site, TimeSpan lifetime, DateTimeOffset now)
     {
         List<ListIdentity> lists;
         lock (_sync)
         {
-            lists = ListsWith(entity, model).Where(l => l == entity.List || !IsFound(new ListOnSite(site, l))).ToList();
+            lists = ListsWith(entity, model).Where(l => l == entity.List || !IsFound(l)).ToList();
         }
 
         var found = await gateway.ResolveListsAsync(site, lists, CancellationToken.None).ConfigureAwait(false);
-        var resolution = new Resolution(new SharedTask<IReadOnlyList<ResolvedList>>(found), IsSchemaRead: false);
         lock (_sync)
         {
-            foreach (var key in found.Select(l => new ListOnSite(site, l.Identity)).Where(key => !IsFound(key)))
-            {
-                _resolutions[key] = resolution;
-            }
+            Keep(site, found.Select(l => l.Identity).Where(l => !IsFound(l)).ToList(), new SharedTask<IReadOnlyList<ResolvedList>>(found), lifetime, now);
+        }
+
+        return found;
+
+        bool IsFound(ListIdentity list) => Kept(new ListOnSite(site, list), lifetime, now) is { } kept && kept.Work.TryGetResult(out _);
+    }
+
+    /// <summary>
+    /// Looks up Lists on a Site again, whatever is kept. Those it finds are the kept ones from then on. One it does not find stays: another user may see it, and if it is gone, whoever uses
+    /// its id finds out.
+    /// </summary>
+    public async Task<IReadOnlyList<ResolvedList>> ResolveAgainAsync(
+        ISharePointGateway gateway, Uri site, IReadOnlyList<ListIdentity> lists, TimeSpan lifetime, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        var found = await gateway.ResolveListsAsync(site, lists, cancellationToken).ConfigureAwait(false);
+        lock (_sync)
+        {
+            Keep(site, found.Select(l => l.Identity).ToList(), new SharedTask<IReadOnlyList<ResolvedList>>(found), lifetime, now);
         }
 
         return found;
     }
 
+    /// <summary>The id that a List is known by, without a request; <c>null</c> if it is not known, or has to be looked up again.</summary>
+    public Guid? KnownIdOf(Uri site, ListIdentity list, TimeSpan lifetime, DateTimeOffset now)
+    {
+        lock (_sync)
+        {
+            return Kept(new ListOnSite(site, list), lifetime, now)?.IdOf(list);
+        }
+    }
+
+    /// <summary>Has a List looked up again before it is next used, if this is the id it is known by.</summary>
+    public void Doubt(Uri site, ResolvedList list)
+    {
+        var key = new ListOnSite(site, list.Identity);
+        lock (_sync)
+        {
+            if (_resolutions.TryGetValue(key, out var kept) && kept.IdOf(list.Identity) == list.Id)
+            {
+                _resolutions[key] = kept with { IsInDoubt = true };
+            }
+        }
+    }
+
+    /// <summary>What finds a List's id; <c>null</c> for nothing that this caller may go by any more.</summary>
+    private Resolution? Kept(ListOnSite key, TimeSpan lifetime, DateTimeOffset now) =>
+        _resolutions.TryGetValue(key, out var kept) && !kept.IsInDoubt && now - kept.FoundAt < lifetime ? _resolutions[key] = kept.KeptAtLeast(lifetime) : null;
+
+    /// <summary>
+    /// Keeps what finds the ids of Lists, and drops those that are too old for every List Context that has used them, though later by as long as a connection is handed on: as long as one may
+    /// have a List from before, its id has to tell that its schema is to be read again.
+    /// </summary>
+    private void Keep(Uri site, IReadOnlyList<ListIdentity> lists, SharedTask<IReadOnlyList<ResolvedList>> work, TimeSpan lifetime, DateTimeOffset now)
+    {
+        foreach (var list in lists)
+        {
+            var key = new ListOnSite(site, list);
+            var resolution = new Resolution(work, now, lifetime);
+            _resolutions[key] = _resolutions.TryGetValue(key, out var replaced)
+                ? resolution.KeptAtLeast(replaced.Lifetime) with { Before = replaced.IdOf(list) ?? replaced.Before }
+                : resolution;
+        }
+
+        foreach (var (old, _) in _resolutions.Where(kept => now - kept.Value.FoundAt - PnPContextTemplates.Lifetime >= kept.Value.Lifetime).ToList())
+        {
+            _resolutions.Remove(old);
+        }
+    }
+
     /// <summary>The List of an Entity, and the others of its Site Role.</summary>
     private static IEnumerable<ListIdentity> ListsWith(EntityModel entity, ListModel model) => model.ListsIn(entity.SiteRole).Append(entity.List).Distinct();
-
-    private bool IsFound(ListOnSite key) => _resolutions.TryGetValue(key, out var kept) && kept.Work.TryGetResult(out _);
 
     /// <summary>
     /// Returns the schema of a List on a Site: the cached one unless it is older than <paramref name="lifetime"/>, else one
@@ -138,19 +198,19 @@ internal sealed class ListMetadataCache
         {
             lock (_sync)
             {
-                if (_schemas.TryGetValue(key, out var kept) && now - kept.LoadedAt < lifetime)
+                if (_schemas.TryGetValue(key, out var kept) && kept.List == list.Id && now - kept.LoadedAt < lifetime)
                 {
                     _schemas[key] = kept.KeptAtLeast(lifetime);
                     return (kept.Load, IsOwn: false);
                 }
 
-                // The schema came along with the List's id, for whoever reads it first. After that only one read from SharePoint again will do, not one that a
-                // connection still holds: a List Context may have been open since then.
-                var again = !_resolutions.TryGetValue(key, out var found) || found.IsSchemaRead;
+                // The schema came along with the List's id, for whoever reads it first, and is as old as that. After that, or if the List was known by the same id before,
+                // only one read from SharePoint again will do, not one that a connection still holds: a List Context may have been open since then.
+                var cameAlong = _resolutions.TryGetValue(key, out var found) && !found.IsSchemaRead && found.IdOf(key.List) == list.Id && found.Before != list.Id ? found : null;
                 var load = new SharedTask<ListSchema?>(
                     async loading =>
                     {
-                        var schema = await gateway.LoadSchemaAsync(site, list, again, CancellationToken.None).ConfigureAwait(false);
+                        var schema = await gateway.LoadSchemaAsync(site, list, again: cameAlong is null, CancellationToken.None).ConfigureAwait(false);
                         if (schema is null)
                         {
                             EvictSchema(key, loading);
@@ -159,7 +219,7 @@ internal sealed class ListMetadataCache
                         return schema;
                     },
                     failed => EvictSchema(key, failed));
-                Keep(key, load, lifetime, now);
+                Keep(key, new SchemaEntry(list.Id, load, cameAlong?.FoundAt ?? now, lifetime), now);
                 return (load, IsOwn: true);
             }
         }
@@ -187,9 +247,9 @@ internal sealed class ListMetadataCache
         var key = new ListOnSite(site, list.Identity);
         lock (_sync)
         {
-            if (!_schemas.TryGetValue(key, out var cached) || cached.LoadedAt <= now || !cached.Load.TryGetResult(out _))
+            if (!_schemas.TryGetValue(key, out var cached) || cached.List != list.Id || cached.LoadedAt <= now || !cached.Load.TryGetResult(out _))
             {
-                Keep(key, new SharedTask<ListSchema?>(schema), lifetime, now);
+                Keep(key, new SchemaEntry(list.Id, new SharedTask<ListSchema?>(schema), now, lifetime), now);
             }
         }
 
@@ -208,8 +268,8 @@ internal sealed class ListMetadataCache
         }
     }
 
-    /// <summary>Keeps a schema that is read now, and drops those that are too old for every List Context that has used them.</summary>
-    private void Keep(ListOnSite key, SharedTask<ListSchema?> load, TimeSpan lifetime, DateTimeOffset now)
+    /// <summary>Keeps a schema, and drops those that are too old for every List Context that has used them.</summary>
+    private void Keep(ListOnSite key, SchemaEntry read, DateTimeOffset now)
     {
         foreach (var (old, _) in _schemas.Where(kept => now - kept.Value.LoadedAt >= kept.Value.Lifetime).ToList())
         {
@@ -217,7 +277,6 @@ internal sealed class ListMetadataCache
         }
 
         // List Contexts share it, and one that has used the schema it replaces may go by one for longer.
-        var read = new SchemaEntry(load, now, lifetime);
         _schemas[key] = _schemas.TryGetValue(key, out var replaced) ? read.KeptAtLeast(replaced.Lifetime) : read;
         if (_resolutions.TryGetValue(key, out var found))
         {
@@ -236,16 +295,33 @@ internal sealed class ListMetadataCache
         }
     }
 
-    /// <summary>A List's schema, when it was read, and how long it is kept: for as long as any List Context that has used it goes by one.</summary>
-    private sealed record SchemaEntry(SharedTask<ListSchema?> Load, DateTimeOffset LoadedAt, TimeSpan Lifetime)
+    /// <summary>
+    /// The schema of the List with this id, when it was read, and how long it is kept: for as long as any List Context that has used it goes by one.
+    /// </summary>
+    private sealed record SchemaEntry(Guid List, SharedTask<ListSchema?> Load, DateTimeOffset LoadedAt, TimeSpan Lifetime)
     {
         public SchemaEntry KeptAtLeast(TimeSpan lifetime) => lifetime > Lifetime ? this with { Lifetime = lifetime } : this;
     }
 
     /// <summary>
-    /// What finds the id of a List, among others, and whether anybody has read the schema that came along with it. The schema itself may have been dropped since.
+    /// What finds the id of a List, among others, when that was asked for, and how long it is kept, as a schema is.
     /// </summary>
-    private sealed record Resolution(SharedTask<IReadOnlyList<ResolvedList>> Work, bool IsSchemaRead);
+    private sealed record Resolution(SharedTask<IReadOnlyList<ResolvedList>> Work, DateTimeOffset FoundAt, TimeSpan Lifetime)
+    {
+        /// <summary>The id that the List was known by before; <c>null</c> for none.</summary>
+        public Guid? Before { get; init; }
+
+        /// <summary>Whether anybody has read the schema that came along with the id. The schema itself may have been dropped since.</summary>
+        public bool IsSchemaRead { get; init; }
+
+        /// <summary>Whether SharePoint has refused something by the id since, so that it has to be looked up again.</summary>
+        public bool IsInDoubt { get; init; }
+
+        public Resolution KeptAtLeast(TimeSpan lifetime) => lifetime > Lifetime ? this with { Lifetime = lifetime } : this;
+
+        /// <summary>The id of a List; <c>null</c> until it is found.</summary>
+        public Guid? IdOf(ListIdentity list) => Work.TryGetResult(out var found) ? found.FirstOrDefault(l => l.Identity == list)?.Id : null;
+    }
 
     /// <summary>What a schema and an id are kept for, whichever model names the List.</summary>
     private sealed record ListOnSite(Uri Site, ListIdentity List);

@@ -141,6 +141,7 @@ internal sealed class StepReader(ISharePointGateway gateway, QueryPlanStep step,
         }
         catch (SharePointListNotFoundException missing)
         {
+            sent.IsRefused(step);
             throw new InvalidOperationException(step.Entity.NoList(step.Site), missing);
         }
         catch (SharePointAnswerMissingException missing)
@@ -159,9 +160,15 @@ internal sealed class StepReader(ISharePointGateway gateway, QueryPlanStep step,
                       "lookup, person or managed metadata columns in this query, and please report this with the List's column types."),
                 lookups.InnerException ?? lookups);
         }
-        catch (PnPException error) when (ConditionLimit.MayBeWhy(error, step, caml) is { } manyConditions)
+        catch (PnPException error) when (PnPCoreQueryRefusals.IsRefusal(error))
         {
-            throw manyConditions;
+            sent.IsRefused(step);
+            if (ConditionLimit.MayBeWhy(error, step, caml) is { } manyConditions)
+            {
+                throw manyConditions;
+            }
+
+            throw;
         }
     }
 }
@@ -170,11 +177,13 @@ internal sealed class StepReader(ISharePointGateway gateway, QueryPlanStep step,
 /// What a run sent, for the plan as it ran: the chunks of each step fetched by key, the steps that fetched columns by the ids of their
 /// items, and every item (CAML) request, pages included. Steps on different Sites send in parallel, so they are counted atomically.
 /// </summary>
-internal sealed class Sent
+/// <param name="before">The number of requests that were sent before it.</param>
+internal sealed class Sent(int before)
 {
     private readonly ConcurrentDictionary<QueryPlanStep, int> _chunks = [];
     private readonly ConcurrentDictionary<QueryPlanStep, bool> _apart = [];
-    private int _requests;
+    private int _requests = before;
+    private QueryPlanStep? _refused;
 
     public IReadOnlyDictionary<QueryPlanStep, int> Chunks => _chunks;
 
@@ -182,9 +191,14 @@ internal sealed class Sent
 
     public int Requests => Volatile.Read(ref _requests);
 
+    /// <summary>The first step that SharePoint has refused, other than for a threshold; <c>null</c> for none.</summary>
+    public QueryPlanStep? Refused => Volatile.Read(ref _refused);
+
     public void CountChunk(QueryPlanStep step) => _chunks.AddOrUpdate(step, 1, (_, sent) => sent + 1);
 
     public void FetchesApart(QueryPlanStep step) => _apart[step] = true;
+
+    public void IsRefused(QueryPlanStep step) => Interlocked.CompareExchange(ref _refused, step, null);
 
     public void CountRequest() => Interlocked.Increment(ref _requests);
 }

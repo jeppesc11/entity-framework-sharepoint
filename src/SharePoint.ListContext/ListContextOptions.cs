@@ -79,6 +79,11 @@ public sealed class ListContextOptions
     /// and a query or save about to refuse a column that is missing from it, read it again first, whatever its age. A schema that
     /// is too old is dropped when another is read, so those of Sites that are no longer used do not stay in memory.
     /// <see cref="TimeSpan.MaxValue"/> keeps them all for the life of the process.
+    /// <para>
+    /// The id by which SharePoint knows the List is kept as long, and looked up again with those of the other Lists of its Site Role, which costs a Site one request more each time. A List that is
+    /// deleted and made again has another id. The next query finds that out by itself. But when a List is renamed and another gets its title, one that is mapped with
+    /// <see cref="EntityTypeBuilder{TEntity}.ToListWithTitle"/> stays the old one until its id is too old.
+    /// </para>
     /// </summary>
     /// <param name="lifetime">How long; more than zero.</param>
     public ListContextOptions KeepListSchemasFor(TimeSpan lifetime)
