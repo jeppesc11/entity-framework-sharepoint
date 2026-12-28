@@ -25,6 +25,10 @@ await using var swedish = factory.Create(sites => sites.BindSiteRole("Sales", sw
 
 A context is one unit of work, and keeps its Sites. For another Site, create another context.
 
+**Do not save an order that you read on one Site through a context for another.** There, its id is another order's, and `Remove` would take that one. An update is refused,
+since the context did not read the order, but not if the class has [a property for the version](saving.md#an-edit-form): if both orders have the same version, as new ones
+do, the other one is overwritten.
+
 ### Reading many at once
 
 Give each Site a context of its own, and start them together:

@@ -8,9 +8,10 @@ namespace SharePoint.Lists;
 
 /// <summary>
 /// The Item Version of every instance a List Context materialized or saved, kept per instance (by reference), and on the
-/// Entity's mapped version property if it has one: what an Update or permanent delete sends as <c>If-Match</c>. It also
-/// remembers which instances were read only partly, through a <c>Select</c>, which an Update must not send whole, and the ids
-/// that multi-value lookups were read with, which it must not send back, as they may lack a Hidden Reference.
+/// Entity's mapped version property if it has one: what an Update or permanent delete sends as <c>If-Match</c>. With it goes
+/// which item the instance is, since a version says nothing of another. It also remembers which instances were read only partly,
+/// through a <c>Select</c>, which an Update must not send whole, and the ids that multi-value lookups were read with, which it
+/// must not send back, as they may lack a Hidden Reference.
 /// </summary>
 /// <remarks>
 /// Instances are held weakly, so a streamed query's Entities are not kept alive by the List Context. Queries on one List
@@ -18,26 +19,34 @@ namespace SharePoint.Lists;
 /// </remarks>
 internal sealed class ItemVersions
 {
-    private readonly ConditionalWeakTable<object, StrongBox<ItemVersion>> _versions = new();
+    private readonly ConditionalWeakTable<object, KnownItem> _items = new();
     private readonly ConditionalWeakTable<object, object> _readPartly = new();
     private readonly ConditionalWeakTable<object, ReadLookups> _readLookups = new();
 
     /// <summary>
-    /// The Item Version of an instance: its mapped version property's, if that holds one, else the one this List
-    /// Context remembers for it. <c>null</c> if neither knows it, e.g. for an instance the caller created.
+    /// The Item Version of an instance: what its mapped version property holds, or, for an Entity without one, what this List
+    /// Context remembers for it. <c>null</c> if it is unknown, e.g. for an instance the caller created. A property that holds none
+    /// (<c>null</c>, 0 or less) says so too, also of an instance that this List Context read: the version it was read with may be
+    /// newer than the one that got lost, and would let an Update overwrite what was changed in between.
     /// </summary>
     /// <param name="entity">The Entity the instance is one of, which its class may be derived from.</param>
     /// <param name="instance">The instance.</param>
     public ItemVersion? Find(EntityModel entity, object instance)
     {
         ArgumentNullException.ThrowIfNull(instance);
-        if (entity.VersionProperty?.GetValue(instance) is int mapped and > 0)
+        if (entity.VersionProperty is { } property)
         {
-            return new ItemVersion(mapped);
+            return property.GetValue(instance) is int held and > 0 ? new ItemVersion(held) : null;
         }
 
-        return _versions.TryGetValue(instance, out var remembered) ? remembered.Value : null;
+        return _items.TryGetValue(instance, out var known) ? known.Version : null;
     }
+
+    /// <summary>
+    /// The id of the item that this List Context last read, added or updated an instance as, whichever id the instance holds by
+    /// now; <c>null</c> if it did none of these.
+    /// </summary>
+    public int? KnownAs(object instance) => _items.TryGetValue(instance, out var known) ? known.Id : null;
 
     /// <summary>
     /// Remembers that this List Context read an instance only partly, through a <c>Select</c> that reads only some of its
@@ -49,33 +58,54 @@ internal sealed class ItemVersions
         _readPartly.AddOrUpdate(instance, instance);
     }
 
+    /// <summary>
+    /// Remembers an instance that a <c>Select</c> made itself: read only partly, and as the item whose id the selector gave it, if
+    /// it gave it one. Its version is what the selector put into its mapped version property.
+    /// </summary>
+    public void RecordMade(EntityModel entity, object instance)
+    {
+        RecordReadPartly(instance);
+        if (entity.IdOf(instance) is > 0 and var id)
+        {
+            _items.AddOrUpdate(instance, new KnownItem(id, Version: null));
+        }
+    }
+
     /// <summary>Whether this List Context read an instance only partly, or added it naming only some of its columns.</summary>
     public bool WasReadPartly(object instance) => _readPartly.TryGetValue(instance, out _);
 
-    /// <summary>Remembers an instance's Item Version, and sets its mapped version property if it has one.</summary>
-    public void Record(EntityModel entity, object instance, ItemVersion version)
-    {
-        ArgumentNullException.ThrowIfNull(instance);
-        entity.VersionProperty?.SetValue(instance, version.Value);
-        _versions.AddOrUpdate(instance, new StrongBox<ItemVersion>(version));
-    }
-
     /// <summary>
-    /// Remembers the Item Version an Add or Update gave an instance's item. If its multi-value lookups were read at the version
-    /// before, those the change did not write are still as they were read.
+    /// Remembers the item an instance was read, added or updated as, and its Item Version, and sets its mapped version property if
+    /// it has one.
     /// </summary>
     /// <param name="entity">The Entity the instance is one of.</param>
     /// <param name="instance">The instance.</param>
-    /// <param name="version">The Item Version.</param>
-    /// <param name="written">The internal names of the columns the change wrote.</param>
-    public void RecordSaved(EntityModel entity, object instance, ItemVersion version, IReadOnlySet<string> written)
+    /// <param name="itemId">The item's id.</param>
+    /// <param name="version">The Item Version; <c>null</c> if it is unknown.</param>
+    public void Record(EntityModel entity, object instance, int itemId, ItemVersion? version)
     {
-        Record(entity, instance, version);
-        if (ReadOf(entity, instance) is { } read && read.Version.Next == version)
+        ArgumentNullException.ThrowIfNull(instance);
+        SetVersion(entity, instance, version);
+        _items.AddOrUpdate(instance, new KnownItem(itemId, version));
+    }
+
+    /// <summary>
+    /// Remembers the item an instance was added or updated as, and the Item Version the change gave that. If its multi-value
+    /// lookups were read at the version before, those the change did not write are still as they were read.
+    /// </summary>
+    /// <param name="entity">The Entity the instance is one of.</param>
+    /// <param name="instance">The instance.</param>
+    /// <param name="itemId">The item's id.</param>
+    /// <param name="version">The Item Version; <c>null</c> after an overwrite, whose answer does not tell.</param>
+    /// <param name="written">The internal names of the columns the change wrote.</param>
+    public void RecordSaved(EntityModel entity, object instance, int itemId, ItemVersion? version, IReadOnlySet<string> written)
+    {
+        Record(entity, instance, itemId, version);
+        if (version is { } saved && ReadOf(entity, instance) is { } read && read.Version.Next == saved)
         {
             _readLookups.AddOrUpdate(instance, read with
             {
-                Version = version,
+                Version = saved,
                 Ids = read.Ids.Where(ids => !written.Contains(ids.Lookup.LookupColumn)).ToList(),
             });
         }
@@ -116,18 +146,27 @@ internal sealed class ItemVersions
         _readLookups.TryGetValue(instance, out var read) && read.ItemId == entity.IdOf(instance) ? read : null;
 
     /// <summary>
-    /// Forgets an instance's Item Version, and clears its mapped version property if it has one: its item was recycled or
-    /// deleted, or overwritten without a version check, so the version known is no longer the item's.
+    /// Forgets the Item Version of an instance whose item was recycled or deleted, and clears its mapped version property if it
+    /// has one. An instance that was read as an item is that item still, and no other.
     /// </summary>
     public void Forget(EntityModel entity, object instance)
     {
         ArgumentNullException.ThrowIfNull(instance);
+        SetVersion(entity, instance, null);
+        if (_items.TryGetValue(instance, out var known))
+        {
+            _items.AddOrUpdate(instance, known with { Version = null });
+        }
+    }
+
+    /// <summary>Sets an instance's mapped version property, if it has one: to <c>null</c>, or 0 for an <c>int</c>, if the version is unknown.</summary>
+    private static void SetVersion(EntityModel entity, object instance, ItemVersion? version)
+    {
         if (entity.VersionProperty is { } property)
         {
-            property.SetValue(instance, property.PropertyType == typeof(int) ? 0 : null);
+            int? unknown = property.PropertyType == typeof(int) ? 0 : null;
+            property.SetValue(instance, version?.Value ?? unknown);
         }
-
-        _versions.Remove(instance);
     }
 
     /// <summary>
@@ -151,6 +190,9 @@ internal sealed class ItemVersions
                 "which is not an Item Version. Please report this."),
         };
     }
+
+    /// <summary>The item an instance was last read, added or updated as, and its Item Version then, unless that is unknown.</summary>
+    private sealed record KnownItem(int Id, ItemVersion? Version);
 
     /// <summary>
     /// The ids an item's multi-value lookups were read with at one of its Item Versions. That is true of the item at that version

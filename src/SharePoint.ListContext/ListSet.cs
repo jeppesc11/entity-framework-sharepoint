@@ -127,10 +127,11 @@ public sealed class ListSet<TEntity> : IListQueryable<TEntity>
     /// out the columns SharePoint sets itself, such as <c>Modified</c>, or computes). Nothing is sent until
     /// <see cref="ListContext.SaveChangesAsync"/>, which sends the values as they are then, with the item's Item Version:
     /// SharePoint refuses the Update as a Version Conflict if the item changed since it was read, and nothing is
-    /// overwritten. The save fails before sending anything if the Item Version is unknown (the Entity was neither read
-    /// through this List Context nor carries one in a version property mapped with <c>HasVersion</c>), or if this List
-    /// Context read the Entity only partly, through a <c>Select</c>: name the columns to send with
-    /// <see cref="Update(TEntity, Expression{Func{TEntity, object}}, bool)"/> instead.
+    /// overwritten. The save fails before sending anything if the Item Version is unknown (the Entity's version property, mapped
+    /// with <c>HasVersion</c>, holds none, or, for an Entity without one, this List Context neither read nor added it), if the
+    /// Entity's <c>Id</c> was changed after this List Context read, added or updated it (make a new object for another item), or if
+    /// this List Context read the Entity only partly, through a <c>Select</c> (name the columns to send, with
+    /// <see cref="Update(TEntity, Expression{Func{TEntity, object}}, bool)"/>).
     /// <para>
     /// A multi-value lookup whose ids are as this List Context read them is left out too. SharePoint may have left items out of them
     /// (<see cref="CollectionNavigationBuilder{TEntity, TRelated}.ViaLookup(string)"/> says which), and writing them back would remove
@@ -216,8 +217,8 @@ public sealed class ListSet<TEntity> : IListQueryable<TEntity>
     /// With <paramref name="permanently"/> the item is deleted for good, not to the recycle bin. <b>Permanent deletion is
     /// version-checked</b>, like an Update: it is sent with the item's Item Version, and SharePoint refuses it as a
     /// Version Conflict (<see cref="ChangeResult.IsVersionConflict"/>) if the item changed since it was read, deleting
-    /// nothing. The save fails before sending anything if the Item Version is unknown (the Entity was neither read
-    /// through this List Context nor carries one in a version property mapped with <c>HasVersion</c>).
+    /// nothing. The save fails before sending anything if the Item Version is unknown, or the Entity's <c>Id</c> was changed,
+    /// as for an <see cref="Update(TEntity)"/>.
     /// </para>
     /// <para>
     /// Once removed, the Entity keeps its <c>Id</c>, which names the removed item (a recycled one keeps it in the recycle

@@ -123,7 +123,12 @@ public sealed class HiddenReferenceTests
         var article = Assert.Single(await context.Articles.ToListAsync());
         articles.Row(9, ("Title", "Another"), ("ArticleTopics", Lookups(5)), ("owshiddenversion", 3));
         articles.ChangeElsewhere(8, ("ArticleTopics", Lookups(6)));
-        (article.Id, article.Version) = target == "another item" ? (9, 3) : (8, 4);
+        if (target == "another item")
+        {
+            article = new Article { Id = 9, Title = article.Title, TopicIds = article.TopicIds, SeeAlsoIds = article.SeeAlsoIds };
+        }
+
+        article.Version = target == "another item" ? 3 : 4;
 
         context.Articles.Update(article);
         await context.SaveChangesAsync();
