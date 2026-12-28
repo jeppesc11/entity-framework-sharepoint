@@ -1,0 +1,166 @@
+using PnP.Core.Model.SharePoint;
+using SharePoint.Lists.Gateway;
+
+namespace SharePoint.Lists.Tests;
+
+/// <summary>
+/// How the production gateway asks for items, and what it makes of the columns and values in SharePoint's answers, with PnP.Core over a stubbed connection. The fake that
+/// most unit tests put in its place starts from what it makes of them.
+/// </summary>
+public sealed class PnPCoreGatewayReadingTests
+{
+    private static readonly ResolvedList List = new(new("11111111-1111-1111-1111-111111111111"), ListIdentity.Url("Lists/Notes"));
+
+    /// <summary>Otherwise SharePoint gives them in the time zone of the Site, and may give less than all items without saying so.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_query_asks_for_dates_in_UTC_and_for_an_answer_in_parts_only_if_it_allows_that(bool allowsParts)
+    {
+        await using var sharePoint = await ServingAsync(new HttpSharePoint.Field("Title", FieldType.Text));
+
+        await QueryAsync(sharePoint, allowsParts);
+
+        var query = sharePoint.SentAs.Last().Body;
+        Assert.Contains("""<Property Name="DatesInUtc" Type="Boolean">true</Property>""", query);
+        Assert.Equal(allowsParts, query.Contains("""<Property Name="AllowIncrementalResults" Type="Boolean">true</Property>""", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_column_has_the_name_and_the_type_that_SharePoint_gives_and_is_required_read_only_or_hidden_where_it_says_so()
+    {
+        var columns = await ReadAsync(
+            new("Title", FieldType.Text) { Title = "Titel", Required = true },
+            new("Created", FieldType.DateTime) { ReadOnlyField = true },
+            new("ContentType", FieldType.Computed) { Hidden = true },
+            new("Place", FieldType.Invalid, "Location"));
+
+        Assert.Equal(
+            [
+                ("Title", FieldType.Text, "Text", true, false, false),
+                ("Created", FieldType.DateTime, "DateTime", false, true, false),
+                ("ContentType", FieldType.Computed, "Computed", false, false, true),
+                ("Place", FieldType.Invalid, "Location", false, false, false),
+            ],
+            columns.Select(c => (c.InternalName, c.Type, c.TypeAsString, c.Required, c.ReadOnlyField, c.Hidden)));
+    }
+
+    /// <summary>An Add may leave out a required column with a default value, since SharePoint fills it. With an empty one it does not.</summary>
+    [Fact]
+    public async Task A_column_has_its_default_value_and_none_if_that_is_an_empty_text()
+    {
+        var columns = await ReadAsync(
+            new("Stage", FieldType.Text) { DefaultValue = "Planned" },
+            new("Note", FieldType.Text) { DefaultValue = "" },
+            new("Title", FieldType.Text) { DefaultValue = null });
+
+        Assert.Equal(["Planned", null, null], columns.Select(column => column.DefaultValue));
+    }
+
+    [Fact]
+    public async Task A_Choice_column_has_its_choices_and_says_whether_it_takes_others_and_no_other_column_has_any()
+    {
+        var columns = await ReadAsync(
+            new("Stage", FieldType.Choice) { Choices = ["Planned", "In progress"] },
+            new("Tags", FieldType.MultiChoice) { Choices = ["Red"], FillInChoice = true },
+            new("Title", FieldType.Text));
+
+        Assert.Equal(["Planned", "In progress"], columns[0].Choices);
+        Assert.Equal(["Red"], columns[1].Choices);
+        Assert.Null(columns[2].Choices);
+        Assert.Equal([false, true, false], columns.Select(column => column.FillInChoice));
+    }
+
+    /// <summary>SharePoint has the format of a column in one property. For a number, 0 says that it has no decimals.</summary>
+    [Fact]
+    public async Task A_DateTime_column_holds_only_a_date_if_SharePoint_shows_it_without_a_time()
+    {
+        var columns = await ReadAsync(
+            new("Day", FieldType.DateTime) { DisplayFormat = 0 },
+            new("Due", FieldType.DateTime) { DisplayFormat = 1 },
+            new("Pieces", FieldType.Number) { DisplayFormat = 0 },
+            new("Title", FieldType.Text));
+
+        Assert.Equal(["Day"], columns.Where(column => column.IsDateOnly).Select(column => column.InternalName));
+    }
+
+    /// <summary>Its kind is the same for one value and for several.</summary>
+    [Fact]
+    public async Task A_lookup_person_or_managed_metadata_column_holds_several_values_if_its_type_by_name_says_so()
+    {
+        var columns = await ReadAsync(
+            new("Customer", FieldType.Lookup),
+            new("Customers", FieldType.Lookup, "LookupMulti"),
+            new("Owner", FieldType.User),
+            new("Reviewers", FieldType.User, "UserMulti"),
+            new("Category", FieldType.Invalid, "TaxonomyFieldType"),
+            new("Topics", FieldType.Invalid, "TaxonomyFieldTypeMulti"));
+
+        Assert.Equal(["Customers", "Reviewers", "Topics"], columns.Where(column => column.AllowsMultipleValues).Select(column => column.InternalName));
+    }
+
+    [Fact]
+    public async Task An_extra_column_that_a_lookup_shows_is_told_from_the_lookup()
+    {
+        var columns = await ReadAsync(
+            new("Customer", FieldType.Lookup),
+            new("Customer_x003a_City", FieldType.Lookup) { IsDependentLookup = true },
+            new("Title", FieldType.Text));
+
+        Assert.Equal(["Customer_x003a_City"], columns.Where(column => column.IsDependentLookup).Select(column => column.InternalName));
+    }
+
+    [Fact]
+    public async Task A_calculated_column_says_what_it_gives_and_no_other_column_does()
+    {
+        var columns = await ReadAsync(
+            new("Label", FieldType.Calculated) { OutputType = FieldType.Text },
+            new("Total", FieldType.Calculated) { OutputType = FieldType.Number },
+            new("Amount", FieldType.Number));
+
+        Assert.Equal([FieldType.Text, FieldType.Number, null], columns.Select(column => column.ResultType));
+    }
+
+    [Fact]
+    public async Task A_List_has_the_content_types_that_SharePoint_gives_it()
+    {
+        await using var sharePoint = await ServingAsync(new HttpSharePoint.Field("Title", FieldType.Text));
+
+        var schema = await sharePoint.Gateway.LoadSchemaAsync(HttpSharePoint.Site, List, again: false, CancellationToken.None);
+
+        Assert.Equal([new ContentTypeSchema("0x0100A1", "Item")], schema.ContentTypes);
+    }
+
+    /// <summary>PnP.Core does not know the type, and leaves it as SharePoint's answer has it (verified on a tenant).</summary>
+    [Fact]
+    public async Task The_id_of_an_items_content_type_becomes_a_text()
+    {
+        await using var sharePoint = await ServingAsync(new("Title", FieldType.Text), new("ContentTypeId", FieldType.ContentTypeId));
+        sharePoint.Items = """{"_ObjectType_":"SP.ListItem","Id":1,"Title":"A","ContentTypeId":{"_ObjectType_":"SP.ContentTypeId","StringValue":"0x0100A1"}}""";
+
+        var values = Assert.Single((await QueryAsync(sharePoint)).Rows).Values;
+
+        Assert.Equal("0x0100A1", values["ContentTypeId"]);
+        Assert.Equal("A", values["Title"]);
+    }
+
+    private static CamlQueryRequest Everything(bool allowsParts) => new(HttpSharePoint.Site, List.Id, "<View />", PagingInfo: null, allowsParts);
+
+    private static Task<CamlQueryPage> QueryAsync(HttpSharePoint sharePoint, bool allowsParts = true) =>
+        sharePoint.Gateway.ExecuteCamlQueryAsync(Everything(allowsParts), CancellationToken.None);
+
+    /// <summary>What the gateway makes of these columns of a List.</summary>
+    private static async Task<IReadOnlyList<ColumnSchema>> ReadAsync(params HttpSharePoint.Field[] columns)
+    {
+        await using var sharePoint = await ServingAsync(columns);
+        return (await sharePoint.Gateway.LoadSchemaAsync(HttpSharePoint.Site, List, again: false, CancellationToken.None)).Columns;
+    }
+
+    /// <summary>A Site whose List has these columns.</summary>
+    private static async Task<HttpSharePoint> ServingAsync(params HttpSharePoint.Field[] columns)
+    {
+        var sharePoint = await HttpSharePoint.ConnectAsync();
+        sharePoint.Lists[List.Id] = HttpSharePoint.ListOf(List.Id, columns);
+        return sharePoint;
+    }
+}

@@ -10,8 +10,7 @@ namespace SharePoint.Lists.Scaffolding;
 
 /// <summary>Reads Lists' schemas from SharePoint through PnP.Core.</summary>
 /// <remarks>
-/// PnP.Core offers no way to read a List without a tenant, so what this class reads is verified by the integration suite. The
-/// unit tests cover only the errors of a Site that cannot be opened; the others build the schemas in memory.
+/// The unit tests have PnP.Core read over a stubbed connection. That SharePoint answers as the stub does is verified by the integration suite, against a tenant.
 /// </remarks>
 /// <param name="contexts">PnP.Core's factory, whose default authentication provider signs in.</param>
 internal sealed class PnPCoreSchemaReader(IPnPContextFactory contexts) : ISchemaReader
@@ -137,25 +136,33 @@ internal sealed class PnPCoreSchemaReader(IPnPContextFactory contexts) : ISchema
             return [];
         }
 
+        var named = Named(found, site);
         var batch = context.NewBatch();
-        var answers = new List<(Guid Id, IBatchSingleResult<BatchResultValue<string>> Name)>();
+        var asked = new List<(IField Column, Guid Request, IBatchSingleResult<BatchResultValue<string>> Name)>();
         foreach (var column in columns)
         {
             var name = $"_api/web/lists(guid'{found.Id}')/fields(guid'{column.Id}')/TitleResource/GetValueForUICulture('{language}')";
             var request = new ApiRequest(HttpMethod.Get, ApiRequestType.SPORest, name, "", PlainJson);
-            answers.Add((column.Id, await context.Web.ExecuteRequestBatchAsync(batch, request).ConfigureAwait(false)));
+            var answer = await context.Web.ExecuteRequestBatchAsync(batch, request).ConfigureAwait(false);
+            asked.Add((column, batch.Requests.Values[^1].Id, answer));
         }
 
+        Dictionary<Guid, BatchResult> refusals;
         try
         {
-            await context.ExecuteAsync(batch).ConfigureAwait(false);
+            refusals = (await context.ExecuteAsync(batch, throwOnError: false).ConfigureAwait(false)).ToDictionary(r => r.BatchRequestId);
         }
         catch (Exception error) when (IsFailedRequest(error))
         {
-            throw NotRead($"List {found.Url} on Site {site}", error);
+            throw NotRead(named, error);
         }
 
-        return answers.ToDictionary(a => a.Id, a => ValueIn(a.Name.Result.Value));
+        // Somebody may have deleted a column since the List was read. The List is there all the same.
+        var problems = asked
+            .Where(a => refusals.ContainsKey(a.Request))
+            .Select(a => Refused($"Column '{a.Column.InternalName}' of {named}", (int)refusals[a.Request].StatusCode))
+            .ToList();
+        return problems.Count == 0 ? asked.ToDictionary(a => a.Column.Id, a => ValueIn(a.Name.Result.Value)) : throw new ScaffoldingException(problems);
     }
 
     /// <summary>The text SharePoint answered a function with: <c>{"value":"Titel"}</c>.</summary>
@@ -184,7 +191,7 @@ internal sealed class PnPCoreSchemaReader(IPnPContextFactory contexts) : ISchema
 
     private static async Task<IList> LoadAsync(PnPContext context, Uri site, SiteList found)
     {
-        var named = $"List {found.Url} on Site {site}";
+        var named = Named(found, site);
         IList? list;
         try
         {
@@ -199,6 +206,9 @@ internal sealed class PnPCoreSchemaReader(IPnPContextFactory contexts) : ISchema
         }
         catch (Exception error) when (IsFailedRequest(error))
         {
+            // PnP.Core (1.18 and 1.19) keeps a request that has failed in the context's current batch. It would send it again along with that for the next List,
+            // and then find neither.
+            context.CurrentBatch.Requests.Clear();
             throw NotRead(named, error);
         }
 
@@ -206,19 +216,30 @@ internal sealed class PnPCoreSchemaReader(IPnPContextFactory contexts) : ISchema
         return list ?? throw new ScaffoldingException($"{named} was not found.");
     }
 
-    /// <summary>Whether SharePoint refused a request, or could not be reached. A failed sign-in is neither.</summary>
-    private static bool IsFailedRequest(Exception error) => error is PnPException or HttpRequestException;
+    /// <summary>
+    /// Whether SharePoint refused a request, could not be reached or did not answer in time. A failed sign-in is none of these. PnP.Core is given no token to cancel with, so
+    /// what it cancels has run out of time.
+    /// </summary>
+    private static bool IsFailedRequest(Exception error) => error is PnPException or HttpRequestException or TaskCanceledException;
 
-    /// <summary>What went wrong reading a Site or List, by the status SharePoint answered with: its texts are in the Site's language.</summary>
+    private static string Named(SiteList list, Uri site) => $"List {list.Url} on Site {site}";
+
+    /// <summary>What went wrong reading a Site or List.</summary>
     private static ScaffoldingException NotRead(string named, Exception error) =>
         new(
-            (error as PnPException)?.Error is SharePointRestError { HttpResponseCode: var status }
-                ? status switch
-                {
-                    404 => $"{named} was not found.",
-                    401 or 403 => $"{named} is not accessible: SharePoint answered {status}. The app registration needs permission to read it, and so does the user who signed in, if any.",
-                    _ => $"{named} could not be read: SharePoint answered {status}.",
-                }
-                : $"{named} could not be read: {error.Message}",
+            error switch
+            {
+                PnPException { Error: SharePointRestError { HttpResponseCode: var status } } => Refused(named, status),
+                TaskCanceledException => $"{named} could not be read: SharePoint did not answer in time. Run the tool again.",
+                _ => $"{named} could not be read: {error.Message}",
+            },
             error);
+
+    /// <summary>Why SharePoint did not let it be read, by the status that it answered with: its texts are in the Site's language.</summary>
+    private static string Refused(string named, int status) => status switch
+    {
+        404 => $"{named} was not found.",
+        401 or 403 => $"{named} is not accessible: SharePoint answered {status}. The app registration needs permission to read it, and so does the user who signed in, if any.",
+        _ => $"{named} could not be read: SharePoint answered {status}.",
+    };
 }
