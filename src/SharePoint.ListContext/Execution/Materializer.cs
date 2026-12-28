@@ -113,7 +113,11 @@ internal sealed class Materializer
     /// Merges a follow-up fetch's row into the item a Server Join found: its columns that are not Projectable Columns, and the
     /// ids in its own lookups.
     /// </summary>
-    public void FillFollowUp(QueryItem item, SharePointRow row) => FillColumns(item, row);
+    public void FillFollowUp(QueryItem item, SharePointRow row)
+    {
+        RememberFolder(row);
+        FillColumns(item, row);
+    }
 
     /// <summary>
     /// The value a row of the Entity's List holds for a Logical Relationship's key, converted as the key property is,
@@ -131,6 +135,7 @@ internal sealed class Materializer
     private QueryItem Fill(QueryItem item, SharePointRow row, ItemPage page)
     {
         page.Reach(_navigation, item);
+        RememberFolder(row);
         if (!item.IsCallers)
         {
             _items.Remember(item, ItemVersions.Of(row.Values));
@@ -148,6 +153,18 @@ internal sealed class Materializer
         }
 
         return item;
+    }
+
+    /// <summary>
+    /// Has the List Context remember that the item of a row is a folder, if it is one. A Server Join does not tell that of an item it finds, so the item's own row does, also if
+    /// the caller has the instance by then.
+    /// </summary>
+    private void RememberFolder(SharePointRow row)
+    {
+        if (row.IsFolder)
+        {
+            _items.RememberFolder(row.Id);
+        }
     }
 
     /// <summary>The ids a row's lookups hold, of those a <c>Select</c> reads the id of through their navigation.</summary>

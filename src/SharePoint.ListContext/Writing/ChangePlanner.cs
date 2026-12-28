@@ -83,9 +83,14 @@ internal static class ChangePlanner
         }
 
         var version = VersionOf(context, change, itemId, site);
-        return change.Kind == ChangeKind.Delete
-            ? (list, _) => new WriteRequest.Delete(list, itemId, version)
-            : (list, body) => new WriteRequest.Update(list, itemId, version, body);
+        if (change.Kind == ChangeKind.Update)
+        {
+            return (list, body) => new WriteRequest.Update(list, itemId, version, body);
+        }
+
+        return FilesLost(context, change) is { } reason
+            ? throw change.Refused(site, reason)
+            : (list, _) => new WriteRequest.Delete(list, itemId, version);
     }
 
     /// <summary>The item an Update, recycle or permanent delete writes to.</summary>
@@ -137,6 +142,17 @@ internal static class ChangePlanner
 
         return version;
     }
+
+    /// <summary>
+    /// Why a permanent delete is refused that would take the files in a folder or a document set along, unasked; <c>null</c> if it takes none, or if nothing tells that it would.
+    /// The Item Version it is sent with is that of the folder alone, so SharePoint would delete files that somebody has changed since.
+    /// </summary>
+    private static string? FilesLost(ListContext context, PendingChange change) =>
+        !change.IsRecursive && context.ItemVersions.IsFolder(change.Model, change.Entity)
+            ? "it is a folder or a document set, so all its files would be lost with it, and none of them would be in the recycle bin. The change stays registered, so call " +
+              "DiscardPendingChange(entity) first. Then Remove(entity, permanently: true, recursive: true) deletes it with all that is in it, and Remove(entity) moves all of " +
+              "that to the recycle bin instead."
+            : null;
 
     /// <summary>Why an Update or permanent delete is refused whose Item Version is unknown, and where it can have one from.</summary>
     private static string UnknownVersion(PendingChange change)

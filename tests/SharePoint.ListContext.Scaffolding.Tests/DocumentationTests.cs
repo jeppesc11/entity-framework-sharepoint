@@ -307,12 +307,14 @@ public sealed partial class DocumentationTests : IDisposable
 
         /// <summary>The columns of each List, by its URL on its Site.</summary>
         public static readonly IReadOnlyDictionary<string, ColumnSchema[]> Columns = Lists.Values.SelectMany(lists => lists)
-            .ToDictionary(list => list.Attribute("Url")!.Value, list => (ColumnSchema[])[ColumnItComesWith(list), .. list.Descendants("Field").Select(Column)]);
+            .ToDictionary(list => list.Attribute("Url")!.Value, list => (ColumnSchema[])[.. ColumnsItComesWith(list), .. list.Descendants("Field").Select(Column)]);
 
         private static bool IsLibrary(XElement list) => list.Attribute("TemplateType")!.Value == "101";
 
-        private static ColumnSchema ColumnItComesWith(XElement list) =>
-            IsLibrary(list) ? new("FileLeafRef", "Name", "Text") : new("Title", "Title", "Text") { Required = true };
+        private static ColumnSchema[] ColumnsItComesWith(XElement list) =>
+            IsLibrary(list)
+                ? [new("FileLeafRef", "Name", "Text"), new("ContentTypeId", "Content Type ID", "ContentTypeId")]
+                : [new("Title", "Title", "Text") { Required = true }];
 
         private static ColumnSchema Column(XElement field) =>
             new(field.Attribute("Name")!.Value, field.Attribute("DisplayName")!.Value, field.Attribute("Type")!.Value)

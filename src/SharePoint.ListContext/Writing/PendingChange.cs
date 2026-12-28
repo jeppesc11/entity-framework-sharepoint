@@ -26,6 +26,9 @@ internal sealed class PendingChange(ChangeKind kind, object entity, EntityModel 
     /// </summary>
     public bool Overwrites { get; init; }
 
+    /// <summary>Whether a permanent delete of a folder may delete all that is in it too: the developer asked for it. Otherwise it is refused.</summary>
+    public bool IsRecursive { get; init; }
+
     /// <summary>
     /// It was sent, but its response never arrived: an Unknown Outcome. It is never sent again; only discarding it
     /// resolves it.
@@ -52,7 +55,7 @@ internal sealed class PendingChange(ChangeKind kind, object entity, EntityModel 
         Kind != ChangeKind.Add && Model.IdOf(Entity) is > 0 and var id ? $"{Model.Name} item {id}" : $"a new {Model.Name}";
 
     /// <summary>What the change is, in a message about two of them: e.g. <c>Recycle of Note</c>, or <c>Update of Note with overwrite: true</c>.</summary>
-    public string Noun => $"{Kind.Noun()} of {Model.Name}{(Overwrites ? " with overwrite: true" : "")}";
+    public string Noun => $"{Kind.Noun()} of {Model.Name}{(Overwrites ? " with overwrite: true" : "")}{(IsRecursive ? " with recursive: true" : "")}";
 
     /// <summary>The error refusing the change before anything is sent.</summary>
     public InvalidOperationException Refused(Uri site, string reason) => Refused(Refusal(site, reason));
