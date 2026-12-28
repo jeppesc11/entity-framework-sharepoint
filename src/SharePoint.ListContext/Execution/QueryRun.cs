@@ -18,9 +18,10 @@ namespace SharePoint.Lists.Execution;
 /// <param name="metadata">The List ids and schemas, for the model the plan was made from.</param>
 /// <param name="gateway">The gateway to SharePoint.</param>
 /// <param name="versions">The List Context's Item Versions, where the version of every Entity the run materializes is recorded.</param>
+/// <param name="unsendable">Leaves out the keys that no request can carry.</param>
 /// <param name="cancellationToken">Cancels the run.</param>
 internal sealed class QueryRun(
-    QueryPlan plan, ListMetadataSource metadata, ISharePointGateway gateway, ItemVersions versions, CancellationToken cancellationToken)
+    QueryPlan plan, ListMetadataSource metadata, ISharePointGateway gateway, ItemVersions versions, UnsendableKeys unsendable, CancellationToken cancellationToken)
 {
     private readonly QueryItems _items = new(versions);
     private readonly Sent _sent = new();
@@ -106,7 +107,7 @@ internal sealed class QueryRun(
     /// <summary>
     /// Runs a Reverse Walk: every page of the filtered query on the Referenced List, collecting the distinct ids or key
     /// values of the items it finds, in the order found. Only the key column is read, so the items are never
-    /// materialized; an empty key references nothing, and text keys that differ only in case are one key, as
+    /// materialized; an empty key references nothing, nor does one that no request can carry, and text keys that differ only in case are one key, as
     /// SharePoint compares them.
     /// </summary>
     private async Task<IReadOnlyList<object>> WalkAsync(ReverseWalkStep walk)
@@ -117,10 +118,12 @@ internal sealed class QueryRun(
         var seen = new HashSet<object>(KeyComparer.ButForCase);
         await foreach (var page in new StepReader(gateway, walk, list.Id, _sent).PagesAsync(walk.Caml, cancellationToken).ConfigureAwait(false))
         {
-            keys.AddRange(page.Rows.Select(walk.KeyIn).OfType<object>().Where(seen.Add));
+            keys.AddRange(page.Rows.Select(KeyIn).OfType<object>().Where(seen.Add));
         }
 
         return keys;
+
+        object? KeyIn(SharePointRow row) => unsendable.LeaveOut(walk.KeyIn(row), walk.Entity, row.Id, walk.Relationship.ReferencedColumn);
     }
 
     /// <summary>
@@ -186,7 +189,7 @@ internal sealed class QueryRun(
         return step.Fills switch
         {
             FollowUp followUp => new FollowUpFiller(step, followUp, reader, materializer),
-            LogicalJoin logical => new LogicalJoinFiller(step, logical, reader, materializer),
+            LogicalJoin logical => new LogicalJoinFiller(step, logical, reader, materializer, unsendable),
             MultiLookupJoin multiLookup => new MultiLookupJoinFiller(step, multiLookup, reader, materializer, _items.Of(step.Selection)),
             _ => throw new InvalidOperationException($"Unknown fill {step.Fills}."),
         };

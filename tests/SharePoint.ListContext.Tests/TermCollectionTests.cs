@@ -53,7 +53,7 @@ public sealed class TermCollectionTests
     {
         await using var pipeline = Pipeline.Create(Response(Collection(Cloud)));
 
-        using var scope = TermCollectionScope.Begin();
+        using var scope = QueryAnswerScope.Begin(hasTermCollections: true, new HashSet<string>());
         var response = await pipeline.SendAsync();
 
         var body = await response.Content.ReadAsStringAsync();
@@ -68,7 +68,7 @@ public sealed class TermCollectionTests
     {
         await using var pipeline = Pipeline.Create("""{"Title":"a"}""");
 
-        using var scope = TermCollectionScope.Begin();
+        using var scope = QueryAnswerScope.Begin(hasTermCollections: true, new HashSet<string>());
         var response = await pipeline.SendAsync();
 
         Assert.Equal("""{"Title":"a"}""", await response.Content.ReadAsStringAsync());
@@ -78,7 +78,7 @@ public sealed class TermCollectionTests
     public async Task The_applications_own_PnP_Core_requests_outside_the_scope_are_not_touched()
     {
         await using var pipeline = Pipeline.Create(Response(Collection(Cloud)));
-        using (TermCollectionScope.Begin())
+        using (QueryAnswerScope.Begin(hasTermCollections: true, new HashSet<string>()))
         {
         }
 

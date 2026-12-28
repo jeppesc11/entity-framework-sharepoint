@@ -223,6 +223,9 @@ The two numbers need not be written alike. Upper and lower case make no differen
 number is `c-100` with a space after it gets the product `C-100`, and two products with the numbers `Straße 1` and `STRASSE 1` fail the query. If SharePoint finds a product by a
 number that differs from its own in any other way, the query fails too, and says which product it is.
 
+A number may have a character that no request to SharePoint can carry, such as the line break `U+000B` that Word makes. An order or a product with such a number counts as one
+without: `Product` is `null`, a filter on the product leaves the order out, and the log has a warning that names the List, the item and the column.
+
 - `OnModelCreatingPartial` runs last, so what it says wins. A class can have only one, so everything you add to the model goes in there, one statement after the other. The
   other guides add [a version](saving.md#an-edit-form) to it, and [a document library](files.md#the-columns-of-files).
 - A property with a setter is a column, by its internal name. That is how you read a single system column, such as `public DateTime? Created { get; set; }`, if you
