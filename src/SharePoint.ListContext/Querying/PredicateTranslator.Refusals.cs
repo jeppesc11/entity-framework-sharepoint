@@ -63,6 +63,9 @@ internal sealed partial class PredicateTranslator
             case nameof(string.Contains) or nameof(string.StartsWith) when call.Method.DeclaringType == typeof(string):
                 return negate ? CannotNegateText : InsteadOfValue(call.Object!);
 
+            case nameof(string.IsNullOrEmpty) or nameof(string.IsNullOrWhiteSpace) when call.Method.DeclaringType == typeof(string):
+                return InsteadOfValue(call.Arguments[0]) ?? InsteadOfEmptyText(call.Arguments[0], negate);
+
             // With a comparer, or it would be read as the condition that a column holds one of some values.
             case nameof(Enumerable.Contains) when call.Method.DeclaringType is { } type && (type == typeof(Enumerable) || type == typeof(MemoryExtensions))
                 && call.Arguments is [var source, var item, _]:
@@ -74,6 +77,13 @@ internal sealed partial class PredicateTranslator
                 return InsteadOfValue(call);
         }
     }
+
+    /// <summary>
+    /// What to write instead of <c>string.IsNullOrEmpty(o.Title)</c>. It is not taken for <c>o.Title == null</c>: whether SharePoint tells a text of no characters from
+    /// none has not been tried. <c>null</c> for a text that is no column.
+    /// </summary>
+    private string? InsteadOfEmptyText(Expression text, bool negate) =>
+        ColumnOf(text) is not null ? $"to ask whether the column is empty, write {Written(text)} {(negate ? "!=" : "==")} null" : null;
 
     /// <summary>The two sides of <c>a.Equals(b)</c> or <c>Equals(a, b)</c>, of texts also with a <see cref="StringComparison"/>; <c>null</c> for any other call.</summary>
     private static (Expression Left, Expression Right)? EqualsIn(MethodCallExpression call)

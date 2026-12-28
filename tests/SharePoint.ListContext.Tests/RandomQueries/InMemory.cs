@@ -47,6 +47,13 @@ internal sealed class InMemory(ListModel model, RandomItems items) : ExpressionV
             return Visit(negated);
         }
 
+        // An empty column holds none of the values, as != says of each of them, also of a false.
+        if (node is { NodeType: ExpressionType.Not, Operand: MethodCallExpression { Method.Name: nameof(Enumerable.Contains) } isOneOf } &&
+            IsEmpty(isOneOf.Arguments[^1]) is { } isEmpty)
+        {
+            return Expression.Condition(isEmpty, Expression.Constant(true), base.VisitUnary(node));
+        }
+
         if (node is not { NodeType: ExpressionType.Convert, Operand: MemberExpression { Expression: { } entity and not ParameterExpression } value })
         {
             return base.VisitUnary(node);

@@ -378,9 +378,18 @@ internal sealed partial class PredicateTranslator
         }
 
         return negate
-            ? throw Untranslatable(call, $"CAML cannot negate In; for a few values, add a Where with != for each, and otherwise {InMemory}")
+            ? NoneOf(column, values.Cast<object?>().Distinct(), call)
             : In(column, values.Cast<object?>().ToList(), call);
     }
+
+    /// <summary>
+    /// The condition that a column holds none of some values, as CAML cannot negate an <c>In</c>: what a <c>Where</c> with <c>!=</c> for each comes to, nested alike,
+    /// which is how SharePoint is known to take many of them (tried on a tenant).
+    /// </summary>
+    private Filter NoneOf(FilterColumn column, IEnumerable<object?> values, Expression expression) =>
+        values.Aggregate(
+            Filter.Everything,
+            (others, value) => Filter.Both(others, Compare(ComparisonOperator.Neq, column, value, expression, negated: true)));
 
     /// <summary>
     /// The collection and the item of <c>source.Contains(item)</c>, whichever method the compiler bound it to: an instance
