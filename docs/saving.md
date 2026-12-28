@@ -192,7 +192,7 @@ catch (SaveChangesException failure)
 |---|---|
 | `Succeeded` | SharePoint made the change. |
 | `Failed` | SharePoint refused it. `Error` has its `StatusCode`, `Code` and `Message`, and the `RequestId` by which Microsoft's support can find it. `IsVersionConflict` tells whether it was because someone else changed the item. |
-| `NotSent` | It was never sent: a Site of the save could not be opened, a batch before it got no answer, SharePoint throttles your application, the library does not work with your version of PnP.Core, or the save was cancelled. |
+| `NotSent` | It was never sent: a Site of the save could not be opened, no connection could be made, a batch before it got no answer, SharePoint throttles your application, the library does not work with your version of PnP.Core, or the save was cancelled. |
 | `Unknown` | [SharePoint's answer never arrived, or does not tell](#when-no-answer-arrives), so nobody knows whether it made the change. |
 
 **`Error.Message` has SharePoint's own words, which may quote the values that you save.** So the message of the `SaveChangesException` does not have them, nor does the text of a
@@ -409,6 +409,8 @@ themselves, and no save sends anything until you have dealt with them:
 1. Read the item again. One that you added has no id yet: look for it by something that only it has, such as [a key of its own](#changes-that-belong-together).
 2. Drop the change with `context.DiscardPendingChange(entity)`. Nothing else does: `Remove` does not take back an `Add` that SharePoint may have made.
 3. If it was not made, make it again, for an update on the object that you just read.
+
+If no connection could be made at all, as when the network is down, nothing has left. The changes are `NotSent` then, and the next save sends them.
 
 The `InnerException` of the `SaveChangesException` says why there was no answer, and after how many seconds if [a time limit](querying.md#when-sharepoint-is-busy) ended the request.
 Before you set a shorter one, read [what to do with little time](querying.md#with-little-time). It says so too if you cancelled the save, or if another Site of it failed for a

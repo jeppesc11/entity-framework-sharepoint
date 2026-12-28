@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Sockets;
 
 namespace SharePoint.Lists.Tests;
 
@@ -119,6 +120,59 @@ public sealed class UnreachableSiteSaveTests
         await AssertAllAreSavedAsync(sharePoint, context);
     }
 
+    /// <summary>.NET connects before it sends anything, so SharePoint has carried out nothing. Taken for a lost answer, the changes would have to be looked up one by one before the next save.</summary>
+    [Theory]
+    [InlineData(HttpRequestError.NameResolutionError)]
+    [InlineData(HttpRequestError.ConnectionError)]
+    [InlineData(HttpRequestError.SecureConnectionError)]
+    [InlineData(HttpRequestError.ProxyTunnelError)]
+    public async Task A_batch_that_no_connection_can_be_made_for_is_NotSent_and_the_next_save_sends_it(HttpRequestError why)
+    {
+        await using var sharePoint = TimeLimitTests.WithALimitOf(seconds: 100);
+        await using var context = await TimeLimitTests.OpenAsync(sharePoint);
+        sharePoint.AnswersAfter = _ => Task.FromException(new HttpRequestException(why, "No connection."));
+        RegisterTwo(context);
+
+        var error = await AssertNothingIsSentAsync(sharePoint, context);
+
+        Assert.Equal(why, Assert.IsType<HttpRequestException>(error.InnerException).HttpRequestError);
+        sharePoint.AnswersAfter = _ => Task.CompletedTask;
+        await AssertAllAreSavedAsync(sharePoint, context);
+    }
+
+    /// <summary>PnP.Core tries again, as it does for a query.</summary>
+    [Fact]
+    public async Task A_batch_that_no_connection_can_be_made_for_at_first_is_sent_as_soon_as_there_is_one()
+    {
+        await using var sharePoint = TimeLimitTests.WithALimitOf(seconds: 100);
+        await using var context = await TimeLimitTests.OpenAsync(sharePoint);
+        var asked = 0;
+        sharePoint.AnswersAfter = _ => ++asked == 1 ? Task.FromException(Refused()) : Task.CompletedTask;
+        RegisterTwo(context);
+
+        await AssertAllAreSavedAsync(sharePoint, context);
+
+        Assert.Equal(2, asked);
+    }
+
+    /// <summary>What SharePoint said the time before still stands, with the id by which Microsoft's support can find it.</summary>
+    [Fact]
+    public async Task A_batch_that_SharePoint_refuses_and_that_no_connection_can_be_made_for_then_is_Failed_with_the_refusal()
+    {
+        await using var sharePoint = TimeLimitTests.WithALimitOf(seconds: 100);
+        await using var context = await TimeLimitTests.OpenAsync(sharePoint);
+        var asked = 0;
+        sharePoint.Refuses = _ => (HttpStatusCode.TooManyRequests, null);
+        sharePoint.AnswersAfter = _ => ++asked == 1 ? Task.CompletedTask : Task.FromException(Refused());
+        context.Notes.Add(new Note { Title = "B" });
+
+        var error = await Assert.ThrowsAsync<SaveChangesException>(() => context.SaveChangesAsync());
+
+        var change = Assert.Single(error.Changes);
+        Assert.Equal((ChangeOutcome.Failed, 429, HttpSharePoint.RequestId), (change.Outcome, change.Error?.StatusCode, change.Error?.RequestId));
+        Assert.True(asked > 1);
+    }
+
     /// <summary>The Site answers, so nothing has kept the save from reaching it, and saving again would not help.</summary>
     [Theory]
     [InlineData(false)]
@@ -142,6 +196,10 @@ public sealed class UnreachableSiteSaveTests
         Assert.Equal($"List Lists/Notes of Entity 'Note' (Site Role CustomerSite) does not exist on Site {HttpSharePoint.Site}, or whoever is signed in may have no access to it.", error.Message);
         Assert.DoesNotContain(sharePoint.Batched, request => request.Method == "POST");
     }
+
+    /// <summary>As .NET has it when nobody listens at the address.</summary>
+    private static HttpRequestException Refused() =>
+        new(HttpRequestError.ConnectionError, "No connection could be made.", new SocketException((int)SocketError.ConnectionRefused));
 
     private static void RegisterTwo(NotesContext context) => context.Notes.AddRange([new Note { Title = "B" }, new Note { Title = "C" }]);
 
