@@ -97,7 +97,7 @@ jobs:
 
   # What somebody has who installs .NET today. The runners have older versions too, so this takes a container.
   newer:
-    name: Run the packed tool on .NET 11
+    name: Run the packed tool and the tests on .NET 11
     needs: build
     runs-on: ubuntu-latest
     container: mcr.microsoft.com/dotnet/sdk:11.0
@@ -105,6 +105,10 @@ jobs:
       run:
         shell: bash
     steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag }}
+
       - uses: actions/download-artifact@v8
         with:
           name: packages-${{ inputs.tag || github.run_number }}
@@ -120,6 +124,12 @@ jobs:
 
       - name: Run it
         run: dotnet listcontext --help
+
+      # An application on .NET 11 has the build for .NET 10. A build for .NET 10 only starts there if it is told to. All is built, since the tests of the packages pack it all.
+      - name: Test the build for .NET 10 on it
+        run: |
+          dotnet build --configuration Release
+          DOTNET_ROLL_FORWARD=LatestMajor dotnet test --configuration Release --no-build --framework net10.0
 
       - uses: actions/setup-dotnet@v6
         with:

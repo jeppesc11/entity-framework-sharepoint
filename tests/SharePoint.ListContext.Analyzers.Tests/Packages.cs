@@ -64,6 +64,9 @@ public sealed class Packages : IAsyncLifetime
             [
                 "pack", Path.Combine(Repository.Folder, project), .. built, "--configuration", configuration, "--output", folder,
                 "-p:EnablePackageValidation=false", "-p:Version=99.0.0-test",
+
+                // MSBuild's helpers would stay for the next build, and hold on to the output, which is read to its end here.
+                "-nodeReuse:false",
             ])
         {
             RedirectStandardOutput = true,
