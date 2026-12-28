@@ -221,6 +221,12 @@ public sealed class ListSet<TEntity> : IListQueryable<TEntity>
     /// as for an <see cref="Update(TEntity)"/>.
     /// </para>
     /// <para>
+    /// The items that point at it through a lookup stay (verified on a tenant), unless the lookup column is set to enforce the relationship,
+    /// a setting that the library neither reads nor changes. By Microsoft's documentation, SharePoint then refuses to remove the item while
+    /// others point at it (Restrict delete), or <b>removes those too</b> (Cascade delete), of which
+    /// <see cref="ListContext.SaveChangesAsync"/> does not tell.
+    /// </para>
+    /// <para>
     /// Once removed, the Entity keeps its <c>Id</c>, which names the removed item (a recycled one keeps it in the recycle
     /// bin), but no longer has an Item Version: the List Context forgets it and a version property mapped with
     /// <c>HasVersion</c> is cleared. An Update or a permanent delete of the Entity then fails before anything is sent,

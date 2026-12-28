@@ -159,6 +159,39 @@ public partial class Order
 - **The terms** of a managed metadata column have a `Label` and a `TermId`. A column with several has them in `Values`:
   `product.Topics?.Values.OfType<IFieldTaxonomyValue>().Select(t => t.Label)`.
 
+### As JSON
+
+**A web API cannot return an Entity with one of the types that start with `IField`, nor receive one.** That goes for `IFieldUrlValue?`, `IFieldTaxonomyValue?`,
+`IFieldLookupValue?`, `IFieldValueCollection?`, and the `IFieldUserValue?` that you add for a person.
+
+- **Returning one fails**, also where the column is empty, with an error such as `Property AutoIndexed was not yet loaded`. The value refers to its column, and through that to
+  the List and the whole of PnP.Core's context, and the JSON serializer goes there too. Only a column with several values can be returned while it is empty: it fails once an
+  item has one.
+- **Receiving one fails** if the JSON has a value for it, since the serializer does not know how to make such a value.
+
+To return one, take the parts that you need in a `Select`. The example's products have no such columns. With a hyperlink `Link`, managed metadata `Category` and `Topics`, and
+lookups `Supplier` and `Suppliers` to a List that is not scaffolded, it would be:
+
+```csharp
+var products = await context.Products
+    .Select(p => new
+    {
+        p.Title,
+        p.Link!.Url,
+        p.Link.Description,
+        Category = p.Category!.Label,
+        Topics = p.Topics!.Values.OfType<IFieldTaxonomyValue>().Select(t => t.Label).ToList(),
+        Supplier = p.Supplier!.LookupId > 0 ? p.Supplier.LookupValue : null, // The LookupValue of an empty one throws, and ends the query.
+        Suppliers = p.Suppliers!.Values.OfType<IFieldLookupValue>().Select(s => s.LookupValue).ToList(),
+    })
+    .ToListAsync();
+```
+
+Where a column is empty, this gives `null`, or an empty list for one with several values. A person goes as `Supplier` does, and has an `Email` too.
+
+To receive one, take a record of your own, as [the edit form](saving.md#an-edit-form) does. [Make the value](#column-types) of a hyperlink, a term or a person from what it holds,
+or `null` where it holds nothing. The library [does not write](#what-is-left-out) the others.
+
 ## Your own code
 
 Never edit the generated files. Every class is `partial`, so put your code in files of your own, which the tool never touches. Call them something else than the generated
