@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Text.RegularExpressions;
 using SharePoint.Lists.Scaffolding;
 
@@ -22,6 +23,23 @@ internal sealed partial record ScaffoldArguments(
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .Select(ScaffoldedFile.NameOf);
 
+    /// <summary>Whether the command names the List Context.</summary>
+    public bool NamesListContext { get; init; }
+
+    /// <summary>The same for a folder with these files: a List Context that the command does not name keeps the name that it has there.</summary>
+    /// <exception cref="ScaffoldingException">The files do not tell which one is replaced, or the command gives its name to a class.</exception>
+    public ScaffoldArguments InPlaceOf(IReadOnlyList<ScaffoldedFile> files)
+    {
+        if (NamesListContext)
+        {
+            return this;
+        }
+
+        var options = Options with { ContextName = Names.KeptListContext(files, Sites, Options.ContextName) };
+        CheckNames(options, Sites);
+        return this with { Options = options };
+    }
+
     public static readonly string Usage =
         $"""
         Scaffolds the Entities and the List Context of SharePoint.ListContext from existing SharePoint Lists.
@@ -35,7 +53,8 @@ internal sealed partial record ScaffoldArguments(
           --list "<[Role:]*>"                All of those, together with the Lists named by other --list options: hidden
                                              ones, or ones whose Entity gets a name.
           --context <name>                   The List Context's class name. If left out, it is called after the Site Role, e.g.
-                                             CustomerSiteContext, or ModelContext where there are several.
+                                             CustomerSiteContext, or ModelContext where there are several. With --force, it
+                                             keeps the name that it has in the folder.
           --namespace <name>                 The namespace of the generated classes.
           --output <folder>                  Where to write the files; the current folder if left out.
           --system-columns                   Also scaffolds the columns Created, Modified, Author and Editor.
@@ -71,6 +90,9 @@ internal sealed partial record ScaffoldArguments(
     /// <summary>What the Sites' hosts end with in the clouds that are known besides the worldwide one.</summary>
     private static readonly string[] OtherClouds = [".sharepoint.us", ".sharepoint-mil.us", ".sharepoint.cn"];
 
+    /// <summary>What a shell reads as its own between double quotes too: bash, PowerShell, which takes typographic quotes for plain ones, or both.</summary>
+    private static readonly SearchValues<char> ReadBetweenQuotes = SearchValues.Create("$`!\"“”„");
+
     private const string SigningInToAnotherCloud = "https://github.com/jeppesc11/entity-framework-sharepoint/blob/main/docs/sign-in.md#in-another-cloud";
 
     /// <summary>The options that take a value.</summary>
@@ -97,14 +119,19 @@ internal sealed partial record ScaffoldArguments(
             SystemColumns = values.ContainsKey("--system-columns"),
             SuppressOnConfiguring = values.ContainsKey("--no-onconfiguring"),
         };
-        Names.Check(options, [.. requested.SelectMany(NamesAskedIn)]);
+        CheckNames(options, requested);
         return new ScaffoldArguments(
             requested,
             options,
             values.GetValueOrDefault("--output", "."),
             values.ContainsKey("--force"),
-            SignInOf(values, requested, environment));
+            SignInOf(values, requested, environment))
+        {
+            NamesListContext = values.ContainsKey("--context"),
+        };
     }
+
+    private static void CheckNames(ScaffoldOptions options, IReadOnlyList<RequestedSite> sites) => Names.Check(options, [.. sites.SelectMany(NamesAskedIn)]);
 
     /// <summary>Every option's value, given as <c>--name value</c> or <c>--name=value</c>; empty for a switch.</summary>
     /// <param name="arguments">The arguments.</param>
@@ -230,16 +257,30 @@ internal sealed partial record ScaffoldArguments(
             throw new ScaffoldingException(addresses);
         }
 
-        var lists = listValues.Select(value => ListOf(value, sites)).ToLookup(l => l.Role, l => l.List);
+        var asked = listValues.Select(value => (Value: value, Asked: ListOf(value, sites))).DistinctBy(l => l.Asked).ToList();
+        RefuseTheSameListTwice(asked);
+        var lists = asked.ToLookup(l => l.Asked.Role, l => l.Asked.List);
         return sites
             .Select(site =>
             {
-                // The same option twice asks for nothing else: two warnings can give the same advice.
-                var asked = lists[site.SiteRole].Distinct().ToList();
-                var named = asked.Where(l => l.Url != EveryVisibleList).ToList();
-                return site with { Lists = named, EveryVisibleList = named.Count < asked.Count };
+                var named = lists[site.SiteRole].Where(l => l.Url != EveryVisibleList).ToList();
+                return site with { Lists = named, EveryVisibleList = named.Count < lists[site.SiteRole].Count() };
             })
             .ToList();
+    }
+
+    /// <summary>
+    /// Refuses two options that name one List, in another casing or percent-encoded, or with another name for the Entity. The same option twice asks for nothing else, and two warnings
+    /// can give the same advice, so that is none.
+    /// </summary>
+    /// <param name="asked">Every <c>--list</c> that asks for something else than the others.</param>
+    private static void RefuseTheSameListTwice(IEnumerable<(string Value, (string Role, RequestedList List) Asked)> asked)
+    {
+        var twice = asked.GroupBy(l => $"{l.Asked.Role}:{Uri.UnescapeDataString(l.Asked.List.Url)}", StringComparer.OrdinalIgnoreCase).FirstOrDefault(g => g.Count() > 1);
+        if (twice is not null)
+        {
+            throw new ScaffoldingException($"{string.Join(" and ", twice.Select(l => $"--list {l.Value}"))} name the same List. Give one of them.");
+        }
     }
 
     /// <summary>
@@ -252,14 +293,10 @@ internal sealed partial record ScaffoldArguments(
         $"Site {site} is in another cloud of Microsoft's, and this tool only signs in to the worldwide one. Write the classes by hand, or call Scaffolder, from the package " +
         $"SharePoint.ListContext.Scaffolding, in a program that signs in itself. How: {SigningInToAnotherCloud}";
 
-    /// <summary>
-    /// The names asked for a Site's Entities, one for each List. Two options that name the same one, in another casing or percent-encoded, are reported when it is
-    /// found.
-    /// </summary>
+    /// <summary>The names asked for a Site's Entities.</summary>
     private static IEnumerable<AskedName> NamesAskedIn(RequestedSite site) =>
         site.Lists
             .Where(l => l.EntityName is not null)
-            .DistinctBy(l => Uri.UnescapeDataString(l.Url), StringComparer.OrdinalIgnoreCase)
             .Select(l => new AskedName(l.EntityName!, site.SiteRole, l.Url));
 
     /// <summary>
@@ -268,11 +305,22 @@ internal sealed partial record ScaffoldArguments(
     private static RequestedSite SiteOf(string value)
     {
         var parts = value.Split('=', 2);
-        return parts.Length == 2 && !string.IsNullOrWhiteSpace(parts[0]) && !parts[0].Contains(':') &&
-            Uri.TryCreate(parts[1], UriKind.Absolute, out var url) && Scaffolder.IsHttps(url)
-                ? new RequestedSite(parts[0], url, [])
-                : throw new ScaffoldingException(
-                    $"--site {value} is not a Site Role and a Site's https URL, e.g. CustomerSite=https://contoso.sharepoint.com/sites/customer-1.");
+        if (parts.Length < 2 || string.IsNullOrWhiteSpace(parts[0]) || parts[0].Contains(':') ||
+            !Uri.TryCreate(parts[1], UriKind.Absolute, out var url) || !Scaffolder.IsHttps(url))
+        {
+            throw new ScaffoldingException($"--site {value} is not a Site Role and a Site's https URL, e.g. CustomerSite=https://contoso.sharepoint.com/sites/customer-1.");
+        }
+
+        if (parts[0].AsSpan().ContainsAny(ReadBetweenQuotes))
+        {
+            throw new ScaffoldingException(
+                $"--site {value} has a Site Role that cannot be written in a --list, since a shell reads $, `, ! and double quotes as its own. Call the Site something else.");
+        }
+
+        return url.Query.Length == 0 && url.Fragment.Length == 0 && !url.AbsolutePath.EndsWith(".aspx", StringComparison.OrdinalIgnoreCase)
+            ? new RequestedSite(parts[0], url, [])
+            : throw new ScaffoldingException(
+                $"--site {value} is the address of a page. Give that of its Site, up to its name, e.g. {parts[0]}=https://contoso.sharepoint.com/sites/customer-1.");
     }
 
     /// <summary>A <c>--list</c>: <c>[Role:]url[=Name]</c>, or <c>[Role:]*</c>.</summary>
