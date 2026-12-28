@@ -93,7 +93,8 @@ SharePoint goes by the name, or by what the lookup shows.
 ### Instead of the LINQ methods Join, GroupBy, Count and Skip
 
 The compiler refuses the common ones (CS0619), and what to write instead: `Join`, `GroupBy`, `Count`,
-`Sum`, `Max`, `Min`, `Average`, `Skip`, `Last` and `Distinct`, and Entity Framework Core's `AsNoTracking`, `AsSplitQuery`, `ExecuteDelete` and `Include("Customer")`. After another, such as `SkipWhile`,
+`Sum`, `Max`, `Min`, `Average`, `Skip`, `ElementAt`, `Last`, `All`, `Contains` and `Distinct`, and Entity Framework Core's own, such as `AsNoTracking`, `TagWith`, `ForEachAsync`,
+`ExecuteUpdate`, `ExecuteDelete` and `Include("Customer")`. After another, such as `SkipWhile`,
 `ToListAsync` does not compile: its type arguments cannot be inferred (CS0411), or it is not found (CS1061). On .NET 10, the error may name `AsyncEnumerable.ToListAsync`.
 
 **Join**: follow the relationship, with `Include`, `ThenInclude` or a related column. [Those are left joins](#related-items), and [others are possible](#inner-and-right-joins).

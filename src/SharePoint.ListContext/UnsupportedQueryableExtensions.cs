@@ -39,6 +39,51 @@ public static class UnsupportedQueryableExtensions
         throw new NotSupportedException(UnsupportedOperators.Count);
 
     /// <summary>Not supported: the compiler says what to do instead.</summary>
+    [Obsolete(UnsupportedOperators.Count, error: true)]
+    public static long LongCount<TEntity>(this IListQueryable<TEntity> source) =>
+        throw new NotSupportedException(UnsupportedOperators.Count);
+
+    /// <summary>Not supported: the compiler says what to do instead.</summary>
+    [Obsolete(UnsupportedOperators.Count, error: true)]
+    public static long LongCount<TEntity>(this IListQueryable<TEntity> source, Expression<Func<TEntity, bool>> predicate) =>
+        throw new NotSupportedException(UnsupportedOperators.Count);
+
+    /// <summary>Not supported: the compiler says what to do instead.</summary>
+    [Obsolete(UnsupportedOperators.Count, error: true)]
+    public static Task<long> LongCountAsync<TEntity>(this IListQueryable<TEntity> source, CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException(UnsupportedOperators.Count);
+
+    /// <summary>Not supported: the compiler says what to do instead.</summary>
+    [Obsolete(UnsupportedOperators.Count, error: true)]
+    public static Task<long> LongCountAsync<TEntity>(this IListQueryable<TEntity> source, Expression<Func<TEntity, bool>> predicate, CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException(UnsupportedOperators.Count);
+
+    /// <summary>Not supported: the compiler says what to do instead.</summary>
+    [Obsolete(UnsupportedOperators.All, error: true)]
+    public static bool All<TEntity>(this IListQueryable<TEntity> source, Expression<Func<TEntity, bool>> predicate) =>
+        throw new NotSupportedException(UnsupportedOperators.All);
+
+    /// <summary>Not supported: the compiler says what to do instead.</summary>
+    [Obsolete(UnsupportedOperators.All, error: true)]
+    public static Task<bool> AllAsync<TEntity>(this IListQueryable<TEntity> source, Expression<Func<TEntity, bool>> predicate, CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException(UnsupportedOperators.All);
+
+    /// <summary>Not supported: the compiler says what to do instead.</summary>
+    [Obsolete(UnsupportedOperators.Contains, error: true)]
+    public static bool Contains<TEntity>(this IListQueryable<TEntity> source, TEntity item) =>
+        throw new NotSupportedException(UnsupportedOperators.Contains);
+
+    /// <summary>Not supported: the compiler says what to do instead.</summary>
+    [Obsolete(UnsupportedOperators.Contains, error: true)]
+    public static bool Contains<TEntity>(this IListQueryable<TEntity> source, TEntity item, IEqualityComparer<TEntity>? comparer) =>
+        throw new NotSupportedException(UnsupportedOperators.Contains);
+
+    /// <summary>Not supported: the compiler says what to do instead.</summary>
+    [Obsolete(UnsupportedOperators.Contains, error: true)]
+    public static Task<bool> ContainsAsync<TEntity>(this IListQueryable<TEntity> source, TEntity item, CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException(UnsupportedOperators.Contains);
+
+    /// <summary>Not supported: the compiler says what to do instead.</summary>
     [Obsolete(UnsupportedOperators.Sum, error: true)]
     public static TEntity Sum<TEntity>(this IListQueryable<TEntity> source) =>
         throw new NotSupportedException(UnsupportedOperators.Sum);
@@ -197,6 +242,36 @@ public static class UnsupportedQueryableExtensions
         throw new NotSupportedException(UnsupportedOperators.Last);
 
     /// <summary>Not supported: the compiler says what to do instead.</summary>
+    [Obsolete(UnsupportedOperators.ElementAt, error: true)]
+    public static TEntity ElementAt<TEntity>(this IListQueryable<TEntity> source, int index) =>
+        throw new NotSupportedException(UnsupportedOperators.ElementAt);
+
+    /// <summary>Not supported: the compiler says what to do instead.</summary>
+    [Obsolete(UnsupportedOperators.ElementAt, error: true)]
+    public static TEntity ElementAt<TEntity>(this IListQueryable<TEntity> source, Index index) =>
+        throw new NotSupportedException(UnsupportedOperators.ElementAt);
+
+    /// <summary>Not supported: the compiler says what to do instead.</summary>
+    [Obsolete(UnsupportedOperators.ElementAt, error: true)]
+    public static Task<TEntity> ElementAtAsync<TEntity>(this IListQueryable<TEntity> source, int index, CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException(UnsupportedOperators.ElementAt);
+
+    /// <summary>Not supported: the compiler says what to do instead.</summary>
+    [Obsolete(UnsupportedOperators.ElementAt, error: true)]
+    public static TEntity? ElementAtOrDefault<TEntity>(this IListQueryable<TEntity> source, int index) =>
+        throw new NotSupportedException(UnsupportedOperators.ElementAt);
+
+    /// <summary>Not supported: the compiler says what to do instead.</summary>
+    [Obsolete(UnsupportedOperators.ElementAt, error: true)]
+    public static TEntity? ElementAtOrDefault<TEntity>(this IListQueryable<TEntity> source, Index index) =>
+        throw new NotSupportedException(UnsupportedOperators.ElementAt);
+
+    /// <summary>Not supported: the compiler says what to do instead.</summary>
+    [Obsolete(UnsupportedOperators.ElementAt, error: true)]
+    public static Task<TEntity?> ElementAtOrDefaultAsync<TEntity>(this IListQueryable<TEntity> source, int index, CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException(UnsupportedOperators.ElementAt);
+
+    /// <summary>Not supported: the compiler says what to do instead.</summary>
     [Obsolete(UnsupportedOperators.Skip, error: true)]
     public static IListQueryable<TEntity> Skip<TEntity>(this IListQueryable<TEntity> source, int count) =>
         throw new NotSupportedException(UnsupportedOperators.Skip);
@@ -254,14 +329,93 @@ public static class UnsupportedQueryableExtensions
         throw new NotSupportedException(UnsupportedOperators.Distinct);
 
     /// <summary>Not supported: the compiler says what to do instead.</summary>
+    [Obsolete(UnsupportedOperators.ToHashSet, error: true)]
+    public static Task<HashSet<TEntity>> ToHashSetAsync<TEntity>(this IListQueryable<TEntity> source, CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException(UnsupportedOperators.ToHashSet);
+
+    /// <summary>Not supported: the compiler says what to do instead.</summary>
+    [Obsolete(UnsupportedOperators.ToHashSet, error: true)]
+    public static Task<HashSet<TEntity>> ToHashSetAsync<TEntity>(this IListQueryable<TEntity> source, IEqualityComparer<TEntity>? comparer, CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException(UnsupportedOperators.ToHashSet);
+
+    /// <summary>Not supported: the compiler says what to do instead.</summary>
+    [Obsolete(UnsupportedOperators.ForEach, error: true)]
+    public static Task ForEachAsync<TEntity>(this IListQueryable<TEntity> source, Action<TEntity> action, CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException(UnsupportedOperators.ForEach);
+
+    /// <summary>Not supported: the compiler says what to do instead.</summary>
+    [Obsolete(UnsupportedOperators.Load, error: true)]
+    public static void Load<TEntity>(this IListQueryable<TEntity> source) =>
+        throw new NotSupportedException(UnsupportedOperators.Load);
+
+    /// <summary>Not supported: the compiler says what to do instead.</summary>
+    [Obsolete(UnsupportedOperators.Load, error: true)]
+    public static Task LoadAsync<TEntity>(this IListQueryable<TEntity> source, CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException(UnsupportedOperators.Load);
+
+    /// <summary>Not supported: the compiler says what to do instead.</summary>
     [Obsolete(UnsupportedOperators.AsNoTracking, error: true)]
     public static IListQueryable<TEntity> AsNoTracking<TEntity>(this IListQueryable<TEntity> source) =>
         throw new NotSupportedException(UnsupportedOperators.AsNoTracking);
 
     /// <summary>Not supported: the compiler says what to do instead.</summary>
+    [Obsolete(UnsupportedOperators.AsNoTracking, error: true)]
+    public static IListQueryable<TEntity> AsNoTrackingWithIdentityResolution<TEntity>(this IListQueryable<TEntity> source) =>
+        throw new NotSupportedException(UnsupportedOperators.AsNoTracking);
+
+    /// <summary>Not supported: the compiler says what to do instead.</summary>
+    [Obsolete(UnsupportedOperators.AsTracking, error: true)]
+    public static IListQueryable<TEntity> AsTracking<TEntity>(this IListQueryable<TEntity> source) =>
+        throw new NotSupportedException(UnsupportedOperators.AsTracking);
+
+    /// <summary>Not supported: the compiler says what to do instead.</summary>
+    /// <typeparam name="TEntity">The type of the items.</typeparam>
+    /// <typeparam name="TBehavior">Entity Framework Core's <c>QueryTrackingBehavior</c>, which this library does not know.</typeparam>
+    /// <param name="source">The query.</param>
+    /// <param name="track">Whether to track.</param>
+    [Obsolete(UnsupportedOperators.AsTracking, error: true)]
+    public static IListQueryable<TEntity> AsTracking<TEntity, TBehavior>(this IListQueryable<TEntity> source, TBehavior track) =>
+        throw new NotSupportedException(UnsupportedOperators.AsTracking);
+
+    /// <summary>Not supported: the compiler says what to do instead.</summary>
     [Obsolete(UnsupportedOperators.AsSplitQuery, error: true)]
     public static IListQueryable<TEntity> AsSplitQuery<TEntity>(this IListQueryable<TEntity> source) =>
         throw new NotSupportedException(UnsupportedOperators.AsSplitQuery);
+
+    /// <summary>Not supported: the compiler says what to do instead.</summary>
+    [Obsolete(UnsupportedOperators.AsSplitQuery, error: true)]
+    public static IListQueryable<TEntity> AsSingleQuery<TEntity>(this IListQueryable<TEntity> source) =>
+        throw new NotSupportedException(UnsupportedOperators.AsSplitQuery);
+
+    /// <summary>Not supported: the compiler says what to do instead.</summary>
+    [Obsolete(UnsupportedOperators.TagWith, error: true)]
+    public static IListQueryable<TEntity> TagWith<TEntity>(this IListQueryable<TEntity> source, string tag) =>
+        throw new NotSupportedException(UnsupportedOperators.TagWith);
+
+    /// <summary>Not supported: the compiler says what to do instead.</summary>
+    [Obsolete(UnsupportedOperators.TagWith, error: true)]
+    public static IListQueryable<TEntity> TagWithCallSite<TEntity>(this IListQueryable<TEntity> source, string? filePath = null, int lineNumber = 0) =>
+        throw new NotSupportedException(UnsupportedOperators.TagWith);
+
+    /// <summary>Not supported: the compiler says what to do instead.</summary>
+    [Obsolete(UnsupportedOperators.IgnoreQueryFilters, error: true)]
+    public static IListQueryable<TEntity> IgnoreQueryFilters<TEntity>(this IListQueryable<TEntity> source) =>
+        throw new NotSupportedException(UnsupportedOperators.IgnoreQueryFilters);
+
+    /// <summary>Not supported: the compiler says what to do instead.</summary>
+    [Obsolete(UnsupportedOperators.IgnoreQueryFilters, error: true)]
+    public static IListQueryable<TEntity> IgnoreQueryFilters<TEntity>(this IListQueryable<TEntity> source, IReadOnlyCollection<string> filterKeys) =>
+        throw new NotSupportedException(UnsupportedOperators.IgnoreQueryFilters);
+
+    /// <summary>Not supported: the compiler says what to do instead.</summary>
+    [Obsolete(UnsupportedOperators.IgnoreAutoIncludes, error: true)]
+    public static IListQueryable<TEntity> IgnoreAutoIncludes<TEntity>(this IListQueryable<TEntity> source) =>
+        throw new NotSupportedException(UnsupportedOperators.IgnoreAutoIncludes);
+
+    /// <summary>Not supported: the compiler says what to do instead.</summary>
+    [Obsolete(UnsupportedOperators.ToQueryString, error: true)]
+    public static string ToQueryString<TEntity>(this IListQueryable<TEntity> source) =>
+        throw new NotSupportedException(UnsupportedOperators.ToQueryString);
 
     /// <summary>Not supported: the compiler says what to do instead.</summary>
     [Obsolete(UnsupportedOperators.ExecuteDelete, error: true)]
@@ -274,7 +428,37 @@ public static class UnsupportedQueryableExtensions
         throw new NotSupportedException(UnsupportedOperators.ExecuteDelete);
 
     /// <summary>Not supported: the compiler says what to do instead.</summary>
+    [Obsolete(UnsupportedOperators.ExecuteUpdate, error: true)]
+    public static int ExecuteUpdate<TEntity>(this IListQueryable<TEntity> source, Action<UnsupportedSetters<TEntity>> setPropertyCalls) =>
+        throw new NotSupportedException(UnsupportedOperators.ExecuteUpdate);
+
+    /// <summary>Not supported: the compiler says what to do instead.</summary>
+    [Obsolete(UnsupportedOperators.ExecuteUpdate, error: true)]
+    public static Task<int> ExecuteUpdateAsync<TEntity>(this IListQueryable<TEntity> source, Action<UnsupportedSetters<TEntity>> setPropertyCalls, CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException(UnsupportedOperators.ExecuteUpdate);
+
+    /// <summary>Not supported: the compiler says what to do instead.</summary>
     [Obsolete(UnsupportedOperators.Include, error: true)]
     public static IListQueryable<TEntity> Include<TEntity>(this IListQueryable<TEntity> source, string navigationPropertyPath) =>
         throw new NotSupportedException(UnsupportedOperators.Include);
+}
+
+/// <summary>
+/// Stands for what Entity Framework Core gives the lambda of <c>ExecuteUpdate</c>, so that the compiler takes the lambda, and can say what to do instead. There is never one.
+/// </summary>
+/// <typeparam name="TEntity">The type of the items.</typeparam>
+[EditorBrowsable(EditorBrowsableState.Never)]
+public sealed class UnsupportedSetters<TEntity>
+{
+    private UnsupportedSetters()
+    {
+    }
+
+    /// <summary>Not supported, as the <c>ExecuteUpdate</c> around it.</summary>
+    public UnsupportedSetters<TEntity> SetProperty<TProperty>(Func<TEntity, TProperty> property, TProperty value) =>
+        throw new NotSupportedException(UnsupportedOperators.ExecuteUpdate);
+
+    /// <summary>Not supported, as the <c>ExecuteUpdate</c> around it.</summary>
+    public UnsupportedSetters<TEntity> SetProperty<TProperty>(Func<TEntity, TProperty> property, Func<TEntity, TProperty> value) =>
+        throw new NotSupportedException(UnsupportedOperators.ExecuteUpdate);
 }

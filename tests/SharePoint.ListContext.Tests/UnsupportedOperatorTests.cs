@@ -1,6 +1,7 @@
 using System.Reflection;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.EntityFrameworkCore;
 
 namespace SharePoint.Lists.Tests;
 
@@ -28,6 +29,18 @@ public sealed class UnsupportedOperatorTests
             var calls = new TheoryData<string, string>();
             foreach (var (words, codes) in new (string, string[])[]
             {
+                ("AnyAsync", ["orders.LongCount()", "orders.LongCount(o => o.Total > 1)", "await orders.LongCountAsync()", "await orders.LongCountAsync(token)",
+                    "await orders.LongCountAsync(o => o.Total > 1)", "await orders.LongCountAsync(o => o.Total > 1, token)"]),
+                ("AnyAsync(o => !", ["orders.All(o => o.Total > 1)", "await orders.AllAsync(o => o.Total > 1)", "await orders.AllAsync(o => o.Total > 1, token)"]),
+                ("AnyAsync(o => o.Id == id)", ["orders.Contains(new Order())", "orders.Select(o => o.Id).Contains(5)", "orders.Contains(new Order(), EqualityComparer<Order>.Default)",
+                    "await orders.ContainsAsync(new Order())", "await orders.Select(o => o.Id).ContainsAsync(5, token)",
+                    "await orders.Where(o => context.Customers.Select(c => (int?)c.Id).Contains(o.CustomerId)).ToListAsync()"]),
+                ("Take(index + 1)", ["orders.ElementAt(5)", "orders.ElementAt(^1)", "orders.ElementAtOrDefault(5)", "orders.ElementAtOrDefault(^1)", "await orders.ElementAtAsync(5)",
+                    "await orders.ElementAtAsync(5, token)", "await orders.ElementAtOrDefaultAsync(5)", "await orders.ElementAtOrDefaultAsync(5, token)"]),
+                ("ToHashSet()", ["await orders.Select(o => o.Stage).ToHashSetAsync()", "await orders.ToHashSetAsync(token)", "await orders.Select(o => o.Stage).ToHashSetAsync(StringComparer.Ordinal)",
+                    "await orders.Select(o => o.Stage).ToHashSetAsync(StringComparer.Ordinal, token)"]),
+                ("await foreach", ["await orders.ForEachAsync(o => Console.WriteLine(o.Id))", "await orders.ForEachAsync(o => Console.WriteLine(o.Id), token)"]),
+                ("ToListAsync", ["orders.Load()", "await orders.LoadAsync()", "await orders.LoadAsync(token)"]),
                 ("AnyAsync", ["orders.Count()", "orders.Count(o => o.Total > 1)", "await orders.CountAsync()", "await orders.CountAsync(token)",
                     "await orders.CountAsync(o => o.Total > 1)", "await orders.CountAsync(o => o.Total > 1, token)"]),
                 ("Sum(", ["orders.Sum(o => o.Total)", "orders.Sum(o => o.Id)", "orders.Sum(o => (decimal?)o.Id)", "orders.Select(o => o.Id).Sum()", "orders.Select(o => o.Total).Sum()",
@@ -55,9 +68,16 @@ public sealed class UnsupportedOperatorTests
                     "await orders.Join(new[] { 1, 2 }, o => o.Id, id => id, (o, id) => o).ToListAsync()",
                     "from o in orders join c in context.Customers on o.CustomerId equals c.Id select new { o.Id, c.City }"]),
                 ("Distinct(", ["orders.Distinct()", "orders.Distinct(EqualityComparer<Order>.Default)", "await orders.Select(o => o.Stage).Distinct().ToListAsync()"]),
-                ("Nothing is tracked", ["orders.AsNoTracking()", "await context.Orders.AsNoTracking().Where(o => o.Id > 1).ToListAsync()"]),
-                ("Leave it out", ["orders.AsSplitQuery()", "await context.Orders.Include(o => o.Customer).AsSplitQuery().ToListAsync()"]),
+                ("Nothing is tracked", ["orders.AsNoTracking()", "await context.Orders.AsNoTracking().Where(o => o.Id > 1).ToListAsync()",
+                    "orders.AsNoTrackingWithIdentityResolution()"]),
+                ("call Update", ["orders.AsTracking()", "await context.Orders.AsTracking().Where(o => o.Id > 1).ToListAsync()"]),
+                ("Leave it out", ["orders.AsSplitQuery()", "orders.AsSingleQuery()", "orders.TagWith(\"The dashboard\")", "orders.TagWithCallSite()", "orders.IgnoreQueryFilters()", "orders.IgnoreQueryFilters([\"Deleted\"])", "orders.IgnoreAutoIncludes()",
+                    "await context.Orders.TagWith(\"The dashboard\").Where(o => o.Id > 1).ToListAsync()", "await context.Orders.Include(o => o.Customer).AsSplitQuery().ToListAsync()"]),
                 ("RemoveRange", ["orders.Where(o => o.Id > 1).ExecuteDelete()", "await orders.ExecuteDeleteAsync()", "await orders.ExecuteDeleteAsync(token)"]),
+                ("Update(order, o => o.Stage)", ["orders.Where(o => o.Id > 1).ExecuteUpdate(s => s.SetProperty(o => o.Stage, \"Closed\"))",
+                    "await orders.ExecuteUpdateAsync(s => s.SetProperty(o => o.Stage, \"Closed\").SetProperty(o => o.Total, o => o.Total + 1))",
+                    "await orders.ExecuteUpdateAsync(s => s.SetProperty(o => o.Stage, o => null), token)"]),
+                ("ToQueryPlanAsync", ["orders.ToQueryString()"]),
                 ("Include(o => o.Customer)", ["orders.Include(\"Customer\")", "await context.Orders.Include(\"Customer\").Where(o => o.Id > 1).ToListAsync()", "orders.Include(nameof(Order.Customer))"]),
             })
             {
@@ -77,11 +97,40 @@ public sealed class UnsupportedOperatorTests
     {
         foreach (var usings in Usings)
         {
-            var error = Assert.Single(ErrorsOf(usings, $"var result = {Whole(call)};"));
+            var error = Assert.Single(ErrorsOf(usings, $"{Whole(call)};"));
 
             Assert.Equal("CS0619", error.Id);
             Assert.Contains(words, error.GetMessage());
         }
+    }
+
+    /// <summary>What takes a type of Entity Framework's compiles only in a file that uses it.</summary>
+    [Theory]
+    [InlineData("orders.AsTracking(QueryTrackingBehavior.TrackAll)", "call Update")]
+    [InlineData("await context.Orders.AsTracking(QueryTrackingBehavior.NoTracking).ToListAsync()", "call Update")]
+    public void So_it_does_for_what_takes_a_type_of_Entity_Frameworks(string call, string words)
+    {
+        var error = Assert.Single(ErrorsOf(EntityFramework, $"var result = {call};"));
+
+        Assert.Equal("CS0619", error.Id);
+        Assert.Contains(words, error.GetMessage());
+    }
+
+    /// <summary>So that none of them compiles on a query of the library, and then throws an error about Entity Framework, or does nothing without a word.</summary>
+    [Fact]
+    public void Every_operator_of_Entity_Framework_is_the_librarys_too()
+    {
+        // CreateDbCommand gives a command of a database, and says itself that there is none.
+        string[] left = [nameof(RelationalQueryableExtensions.CreateDbCommand)];
+        var theirs = new[] { typeof(EntityFrameworkQueryableExtensions), typeof(RelationalQueryableExtensions) }
+            .SelectMany(type => type.GetMethods(BindingFlags.Public | BindingFlags.Static | BindingFlags.DeclaredOnly))
+            .Where(method => typeof(IQueryable).IsAssignableFrom(method.GetParameters()[0].ParameterType) && !method.Name.StartsWith("FromSql", StringComparison.Ordinal)) // Of a DbSet.
+            .Select(method => method.Name);
+        var own = new[] { typeof(ListQueryableExtensions), typeof(UnsupportedQueryableExtensions) }
+            .SelectMany(type => type.GetMethods(BindingFlags.Public | BindingFlags.Static | BindingFlags.DeclaredOnly))
+            .Select(method => method.Name);
+
+        Assert.Equal(left, theirs.Except(own));
     }
 
     /// <summary>What the texts give as code, too. It also tells that the errors above are the library's alone.</summary>
@@ -103,6 +152,19 @@ public sealed class UnsupportedOperatorTests
                 var page = await query.Where(o => o.Id > lastId).OrderBy(o => o.Id).Take(50).ToListAsync();
                 var groups = (await query.Select(o => new { o.Stage, o.Total }).ToListAsync()).GroupBy(o => o.Stage);
                 var stages = (await query.Select(o => o.Stage).ToListAsync()).Distinct();
+                var isAll = !await query.AnyAsync(o => !(o.Total > 1));
+                var (id, index) = (5, 3);
+                var isThere = await query.AnyAsync(o => o.Id == id);
+                var customerIds = await context.Customers.Select(c => c.Id).ToListAsync();
+                var theirs = await query.Where(o => customerIds.Contains(o.CustomerId!.Value)).ToListAsync();
+                var fourth = (await query.OrderBy(o => o.Id).Take(index + 1).ToListAsync()).ElementAtOrDefault(index);
+                var asSet = (await query.Select(o => o.Stage).ToListAsync()).ToHashSet();
+                await foreach (var order in query.AsAsyncEnumerable())
+                {
+                    context.Orders.Update(order, o => o.Stage);
+                }
+
+                var plan = await query.ToQueryPlanAsync();
                 """));
         }
     }
@@ -166,6 +228,10 @@ public sealed class UnsupportedOperatorTests
         { "AnyAsync", q => q.Count() },
         { "AnyAsync", q => q.Where(r => r.Approved).Count(r => r.Budget > 1) },
         { "AnyAsync", q => q.LongCount() },
+        { "AnyAsync(o => !", q => q.All(r => r.Budget > 1) },
+        { "AnyAsync(o => o.Id == id)", q => q.Contains(new ProjectRequest()) },
+        { "Take(index + 1)", q => q.ElementAt(5) },
+        { "Take(index + 1)", q => q.ElementAtOrDefault(5) },
         { "Sum(", q => q.Sum(r => r.Budget) },
         { "Average(", q => q.Average(r => r.Budget) },
         { "Max(", q => q.Max(r => r.Budget) },
@@ -197,8 +263,11 @@ public sealed class UnsupportedOperatorTests
         Assert.Contains("ToListAsync()", Assert.Throws<NotSupportedException>(() => query.First()).Message);
     }
 
-    /// <summary>A query expression ends in a group or a select, which has to be whole.</summary>
-    private static string Whole(string call) => call.StartsWith("from ", StringComparison.Ordinal) ? $"({call})" : call;
+    /// <summary>A call as a statement. A query expression ends in a group or a select, which has to be whole, and what gives no result has none to keep.</summary>
+    private static string Whole(string call) =>
+        call.StartsWith("from ", StringComparison.Ordinal) ? $"var result = ({call})"
+        : call.Contains(".Load", StringComparison.Ordinal) || call.Contains(".ForEach", StringComparison.Ordinal) ? call
+        : $"var result = {call}";
 
     private static IReadOnlyList<Diagnostic> ErrorsOf(string usings, string statements)
     {

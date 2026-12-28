@@ -16,7 +16,7 @@ Most of it is as you know it. This is what is not:
 | `Join` | `Include`, `ThenInclude`, or a related column in a `Where` or `Select`: those are joins |
 | Many-to-many, as `shipment.Orders` | [A lookup with several values](querying.md#lookups-with-several-values). From the other side: `context.Shipments.Where(s => s.OrdersIds!.Contains(order.Id))` |
 | `Include(s => s.Orders!.Where(...))` | `Include` them all, or filter them in a `Select`, as in `new { s.Title, Planned = s.Orders!.Where(o => o.Stage == "Planned").ToList() }` |
-| `AsSplitQuery` | Nothing to choose: SharePoint joins what it can, the rest is fetched separately, and [the log says](querying.md#seeing-what-is-sent) which it was |
+| `AsSplitQuery`, `AsSingleQuery` | Nothing to choose: SharePoint joins what it can, the rest is fetched separately, and [the log says](querying.md#seeing-what-is-sent) which it was |
 | `string.IsNullOrEmpty(o.Title)`, `IsNullOrWhiteSpace` | `o.Title == null`, or `o.Title != null` for `!`: that asks whether the column is empty |
 | `StringComparison`, `ToLower` | Leave them out of a filter: SharePoint [ignores case](querying.md#filters) |
 | More than one `Select` | One, which makes everything that you need: it runs in memory, so it can call any method |
@@ -27,6 +27,8 @@ Most of it is as you know it. This is what is not:
 | `IQueryable<Order>` as a parameter or return type | `IListQueryable<Order>`, or [Entity Framework's own methods run](#both-in-the-same-file) |
 | `Include("Customer")` | `Include(o => o.Customer)` |
 | `ExecuteDeleteAsync` | Read the items, and call `RemoveRange` and `SaveChangesAsync` |
+| `ExecuteUpdateAsync` | Read the items, change them, call `Update(order, o => o.Stage)` for each, and then `SaveChangesAsync` |
+| `ForEachAsync` | `await foreach (var order in query.AsAsyncEnumerable())` |
 | A property that cannot be `null`, for a required column | [Every property but the id is nullable](scaffolding.md#what-you-get), as in `bool? Done`: a required column can be empty too |
 | `null` for an empty value in a `Select`, as in `o.Customer!.City!.ToUpper()` | [The same](querying.md#empty-values-in-a-select), and for a value that cannot be `null` the same exception. Only a static method such as `Math.Round` needs a check for `null` first |
 | `[Column]`, `[NotMapped]` | Not read. Use `HasColumnName` and `Ignore` in `OnModelCreating`, as in `model.Entity<Order>().HasColumnName(o => o.DueDate, "Due_x0020_Date").Ignore(o => o.Note)` |
