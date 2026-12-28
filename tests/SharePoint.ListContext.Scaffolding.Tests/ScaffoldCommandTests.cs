@@ -90,6 +90,7 @@ public sealed class ScaffoldCommandTests : IDisposable
         Assert.Contains("--client-id", error);
         Assert.Contains("ENTRAID_APP_ID or ENTRAID_CLIENT_ID", error);
         Assert.Contains("Register-PnPEntraIDAppForInteractiveLogin -ApplicationName \"SharePoint.ListContext\" -Tenant contoso.onmicrosoft.com -SharePointDelegatePermissions AllSites.Read", error);
+        Assert.Contains("An application that saves needs AllSites.Write instead", error);
         Assert.Null(_signIn);
     }
 

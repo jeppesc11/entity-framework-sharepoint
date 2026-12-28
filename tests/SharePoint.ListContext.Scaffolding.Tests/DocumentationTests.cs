@@ -1,14 +1,19 @@
 using System.Net;
 using System.Reflection;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using PnP.Core;
+using PnP.Core.Auth;
 using PnP.Core.Model.SharePoint;
 using PnP.Core.Services;
+using PnP.Core.Services.Builder.Configuration;
 using SharePoint.Lists.Gateway;
 using SharePoint.Lists.Tests;
 using SharePoint.Lists.Tool;
@@ -224,21 +229,85 @@ public sealed partial class DocumentationTests : IDisposable
     }
 
     /// <summary>
-    /// Unless it is told otherwise, PnP.Core gives every application the same name towards SharePoint, and up to 1.19 it sends usage data with the tenant's id to its
-    /// makers.
+    /// Unless it is told otherwise, PnP.Core gives every application the same name towards SharePoint, and up to 1.19 it sends usage data to its makers.
     /// </summary>
     [Fact]
-    public async Task An_application_registered_as_the_README_says_sends_no_usage_data_and_has_a_name_of_its_own()
+    public async Task Every_application_registered_as_the_README_or_a_guide_says_sends_no_usage_data_and_has_a_name_of_its_own()
     {
-        var samples = await CompiledAsync(Guides.Readme);
+        var registrations = Documents.SelectMany(document => Guides.Samples(document, "csharp"))
+            .Where(sample => sample.Contains("AddPnPCore(", StringComparison.Ordinal))
+            .Select(RegistrationOfPnPCore)
+            .ToList();
+        var samples = GuideSamples.Compile(Guides.Scaffolding, (await ScaffoldAsync(Guides.Commands(Guides.Scaffolding).First())).Files, registrations);
         await using var sales = Services(samples.Assembly, out var factory, out _);
-        var application = Host.CreateApplicationBuilder();
 
-        await samples.RunAsync(samples.StatementsWith("AddPnPCore"), factory, application);
+        Assert.Equal(4, samples.Statements.Count);
+        foreach (var statements in samples.Statements)
+        {
+            var application = ApplicationWithCertificateFiles();
+            await samples.RunAsync(statements, factory, application);
+
+            using var host = application.Build();
+            Assert.True(host.Services.GetRequiredService<IOptions<PnPGlobalSettingsOptions>>().Value.DisableTelemetry);
+            Assert.Equal("NONISV|Contoso|Sales/1.0", host.Services.GetRequiredService<SharePointRestClient>().Client.DefaultRequestHeaders.UserAgent.ToString());
+        }
+
+        // What a sample tells PnP.Core, without the rest of its program, which looks for a certificate in the store.
+        static string RegistrationOfPnPCore(string sample)
+        {
+            var (usings, code) = Guides.Parts(sample);
+            var from = code.IndexOf("builder.Services.AddPnPCore(options =>\n{", StringComparison.Ordinal);
+            Assert.True(from >= 0, sample);
+            return $$"""
+                {{string.Join('\n', usings)}}
+                var settings = builder.Configuration.GetSection("SignIn");
+                var signIn = new PnP.Core.Auth.ExternalAuthenticationProvider((site, scopes) => Task.FromResult("a token"));
+                {{code[from..(code.IndexOf("\n});", from, StringComparison.Ordinal) + "\n});".Length)]}}
+                """.ReplaceLineEndings("\n");
+        }
+    }
+
+    [Fact]
+    public async Task The_sample_that_reads_its_certificate_from_files_signs_in_with_that_one_and_its_private_key()
+    {
+        var samples = await CompiledAsync(Guides.Scaffolding);
+        await using var sales = Services(samples.Assembly, out var factory, out _);
+        var application = ApplicationWithCertificateFiles();
+
+        await samples.RunAsync(samples.StatementsWith("CreateFromPemFile"), factory, application);
 
         using var host = application.Build();
-        Assert.True(host.Services.GetRequiredService<IOptions<PnPGlobalSettingsOptions>>().Value.DisableTelemetry);
-        Assert.Equal("NONISV|Contoso|Sales/1.0", host.Services.GetRequiredService<SharePointRestClient>().Client.DefaultRequestHeaders.UserAgent.ToString());
+        var signIn = Assert.IsType<X509CertificateAuthenticationProvider>(host.Services.GetRequiredService<IOptions<PnPCoreOptions>>().Value.DefaultAuthenticationProvider);
+        Assert.Equal((ClientId, "contoso.onmicrosoft.com"), (signIn.ClientId, signIn.TenantId));
+        Assert.Equal("CN=Contoso.Sales", signIn.Certificate.Subject);
+        Assert.True(signIn.Certificate.HasPrivateKey);
+    }
+
+    /// <summary>
+    /// The tool only reads, so its command asks for no more, and the README's first example saves. An application with a certificate gets no Site of the tenant until it is
+    /// given it.
+    /// </summary>
+    [Fact]
+    public void The_guide_to_signing_in_leads_an_application_to_the_permission_that_it_needs_and_to_no_more()
+    {
+        var guide = Guides.Text(Guides.SigningIn);
+        var commands = Guides.Samples(Guides.SigningIn, "powershell").Select(Guides.OnOneLine).ToList();
+
+        Assert.Contains("`AllSites.Write`", Guides.Before(Guides.SigningIn, "Register-PnPEntraIDAppForInteractiveLogin"));
+        Assert.Contains("`AllSites.Write`", Assert.Single(guide.Split("\n\n"), part => part.StartsWith("1. Under **App registrations**", StringComparison.Ordinal)));
+        Assert.EndsWith(" -SharePointApplicationPermissions Sites.Selected", Assert.Single(commands, command => command.StartsWith("Register-PnPEntraIDApp ", StringComparison.Ordinal)));
+        Assert.Contains("`Sites.FullControl.All`", Guides.Before(Guides.SigningIn, "Grant-PnPEntraIDAppSitePermission"));
+        Assert.DoesNotContain(commands, command => command.Contains("Sites.ReadWrite.All", StringComparison.Ordinal));
+    }
+
+    /// <summary>The Playground is no part of the solution's tests, so this goes by its text.</summary>
+    [Fact]
+    public void The_Playground_has_a_name_of_its_own_and_sends_no_usage_data()
+    {
+        var program = File.ReadAllText(Path.Combine(Guides.Repository, Guides.Playground, "Program.cs"));
+
+        Assert.Contains("options.HttpRequests.UserAgent = \"NONISV|SharePoint.ListContext|Playground/1.0\";", program);
+        Assert.Contains("options.DisableTelemetry = true;", program);
     }
 
     [Fact]
@@ -492,6 +561,27 @@ public sealed partial class DocumentationTests : IDisposable
     private static string WithoutFigures(string line) => Figures().Replace(line, "$1");
 
     /// <summary>The environment as the guides have it set up.</summary>
+    /// <summary>An application whose settings name a certificate that is in two files, as the guide to signing in has it.</summary>
+    private HostApplicationBuilder ApplicationWithCertificateFiles()
+    {
+        using var key = RSA.Create(2048);
+        using var certificate = new CertificateRequest("CN=Contoso.Sales", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1)
+            .CreateSelfSigned(DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddDays(1));
+        var (certificateFile, keyFile) = (Path.Combine(_folder, "sales.crt"), Path.Combine(_folder, "sales.key"));
+        File.WriteAllText(certificateFile, certificate.ExportCertificatePem());
+        File.WriteAllText(keyFile, key.ExportPkcs8PrivateKeyPem());
+
+        var application = Host.CreateApplicationBuilder();
+        application.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["SignIn:TenantId"] = "contoso.onmicrosoft.com",
+            ["SignIn:ClientId"] = ClientId,
+            ["SignIn:CertificateFile"] = certificateFile,
+            ["SignIn:KeyFile"] = keyFile,
+        });
+        return application;
+    }
+
     private static string? ClientIdIn(string variable) => variable == Guides.ClientIdVariable ? ClientId : null;
 
     /// <summary>The C# samples that use the model of a document's command, compiled with it.</summary>
