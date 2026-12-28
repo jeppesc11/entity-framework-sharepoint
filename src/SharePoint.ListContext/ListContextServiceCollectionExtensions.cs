@@ -18,6 +18,10 @@ public static class ListContextServiceCollectionExtensions
     /// factory of your own, registered after this call, creates that one too.
     /// The List Context connects to SharePoint through the <c>IPnPContextFactory</c> registered with <c>AddPnPCore</c>.
     /// </summary>
+    /// <remarks>
+    /// It takes .NET's resilience handlers off PnP.Core's HTTP client for SharePoint, <c>SharePointRestClient</c>, such as the one that the service defaults of .NET
+    /// Aspire put on every client: PnP.Core has a time limit and further tries of its own. The application's other clients keep theirs.
+    /// </remarks>
     /// <param name="services">The services.</param>
     /// <param name="configure">Binds the fixed Site Roles in code, e.g. <c>options => options.BindSiteRole("Hub", hubUrl)</c>.</param>
     public static IServiceCollection AddListContext<TContext>(
@@ -33,6 +37,7 @@ public static class ListContextServiceCollectionExtensions
     /// "Portal": { "SiteRoles": { "Hub": "https://contoso.sharepoint.com/sites/hub" } }
     /// </code>
     /// </summary>
+    /// <inheritdoc cref="AddListContext{TContext}(IServiceCollection, Action{ListContextOptions})" path="/remarks" />
     /// <param name="services">The services.</param>
     /// <param name="configuration">The List Context's configuration section, e.g. <c>configuration.GetSection("Portal")</c>.</param>
     /// <param name="configure">Further configuration in code, applied before the configuration section.</param>

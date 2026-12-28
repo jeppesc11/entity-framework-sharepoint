@@ -261,7 +261,7 @@ public sealed class ThrottleGateTests
         Assert.DoesNotContain(Chain(handlers.CreateHandler(nameof(MicrosoftGraphClient))), h => h is ThrottleGateHandler);
     }
 
-    private static IEnumerable<HttpMessageHandler> Chain(HttpMessageHandler handler)
+    internal static IEnumerable<HttpMessageHandler> Chain(HttpMessageHandler handler)
     {
         for (var current = handler; current is not null; current = (current as DelegatingHandler)?.InnerHandler)
         {

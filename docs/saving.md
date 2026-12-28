@@ -280,6 +280,8 @@ themselves, and no save sends anything until you have dealt with them:
 2. Drop the change with `context.DiscardPendingChange(entity)`.
 3. If it was not made, make it again, for an update on the object that you just read.
 
+The `InnerException` of the `SaveChangesException` says why there was no answer, and after how many seconds if [a time limit](querying.md#when-sharepoint-is-busy) ended the request.
+
 ## People
 
 A Person column holds the id that the user has on that Site, and so does its property. `EnsureUsersAsync` gives the ids by e-mail or login name. It adds a person that the Site

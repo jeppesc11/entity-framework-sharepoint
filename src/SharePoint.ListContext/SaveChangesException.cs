@@ -131,7 +131,8 @@ public enum ChangeOutcome
 
     /// <summary>
     /// It was sent, but SharePoint's response never arrived (a <c>504</c>, a timeout, a lost connection), so whether
-    /// SharePoint carried it out is unknown. The library never sends it again by itself: a resent Add could create a
+    /// SharePoint carried it out is unknown. The <see cref="Exception.InnerException"/> of the <see cref="SaveChangesException"/> says why,
+    /// and after how many seconds if it was a timeout. The library never sends it again by itself: a resent Add could create a
     /// duplicate. It stays pending, marked, and <see cref="ListContext.SaveChangesAsync"/> refuses to send it until it is
     /// resolved: read the item again, then drop the change with <see cref="ListContext.DiscardPendingChange"/> and, if it
     /// should still be made, register it again.

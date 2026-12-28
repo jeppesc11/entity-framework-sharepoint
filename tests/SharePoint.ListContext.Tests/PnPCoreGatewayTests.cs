@@ -10,7 +10,7 @@ public sealed class PnPCoreGatewayTests
     private static readonly Guid List = new("11111111-1111-1111-1111-111111111111");
     private static readonly string Items = $"_api/web/lists(guid'{List}')/items";
 
-    private static readonly string TryAgain = HttpSharePoint.Error("-2147467259, Microsoft.SharePoint.SPException", "Cannot complete this action.\\n\\nPlease try again.");
+    internal static readonly string TryAgain = HttpSharePoint.Error("-2147467259, Microsoft.SharePoint.SPException", "Cannot complete this action.\\n\\nPlease try again.");
 
     private static readonly WriteRequest[] OneOfEach =
     [
@@ -117,7 +117,7 @@ public sealed class PnPCoreGatewayTests
         var responses = await sharePoint.Gateway.SendWriteBatchAsync(HttpSharePoint.Site, OneOfEach, CancellationToken.None);
 
         Assert.Equal(3, responses.OfType<WriteResponse.Succeeded>().Count());
-        Assert.All(new[] { responses[1], responses[2] }, response => Assert.Equal((sent, status), (response is WriteResponse.Unanswered, (response as WriteResponse.Failed)?.Error.StatusCode)));
+        Assert.All(new[] { responses[1], responses[2] }, response => Assert.Equal((sent, status), (response is WriteResponse.Lost, (response as WriteResponse.Failed)?.Error.StatusCode)));
     }
 
     /// <summary>PnP.Core notes nothing of such an answer, as it notes nothing of a deletion that was carried out.</summary>
