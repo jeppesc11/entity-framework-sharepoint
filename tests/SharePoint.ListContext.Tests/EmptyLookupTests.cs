@@ -148,6 +148,22 @@ public sealed class EmptyLookupTests
         Assert.Contains($"<Where>{found}</Where>", either.Steps[1].Caml);
     }
 
+    /// <summary>The accounts cannot be asked about the order, so only what asks nothing but whether there is an account goes along to them.</summary>
+    [Fact]
+    public async Task A_condition_that_asks_about_the_order_too_stays_with_the_orders_beside_a_Reverse_Walk()
+    {
+        var (gateway, _, _) = Accounts.Fake();
+        await using var context = Accounts.Context(gateway);
+
+        var plan = await context.Orders.Where(o => o.Account!.Revenue > 5 && (o.Account != null || o.Title == "Chairs")).ToQueryPlanAsync();
+
+        Assert.Equal([QueryPlanStepKind.ReverseWalk, QueryPlanStepKind.Query], plan.Steps.Select(step => step.Kind));
+        Assert.Contains("""<Where><Gt><FieldRef Name="Revenue" /><Value Type="Number">5</Value></Gt></Where>""", plan.Steps[0].Caml);
+        Assert.Contains(
+            """<Or><And><Geq><FieldRef Name="OrderAccount" LookupId="TRUE" /><Value Type="Integer">1</Value></Geq><IsNotNull><FieldRef Name="Account_owshiddenversion" /></IsNotNull></And><Eq><FieldRef Name="Title" /><Value Type="Text">Chairs</Value></Eq></Or>""",
+            plan.Steps[1].Caml);
+    }
+
     [Fact]
     public async Task A_navigation_across_a_Logical_Relationship_cannot_be_compared_with_null()
     {

@@ -258,6 +258,45 @@ public sealed class MultiValueLookupTests
         Assert.Empty(gateway.CamlRequests);
     }
 
+    /// <summary>With no id property, only the Include reads the column. SharePoint has nothing to join by, so the Supplier would be missing without a word.</summary>
+    [Fact]
+    public async Task So_does_an_Include_over_a_lookup_without_an_id_property_and_a_query_that_does_not_read_the_column_runs()
+    {
+        var (gateway, products, _) = Fake();
+        products.Columns.RemoveAll(c => c.InternalName == "ProductSupplier");
+        products.Column("ProductSupplier", FieldType.Lookup, allowsMultipleValues: true);
+        products.Row(1, ("Title", "Chair"));
+        await using var context = new SuppliedProductsContext(
+            new ListContextOptions().BindSiteRole("CustomerSite", new Uri(CustomerSiteUrl)).UseGateway(gateway));
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.Products.Include(p => p.Supplier).ToListAsync());
+
+        Assert.Contains("'SuppliedProduct.Supplier'", error.Message);
+        Assert.Contains("multi-value lookup column", error.Message);
+        Assert.Contains("HasMany", error.Message);
+        Assert.Empty(gateway.CamlRequests);
+        Assert.Equal("Chair", Assert.Single(await context.Products.ToListAsync()).Title);
+    }
+
+    /// <summary>A product that knows its supplier only by the navigation.</summary>
+    public sealed class SuppliedProduct
+    {
+        public int Id { get; set; }
+        public string? Title { get; set; }
+        public Supplier? Supplier { get; set; }
+    }
+
+    private sealed class SuppliedProductsContext(ListContextOptions options) : ListContext(options)
+    {
+        public ListSet<SuppliedProduct> Products { get; set; } = null!;
+
+        protected override void OnModelCreating(ListModelBuilder model)
+        {
+            model.Entity<Supplier>().ToList("Lists/Suppliers").InSiteRole("CustomerSite");
+            model.Entity<SuppliedProduct>().ToList("Lists/Products").InSiteRole("CustomerSite").HasOne(p => p.Supplier).ViaLookup("ProductSupplier");
+        }
+    }
+
     [Fact]
     public async Task Validating_the_model_tells_single_from_multi_value_lookup_columns()
     {

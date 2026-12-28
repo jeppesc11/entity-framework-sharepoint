@@ -61,6 +61,7 @@ public sealed class EmptyAndSeveralValuesFilterTests
     public static TheoryData<Expression<Func<Page, bool>>, string> Filters()
     {
         var id = 5;
+        List<int> others = [1, 2];
         const string holds5 = """<In><FieldRef Name="PageTags" LookupId="TRUE" /><Values><Value Type="Integer">5</Value></Values></In>""";
         return new()
         {
@@ -75,6 +76,9 @@ public sealed class EmptyAndSeveralValuesFilterTests
             { p => p.Tags!.Any(), """<IsNotNull><FieldRef Name="PageTags" LookupId="TRUE" /></IsNotNull>""" },
             { p => !p.Tags!.Any(), """<IsNull><FieldRef Name="PageTags" LookupId="TRUE" /></IsNull>""" },
             { p => p.Crew!.Contains(id), """<In><FieldRef Name="Crew" LookupId="TRUE" /><Values><Value Type="Integer">5</Value></Values></In>""" },
+
+            // It asks about 5, and not about the others that Any goes through.
+            { p => others.Any(other => p.Crew!.Contains(id)), """<In><FieldRef Name="Crew" LookupId="TRUE" /><Values><Value Type="Integer">5</Value></Values></In>""" },
             { p => !p.Crew!.Contains(id), """<Neq><FieldRef Name="Crew" LookupId="TRUE" /><Value Type="Lookup">5</Value></Neq>""" },
             { p => p.TagIds!.Contains(5), holds5 },
             { p => p.Tags!.Any(t => t.Id == id), holds5 },
@@ -295,6 +299,7 @@ public sealed class EmptyAndSeveralValuesFilterTests
     {
         var link = new FieldUrlValue("https://contoso.com");
         List<int> ids = [1, 2];
+        var other = 1;
         return new()
         {
             p => p.Link == link,
@@ -305,6 +310,10 @@ public sealed class EmptyAndSeveralValuesFilterTests
             p => p.Crew!.Any(c => c > 1),
             p => p.Crew!.Any(c => c == 1 && ids.Contains(c)),
             p => p.Crew!.Any(c => c == p.ParentId),
+
+            // These ask about another value than the one that Any gives them, which no item decides.
+            p => p.Crew!.Any(c => ids.Contains(other)),
+            p => p.Crew!.Any(c => other == 1),
             p => p.Crew!.All(c => c == 1),
             p => p.Colors!.Contains(null!),
             p => p.Colors!.Any(c => c.StartsWith("R")),

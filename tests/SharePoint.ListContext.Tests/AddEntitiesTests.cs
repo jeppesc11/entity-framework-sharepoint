@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging;
 using SharePoint.Lists.Gateway;
 
 namespace SharePoint.Lists.Tests;
@@ -95,6 +96,35 @@ public sealed class AddEntitiesTests
         Assert.Equal(["First", "Second"], list.Rows.Select(r => r.Values["Title"]));
         Assert.Equal(0, await context.SaveChangesAsync());
         Assert.Equal(2, gateway.WriteBatches.Count());
+    }
+
+    /// <summary>Not 0, which is what a save returns that had nothing to save.</summary>
+    [Fact]
+    public async Task A_save_cancelled_while_it_waits_for_its_turn_on_the_Site_throws_and_the_next_one_sends_its_changes()
+    {
+        var (gateway, list) = Notes.Fake();
+        var log = new RecordingLoggerProvider();
+        using var loggerFactory = LoggerFactory.Create(logging => logging.AddProvider(log).SetMinimumLevel(LogLevel.Debug));
+        await using var context = Notes.Context(gateway, loggerFactory);
+        await context.Notes.ToListAsync();
+        var answered = new TaskCompletionSource();
+        gateway.AnswersQueriesAfter = answered.Task;
+        var query = context.Notes.ToListAsync();
+        var note = new Note { Title = "Later" };
+        context.Notes.Add(note);
+        using var cancellation = new CancellationTokenSource();
+
+        var saving = context.SaveChangesAsync(cancellation.Token);
+        Assert.Contains(log.Entries, entry => entry.EventId.Name == "SendingWriteBatch");
+        await cancellation.CancelAsync();
+        var error = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => saving.WaitAsync(TimeSpan.FromSeconds(10)));
+
+        Assert.Equal(cancellation.Token, error.CancellationToken);
+        Assert.Empty(gateway.WriteBatches);
+        answered.SetResult();
+        Assert.Empty(await query);
+        Assert.Equal(1, await context.SaveChangesAsync());
+        Assert.Equal(note.Id, Assert.Single(list.Rows).Id);
     }
 
     [Fact]
