@@ -110,6 +110,8 @@ skip in memory. On [a large List](#large-lists), only the order of the id works.
   `StartsWith`, and `Contains` on a list, cannot be negated.
 - What you compare has to be a column as it is. `EndsWith`, `ToLower`, `o.DueDate!.Value.Year == 2026` and one column compared with another are refused. For a year, use
   `o.DueDate >= from && o.DueDate < to`.
+- Compare with a value of the column's own type, or one that C# makes into it. A type with an `==` of its own is refused, such as the `StringValues` that `Request.Query["city"]`
+  gives: only the type knows what it takes for equal. Put it in a `string?` first, which is `null` where the parameter is missing.
 - Text is compared as SharePoint does it, without regard to upper and lower case or to spaces at the end: `o.Title == "chairs"` finds `Chairs` too. Nor does it tell `æ` from
   `ae`, or `ß` from `ss`. In memory they differ, so group by a text with `StringComparer.OrdinalIgnoreCase`. An empty search text finds nothing: leave the `Where` out then.
 - Any column can be compared with `null`, to find the items where it is empty, whatever its type. Otherwise an empty one counts as `null` does in C#: `o.Stage != "Closed"` finds
@@ -118,7 +120,7 @@ skip in memory. On [a large List](#large-lists), only the order of the id works.
   whatever the property says. So with `bool Done`, `!o.Done` finds the orders where `Done` is empty too, and the query throws at the first of them, since it cannot be
   read. With `bool? Done`, `o.Done != true` finds them, and `o.Done == false` leaves them out.
 - A column with several values is asked [whether it holds one, one of some, or any](#lookups-with-several-values).
-- For "none of these", add a `Where` for each. SharePoint takes about 150 conditions in one query, and answers more with "Cannot complete this action":
+- For "none of these", add a `Where` for each. That is for a few values, as [SharePoint takes only some hundreds of conditions](#many-conditions):
 
 ```csharp
 IListQueryable<Order> rest = context.Orders;
@@ -129,6 +131,20 @@ foreach (var stage in new[] { "In progress", "Closed" })
 
 var untouched = await rest.ToListAsync();
 ```
+
+### Many conditions
+
+SharePoint takes only some hundreds of conditions in one query. It has answered one with 150 `Where`s such as those above, and refused one with 300. What counts is what is sent:
+
+- Each comparison is a condition. `!=` is two on most columns, as it asks for the items where the column is empty too. On the id it is one. So a `Where` above is two.
+- `ids.Contains(o.Id)` and `titles.Contains(o.Title)` are one condition for each 500 values.
+- A [column with several values](#lookups-with-several-values) is asked for "none of these" with a condition for each value. So it is for "one of these" inside `||`, and always
+  if it is a choice.
+
+A query of more than 500 conditions throws a `NotSupportedException`, and is not sent. If SharePoint refuses one of more than 100, that throws a `NotSupportedException` too,
+which says how many there are. SharePoint's own error is its inner exception.
+
+So for "one of these", use `Contains`. For "none of these" with many values, read the columns that you need with a `Select`, and leave the items out in memory.
 
 ## Related items
 
@@ -316,19 +332,51 @@ condition as above in the filter, you can order by anything.
 To have a query refused rather than slow, end it with `WithoutIncrementalResults()`. It then throws the same exception if SharePoint has to look through more than 5,000 items.
 For every query of a context, call `options.AllowIncrementalResultsByDefault(false)` where you register it. *Incremental results* is SharePoint's name for an answer in parts.
 
+**If your application has many users, do that for every query.** SharePoint counts the requests of all of them together, and when it has the application wait, they all wait: one
+search without an index, on a List of a million items, takes 200 requests. [The log](#seeing-what-is-sent) warns of a query that takes more than 20.
+
 ## Seeing what is sent
 
-Every query logs a line once it has run, at `Information` in the category `SharePoint.Lists.Query`. It says how many requests the query took, what SharePoint joined, and
-what the library fetched or filtered separately, and why. These are the lines of the orders with [their customer](#related-items), and of the shipments with
+Every query logs one line once it has ended, in the category `SharePoint.Lists.Query`. It says how long the query took, how many requests and items there were, what SharePoint
+joined, and what the library fetched or filtered separately, and why. These are the lines of the orders with [their customer](#related-items), and of the shipments with
 [their orders](#lookups-with-several-values) and each order's customer:
 
 ```text
-Ran a query on List Lists/Orders. Requests sent: 1. Joined by SharePoint: Customer.
-Ran a query on List Lists/Shipments. Requests sent: 2. Joined by SharePoint: Orders.Customer. Fetched separately: Orders (SharePoint cannot join through a lookup with several values).
+Ran a query on List Lists/Orders on Site https://contoso.sharepoint.com/sites/sales-denmark in 84 ms. Requests sent: 1. Items: 7. Joined by SharePoint: Customer.
+Ran a query on List Lists/Shipments on Site https://contoso.sharepoint.com/sites/sales-denmark in 163 ms. Requests sent: 2. Items: 4. Joined by SharePoint: Orders.Customer. Fetched separately: Orders (SharePoint cannot join through a lookup with several values).
 ```
 
-A query that finds many items takes more: a request for each page of 5,000, and for each page one for every 500 items that are fetched separately. So does one on
-[a large List](#large-lists) that no index helps. The line never has the values that you filter on. To do without it, set the category to `Warning`.
+A query that finds many items takes more requests: one for each page of 5,000, and for each page one for every 500 items that are fetched separately. So does one on
+[a large List](#large-lists) that no index helps.
+
+The level says how the query went:
+
+| The query | Level | What its line has |
+|---|---|---|
+| Ran | `Information` | All of that |
+| Ran, and took more than 20 requests | `Warning` | All of that, and a link to [what helps on a large List](#large-lists), since an index may be missing |
+| Failed, also because its Site did not open | `Error` | The type of the exception, and SharePoint's status and the id of the request, by which Microsoft's support can find it, if SharePoint gave any |
+| Was cancelled, or left half-way | `Information` | That it was, and how many items you had got by then |
+
+```text
+Ran a query on List Lists/Orders on Site https://contoso.sharepoint.com/sites/sales-denmark in 5210 ms. Requests sent: 21. Items: 3. An index may be missing: https://github.com/jeppesc11/entity-framework-sharepoint/blob/main/docs/querying.md#large-lists
+A query on List Lists/Orders on Site https://contoso.sharepoint.com/sites/sales-denmark failed after 412 ms: SharePointRestServiceException. Requests sent: 1. SharePoint answered with status 500, request id 5f3a81a1-40a5-9000-c5f2-2bd0a3a7f1c4.
+A query on List Lists/Orders on Site https://contoso.sharepoint.com/sites/sales-denmark was cancelled after 1310 ms. Requests sent: 1. Items until then: 1.
+A query on List Lists/Orders on Site https://contoso.sharepoint.com/sites/sales-denmark was left half-way after 96 ms. Requests sent: 1. Items until then: 1.
+```
+
+- **The time is how long your code waited**, also for the Site to open, and [while SharePoint was busy](#when-sharepoint-is-busy). What your code does between two items of
+  `AsAsyncEnumerable` is not in it.
+- The List and the Site are those that the query starts from, also if it fails on another.
+- No line has a value that you filter on. The message of an exception may quote one, so it is not there.
+- A query that [SharePoint cannot run](#what-a-query-can-do) logs nothing, since it never ran.
+
+To see only what failed or was costly, set the category to `Warning`. If your application reads much on purpose, as an export does, let a query take more requests before the log
+warns of it:
+
+```csharp
+builder.Services.AddListContext<SalesContext>(options => options.WarnOfMoreRequestsThan(100));
+```
 
 `ToQueryPlanAsync` shows all that a query sends to SharePoint, without fetching any items:
 
@@ -357,7 +405,7 @@ To see that of every query while your application runs, and what every save send
 then have the values that a query filters on, but never those that you save. Turn `Debug` on for these two only: PnP.Core's own log has the saved values.
 
 Queries go to SharePoint through CSOM, and saves through its REST API. The first query on a Site also opens it, and reads which columns its Lists have. A context that is disposed
-hands that on to the next one on the Site, for up to two minutes. Neither the plan nor the log counts those requests.
+hands that on to the next one on the Site, for up to two minutes. Neither the plan nor the log counts those requests, but the time has them.
 
 ## When SharePoint is busy
 

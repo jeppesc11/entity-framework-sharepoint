@@ -92,11 +92,22 @@ public sealed class OnConfiguringTests
         Assert.Equal(allowed, context.AllowIncrementalResultsByDefault);
     }
 
+    [Theory]
+    [InlineData(null, 5)]
+    [InlineData(100, 100)]
+    public async Task How_many_requests_a_query_may_take_without_a_warning_holds_unless_the_application_says_otherwise(int? application, int most)
+    {
+        var options = new ListContextOptions().UseGateway(_gateway);
+        await using var context = new OwnSitesContext(application is { } given ? options.WarnOfMoreRequestsThan(given) : options);
+
+        Assert.Equal(most, context.MostRequests);
+    }
+
     /// <summary>What <c>OnConfiguring</c> sets is taken over option by option, so a new one is easily forgotten.</summary>
     [Fact]
     public void These_are_all_the_options_there_are() =>
         Assert.Equal(
-            ["AllowIncrementalResultsByDefault", "BindSiteRole", "KeepListSchemasFor"],
+            ["AllowIncrementalResultsByDefault", "BindSiteRole", "KeepListSchemasFor", "WarnOfMoreRequestsThan"],
             typeof(ListContextOptions).GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly).Select(m => m.Name).Order());
 
     private void UseFake(ListContextOptions options) => options.UseGateway(_gateway);
@@ -114,6 +125,7 @@ public sealed class OnConfiguringTests
             options.BindSiteRole("CustomerSite", new Uri(Portal.CustomerSiteUrl(1)));
             options.KeepListSchemasFor(TimeSpan.FromMinutes(5));
             options.AllowIncrementalResultsByDefault(false);
+            options.WarnOfMoreRequestsThan(5);
         }
 
         protected override void OnModelCreating(ListModelBuilder model)
