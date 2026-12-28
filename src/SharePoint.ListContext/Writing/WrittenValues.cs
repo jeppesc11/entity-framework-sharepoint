@@ -40,6 +40,7 @@ internal static class WrittenValues
             ?? NamedLikeAnother(change, column, schema)
             ?? NoContentTypeOfTheList(change, column, schema, found)
             ?? NoDay(change, column, found, site)
+            ?? NoId(change, column, found)
             ?? NobodyKnown(change, column)
             ?? Unsendable(change, column)
             ?? NoChoiceOfTheColumn(change, column, found);
@@ -134,6 +135,43 @@ internal static class WrittenValues
         PropertyTypes.IsDay(column.Property.PropertyType) && found is { IsDateOnly: false }
             ? change.Model.NoDays(new ColumnMapping(column.Property, column.ColumnName), found, site)
             : null;
+
+    /// <summary>
+    /// An id of 0 or less for a lookup or a person, alone or among others. No item and no person has one: it is that of an item not
+    /// saved yet, or of a property that was never set. SharePoint gives no error for an id that nothing has (verified on a tenant).
+    /// Person values are for <see cref="NobodyKnown"/>, as one of an empty column has the id -1.
+    /// </summary>
+    private static string? NoId(PendingChange change, WrittenColumn column, ColumnSchema? found)
+    {
+        if (!column.IsWrittenById(found))
+        {
+            return null;
+        }
+
+        IEnumerable<int> ids = column.Property.GetValue(change.Entity) switch
+        {
+            int id => [id],
+            IEnumerable<int> several => several,
+            _ => [],
+        };
+        if (ids.Cast<int?>().FirstOrDefault(id => id <= 0) is not { } wrong)
+        {
+            return null;
+        }
+
+        var (kind, holder, whatToDo) = change.Model.Lookups.FirstOrDefault(l => l.LookupColumn == column.ColumnName) is { Referenced: var referenced }
+            ? ("lookup", "item", $"A new {referenced.Name} has no id until it is saved, so save it first and use its id then")
+            : ("Person", "person", "Get the id with EnsureUsersAsync");
+        var forNone = found switch
+        {
+            { Required: true } => "",
+            { AllowsMultipleValues: true } => ", or leave it out",
+            _ => ", or set null for none",
+        };
+        return $"property '{change.Model.Name}.{column.Property.Name}', written to {kind} column '{column.ColumnName}', holds the id {wrong}, " +
+            $"which no {holder} has. {whatToDo}{forNone}." +
+            (PropertyTypes.CanBeNull(column.Property.PropertyType) ? "" : " Make the property an int?: an int cannot be null, and is 0 until it is set.");
+    }
 
     /// <summary>
     /// A person value (<see cref="IFieldUserValue"/>) without a user's id: one of an empty column has the id -1, but 0 is that of

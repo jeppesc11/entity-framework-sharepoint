@@ -81,6 +81,7 @@ saved, the good changes neither. That goes for:
 - a `DateTime` that does not say whether it is UTC or local
 - an item whose [version is not known](#items-that-this-context-did-not-read)
 - a `Customer` that is not the one `CustomerId` names
+- an id of 0 or less for a customer or a person: a new customer's `Id` is 0 until [it is saved](#related-items), and an `int` of your own is 0 until you set it
 - a content type that the List does not have
 - two changes to one item
 
@@ -111,7 +112,8 @@ catch (SaveChangesException failure)
 
 Either way, what was not saved stays registered, and the next save tries it again. Correct it, drop it with `context.DiscardPendingChange(entity)`, or go on with a new context.
 
-**Nobody checks** that a customer or a person with the id you set exists. SharePoint saves the id as it is, or leaves it out of a column with several values, without an error.
+**Nobody checks** that a customer or a person with the id you set exists, only that the id is above 0. SharePoint saves it as it is, or leaves it out of a column with several
+values, without an error.
 
 ## When somebody else was faster
 

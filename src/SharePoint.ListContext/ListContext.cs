@@ -182,7 +182,9 @@ public abstract class ListContext : IDisposable, IAsyncDisposable
     /// a choice just removed, or a column just made required, is enforced once the kept schema is read again. SharePoint does
     /// not check lookup or person ids either, and the library does not look them up: an unknown lookup or user id is
     /// stored as it is, and a multi-value lookup silently drops an unknown id. Passing valid ids is the developer's
-    /// responsibility (a user id is the user's on the item's Site, e.g. from <see cref="EnsureUsersAsync"/>).
+    /// responsibility (a user id is the user's on the item's Site, e.g. from <see cref="EnsureUsersAsync"/>). Only an id of 0 or
+    /// less, which no item and no person has, is refused before anything is sent: it is that of an Entity not saved yet, or of an
+    /// <c>int</c> that was never set.
     /// </para>
     /// </summary>
     /// <param name="cancellationToken">
@@ -200,10 +202,10 @@ public abstract class ListContext : IDisposable, IAsyncDisposable
     /// changes for one item (or one instance) in one save, a navigation that points at another item than the id or key
     /// property the change writes (navigations are never saved; one that agrees, or is null, is ignored), an Add whose
     /// lookup navigation has no id property to be written from, or an Update naming a system column; or, once the List's
-    /// schema is read, an Update naming a read-only column, a value not among a Choice column's choices, or a required
-    /// column left empty. The message names the Entity, the item and the property, and the column where there is one;
-    /// nothing was sent. Rules SharePoint owns, such as unique columns, lengths and column validation, are left to it: a
-    /// change it refuses is reported on its own in a <see cref="SaveChangesException"/>.
+    /// schema is read, an Update naming a read-only column, a value not among a Choice column's choices, an id of 0 or less
+    /// for a lookup or a person, or a required column left empty. The message names the Entity, the item and the property, and
+    /// the column where there is one; nothing was sent. Rules SharePoint owns, such as unique columns, lengths and column
+    /// validation, are left to it: a change it refuses is reported on its own in a <see cref="SaveChangesException"/>.
     /// </exception>
     public async Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
     {
