@@ -65,6 +65,33 @@ public sealed class SchemaChangeTests
         Assert.Equal(2, _gateway.SchemaRequests.Count());
     }
 
+    /// <summary>The answer may take a while, as from a SharePoint that is throttling the application.</summary>
+    [Fact]
+    public async Task A_schema_read_again_is_the_one_kept_though_the_one_before_it_was_dropped_while_it_was_read()
+    {
+        var list = AddList(FirstSite);
+        AddList(OtherSite);
+        var gateway = _gateway.ForAnotherListContext();
+        await using var context = Context(FirstSite, gateway: gateway);
+        await context.Items.ToListAsync();
+        Change(list, Title(required: false));
+        var answer = new TaskCompletionSource();
+        gateway.LoadsSchemaAfter = answer.Task;
+
+        _clock.Advance(TimeSpan.FromMinutes(9));
+        context.Items.Add(new Item { Stage = "Active" });
+        var save = context.SaveChangesAsync();
+        _clock.Advance(TimeSpan.FromMinutes(1));
+        await using var other = Context(OtherSite);
+        await other.Items.ToListAsync();
+        answer.SetResult();
+        Assert.Equal(1, await save);
+
+        await using var next = Context(FirstSite);
+        await next.Items.ToListAsync();
+        Assert.Equal([FirstSite, OtherSite, FirstSite], _gateway.SchemaRequests.Select(r => r.Site.ToString()));
+    }
+
     [Fact]
     public async Task Many_changes_the_kept_schema_refuses_read_it_again_once()
     {
@@ -151,6 +178,26 @@ public sealed class SchemaChangeTests
         Assert.Single(_gateway.WriteBatches);
     }
 
+    /// <summary>What another Site's List is like is kept in the meantime, which drops what is too old.</summary>
+    [Fact]
+    public async Task A_choice_taken_away_is_refused_by_a_List_Context_that_was_open_all_the_while()
+    {
+        var list = AddList(FirstSite);
+        AddList(OtherSite);
+        await using var open = Context(FirstSite);
+        await open.Items.ToListAsync();
+
+        Change(list, StageOf("Planned"));
+        _clock.Advance(TimeSpan.FromMinutes(10));
+        await using var other = Context(OtherSite);
+        await other.Items.ToListAsync();
+        open.Items.Add(new Item { Title = "Old choice", Stage = "Active" });
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => open.SaveChangesAsync());
+        Assert.Contains("'Active'", error.Message);
+        Assert.Empty(_gateway.WriteBatches);
+    }
+
     [Fact]
     public async Task Queries_read_a_schema_that_is_too_old_again_once_for_every_List_Context()
     {
@@ -174,12 +221,42 @@ public sealed class SchemaChangeTests
     public async Task Schemas_can_be_kept_for_the_life_of_the_process()
     {
         AddList(FirstSite);
+        AddList(OtherSite);
         await using var context = Context(FirstSite, TimeSpan.MaxValue);
         await context.Items.ToListAsync();
         _clock.Advance(TimeSpan.FromDays(400));
+        await using var other = Context(OtherSite); // Whose schema drops those that are too old.
+        await other.Items.ToListAsync();
         await context.Items.ToListAsync();
 
-        Assert.Single(_gateway.SchemaRequests);
+        Assert.Equal([FirstSite, OtherSite], _gateway.SchemaRequests.Select(r => r.Site.ToString()));
+    }
+
+    /// <summary>List Contexts share the schemas, and each may keep them for a time of its own. What is too old is dropped when another Site's is kept.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_schema_kept_for_the_life_of_the_process_stays_though_a_List_Context_that_keeps_them_for_ten_minutes_reads_it_too(bool first)
+    {
+        AddList(FirstSite);
+        AddList(OtherSite);
+        var (tenMinutes, forGood) = (TimeSpan.FromMinutes(10), TimeSpan.MaxValue);
+        await ReadAsync(FirstSite, first ? tenMinutes : forGood);
+        _clock.Advance(first ? TimeSpan.Zero : tenMinutes); // The second time, it reads the schema only once that is too old for it.
+        await ReadAsync(FirstSite, first ? forGood : tenMinutes);
+        _clock.Advance(tenMinutes);
+        await ReadAsync(OtherSite, tenMinutes);
+        var requests = _gateway.SchemaRequests.Count();
+
+        await ReadAsync(FirstSite, forGood);
+
+        Assert.Equal(requests, _gateway.SchemaRequests.Count());
+
+        async Task ReadAsync(string site, TimeSpan keepSchemasFor)
+        {
+            await using var context = Context(site, keepSchemasFor);
+            await context.Items.ToListAsync();
+        }
     }
 
     [Theory]

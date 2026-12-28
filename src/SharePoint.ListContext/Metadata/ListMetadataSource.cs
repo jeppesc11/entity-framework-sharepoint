@@ -44,6 +44,6 @@ internal sealed class ListMetadataSource(
         var site = siteFor(entity.SiteRole);
         var now = clock.GetUtcNow();
         var list = await _cache.ResolveAsync(gateway, model, entity, site, cancellationToken).ConfigureAwait(false);
-        return await _cache.ReloadSchemaAsync(gateway, site, list, now, cancellationToken).ConfigureAwait(false);
+        return await _cache.ReloadSchemaAsync(gateway, site, list, lifetime, now, cancellationToken).ConfigureAwait(false);
     }
 }

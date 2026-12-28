@@ -1,3 +1,4 @@
+using PnP.Core.Services;
 using SharePoint.Lists.Gateway;
 
 namespace SharePoint.Lists.Tests;
@@ -10,6 +11,7 @@ public sealed class SiteTemplatesTests
 {
     private static readonly Uri Site = new("https://contoso.sharepoint.com/sites/hub");
     private static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(2);
+    private static readonly IAuthenticationProvider App = new SignedInAs("app");
 
     [Fact]
     public async Task Concurrent_first_copies_of_a_Site_open_its_template_once()
@@ -19,7 +21,7 @@ public sealed class SiteTemplatesTests
         var opened = new TaskCompletionSource<Template>();
 
         var copies = Enumerable.Range(0, 8)
-            .Select(_ => templates.CopyAsync(Site, () => { Interlocked.Increment(ref opens); return opened.Task; }, Copy, CancellationToken.None))
+            .Select(_ => templates.CopyAsync(Site, App, () => { Interlocked.Increment(ref opens); return opened.Task; }, Copy, CancellationToken.None))
             .ToList();
         opened.SetResult(new Template());
         var results = await Task.WhenAll(copies);
@@ -35,12 +37,28 @@ public sealed class SiteTemplatesTests
         var templates = new SiteTemplates<Template>(Lifetime, new Clock());
         var opens = new List<Uri>();
 
-        await templates.CopyAsync(Site, () => Open(opens, Site), Copy, CancellationToken.None);
+        await templates.CopyAsync(Site, App, () => Open(opens, Site), Copy, CancellationToken.None);
         var other = new Uri("https://contoso.sharepoint.com/sites/other");
-        await templates.CopyAsync(other, () => Open(opens, other), Copy, CancellationToken.None);
-        await templates.CopyAsync(Site, () => Open(opens, Site), Copy, CancellationToken.None);
+        await templates.CopyAsync(other, App, () => Open(opens, other), Copy, CancellationToken.None);
+        await templates.CopyAsync(Site, App, () => Open(opens, Site), Copy, CancellationToken.None);
 
         Assert.Equal([Site, other], opens);
+    }
+
+    /// <summary>A copy goes on signing in with the provider that its template was opened with.</summary>
+    [Fact]
+    public async Task A_template_is_copied_only_for_the_provider_that_opened_it()
+    {
+        var templates = new SiteTemplates<Template>(Lifetime, new Clock());
+        var opens = new List<Uri>();
+
+        var first = await templates.CopyAsync(Site, App, () => Open(opens, Site), Copy, CancellationToken.None);
+        var ofAnother = await templates.CopyAsync(Site, new SignedInAs("app"), () => Open(opens, Site), Copy, CancellationToken.None);
+        var second = await templates.CopyAsync(Site, App, () => Open(opens, Site), Copy, CancellationToken.None);
+
+        Assert.Equal(2, opens.Count);
+        Assert.NotSame(first.From, ofAnother.From);
+        Assert.Same(first.From, second.From);
     }
 
     [Fact]
@@ -50,11 +68,11 @@ public sealed class SiteTemplatesTests
         var templates = new SiteTemplates<Template>(Lifetime, clock);
         var opens = new List<Uri>();
 
-        var first = await templates.CopyAsync(Site, () => Open(opens, Site), Copy, CancellationToken.None);
+        var first = await templates.CopyAsync(Site, App, () => Open(opens, Site), Copy, CancellationToken.None);
         clock.Advance(Lifetime - TimeSpan.FromSeconds(1));
-        var second = await templates.CopyAsync(Site, () => Open(opens, Site), Copy, CancellationToken.None);
+        var second = await templates.CopyAsync(Site, App, () => Open(opens, Site), Copy, CancellationToken.None);
         clock.Advance(TimeSpan.FromSeconds(1));
-        var third = await templates.CopyAsync(Site, () => Open(opens, Site), Copy, CancellationToken.None);
+        var third = await templates.CopyAsync(Site, App, () => Open(opens, Site), Copy, CancellationToken.None);
 
         Assert.Equal(2, opens.Count);
         Assert.Same(first.From, second.From);
@@ -67,9 +85,9 @@ public sealed class SiteTemplatesTests
         var templates = new SiteTemplates<Template>(Lifetime, new Clock());
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            templates.CopyAsync(Site, () => Task.FromException<Template>(new InvalidOperationException()), Copy, CancellationToken.None));
+            templates.CopyAsync(Site, App, () => Task.FromException<Template>(new InvalidOperationException()), Copy, CancellationToken.None));
         var opens = new List<Uri>();
-        await templates.CopyAsync(Site, () => Open(opens, Site), Copy, CancellationToken.None);
+        await templates.CopyAsync(Site, App, () => Open(opens, Site), Copy, CancellationToken.None);
 
         Assert.Single(opens);
     }
@@ -81,8 +99,8 @@ public sealed class SiteTemplatesTests
         var templates = new SiteTemplates<Template>(Lifetime, new Clock());
         var opened = new TaskCompletionSource<Template>();
         var opens = new List<Uri>();
-        var refused = templates.CopyAsync(Site, () => opened.Task, Copy, CancellationToken.None);
-        var waiting = templates.CopyAsync(Site, () => Open(opens, Site), Copy, CancellationToken.None);
+        var refused = templates.CopyAsync(Site, App, () => opened.Task, Copy, CancellationToken.None);
+        var waiting = templates.CopyAsync(Site, App, () => Open(opens, Site), Copy, CancellationToken.None);
 
         opened.SetException(new HttpRequestException("Access denied."));
 
@@ -100,11 +118,11 @@ public sealed class SiteTemplatesTests
         Task<Template> OpenOnce() { Interlocked.Increment(ref opens); return opened.Task; }
         using var cancellation = new CancellationTokenSource();
 
-        var cancelled = templates.CopyAsync(Site, OpenOnce, Copy, cancellation.Token);
+        var cancelled = templates.CopyAsync(Site, App, OpenOnce, Copy, cancellation.Token);
         cancellation.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => cancelled);
         opened.SetResult(new Template());
-        await templates.CopyAsync(Site, OpenOnce, Copy, CancellationToken.None);
+        await templates.CopyAsync(Site, App, OpenOnce, Copy, CancellationToken.None);
 
         Assert.Equal(1, opens);
     }
@@ -116,8 +134,8 @@ public sealed class SiteTemplatesTests
         var opens = new List<Uri>();
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
-            templates.CopyAsync(Site, () => throw new InvalidOperationException("Opened."), Copy, new CancellationToken(canceled: true)));
-        await templates.CopyAsync(Site, () => Open(opens, Site), Copy, CancellationToken.None);
+            templates.CopyAsync(Site, App, () => throw new InvalidOperationException("Opened."), Copy, new CancellationToken(canceled: true)));
+        await templates.CopyAsync(Site, App, () => Open(opens, Site), Copy, CancellationToken.None);
 
         Assert.Single(opens);
     }
@@ -128,14 +146,14 @@ public sealed class SiteTemplatesTests
         var templates = new SiteTemplates<Template>(Lifetime, new Clock());
         var opened = new TaskCompletionSource<Template>();
         using var cancellation = new CancellationTokenSource();
-        var cancelled = templates.CopyAsync(Site, () => opened.Task, Copy, cancellation.Token);
+        var cancelled = templates.CopyAsync(Site, App, () => opened.Task, Copy, cancellation.Token);
         cancellation.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => cancelled);
 
         // Away from the test's synchronization context, where all that waits for the open has run once this returns.
         await Task.Run(() => opened.SetException(new InvalidOperationException()));
         var opens = new List<Uri>();
-        await templates.CopyAsync(Site, () => Open(opens, Site), Copy, CancellationToken.None);
+        await templates.CopyAsync(Site, App, () => Open(opens, Site), Copy, CancellationToken.None);
 
         Assert.Single(opens);
     }
@@ -160,7 +178,7 @@ public sealed class SiteTemplatesTests
         }
 
         await Task.WhenAll(Enumerable.Range(0, 8)
-            .Select(_ => Task.Run(() => templates.CopyAsync(Site, () => Task.FromResult(new Template()), SlowCopy, CancellationToken.None))));
+            .Select(_ => Task.Run(() => templates.CopyAsync(Site, App, () => Task.FromResult(new Template()), SlowCopy, CancellationToken.None))));
 
         Assert.False(overlapped);
     }
@@ -172,8 +190,8 @@ public sealed class SiteTemplatesTests
         var opens = new List<Uri>();
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            templates.CopyAsync<Copied>(Site, () => Open(opens, Site), _ => throw new InvalidOperationException(), CancellationToken.None));
-        await templates.CopyAsync(Site, () => Open(opens, Site), Copy, CancellationToken.None);
+            templates.CopyAsync<Copied>(Site, App, () => Open(opens, Site), _ => throw new InvalidOperationException(), CancellationToken.None));
+        await templates.CopyAsync(Site, App, () => Open(opens, Site), Copy, CancellationToken.None);
 
         Assert.Single(opens);
     }

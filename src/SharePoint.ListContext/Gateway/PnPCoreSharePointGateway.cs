@@ -51,7 +51,7 @@ internal sealed class PnPCoreSharePointGateway(Func<IPnPContextFactory> contextF
         // sending no request.
         var factory = contextFactory();
         var provider = PnPContextTemplates.ProviderOf(factory);
-        var idle = IdleSites.GetValue(metadataScope, _ => new(PnPContextTemplates.Lifetime, MostIdle, TimeProvider.System));
+        var idle = IdleSites.GetValue(metadataScope, scope => new(PnPContextTemplates.Lifetime, MostIdle, scope.Clock));
         var opened = await idle.TakeAsync(site, provider, OpenAsync).ConfigureAwait(false);
         var connection = new SiteConnection(this, idle, OpenAsync, opened);
         if (!_sites.TryAdd(site, connection))

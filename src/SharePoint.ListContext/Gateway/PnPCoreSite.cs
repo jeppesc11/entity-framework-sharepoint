@@ -36,13 +36,14 @@ internal sealed class PnPCoreSite(PnPContext context) : IDisposable
     /// <summary>
     /// Keeps a list loaded with <see cref="ListProperties"/> through the context, if its fields and content types came back: a list without
     /// them would yield an empty schema, which the metadata cache would keep. One without them is loaded again by id when first used.
+    /// It takes the place of the one that was loaded before it, whose columns may have changed since.
     /// </summary>
     public void Loaded(IList list)
     {
         if (list.IsPropertyAvailable(l => l.Fields) && list.Fields.Requested &&
             list.IsPropertyAvailable(l => l.ContentTypes) && list.ContentTypes.Requested)
         {
-            _lists.TryAdd(list.Id, list);
+            _lists[list.Id] = list;
         }
     }
 
