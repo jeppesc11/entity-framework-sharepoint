@@ -271,7 +271,8 @@ public abstract class ListContext : IDisposable, IAsyncDisposable
     /// </exception>
     /// <exception cref="InvalidChangeException">
     /// A change is wrong, and the application can correct it, with another value or by registering it in another way; nothing was sent. The model alone tells of some: an Add of an Entity
-    /// whose <c>Id</c> is set, or an Update or a Remove of one without; two changes for one item that are not one; an Update's or permanent delete's Item Version that is unknown; an
+    /// whose <c>Id</c> is set, or an Update or a Remove of one without; an object registered as the Entity that its class is derived from, though that class is an Entity with another List;
+    /// two changes for one item that are not one; an Update's or permanent delete's Item Version that is unknown; an
     /// <c>Id</c> that was changed after its Entity was read or saved; an Update of every column of an Entity that was read only partly; a folder or a document set to be deleted permanently without
     /// <c>recursive: true</c>; a navigation that points at another item than the id or key property the change writes (navigations are never saved; one that agrees, or is null, is
     /// ignored); an Add whose lookup navigation has no id property to be written from; or an Update naming a system column. The List's schema tells of the others: a required column left

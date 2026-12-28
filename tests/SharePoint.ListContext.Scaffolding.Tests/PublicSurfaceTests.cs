@@ -31,6 +31,16 @@ public sealed partial class PublicSurfaceTests
             exported);
     }
 
+    /// <summary>What a program catches, its own tests have to be able to throw.</summary>
+    [Fact]
+    public void Every_public_exception_has_a_public_constructor()
+    {
+        var exceptions = typeof(Scaffolder).Assembly.GetExportedTypes().Where(type => type.IsAssignableTo(typeof(Exception))).ToList();
+
+        Assert.NotEmpty(exceptions);
+        Assert.All(exceptions, type => Assert.NotEmpty(type.GetConstructors()));
+    }
+
     /// <summary>
     /// The names of the types, here and in the tests of the main library, do not tell what is in them. .NET compares that with the last release, and says nothing if it is turned
     /// off, or has nothing to compare with.

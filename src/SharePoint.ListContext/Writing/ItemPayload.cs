@@ -78,8 +78,8 @@ internal static class ItemPayload
     /// </summary>
     private static Refusal.OfChange? WrittenTwice(PendingChange change, ListSchema schema, Uri site, SiteTimeZone? zone)
     {
-        // Two lookups can share an id property, which is one property all the same. A column that the List lacks is not written, or refused for that.
-        var twice = change.Columns.Of(change.Model, schema).Distinct()
+        // A column that the List lacks is not written, or refused for that.
+        var twice = change.Columns.Of(change.Model, schema)
             .Where(c => schema.FindColumn(c.ColumnName) is not null)
             .GroupBy(c => c.ColumnName, StringComparer.Ordinal)
             .FirstOrDefault(properties => properties.Count() > 1);

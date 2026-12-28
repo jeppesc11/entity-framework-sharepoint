@@ -198,7 +198,8 @@ This tells that the query can be translated, and into what, but not what it find
 |---|---|
 | On one List: filters, order, `Take`, `Select`, and the id that a lookup holds, as in `o.CustomerId == 7` | Its CAML |
 | With `Include(o => o.Customer)`, `o.Customer!.City` or `o.Customer == null`, which SharePoint joins | An `InvalidOperationException`: it has to read the other List's columns, and says that no SharePoint gateway is configured |
-| With a filter on an enum, on a `DateOnly`, or on an `int` that is neither the item's id nor a lookup's, such as a person's | The same: it has to read the column's type |
+| With a filter on an enum, on a `DateOnly`, on an `int` that is neither the item's id nor a lookup's, such as a person's, or on a lookup that your class holds as a value, as in `p.Supplier == null` | The same: it has to read the column's type |
+| With a filter on [a column that only some Sites have](sites.md#sites-that-are-not-quite-alike), or an order by it | The same: it has to read whether the Site has the column. A query that only reads the column has its CAML |
 | That cannot be translated, as with `Trim()` or a method of your own in a filter, also in a join | A `NotSupportedException` |
 
 If you scaffolded with `--no-onconfiguring`, the context names no Site, and creating it fails until each Site Role has an address. Any will do, since nothing is sent there:
