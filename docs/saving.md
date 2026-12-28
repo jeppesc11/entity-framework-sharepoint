@@ -175,7 +175,7 @@ the object that you registered, its `PropertyName` the property that is wrong, s
 **No message of the library, and no line of its log, quotes what an item holds**, since a key can be somebody's e-mail address. They have the property, the column and the id
 of the item.
 
-**What no value can correct is an `InvalidOperationException` of another kind**: a context that is not set up, since `AddListContext`, `AddPnPCore` or the sign-in
+**If no other value would help, you get a plain `InvalidOperationException`**: for a context that is not set up, since `AddListContext`, `AddPnPCore` or the sign-in
 is missing, a save that is running already, a change whose [outcome is unknown](#when-no-answer-arrives), and a column that the List lacks, that the library does not write, or that the
 List requires and your class does not have. An `InvalidChangeException` is an `InvalidOperationException` too, so a `catch` of that gets both.
 
@@ -202,8 +202,8 @@ catch (SaveChangesException failure)
 | `Outcome` | What happened |
 |---|---|
 | `Succeeded` | SharePoint made the change. |
-| `Failed` | SharePoint refused it. `Error` has its `StatusCode`, `Code` and `Message`, and the `RequestId` by which Microsoft's support can find it. `IsVersionConflict` tells whether it was because someone else changed the item. |
-| `NotSent` | It was never sent: a Site of the save could not be opened, no connection could be made, a batch before it got no answer, SharePoint throttles your application, the library does not work with your version of PnP.Core, or the save was cancelled. |
+| `Failed` | SharePoint refused it. `Error` has its `StatusCode`, `Code` and `Message`, and the `RequestId` by which Microsoft's support can find it. `IsVersionConflict` tells whether it was because someone else changed the item. If its status is 429 or 503, SharePoint [throttles your application](production.md#when-sharepoint-is-busy), and nothing is wrong with the change. |
+| `NotSent` | It was never sent: a Site of the save could not be opened, no connection could be made, a batch before it got no answer, SharePoint throttled your application until the time was up for it or for a batch before it, the library does not work with your version of PnP.Core, or the save was cancelled. |
 | `Unknown` | [SharePoint's answer never arrived, or does not tell](#when-no-answer-arrives), so nobody knows whether it made the change. |
 
 **`Error.Message` has SharePoint's own words, which may quote the values that you save.** So the message of the `SaveChangesException` does not have them, nor does the text of a
@@ -254,7 +254,7 @@ If your application itself stops half-way, nothing does that for it. What it lea
 
 ## When somebody else was faster
 
-If somebody else changed the item since you read it, your update is refused, and nothing is overwritten. So it is if they saved at the very same moment. The check is for the
+If somebody else changed the item since you read it, your update is refused, and nothing is overwritten. The same happens if you both save at the very same moment. The check is for the
 whole item, whichever column they changed. It also holds for permanent deletes, but not for the recycle bin, from where an item can be restored.
 
 To go on, read the item again. That gives you another object, with what somebody else saved:
@@ -358,12 +358,18 @@ answers a client expects:
 | A change with `IsVersionConflict` | `412 Precondition Failed` |
 | A change whose `Error.StatusCode` is `404`, or `400` for a `Remove` | `404 Not Found`: the item is not there |
 | A `Remove` whose `Error.Code` starts with `-2130575166` | `409 Conflict`: other items point at this one, by a lookup with [*Restrict delete*](#when-a-customer-is-removed) |
+| A change whose `Error.Code` starts with `-2130575169` | `409 Conflict`: another item has the value that has to be unique |
+| A change whose `Error.Code` starts with `-2130575159` | `400 Bad Request`: no customer has that id, and the lookup [enforces its relationship](#when-a-customer-is-removed) |
+| A `ThrottledException`, from a query or as the `InnerException` of a save | `503 Service Unavailable`, with its `RetryAfter`, if it has one, as the `Retry-After` header |
+| A change that is `Unknown` | `500 Internal Server Error`. Do not have the client send an `Add` again: [it may have been made](#when-no-answer-arrives) |
+| Any other change that is `NotSent` | `500 Internal Server Error`. It was not made, so the client can send it again |
 | An `InvalidChangeException` whose `PropertyName` is one that the client is to send, also if it left it out, as it may the `Version` | `400 Bad Request` |
 | Any other `InvalidOperationException`, also an `InvalidChangeException` | `500 Internal Server Error`: the client can do nothing about it |
+| Any other change that `Failed` | `500`, or `400` if your code can tell that the value was wrong: [`Error` says why](#what-sharepoint-refuses) |
 
 The messages of these exceptions are for you, and not for the client: they name the List and its Site.
 
-Give each request a context of its own, as a scoped service is: a second save on one context while the first runs is refused.
+Give each request [a context of its own](querying.md#what-a-query-can-do), as a scoped service is: a second save on one context while the first runs is refused.
 
 What an Entity holds of its columns can be returned as JSON, and received, also a hyperlink, a term and what a lookup shows: [Scaffolding](scaffolding.md#as-json) shows how that
 looks. A hyperlink that arrives without its `url`, or a term without its `termId`, is refused in the save, and not taken for an empty column.
@@ -374,7 +380,7 @@ A context knows the version of every item that it read or added. For any other o
 has its version, as above, or you overwrite on purpose.
 
 An object stays the item that it was read or saved as. If you give it another `Id`, an update is refused, as Entity Framework refuses to change a key: make a new object for
-another item. So it is with an overwrite or a remove if you use one object for several items, and give it another `Id` before each: only the last would be left.
+another item. The same goes for an overwrite or a remove if you use one object for several items, and give it another `Id` before each: only the last would be left.
 
 It also stays an item of the List that it was read from. If that List was deleted and made again since, or another List has the title that your model names, the same `Id` may be somebody
 else's item there. So an update or a remove is refused, also with `overwrite: true`: read the item again. **An object from a form cannot be told apart**: it is saved to the item that has its
@@ -417,7 +423,7 @@ again by themselves. Any other context saves as before. The one that made them s
 3. If it was not made, make it again, for an update on the object that you just read.
 
 In a web application the context is gone once its request has ended, and nothing is registered any more. Only the first step is left then: look the item up, by the id that
-[the log](production.md#what-the-log-says) has or by its key, and make the change again if it was not made.
+[the log](production.md#of-a-save) has or by its key, and make the change again if it was not made.
 
 If no connection could be made at all, as when the network is down, nothing has left. The changes are `NotSent` then, and the next save sends them.
 
@@ -425,7 +431,7 @@ The `InnerException` of the `SaveChangesException` says why there was no answer,
 Before you set a shorter one, read [what to do with little time](production.md#with-little-time). It says so too if you cancelled the save, or if another Site of it failed for a
 reason of its own: these changes are the ones that you have to look up.
 
-Some answers do not tell either, and the `InnerException` says what came:
+Sometimes an answer comes that does not tell whether the change was made. The `InnerException` says what came:
 
 - **For a whole batch**, any error that is no refusal, such as a 500, a 504, or a 503 that does not say how long to wait. A gateway between your application and SharePoint may
   answer so when it has lost the connection to SharePoint. All changes of the batch are `Unknown` then.

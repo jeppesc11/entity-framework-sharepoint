@@ -182,7 +182,8 @@ public sealed class UnsupportedOperatorTests
         }
     }
 
-    /// <summary>The guides give an application what to write instead, which it may well have as a method of its own, under the name that it knows from Entity Framework.</summary>
+    /// <summary>The guides give an application what to write instead, which it may well have as a method of its own, under the name that it knows from Entity Framework. It may take a <c>Func</c> too, and count in memory.</summary>
+    /// <remarks>0.1.1 had none of the library's, so an application that has these must still build with the next version.</remarks>
     [Theory]
     [InlineData("await orders.CountAsync()")]
     [InlineData("await orders.CountAsync(token)")]
@@ -190,6 +191,14 @@ public sealed class UnsupportedOperatorTests
     [InlineData("await orders.Where(o => o.Total > 1).CountAsync(o => o.Id > 5, token)")]
     [InlineData("await orders.Select(o => o.Stage).ToHashSetAsync()")]
     [InlineData("await orders.MaxAsync(o => o.Total, token)")]
+    [InlineData("await orders.AllAsync(o => o.Id > 1)")]
+    [InlineData("await context.Orders.AllAsync(o => o.Id > 1, token)")]
+    [InlineData("await orders.OrderBy(o => o.Id).SumAsync(o => o.Total ?? 0, token)")]
+    [InlineData("await orders.ToArrayAsync()")]
+    [InlineData("await context.Orders.Include(o => o.Customer).ToArrayAsync(token)")]
+    [InlineData("await orders.ToDictionaryAsync(o => o.Id)")]
+    [InlineData("await context.Orders.ToDictionaryAsync(o => o.Id, token)")]
+    [InlineData("orders.TagWith(\"The dashboard\")")]
     public void A_method_of_the_applications_own_wins_over_the_error(string call)
     {
         const string Own = """
@@ -216,6 +225,20 @@ public sealed class UnsupportedOperatorTests
 
                 public static async Task<TResult?> MaxAsync<T, TResult>(this IListQueryable<T> query, Expression<Func<T, TResult>> selector, CancellationToken cancellationToken = default) =>
                     (await query.Select(selector).ToListAsync(cancellationToken)).Max();
+
+                public static async Task<bool> AllAsync<T>(this IListQueryable<T> query, Func<T, bool> predicate, CancellationToken cancellationToken = default) =>
+                    (await query.ToListAsync(cancellationToken)).All(predicate);
+
+                public static async Task<double> SumAsync<T>(this IListQueryable<T> query, Func<T, double> selector, CancellationToken cancellationToken = default) =>
+                    (await query.ToListAsync(cancellationToken)).Sum(selector);
+
+                public static async Task<T[]> ToArrayAsync<T>(this IListQueryable<T> query, CancellationToken cancellationToken = default) =>
+                    [.. await query.ToListAsync(cancellationToken)];
+
+                public static async Task<Dictionary<TKey, T>> ToDictionaryAsync<T, TKey>(this IListQueryable<T> query, Func<T, TKey> key, CancellationToken cancellationToken = default)
+                    where TKey : notnull => (await query.ToListAsync(cancellationToken)).ToDictionary(key);
+
+                public static IListQueryable<T> TagWith<T>(this IListQueryable<T> query, string tag) => query;
             }
             """;
 

@@ -32,8 +32,8 @@ own may be lifted one day.
 | Queries are asynchronous | Library | `ToList()` and `foreach` throw | [`ToListAsync`](#what-a-query-can-do) |
 | A filter asks of a hyperlink, a term or a `LookupItemValue?` only whether it is `null` | Library | Refused | [Compare in memory](#filters) |
 | More than one relationship away, as in `o.Customer!.Country!.Title`, a filter takes only text, through lookups with one value | Library | Refused | [Find the ids first](#related-items) |
-| A filter has the library [find related items first](#related-items) across one relationship | Library | Refused | [Find the others' ids yourself](#finding-related-items-yourself) |
-| A condition for which the library [finds related items first](#related-items) is joined by `\|\|` only to others on the same item, as `o.Customer == null` is, or on its id, as `o.CustomerId == 7` | Library | Refused | [`&&`, or the ids](#related-items) |
+| In one query, the library [finds related items first](#related-items) across one relationship only | Library | Refused | [Find the others' ids yourself](#finding-related-items-yourself) |
+| Where the library [finds related items first](#related-items), `\|\|` can only join conditions on that same related item: on its columns, on its id (`o.CustomerId == 7`), or on whether it is there (`o.Customer == null`) | Library | Refused | [`&&`, or the ids](#related-items) |
 | One `Any` with a condition on the items of a lookup with several values, without `!` | Library | Refused | [Find the ids first](#lookups-with-several-values) |
 | 1,500 related items found first, if the query is ordered, or 500 by a lookup with several values | Library | Refused once there are more | [Order in memory](#in-order-with-many-related-items) |
 | A relationship goes one way, and there is no lazy loading | Library | A customer has no `Orders`, and `Customer` is `null` | [Query the orders, or `Include`](#related-items) |
@@ -50,6 +50,10 @@ own may be lifted one day.
   it, or the `Select` returns both the order and its customer. An empty column does not end the query: see [what it gives](#empty-values-in-a-select).
 - C# makes a `Select` of a `let`, so a query on a List takes none: write what it stands for where it is used. On the items of a lookup with several values, inside the one
   `Select`, it works.
+- **Keep a context for one piece of work, such as one web request, and dispose it.** It remembers what it has read, and a change that failed stays registered until
+  [you deal with it](saving.md#what-is-refused). In a background service, or in Blazor Server, where a scope lasts for hours, inject `IListContextFactory<SalesContext>`, and
+  make one for each piece of work: `await using var context = factory.Create();`. That costs little: a new context [takes over the connection](#seeing-what-is-sent) of the
+  one before.
 - You can start several queries at the same time on one context, as with `Task.WhenAll`. To run those on one Site in parallel, give each a context of its own.
 - For what LINQ cannot say here, there is [CAML of your own](files.md#caml-of-your-own).
 
@@ -108,8 +112,8 @@ The compiler refuses the common ones (CS0619), and says what to write instead: `
 `ExecuteUpdate`, `ExecuteDelete` and `Include("Customer")`. After another, such as `SkipWhile`, `ToListAsync` does not compile: its type arguments cannot be inferred (CS0411), or it is not
 found (CS1061). On .NET 10, the error may name `AsyncEnumerable.ToListAsync`.
 
-If you write one of the asynchronous ones yourself, such as a `CountAsync` that counts in memory, have it take an `IListQueryable<T>`: the compiler then uses yours. If it takes an
-`IQueryable<T>`, you still get the error.
+If you write one of the asynchronous ones yourself, such as a `CountAsync` that counts in memory, have it take an `IListQueryable<T>`: the compiler then uses yours, also in place of the
+library's `ToArrayAsync` and `ToDictionaryAsync`. If it takes an `IQueryable<T>`, you still get the error.
 
 **Join, LeftJoin, RightJoin, GroupJoin**: follow the relationship, with `Include`, `ThenInclude` or a related column. [Those are left joins](#related-items), and [others are
 possible](#inner-and-right-joins).
@@ -125,8 +129,8 @@ foreach (var stage in open.GroupBy(o => o.Stage))
 ```
 
 On .NET 10, you can also write `await query.AsAsyncEnumerable().CountAsync()`: after `AsAsyncEnumerable`, .NET has methods like these itself, and runs them in memory. If you
-only need to know whether there is one, use `AnyAsync`. It fetches nothing that you `Include`, runs no `Select`, and asks for no order, so it answers also where [the
-order](#the-limits) would be refused.
+only need to know whether there is one, use `AnyAsync`. It fetches nothing that you `Include`, and runs no `Select`. It asks SharePoint for no order either, so it
+also answers on [a large List](#large-lists) where the order would throw.
 
 **Last**: order it the other way, and take the first: `context.Orders.OrderByDescending(o => o.Id).FirstOrDefaultAsync()`.
 
@@ -189,7 +193,7 @@ Call `AsListQueryable()` on the query first, or declare it as an `IListQueryable
   find both.
 - `string.IsNullOrEmpty(o.Title)` works, and `!` before it. `string.IsNullOrWhiteSpace` is refused, since CAML has nothing for a text of spaces alone.
 - A text that was cut after 20 characters may end in half an emoji. The error names the property and the character, such as
-  `U+D83D`, and not the text. So it is with other characters that no query can carry, such as the line break `U+000B` that Word makes. A save carries that one, but no half emoji.
+  `U+D83D`, and not the text. The same goes for other characters that no query can carry, such as the line break `U+000B` that Word makes. A save carries that one, but no half emoji.
 - `NaN` and infinity, which no column holds, are refused. Leave the condition out where there is no limit.
 - Any column can be compared with `null`, to find the items where it is empty, whatever its type. Otherwise an empty one counts as `null` does in C#: `o.Stage != "Closed"` finds
   the orders without a stage too, and `o.Customer!.City != "Aarhus"` those without a customer, while `o.DueDate < limit` leaves out those without a date.
@@ -200,10 +204,10 @@ Call `AsListQueryable()` on the query first, or declare it as an `IListQueryable
 - A column with several values is asked [whether it holds one, one of some, or any](#lookups-with-several-values).
 - For each of several values that are known before the query runs, such as the words in a search box, ask with `Any` or `All`, as in the first sample below. The condition can be
   any that a filter can have, and use several properties of each value: `pairs.Any(p => o.Stage == p.Stage && o.Customer!.City == p.City)`. For no values, `Any` finds nothing
-  and `All` everything, as in C#. Each word [is a condition](#many-conditions). An empty word [is in every text](#filters), so leave empty ones out before
-  you ask with `Any`.
+  and `All` everything, as in C#. Each word [is a condition](#many-conditions). An empty word is in every text, so leave empty ones out before you ask
+  with `Any`.
 - For "none of these", write `!` before `Contains` on a list, as in the second. It finds the orders without a stage too, unless there is a `null` in the list. Each value
-  [is a condition](#many-conditions) there:
+  counts as [two conditions](#many-conditions) there:
 
 ```csharp
 var words = "chairs lamps".Split(' ', StringSplitOptions.RemoveEmptyEntries);
@@ -516,7 +520,8 @@ For every query of a context, call `options.AllowIncrementalResultsByDefault(fal
 **If your application has many users, do that for every query, once the columns that you filter by have an index.** From the day that a List has more than 5,000 items, a filter
 without one then throws, and nothing tells you before: the warning above is about orders only. It is worth it, since SharePoint counts the requests of all of them
 [together](production.md#what-requests-cost), and when it has the application wait, they all wait: one search without an index, on a List of a million items, takes 200
-requests. [The log](#seeing-what-is-sent) warns of a query that takes more than 20.
+requests. [The log](production.md#of-a-query) warns of a query that takes more than 20. A query that is to read so much on purpose, such as an export, says so itself:
+`context.Orders.AllowIncrementalResults().ToListAsync()`.
 
 ## Seeing what is sent
 

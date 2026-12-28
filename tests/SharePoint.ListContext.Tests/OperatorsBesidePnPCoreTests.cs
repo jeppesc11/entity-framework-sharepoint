@@ -94,7 +94,7 @@ public sealed class OperatorsBesidePnPCoreTests
     public void Only_AsListQueryable_is_offered_on_a_query_of_another_library()
     {
         var offered = typeof(ListQueryableExtensions).GetMethods(BindingFlags.Public | BindingFlags.Static)
-            .Where(m => !typeof(IListQueryable<object>).IsAssignableFrom(ReceiverOf(m)));
+            .Where(m => !typeof(IListQueryableBase<object>).IsAssignableFrom(ReceiverOf(m)));
 
         Assert.Equal([nameof(ListQueryableExtensions.AsListQueryable)], offered.Select(m => m.Name));
         Assert.NotNull((Func<PnPContext, Task>)PnPCoresOperatorsStayPnPCores);

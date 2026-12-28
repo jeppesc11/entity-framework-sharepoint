@@ -90,7 +90,7 @@ public sealed class AddEntitiesTests(CrossSites sites, ITestOutputHelper output)
 
         var refused = Assert.Single(error.Changes);
         Assert.Equal(ChangeOutcome.Failed, refused.Outcome);
-        Assert.Contains("SPDuplicateValuesFoundException", refused.Error!.Code);
+        Assert.Equal("-2130575169, Microsoft.SharePoint.SPDuplicateValuesFoundException", refused.Error!.Code);
         var found = await again.Notes.SingleAsync(n => n.Code == key);
         Assert.Equal((first.Id, "First try"), (found.Id, found.Title));
     }

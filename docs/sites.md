@@ -5,7 +5,8 @@ model works for every Site with the same Lists.
 
 A Site Role is bound to the first of these that names a Site for it:
 
-1. What you say when you create the context: `factory.Create(sites => sites.BindSiteRole("Sales", sweden))`.
+1. What you say when you create the context: `factory.Create(sites => sites.BindSiteRole("Sales", sweden))`. The `factory` is an
+   `IListContextFactory<SalesContext>`, which `AddListContext` registers, and which you inject.
 2. The configuration that your application registers the context with: `AddListContext<SalesContext>(section)`.
 3. What it says in code when it registers it: `AddListContext<SalesContext>(sites => sites.BindSiteRole("Sales", sweden))`.
 4. What the context says itself, in `OnConfiguring`: the Site you scaffolded from.
@@ -212,8 +213,8 @@ public sealed class SalesSites(IListContextFactory<SalesContext> scaffolded, ILi
 ## Relating Lists on different Sites
 
 No lookup column can do it, but the model can match a column of one List with a column of the other. [Your own code](scaffolding.md#your-own-code) relates an order to its product
-on the hub that way. `Include`, `Select` and `Where` then follow it like any other relationship, though the library reads the two Lists in a query each, and
-[a filter across it](querying.md#related-items) has to stand by itself.
+on the hub that way. `Include`, `Select` and `Where` then follow it like any other relationship, though the library reads the two Lists in a query each. You
+can join [a filter across it](querying.md#related-items) to others with `&&`, but not with `||`.
 
 ## Addresses that others can change
 
@@ -228,5 +229,5 @@ How the text begins is not enough: `https://contoso.sharepoint.com@example.com/s
 An address without `https` is refused when you create the context, since the access token would go out unencrypted.
 
 An address that is not a Site's, or one that the app has no access to, fails the first query with PnP.Core's `SharePointRestServiceException`. That says only "SharePoint Rest service
-exception", but the line in [the log](querying.md#seeing-what-is-sent) has the Site and the status, such as 404. A save throws a `SaveChangesException` in which every change is
+exception", but the line in [the log](production.md#of-a-query) has the Site and the status, such as 404. A save throws a `SaveChangesException` in which every change is
 `NotSent`, with that as its `InnerException`.

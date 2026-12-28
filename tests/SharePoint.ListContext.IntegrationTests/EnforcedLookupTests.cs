@@ -142,7 +142,7 @@ public sealed class EnforcedLookupTests(CrossSites sites, ITestOutputHelper outp
         static void AssertInvalidLookup(IEnumerable<ItEnforcedOrder> orders, IReadOnlyList<ChangeResult> refused)
         {
             Assert.Equal(orders, refused.Select(change => change.Entity));
-            Assert.All(refused, change => Assert.Contains("SPInvalidLookupValuesException", change.Error!.Code));
+            Assert.All(refused, change => Assert.Equal("-2130575159, Microsoft.SharePoint.SPInvalidLookupValuesException", change.Error!.Code));
         }
     }
 

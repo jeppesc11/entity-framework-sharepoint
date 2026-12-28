@@ -7,6 +7,9 @@ says what to do.
 
 | What you see | What to do |
 |---|---|
+| `ArgumentNullException`: "(Parameter 'certificate')", when the application starts | The certificate is not in the store of the user that the application runs as. [Install it there](sign-in.md#with-a-certificate), or [take it from somewhere else](sign-in.md#a-certificate-from-somewhere-else) |
+| `MsalServiceException`, or another that begins with `Msal`: "AADSTS" | Nobody could sign in, so SharePoint was not asked. The message has Microsoft's code, which begins with `AADSTS`, and says why. See first whether the certificate has expired |
+| `HttpRequestException` | No connection could be made, or it broke: look at the network, DNS and the proxy. You can run a query again. For a save, look at [the outcome of each change](saving.md#what-sharepoint-refuses) |
 | `SharePointRestServiceException`: "SharePoint Rest service exception" | SharePoint refused a request, and the log has the status. 401 or 403: look at the certificate, and at [the permission](sign-in.md#which-permission). 404: [there is no Site at the address](sites.md#if-the-address-is-wrong). 500 and above: try again |
 | `CsomServiceException` | SharePoint refused the query itself. The `Error` of the exception has SharePoint's words, and Microsoft's support can find it by the id of the request in the log |
 | `ThrottledException`: "SharePoint throttles the application" | Wait as long as `RetryAfter` says, and [send less](#what-requests-cost) |
@@ -16,10 +19,13 @@ says what to do.
 | `InvalidOperationException`: "does not exist on Site", or "has no such column" | Somebody changed the Lists, or the access to them. [`ValidateModelAsync`](sites.md#sites-that-are-not-quite-alike) names all that differs |
 | `InvalidOperationException`: "cannot hold null", or "more than one item with the same key" | An item is not as your classes expect. The message names it, or its List |
 | `InvalidOperationException`: "SharePoint's answer", and "is missing" | Something on the way [emptied the answer](#an-answer-without-the-result). Try again |
-| `SaveChangesException` | Its message has a line for each change, with [its outcome](saving.md#what-sharepoint-refuses). If all are `NotSent`, its `InnerException` says why, and is mostly one of those above |
+| `SaveChangesException` | Its message has a line for each change, with [its outcome](saving.md#what-sharepoint-refuses). If it has an `InnerException`, that says why, and is mostly one of those above |
 | `InvalidChangeException` | [The library refused a change](saving.md#what-is-refused) and sent nothing. The message says what to correct |
 
-Of the statuses, only the 404 has been tried on a tenant. The rest is tested with a simulated SharePoint.
+**If the sign-in fails**, a query throws what the sign-in threw, and a save has it as the `InnerException` of its `SaveChangesException`.
+
+**Not all of this has been tried on a tenant.** What has is the 404, a query and a change that SharePoint refuses, an order on a large List, and a List that is not there. The rest is
+tested with a simulated SharePoint. Nobody has tried a certificate that has expired.
 
 ## What the log says
 
@@ -50,7 +56,8 @@ A query on List Lists/Orders on Site https://contoso.sharepoint.com/sites/sales-
 - Three more lines at `Warning` tell of an order that [SharePoint will refuse](querying.md#large-lists) once the List has grown, of an item whose
   [key](scaffolding.md#your-own-code) has a character that no query can carry, and of a calculated column whose formula fails, with how many items it fails for and the first of
   them.
-- A query that is [refused](querying.md#the-limits) logs nothing.
+- A query that is [refused](querying.md#the-limits) before anything is sent logs nothing. One that is refused later, since it found
+  [too many related items](querying.md#in-order-with-many-related-items), is an `Error` with the type `NotSupportedException`.
 
 To see only what failed or was costly, set the category to `Warning`. If your application reads much on purpose, as an export does, let a query take more requests before the log
 warns of it:
@@ -135,7 +142,8 @@ An activity is called `query` and the List, or `save` and your context, and has 
 - With `AsAsyncEnumerable`, the activity lasts until your code has had the last item, with what your code does in between. The time in the log leaves that out. What your code
   sends in between does not belong to the query.
 - No tag has a value that you filter on or save, and none has the message of an exception.
-- A query that is [refused](querying.md#the-limits) has no activity.
+- A query that is [refused](querying.md#the-limits) can have an activity that failed, also where the log has no line: some are only refused once the library has begun with
+  them.
 
 ## When SharePoint is busy
 
@@ -153,12 +161,12 @@ for its answer when it leaves, so that a wait never cuts off what SharePoint is 
   [an Unknown Outcome](saving.md#when-no-answer-arrives), or has sent nothing if it was still opening the Site.
 - **An HTTP handler of your own did not pass the request on**: that is a `TimeoutException` too, and its message says so. SharePoint has not been asked anything then.
 
-Neither is an `OperationCanceledException`, so code that ignores a cancelled query misses neither. PnP.Core's `options.HttpRequests.Timeout`, in
+None of these is an `OperationCanceledException`, so code that ignores a cancelled query does not miss them. PnP.Core's `options.HttpRequests.Timeout`, in
 `AddPnPCore`, sets the limit: [a job can wait longer](sign-in.md#more-settings).
 
 **`AddListContext` takes .NET's resilience handlers, such as those of .NET Aspire, off `SharePointRestClient`**, the client that PnP.Core sends to SharePoint with. The standard
-one ends each try after 10 seconds, also that of a save which SharePoint is still working on. Put no other there that gives up or sends again. PnP.Core's options have the
-limits instead: the timeout above, and `options.HttpRequests.SharePointRest` for how often it tries again, which it does not after a 500 or 502.
+one ends each try after 10 seconds, also that of a save which SharePoint is still working on. Do not add another handler to that client that gives up, or that sends a request
+again. PnP.Core's options have the limits instead: the timeout above, and `options.HttpRequests.SharePointRest` for how often it tries again, which it does not after a 500 or 502.
 
 [Name your application](sign-in.md#more-settings) to be served first. [The Playground](../samples/SharePoint.ListContext.Playground/README.md#when-sharepoint-is-busy-slow-or-fails)
 lets you see it happen, with Dev Proxy.

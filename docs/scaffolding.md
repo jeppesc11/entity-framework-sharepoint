@@ -166,7 +166,8 @@ public partial class Order
 - **Choices** are text, since a choice such as `In progress` cannot be an enum member. In a class that you write yourself, an enum works for a column with one value, if every choice
   is a valid C# name, but you cannot order by it. If a choice is renamed, keep its old name with the same value, as in `enum Step { New = 1, Planned = 1, Closed = 2 }`: items
   from before still hold it. Both are then read as `Step.Planned`, a filter on that finds both, and a save writes the one that the column has.
-- **A calculated column** is read, filtered and ordered by like any other, and never written. A text of no characters is `null`, as in every other column of text.
+- **A calculated column** is read, filtered and ordered by like any other, and never written. A formula takes an empty column for 0, as in Excel: `=[Price]*2` gives 0 for a product
+  without a price, not `null`, and the day after a date that is empty is 31 December 1899. A text of no characters is `null`, as in every other column of text.
   So is one whose formula fails for the item, as `=[Price]/[Quantity]` does where the quantity is 0, and the log [warns of it](production.md#of-a-query). No filter finds
   that item by the column but `!= null`: neither `== null` nor `!= 5` does.
 - **Hyperlinks, terms, and lookups to a List that is not scaffolded** are small records of the library's. A `HyperlinkValue` has a `Url` and a `Description`, a `TermValue` a
@@ -244,7 +245,7 @@ Which other texts are one number, SharePoint decides by the language of the Site
 `Kærby` for `Kaerby` only on the English one. The order gets the product that SharePoint finds by its number. If there is a product for each way to write it, the order gets the one
 that is written as its own number is. A query that reads both ways to write a number may send one more request, to ask which of them a product has.
 
-Should SharePoint find a product by a number that the library cannot tell to be the same, the query fails, and says which product it is. So it is safest to write a number alike in
+SharePoint may find a product by a number that looks different to the library. Then the query fails, and says which product it is. So it is safest to write a number alike in
 both Lists.
 
 A number may have a character that no query can carry, such as the line break `U+000B` that Word makes. An order or a product with such a number counts as one

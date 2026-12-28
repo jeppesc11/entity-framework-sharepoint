@@ -10,7 +10,7 @@ Most of it is as you know it. This is what is not:
 | Overriding `SaveChangesAsync` to fill in who changed what, and when | You can override it, but an override cannot read what is registered. SharePoint fills in `Created`, `Author`, `Modified` and `Editor` [itself](saving.md#which-columns-are-written) |
 | `EnableRetryOnFailure`, `RetryLimitExceededException` | The library always waits and tries again [when SharePoint asks it to](production.md#when-sharepoint-is-busy), and a query throws a `ThrottledException` when it gives up. A save has it as the `InnerException` of its `SaveChangesException` |
 | `ToQueryString` | `await query.ToQueryPlanAsync()`, which [shows the CAML](querying.md#seeing-what-is-sent) of every request |
-| `LogTo`, `EnableSensitiveDataLogging` | The log's categories `SharePoint.Lists.Query` and `SharePoint.Lists.Save`. The values that you filter on are only there at `Debug` |
+| `LogTo`, `EnableSensitiveDataLogging` | [The log](production.md#what-the-log-says) has the categories `SharePoint.Lists.Query` and `SharePoint.Lists.Save`. The values that you filter on are only there at `Debug` |
 | `DbUpdateConcurrencyException` | A `SaveChangesException`, with a change whose `IsVersionConflict` is true |
 | Saving an order together with its new customer | Save the customer first, then set `CustomerId`: only the id is saved, never `Customer` |
 | `customer.Orders` | Relationships go one way: `context.Orders.Where(o => o.CustomerId == customer.Id)` |
@@ -42,7 +42,7 @@ Most of it is as you know it. This is what is not:
 | Lazy loading | `Include`, or the columns you need in a `Select` |
 | `FromSql` | None. Have [CAML of your own](files.md#caml-of-your-own) find the ids, through PnP.Core, and the library read the items |
 | The in-memory provider, or SQLite, in tests | None. [Put an interface of your own in between](testing.md), and try the queries on a test Site |
-| `AddDbContextFactory`, `IDbContextFactory<T>` | `AddListContext` registers both: the context, for each scope, and an `IListContextFactory<SalesContext>` |
+| `AddDbContextFactory`, `IDbContextFactory<T>` | `AddListContext` registers both: the context, for each scope, and an `IListContextFactory<SalesContext>`. Use the factory in a background service and in Blazor Server, as you do there |
 | Migrations | None: the library never creates or changes a List |
 
 ## Both in the same file

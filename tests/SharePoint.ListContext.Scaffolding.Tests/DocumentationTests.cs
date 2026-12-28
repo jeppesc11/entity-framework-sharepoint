@@ -236,6 +236,16 @@ public sealed partial class DocumentationTests : IDisposable
         Assert.Equal(builtFor.Order(StringComparer.Ordinal), named.Order(StringComparer.Ordinal));
     }
 
+    /// <summary>Whoever takes a release reads there which versions of .NET it has. So the guide names the version that is released next, and the README none, or they are wrong on that day.</summary>
+    [Fact]
+    public void What_you_can_count_on_says_that_dotnet_8_is_in_the_next_release_and_the_README_names_no_version_of_the_library()
+    {
+        var next = Version.Parse(XDocument.Load(Path.Combine(Guides.Repository, "src", "Directory.Build.props")).Descendants("VersionPrefix").Single().Value);
+
+        Assert.Contains($".NET 8 in {next.ToString(2)} too", Guides.Prose(Guides.Maintenance), StringComparison.Ordinal);
+        Assert.DoesNotMatch(@"\b0\.\d", Guides.Prose(Guides.Readme));
+    }
+
     /// <summary>
     /// Whoever knows Entity Framework leaves the <c>Update</c> out, and no error follows. So it is said before anybody has read, or copied, more than the first sample.
     /// </summary>
@@ -489,7 +499,7 @@ public sealed partial class DocumentationTests : IDisposable
         ["the items without a related one"] = "await context.Orders.Where(o => o.Product == null).ToListAsync();",
         ["One `Select`"] = "await context.Orders.Select(o => new { o.Title }).Select(o => o.Title).ToListAsync();",
         ["More than one relationship away"] = """await context.Shipments.Where(s => s.Orders!.Any(o => o.Customer!.City == "Aarhus")).ToListAsync();""",
-        ["is joined by"] = """await context.Orders.Where(o => o.Product!.Price > 5 || o.Title == "Chairs").ToListAsync();""",
+        ["can only join conditions"] = """await context.Orders.Where(o => o.Product!.Price > 5 || o.Title == "Chairs").ToListAsync();""",
         ["One `Any`"] = """await context.Shipments.Where(s => !s.Orders!.Any(o => o.Stage == "Planned")).ToListAsync();""",
         ["or 500 by a lookup with several values"] = """await context.Shipments.Where(s => s.Orders!.Any(o => o.Stage == "Planned")).OrderBy(s => s.Title).ToListAsync();""",
     };
@@ -692,6 +702,17 @@ public sealed partial class DocumentationTests : IDisposable
         orders.RefusesAdd = values => ((string)values["Title"]!).Length > 255 ? new SharePointError(400, null, "The text is too long.") : null;
 
         Assert.Equal(GuideSamples.PrintedByStoppedHalfway, await samples.RunAsync(samples.Statements.Single(), factory));
+    }
+
+    /// <summary>What the table leaves out reaches the client as a 500 that says nothing. SharePoint's codes are held by <c>EnforcedLookupTests</c> and <c>AddEntitiesTests</c>, on a tenant.</summary>
+    [Fact]
+    public void The_guide_has_an_answer_of_a_web_API_for_whatever_a_save_can_end_with()
+    {
+        var table = Guides.Text(Guides.Saving).Split("\n### In a web API\n")[1].Split("\n#")[0].Split('\n').Where(line => line.StartsWith("| A", StringComparison.Ordinal)).ToList();
+        string[] ends = [.. Enum.GetNames<ChangeOutcome>().Except([nameof(ChangeOutcome.Succeeded)]), nameof(ChangeResult.IsVersionConflict), nameof(ThrottledException), nameof(InvalidChangeException)];
+
+        Assert.All(ends, end => Assert.Contains(table, row => row.Split('|')[1].Contains($"`{end}`", StringComparison.Ordinal)));
+        Assert.All(table, row => Assert.Matches(@"^ `[45]\d\d( [A-Z][A-Za-z ]+)?`", row.Split('|')[2]));
     }
 
     [Fact]

@@ -128,16 +128,16 @@ public static class ListQueryableExtensions
 
     /// <summary>Runs the query and returns its Entities as an array.</summary>
     public static async Task<TEntity[]> ToArrayAsync<TEntity>(
-        this IListQueryable<TEntity> source,
+        this IListQueryableBase<TEntity> source,
         CancellationToken cancellationToken = default) =>
-        [.. await source.ToListAsync(cancellationToken).ConfigureAwait(false)];
+        [.. await ProviderOf(source).ToListAsync<TEntity>(source.Expression, cancellationToken).ConfigureAwait(false)];
 
     /// <summary>Runs the query and returns its Entities by a key of each. Two with the same key throw an <see cref="ArgumentException"/>, which names the two and not the key.</summary>
     /// <param name="source">The query.</param>
     /// <param name="keySelector">The key, e.g. <c>r => r.Id</c>. It is worked out in memory, so any method can be used.</param>
     /// <param name="cancellationToken">Cancels the query.</param>
     public static Task<Dictionary<TKey, TEntity>> ToDictionaryAsync<TEntity, TKey>(
-        this IListQueryable<TEntity> source,
+        this IListQueryableBase<TEntity> source,
         Func<TEntity, TKey> keySelector,
         CancellationToken cancellationToken = default)
         where TKey : notnull =>
@@ -149,7 +149,7 @@ public static class ListQueryableExtensions
     /// <param name="comparer">Tells which keys are the same, e.g. <see cref="StringComparer.OrdinalIgnoreCase"/>.</param>
     /// <param name="cancellationToken">Cancels the query.</param>
     public static Task<Dictionary<TKey, TEntity>> ToDictionaryAsync<TEntity, TKey>(
-        this IListQueryable<TEntity> source,
+        this IListQueryableBase<TEntity> source,
         Func<TEntity, TKey> keySelector,
         IEqualityComparer<TKey>? comparer,
         CancellationToken cancellationToken = default)
@@ -165,7 +165,7 @@ public static class ListQueryableExtensions
     /// <param name="elementSelector">What to have by the key, e.g. <c>r => r.Title</c>. It is worked out in memory too.</param>
     /// <param name="cancellationToken">Cancels the query.</param>
     public static Task<Dictionary<TKey, TElement>> ToDictionaryAsync<TEntity, TKey, TElement>(
-        this IListQueryable<TEntity> source,
+        this IListQueryableBase<TEntity> source,
         Func<TEntity, TKey> keySelector,
         Func<TEntity, TElement> elementSelector,
         CancellationToken cancellationToken = default)
@@ -182,7 +182,7 @@ public static class ListQueryableExtensions
     /// <param name="comparer">Tells which keys are the same, e.g. <see cref="StringComparer.OrdinalIgnoreCase"/>.</param>
     /// <param name="cancellationToken">Cancels the query.</param>
     public static async Task<Dictionary<TKey, TElement>> ToDictionaryAsync<TEntity, TKey, TElement>(
-        this IListQueryable<TEntity> source,
+        this IListQueryableBase<TEntity> source,
         Func<TEntity, TKey> keySelector,
         Func<TEntity, TElement> elementSelector,
         IEqualityComparer<TKey>? comparer,

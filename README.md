@@ -36,7 +36,7 @@ await context.SaveChangesAsync();
 - **Past 5,000 items in a List**, filter by an indexed column. Without that, any order but the id or one indexed column throws: [large Lists](docs/querying.md#large-lists).
 
 > [!NOTE]
-> This is version 0.1: its API may still change. One person maintains it: [what you can count on](docs/maintenance.md). It runs on .NET 8 and .NET 10 on Windows, Linux and macOS.
+> Until version 1.0, its API may still change. One person maintains it: [what you can count on](docs/maintenance.md). It runs on .NET 8 and .NET 10 on Windows, Linux and macOS.
 
 ## Get started
 
