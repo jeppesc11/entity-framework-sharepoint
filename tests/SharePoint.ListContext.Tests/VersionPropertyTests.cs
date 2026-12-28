@@ -101,6 +101,21 @@ public sealed class VersionPropertyTests
         Assert.False(context.TryGetVersion(new VersionedTask { Id = 1 }, out _));
     }
 
+    /// <summary>Nothing tells that an object from a form was an item of the List that was there before, as the guide to saving warns.</summary>
+    [Fact]
+    public async Task An_object_that_the_List_Context_has_not_read_is_saved_to_the_item_of_the_List_that_is_there_now()
+    {
+        var (gateway, before) = Fake();
+        gateway.DeleteList(before);
+        var now = gateway.AddList(Projects.CustomerSiteUrl, "Lists/Tasks").Column("Title", FieldType.Text).Row(1, ("Title", "Another"), ("owshiddenversion", 7));
+        await using var context = Context(gateway);
+
+        context.Tasks.Update(new VersionedTask { Id = 1, Version = 7, Title = "From a form" });
+        await context.SaveChangesAsync();
+
+        Assert.Equal("From a form", Assert.Single(now.Rows).Values["Title"]);
+    }
+
     [Fact]
     public async Task Recording_a_version_sets_the_mapped_version_property()
     {
@@ -108,7 +123,7 @@ public sealed class VersionPropertyTests
         await using var context = Context(gateway);
         var task = new VersionedTask { Id = 1, Version = 6 };
 
-        context.ItemVersions.Record(context.Model.GetEntity(typeof(VersionedTask)), task, itemId: 1, new ItemVersion(7));
+        context.ItemVersions.Record(context.Model.GetEntity(typeof(VersionedTask)), task, Guid.Empty, itemId: 1, new ItemVersion(7));
 
         Assert.Equal(7, task.Version);
         Assert.True(context.TryGetVersion(task, out var version));

@@ -50,6 +50,12 @@ internal static class ChangePlanner
         foreach (var (change, requestFor) in drafts)
         {
             var (site, list, schema) = metadata[change.Model];
+            if (change.Kind != ChangeKind.Add && context.ItemVersions.IsOfAnotherList(change.Entity, list.Id))
+            {
+                throw change.Refused(site, propertyName: null,
+                    "this List Context read or saved the object as an item of another List, which the List that is there now has replaced. The item with this id may be another there, so " +
+                    "read the item again, and change that object.");
+            }
 
             // A recycle or permanent delete writes no column, so an Entity mapping columns that cannot be written is removable.
             var (body, written) = change.WritesColumns

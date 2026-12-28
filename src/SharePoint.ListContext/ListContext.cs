@@ -256,8 +256,9 @@ public abstract class ListContext : IDisposable, IAsyncDisposable
     /// is enforced once the kept schema is read again.
     /// </para>
     /// <para>
-    /// If a List was deleted and made again since the library found it, its changes are <see cref="ChangeOutcome.Failed"/>, and the next save goes to the new List. An Update or a Remove names
-    /// its item by the id that it had in the old List, and in the new one that may be another item: discard it with <see cref="DiscardPendingChange"/>, and read the item again.
+    /// If a List was deleted and made again since the library found it, its changes are <see cref="ChangeOutcome.Failed"/>, and the next save goes to the new List, as it does if another List
+    /// has the title by now that the model names. There the id of an item that was read before may be another item's. So an Update or a Remove of an object that this List Context read or
+    /// saved as an item of the List before is refused, also with <c>overwrite: true</c>: discard it with <see cref="DiscardPendingChange"/>, and read the item again. An Add goes to the new List.
     /// </para>
     /// </summary>
     /// <param name="cancellationToken">
@@ -276,7 +277,7 @@ public abstract class ListContext : IDisposable, IAsyncDisposable
     /// A change is wrong, and the application can correct it, with another value or by registering it in another way; nothing was sent. The model alone tells of some: an Add of an Entity
     /// whose <c>Id</c> is set, or an Update or a Remove of one without; an object registered as the Entity that its class is derived from, though that class is an Entity with another List;
     /// two changes for one item that are not one; an Update's or permanent delete's Item Version that is unknown; an
-    /// <c>Id</c> that was changed after its Entity was read or saved; an Update of every column of an Entity that was read only partly; a folder or a document set to be deleted permanently without
+    /// <c>Id</c> that was changed after its Entity was read or saved; an Update or a Remove of an object that was read or saved as an item of a List that another has replaced since; an Update of every column of an Entity that was read only partly; a folder or a document set to be deleted permanently without
     /// <c>recursive: true</c>; a navigation that points at another item than the id or key property the change writes (navigations are never saved; one that agrees, or is null, is
     /// ignored); an Add whose lookup navigation has no id property to be written from; or an Update naming a system column. The List's schema tells of the others: a required column left
     /// empty, a value not among a Choice column's choices, a content type that the List does not have, an id of 0 or less for a lookup or a person, a value that no column holds or

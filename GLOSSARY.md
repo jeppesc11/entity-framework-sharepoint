@@ -111,7 +111,7 @@ An Add, Update or Remove registered on a List Context and not yet sent. Two Upda
 _Avoid_: Tracked change, dirty entity
 
 **Item Version**:
-The version SharePoint keeps for a list item (`owshiddenversion`, also its REST ETag), raised by every change. A query reads it, also for an item it reads through a Server Join, which projects it like a Projectable Column (verified against a live tenant). A version property mapped with `HasVersion` carries it, and what that holds counts: if it is empty, the version is unknown. For an Entity without one, the List Context remembers it per instance it read. An Update or permanent delete sends it, and SharePoint refuses the change if the item has moved on since. It is that of one item: an Update or permanent delete is refused too if the List Context read, added or updated the instance as another.
+The version SharePoint keeps for a list item (`owshiddenversion`, also its REST ETag), raised by every change. A query reads it, also for an item it reads through a Server Join, which projects it like a Projectable Column (verified against a live tenant). A version property mapped with `HasVersion` carries it, and what that holds counts: if it is empty, the version is unknown. For an Entity without one, the List Context remembers it per instance it read. An Update or permanent delete sends it, and SharePoint refuses the change if the item has moved on since. It is that of one item: an Update or permanent delete is refused too if the List Context read, added or updated the instance as another. If it did so as an item of a List that has been replaced since, every change of the instance but an Add is refused.
 _Avoid_: ETag (when the concept, not the header, is meant), row version
 
 **Version Conflict**:

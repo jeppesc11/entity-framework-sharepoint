@@ -312,6 +312,123 @@ public sealed class ListMadeAgainTests
         Assert.Equal("New", Assert.Single(await context.Tasks.ToListAsync()).Title);
     }
 
+    private static readonly Dictionary<string, Action<ListSet<TitledTask>, TitledTask>> Changes = new()
+    {
+        ["Update"] = (tasks, task) => tasks.Update(task, t => t.Title),
+        ["Update of every column"] = (tasks, task) => tasks.Update(task),
+        ["Update that overwrites"] = (tasks, task) => tasks.Update(task, t => t.Title, overwrite: true),
+        ["Remove"] = (tasks, task) => tasks.Remove(task),
+        ["Permanent Remove"] = (tasks, task) => tasks.Remove(task, permanently: true),
+    };
+
+    /// <summary>Each way to change an item, whether its List was deleted and made again or another has its title now, and how the application came by the object.</summary>
+    public static TheoryData<string, bool, string> ChangesOfAnItemOfTheListBefore()
+    {
+        var changes = new TheoryData<string, bool, string>();
+        foreach (var (how, isMadeAgain, from) in Changes.Keys.SelectMany(how => new[] { true, false }.SelectMany(again => new[] { "a query", "an Add", "an Update" }.Select(from => (how, again, from)))))
+        {
+            changes.Add(how, isMadeAgain, from);
+        }
+
+        changes.Add("Update that overwrites", true, "a Select");
+        changes.Add("Remove", false, "a Select");
+        return changes;
+    }
+
+    /// <summary>Its id and its version are those of somebody else's item there, so SharePoint would carry the change out, and no error would tell.</summary>
+    [Theory]
+    [MemberData(nameof(ChangesOfAnItemOfTheListBefore))]
+    public async Task An_object_of_the_List_before_never_changes_an_item_of_the_one_that_has_its_name_now(string how, bool isMadeAgain, string from)
+    {
+        var gateway = new FakeSharePointGateway();
+        var before = AddTasks("Lists/Tasks", "Last year", version: from == "an Update" ? 1 : 2);
+        await using var context = new TitledContext(new ListContextOptions().BindSiteRole("CustomerSite", new Uri(Notes.CustomerSiteUrl)).UseGateway(gateway).UseClock(_clock));
+        var task = from switch
+        {
+            "a Select" => await context.Tasks.Select(t => new TitledTask { Id = t.Id, Title = t.Title }).SingleAsync(),
+            "an Add" => new TitledTask { Title = "Added" },
+            _ => await context.Tasks.SingleAsync(),
+        };
+        if (from == "an Add")
+        {
+            context.Tasks.Add(task);
+        }
+        else if (from == "an Update")
+        {
+            context.Tasks.Update(task);
+        }
+
+        await context.SaveChangesAsync();
+        if (isMadeAgain)
+        {
+            gateway.DeleteList(before);
+        }
+        else
+        {
+            before.Title = "Tasks of last year";
+        }
+
+        var now = AddTasks("Lists/Tasks2", "This year", version: from == "an Add" ? 1 : 2, id: task.Id);
+        _clock.Advance(ListContextOptions.DefaultSchemaLifetime);
+        var batches = gateway.WriteBatches.Count();
+        Changes[how](context.Tasks, task);
+
+        var error = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
+
+        Assert.Same(task, error.Entity);
+        Assert.Null(error.PropertyName);
+        Assert.Contains(
+            $"TitledTask item {task.Id} in List title 'Tasks' on Site {Notes.CustomerSiteUrl}: this List Context read or saved the object as an item of another List, which the List that is " +
+            "there now has replaced. The item with this id may be another there, so read the item again, and change that object. Nothing was sent. ",
+            error.Message);
+        Assert.EndsWith("call DiscardPendingChange(entity) first.", error.Message);
+        Assert.Equal(batches, gateway.WriteBatches.Count());
+        Assert.Equal("This year", Assert.Single(now.Rows).Values["Title"]);
+
+        // What the error says to do.
+        context.DiscardPendingChange(task);
+        Changes[how](context.Tasks, await context.Tasks.SingleAsync());
+        Assert.Equal(1, await context.SaveChangesAsync());
+
+        FakeSharePointGateway.FakeList AddTasks(string url, string title, int version, int id = 1) =>
+            gateway.AddList(Notes.CustomerSiteUrl, url, "Tasks").Column("Title", FieldType.Text).Row(id, ("Title", title), ("owshiddenversion", version));
+    }
+
+    /// <summary>A new object belongs to no List yet, and one that was an item of the List before is a new one of this List once it is added to it.</summary>
+    [Fact]
+    public async Task An_object_of_the_List_before_can_be_added_to_the_new_one_and_updated_there()
+    {
+        await using var context = Context();
+        var note = Assert.Single(await context.Notes.ToListAsync());
+        MakeNotesAgain();
+        await context.ValidateModelAsync();
+
+        note.Id = 0;
+        context.Notes.Add(note);
+        await context.SaveChangesAsync();
+        note.Title = "Old, but here";
+        context.Notes.Update(note);
+        await context.SaveChangesAsync();
+
+        Assert.Equal(["New", "Old, but here"], _notes.Rows.Select(row => row.Values["Title"]));
+    }
+
+    /// <summary>The first save finds out, since SharePoint has no such List any more. The next would go to the new one.</summary>
+    [Fact]
+    public async Task A_change_that_failed_since_its_List_is_gone_is_refused_by_the_next_save()
+    {
+        await using var context = Context();
+        var note = Assert.Single(await context.Notes.ToListAsync());
+        MakeNotesAgain();
+        context.Notes.Remove(note);
+        await Assert.ThrowsAsync<SaveChangesException>(() => context.SaveChangesAsync());
+
+        var error = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
+
+        Assert.Same(note, error.Entity);
+        Assert.Equal("New", Assert.Single(_notes.Rows).Values["Title"]);
+    }
+
     /// <summary>
     /// PnP.Core reads by a List that it has loaded, so SharePoint is asked for the items of the one that is gone, and refuses. A List Context without it looks for it among the Lists of the
     /// Site first. Which words SharePoint has for it is unverified, and nothing goes by them.

@@ -142,7 +142,7 @@ internal sealed class Materializer
         RememberFolder(row);
         if (!item.IsCallers)
         {
-            _items.Remember(item, ItemVersions.Of(row.Values));
+            _items.Remember(item, _list, ItemVersions.Of(row.Values));
             FillColumns(item, row);
         }
 
@@ -271,7 +271,7 @@ internal sealed class Materializer
         var item = _items.Meet(id);
 
         // The version read in the same row as the projected columns: never newer than the values it guards.
-        _items.Remember(item, version);
+        _items.Remember(item, _list, version);
         for (var i = 0; i < join.Columns.Count; i++) // Indexed, as in FillColumns: it may run once per row.
         {
             var projected = join.Columns[i];
