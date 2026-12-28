@@ -108,6 +108,15 @@ internal sealed partial class HttpSharePoint : HttpMessageHandler, IAsyncDisposa
     /// <summary>A context of PnP.Core's own on the Site, as an application has one for what it does without the library.</summary>
     public Task<PnPContext> CreatePnPContextAsync() => _services.GetRequiredService<IPnPContextFactory>().CreateAsync(Site);
 
+    /// <summary>A List with its columns, as SharePoint gives them to PnP.Core.</summary>
+    public static string ListOf(Guid id, params ColumnSchema[] columns)
+    {
+        var fields = columns.Select(column =>
+            $$"""{"Id":"{{Guid.NewGuid()}}","InternalName":"{{column.InternalName}}","Title":"{{column.InternalName}}","FieldTypeKind":{{(int)column.Type}},""" +
+            $$""" "TypeAsString":"{{column.TypeAsString ?? $"{column.Type}"}}","Required":false,"ReadOnlyField":false,"Hidden":false,"DefaultValue":null,"IsDependentLookup":false}""");
+        return $$"""{"Id":"{{id}}","ContentTypes":[],"Fields":[{{string.Join(",", fields)}}]}""";
+    }
+
     /// <summary>SharePoint's error, as a refused request of a batch carries it.</summary>
     public static string Error(string code, string message) =>
         $$$$"""{"odata.error":{"code":"{{{{code}}}}","message":{"lang":"en-US","value":"{{{{message}}}}"}}}""";

@@ -239,6 +239,12 @@ Every asynchronous method takes a `CancellationToken`. A save that is cancelled 
 If nothing was sent yet, it throws an `OperationCanceledException`, and nothing is saved.
 Give each request a context of its own, as a scoped service is: a second save on one context while the first runs is refused.
 
+**An Entity with a hyperlink, managed metadata or a lookup to a List that is not scaffolded can neither be returned as JSON nor received.** The types of those are PnP.Core's:
+`IFieldUrlValue?`, `IFieldTaxonomyValue?`, `IFieldLookupValue?`, `IFieldValueCollection?`, and the `IFieldUserValue?` that you add for a person. The serializer can neither write
+nor read them, and that goes for an empty hyperlink, term, lookup or person too. So return the parts that you need, with a `Select` such as
+`p => new { p.Title, p.Link!.Url, p.Link.Description }` for a hyperlink `Link`, and receive a record of your own, such as `OrderForm` above.
+[Scaffolding](scaffolding.md#as-json) has the `Select` for each type.
+
 ### Items that this context did not read
 
 A context knows the version of every item that it read or added. For any other object, such as one from a form or from another context, an update is refused, unless the object

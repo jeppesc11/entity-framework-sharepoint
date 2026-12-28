@@ -177,23 +177,14 @@ public sealed class ReusedConnectionTests
     /// <summary>Gives it the Lists of <see cref="NotesContext"/>, and a note that every query finds.</summary>
     internal static HttpSharePoint Serving(HttpSharePoint sharePoint)
     {
-        var notes = ListOf(NotesId, ("Title", FieldType.Text), ("Amount", FieldType.Number));
-        var comments = ListOf(Guid.NewGuid(), ("Title", FieldType.Text), ("CommentNote", FieldType.Lookup));
+        var notes = HttpSharePoint.ListOf(NotesId, new("Title", FieldType.Text), new("Amount", FieldType.Number));
+        var comments = HttpSharePoint.ListOf(Guid.NewGuid(), new("Title", FieldType.Text), new("CommentNote", FieldType.Lookup));
         sharePoint.Items = """{"_ObjectType_":"SP.ListItem","Id":1,"Title":"A","Amount":2.5}""";
         sharePoint.Answer = request => request.Method == "POST"
             ? (HttpStatusCode.Created, """{"odata.etag":"\"1\"","Id":2}""")
             : (HttpStatusCode.OK, request.Url.Contains("NoteComments", StringComparison.Ordinal) ? comments : notes);
         sharePoint.AnswerAlone = path => path.EndsWith(LoadsAList, StringComparison.Ordinal) ? (HttpStatusCode.OK, $$"""{"value":[{{notes}}]}""") : null;
         return sharePoint;
-    }
-
-    /// <summary>A List with its columns, as SharePoint gives them to PnP.Core.</summary>
-    private static string ListOf(Guid id, params (string Name, FieldType Type)[] columns)
-    {
-        var fields = columns.Select(column =>
-            $$"""{"Id":"{{Guid.NewGuid()}}","InternalName":"{{column.Name}}","Title":"{{column.Name}}","FieldTypeKind":{{(int)column.Type}},"TypeAsString":"{{column.Type}}",""" +
-            """ "Required":false,"ReadOnlyField":false,"Hidden":false,"DefaultValue":null,"IsDependentLookup":false}""");
-        return $$"""{"Id":"{{id}}","ContentTypes":[],"Fields":[{{string.Join(",", fields)}}]}""";
     }
 
     private static async Task ReadAsync(HttpSharePoint sharePoint, TimeProvider? clock = null)
