@@ -83,7 +83,10 @@ public static class ListQueryableExtensions
     public static IListQueryable<TEntity> Take<TEntity>(this IListQueryable<TEntity> source, int count) =>
         ListQuery(Queryable.Take(source, count));
 
-    /// <summary>Makes something of each item, and reads only the columns that takes, also through navigations.</summary>
+    /// <summary>
+    /// Makes something of each item, and reads only the columns that takes, also through navigations. An Entity that it returns has a navigation filled if that is
+    /// included, or if the selector returns the related item as well, and then with the whole item. What the selector only reads of a related item is not on the Entity.
+    /// </summary>
     /// <param name="source">The query.</param>
     /// <param name="selector">What to make of an item, e.g. <c>r => new { r.Title, r.Customer!.City }</c>.</param>
     public static IListQueryable<TResult> Select<TEntity, TResult>(this IListQueryable<TEntity> source, Expression<Func<TEntity, TResult>> selector) =>

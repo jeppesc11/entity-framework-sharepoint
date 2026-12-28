@@ -11,7 +11,7 @@ A query is LINQ on one of the context's sets, such as `context.Orders`. The libr
   at a time, however large the List is. Each takes a [`CancellationToken`](#cancelling-a-query), `AsAsyncEnumerable` with `.WithCancellation(token)`. Queries are asynchronous
   only.
 - A `Select` can work anything out from the columns it reads, with your own methods too, since it runs in memory once they are there. A method that takes the whole order sees its
-  `Customer` only if you `Include` it.
+  `Customer` only if you `Include` it, or if the `Select` returns both.
 
 A query that SharePoint cannot run throws a `NotSupportedException`, which says what to write instead. A filter is never quietly evaluated in memory.
 
@@ -168,6 +168,10 @@ var rows = await context.Orders.Select(o => new { o.Title, o.Customer!.City }).T
 
 A `Select` that returns the whole customer, as `o => new { o.Title, o.Customer }` does, reads it as `Include` would. An `Include` before a `Select` counts only for what that
 returns whole.
+
+**An order that a `Select` returns has its `Customer` only if you `Include` it, or if the `Select` returns the customer as well.** From
+`o => new { Order = o, o.Customer!.City }` you get the city, and an order whose `Customer` is `null`. The same goes for a shipment's `Orders` beside `s.Orders!.Count`. So a
+customer that you find on an order is always whole.
 
 - `Include` keeps every item, like a left join: the navigation is `null` if the lookup is empty, if the item it points at is deleted or in the recycle bin, or if no item
   has the key. The lookup keeps the id of a deleted item: `o.CustomerId` has it, and so does `o.Customer!.Id` in a `Select`.

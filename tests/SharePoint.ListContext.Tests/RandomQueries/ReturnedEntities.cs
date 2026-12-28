@@ -20,6 +20,9 @@ internal sealed class ReturnedEntities(AgencyContext context, RandomItems items)
     /// <summary>The Entities the caller has put into navigations, which are no items of the query's.</summary>
     private readonly List<object> _own = [];
 
+    /// <summary>The navigations that a <c>Select</c> has filled, by the id of the item they go on from; <c>null</c> for a query without one.</summary>
+    private HashSet<(Relationship Navigation, int Id)>? _filled;
+
     /// <summary>Takes in an Entity as the query returns it, and returns it with all it leads to.</summary>
     /// <param name="returned">The Entity.</param>
     /// <param name="included">The paths the query includes from it.</param>
@@ -33,6 +36,20 @@ internal sealed class ReturnedEntities(AgencyContext context, RandomItems items)
         var reached = new HashSet<object>(ReferenceEqualityComparer.Instance);
         Reach(returned, reached);
         return reached;
+    }
+
+    /// <summary>Takes in the Entities in what a query with a <c>Select</c> returns.</summary>
+    /// <param name="selected">What it returns.</param>
+    /// <param name="found">The Entities that the items were made of which it selects from.</param>
+    /// <param name="filled">The paths from those whose last navigation it fills (<see cref="NamedReads.Filled"/>). Any other navigation has to lead nowhere.</param>
+    public void TakeSelected(IEnumerable<object?> selected, IReadOnlyList<object> found, IReadOnlyList<IReadOnlyList<Relationship>> filled)
+    {
+        _filled = [.. filled.SelectMany(path => found.SelectMany(from => Led(from, [.. path.SkipLast(1)])).Select(from => (path[^1], path[^1].Referencing.IdOf(from))))];
+        var reached = new HashSet<object>(ReferenceEqualityComparer.Instance);
+        foreach (var entity in selected.SelectMany(EntitiesIn))
+        {
+            Reach(entity, reached);
+        }
     }
 
     /// <summary>Sets a property as the caller of the query.</summary>
@@ -70,8 +87,9 @@ internal sealed class ReturnedEntities(AgencyContext context, RandomItems items)
                 Assert.Equal($"{entity.Name} {id}: {property.Name} is {Describe(due)}", $"{entity.Name} {id}: {property.Name} is {Describe(property.GetValue(instance))}");
             }
 
-            // One that leads to nothing may not have been included.
-            foreach (var relationship in entity.Relationships.Where(relationship => LeadsTo(relationship, instance) != Nothing || _set.ContainsKey((instance, relationship.Navigation))))
+            // One that leads to nothing may not have been included. Of a Select it is known.
+            foreach (var relationship in entity.Relationships.Where(relationship =>
+                _filled is not null || LeadsTo(relationship, instance) != Nothing || _set.ContainsKey((instance, relationship.Navigation))))
             {
                 Assert.Equal($"{relationship} of {id} leads to {Due(relationship, instance, original)}", $"{relationship} of {id} leads to {LeadsTo(relationship, instance)}");
             }
@@ -134,8 +152,26 @@ internal sealed class ReturnedEntities(AgencyContext context, RandomItems items)
             return Lead(relationship, own);
         }
 
-        return IdOf(relationship) is { } id && _set.TryGetValue((entity, id), out var set) ? $"{set}" : LeadsTo(relationship, original);
+        if (IdOf(relationship) is { } id && _set.TryGetValue((entity, id), out var set))
+        {
+            return $"{set}";
+        }
+
+        return _filled?.Contains((relationship, relationship.Referencing.IdOf(original))) == false ? Nothing : LeadsTo(relationship, original);
     }
+
+    /// <summary>The Entities that a path leads to from one.</summary>
+    private static IEnumerable<object> Led(object from, IReadOnlyList<Relationship> path) =>
+        path.Aggregate((IEnumerable<object>)[from], (reached, relationship) => reached.SelectMany(entity => In(relationship.Navigation.GetValue(entity))));
+
+    /// <summary>The Entities in what a selector gives: it may be one, or hold some, or hold others that do.</summary>
+    private IEnumerable<object> EntitiesIn(object? selected) =>
+        selected switch
+        {
+            null or string => [],
+            IEnumerable several => several.Cast<object?>().SelectMany(EntitiesIn),
+            _ => context.Model.Entities.Any(entity => entity.ClrType == selected.GetType()) ? [selected] : [],
+        };
 
     private string LeadsTo(Relationship relationship, object entity) => Lead(relationship, relationship.Navigation.GetValue(entity));
 

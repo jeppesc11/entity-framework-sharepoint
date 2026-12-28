@@ -1,4 +1,5 @@
 using System.Collections;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Linq.Expressions;
 using System.Reflection;
@@ -910,9 +911,10 @@ internal sealed class PredicateTranslator
             return false;
         }
 
+        // To interpret what runs once takes less time than to compile it, but .NET's interpreter cannot handle a span.
         value = expression is ConstantExpression constant
             ? constant.Value
-            : Expression.Lambda<Func<object?>>(Expression.Convert(expression, typeof(object))).Compile(preferInterpretation: true)();
+            : Expression.Lambda<Func<object?>>(Expression.Convert(expression, typeof(object))).Compile(preferInterpretation: !SpanFinder.IsIn(expression))();
         return true;
     }
 
@@ -967,6 +969,26 @@ internal sealed class PredicateTranslator
         {
             _found |= !_own.Contains(node);
             return node;
+        }
+    }
+
+    /// <summary>Finds a span, which C# 14 makes of an array for <c>Contains</c>, <c>SequenceEqual</c> and any other method that takes one.</summary>
+    private sealed class SpanFinder : ExpressionVisitor
+    {
+        private bool _found;
+
+        public static bool IsIn(Expression expression)
+        {
+            var finder = new SpanFinder();
+            finder.Visit(expression);
+            return finder._found;
+        }
+
+        [return: NotNullIfNotNull(nameof(node))]
+        public override Expression? Visit(Expression? node)
+        {
+            _found |= node?.Type.IsByRefLike == true;
+            return base.Visit(node);
         }
     }
 }

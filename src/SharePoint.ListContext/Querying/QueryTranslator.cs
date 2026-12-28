@@ -31,9 +31,9 @@ internal sealed record LogicalQuery(EntityModel Root)
     public IReadOnlyList<IncludeNode> Includes { get; init; } = [];
 
     /// <summary>
-    /// The <c>Select</c> selector, run on each materialized item once its navigations are filled, and the ids of the root's
-    /// <see cref="Selection.NavigationIds"/> in its row, or <c>null</c> to return the items themselves. Reading a member of a
-    /// navigation that is <c>null</c> yields <c>null</c>.
+    /// The <c>Select</c> selector, run on each materialized item once its navigations are filled, the ids of the root's
+    /// <see cref="Selection.NavigationIds"/> in its row, and where the navigations lead that are not filled (<see cref="IncludeNode.IsFilled"/>), or
+    /// <c>null</c> to return the items themselves. Reading a member of a navigation that is <c>null</c> yields <c>null</c>.
     /// </summary>
     public LambdaExpression? Projection { get; init; }
 
@@ -46,6 +46,12 @@ internal sealed record IncludeNode(Relationship Relationship)
 {
     /// <summary>What the query reads of the items it leads to: everything, unless a <c>Select</c> reads less by this navigation.</summary>
     public Selection Selection { get; init; } = Selection.Whole(Relationship.Referenced);
+
+    /// <summary>
+    /// Whether the Entities it goes on from get the items it leads to. Not if a <c>Select</c> only reads something of those: the caller, who may get the
+    /// Entities, did not ask for them.
+    /// </summary>
+    public bool IsFilled { get; init; } = true;
 
     public IReadOnlyList<IncludeNode> Children { get; init; } = [];
 }

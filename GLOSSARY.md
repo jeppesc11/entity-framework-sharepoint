@@ -123,7 +123,7 @@ An Update sent without a version check because the code asks for it: the last wr
 _Avoid_: Force, blind update
 
 **Unknown Outcome**:
-A change sent to SharePoint whose response never arrived, so whether SharePoint carried it out is unknown. The library reports it as such and never sends it again by itself, since a resent Add can create a duplicate. While one is queued, no save sends anything until the developer resolves it: they read the item again, discard the change, and register it again if it should still be made. A whole batch can be partly carried out.
+A change sent to SharePoint of which nobody knows whether SharePoint carried it out: the response never arrived, or it does not tell. A `504` does not, nor does a `503` that does not say how long to wait. The library reports it as such and never sends it again by itself, since a resent Add can create a duplicate. While one is queued, no save sends anything until the developer resolves it: they read the item again, discard the change, and register it again if it should still be made. A whole batch can be partly carried out.
 _Avoid_: Timeout, failed change
 
 **Recycle**:

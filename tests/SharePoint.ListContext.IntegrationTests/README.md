@@ -86,7 +86,8 @@ through `Tenant`. `ItColumns` has a column of every type, the ones the scaffoldi
 `PackedToolTests` take the path of a developer who has only the packages, on .NET 8 and .NET 10. They pack the three
 packages from the source into a temporary folder, install the tool from there, scaffold two of the provisioned Sites, and build and
 run an application with the result. Everything NuGet and the .NET CLI write goes to that folder too, which is deleted afterwards:
-nothing is installed for the user, and the user's package cache is not used. They need nuget.org, for the packages' dependencies.
+nothing is installed for the user, and the user's package cache is not used. They need nuget.org, for the packages' dependencies and for the last release,
+which packing compares the libraries with.
 
 `GuideTests` make the Lists of the Playground's templates on the three Sites, scaffold them with the command of the guides, and run every sample of the guides
 on them, in the order they come in. Each that finds or saves something has to give what the test says. The sample for JSON takes columns that those Lists do not have, so
