@@ -3,18 +3,12 @@ using System.Text.Json;
 namespace SharePoint.Lists.Gateway;
 
 /// <summary>
-/// A CAML query being sent: set around PnP.Core's execution of the query, and seen by the <see cref="QueryAnswerHandler"/> through the async flow,
-/// so no other response is touched.
+/// A CAML query being sent: set around PnP.Core's execution of the query, and seen by the <see cref="QueryAnswerHandler"/> through the async flow.
 /// </summary>
-internal sealed class QueryAnswerScope : IDisposable
+internal sealed class QueryAnswerScope : FlowMark<QueryAnswerScope>, IDisposable
 {
-    private static readonly AsyncLocal<QueryAnswerScope?> Active = new();
-
     private QueryAnswerScope(bool hasTermCollections, IReadOnlySet<string> textColumns) =>
         (HasTermCollections, TextColumns) = (hasTermCollections, textColumns);
-
-    /// <summary>The query that this async flow is running, if any.</summary>
-    public static QueryAnswerScope? Current => Active.Value;
 
     /// <summary>Whether the List has a multi-value managed metadata column (<see cref="TermCollections"/>).</summary>
     public bool HasTermCollections { get; }
@@ -23,57 +17,53 @@ internal sealed class QueryAnswerScope : IDisposable
     public IReadOnlySet<string> TextColumns { get; }
 
     /// <summary>
-    /// Whether an answer with the status of a success came without the query's result. PnP.Core (1.18 and 1.19) passes over one that is empty, and has no items then, as of a List without any.
+    /// Whether the answer has the query's result; <c>null</c> until one with the status of a success has come. PnP.Core (1.18 and 1.19) passes over one that is empty, and has no items then, as
+    /// of a List without any.
     /// </summary>
-    public bool LacksResult { get; set; }
+    public bool? HasResult { get; set; }
 
     /// <summary>Marks the rest of the calling async flow as running a query of a List with these columns.</summary>
-    public static QueryAnswerScope Begin(bool hasTermCollections, IReadOnlySet<string> textColumns) =>
-        Active.Value = new QueryAnswerScope(hasTermCollections, textColumns);
-
-    public void Dispose()
+    public static QueryAnswerScope Begin(bool hasTermCollections, IReadOnlySet<string> textColumns)
     {
-        if (Active.Value == this)
-        {
-            Active.Value = null;
-        }
+        var query = new QueryAnswerScope(hasTermCollections, textColumns);
+        query.Mark();
+        return query;
     }
+
+    public void Dispose() => End();
 }
 
 /// <summary>
 /// A List being asked for by its id: set around PnP.Core's request for it, and seen by the <see cref="QueryAnswerHandler"/> through the async flow. PnP.Core has no List both when SharePoint
 /// has none and when the answer is empty.
 /// </summary>
-internal sealed class ListAnswerScope : IDisposable
+internal sealed class ListAnswerScope : FlowMark<ListAnswerScope>, IDisposable
 {
-    private static readonly AsyncLocal<ListAnswerScope?> Active = new();
-
     private ListAnswerScope()
     {
     }
 
-    /// <summary>The request that this async flow is sending, if any.</summary>
-    public static ListAnswerScope? Current => Active.Value;
-
-    /// <summary>Whether an answer with the status of a success came without a collection of Lists. One of SharePoint's has that, with none in it if there is no such List.</summary>
-    public bool LacksResult { get; set; }
+    /// <summary>
+    /// Whether the answer has a collection of Lists; <c>null</c> until one with the status of a success has come. One of SharePoint's has that, with none in it if there is no such List.
+    /// </summary>
+    public bool? HasResult { get; set; }
 
     /// <summary>Marks the rest of the calling async flow as asking for a List by its id.</summary>
-    public static ListAnswerScope Begin() => Active.Value = new ListAnswerScope();
-
-    public void Dispose()
+    public static ListAnswerScope Begin()
     {
-        if (Active.Value == this)
-        {
-            Active.Value = null;
-        }
+        var request = new ListAnswerScope();
+        request.Mark();
+        return request;
     }
+
+    public void Dispose() => End();
 }
 
 /// <summary>
 /// Changes what PnP.Core would read wrong in the answer to a query, before PnP.Core gets it: <see cref="TermCollections"/> and <see cref="TypedTexts"/>. The rest of the
-/// response is passed on byte for byte. It also notes when the answer does not have the query's result (<see cref="QueryAnswerScope.LacksResult"/>),
-/// and when that to a request for a List says nothing of any (<see cref="ListAnswerScope.LacksResult"/>).
+/// response is passed on byte for byte. It also notes whether the answer has the query's result (<see cref="QueryAnswerScope.HasResult"/>),
+/// and whether that to a request for a List says anything of one (<see cref="ListAnswerScope.HasResult"/>). What the application sends in the same flow is none of the library's requests
+/// (<see cref="SentRequest"/>), and is left alone.
 /// </summary>
 internal sealed class QueryAnswerHandler : DelegatingHandler
 {
@@ -81,7 +71,7 @@ internal sealed class QueryAnswerHandler : DelegatingHandler
     {
         var response = await base.SendAsync(request, cancellationToken).ConfigureAwait(false);
         var (query, list) = (QueryAnswerScope.Current, ListAnswerScope.Current);
-        if ((query is null && list is null) || !response.IsSuccessStatusCode)
+        if (SentRequest.Current is null || (query is null && list is null) || !response.IsSuccessStatusCode)
         {
             return response;
         }
@@ -90,7 +80,7 @@ internal sealed class QueryAnswerHandler : DelegatingHandler
         var body = await response.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
         if (list is not null)
         {
-            list.LacksResult = !HasArray(body, "value"u8, depth: 1);
+            list.HasResult = HasArray(body, "value"u8, depth: 1);
         }
 
         if (query is null)
@@ -99,7 +89,7 @@ internal sealed class QueryAnswerHandler : DelegatingHandler
         }
 
         // It has a collection of items, also when there are none: […,{"_ObjectType_":"SP.ListItemCollection",…,"_Child_Items_":[…]}].
-        query.LacksResult = !HasArray(body, "_Child_Items_"u8, depth: 2);
+        query.HasResult = HasArray(body, "_Child_Items_"u8, depth: 2);
         var withTerms = query.HasTermCollections ? TermCollections.AsArrays(body) : null;
         if ((TypedTexts.AsLists((withTerms ?? body).Span, query.TextColumns) ?? withTerms) is { } replaced)
         {

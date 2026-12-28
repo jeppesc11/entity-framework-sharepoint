@@ -126,7 +126,7 @@ public sealed class PnPCoreGatewayReadingTests
     {
         await using var sharePoint = await ServingAsync(new HttpSharePoint.Field("Title", FieldType.Text));
 
-        var schema = await sharePoint.Gateway.LoadSchemaAsync(HttpSharePoint.Site, List, again: false, CancellationToken.None);
+        var schema = await sharePoint.Gateway.LoadSchemaAsync(HttpSharePoint.Site, List, again: false, kept: null, CancellationToken.None);
 
         Assert.Equal([new ContentTypeSchema("0x0100A1", "Item")], schema!.ContentTypes);
     }
@@ -222,7 +222,7 @@ public sealed class PnPCoreGatewayReadingTests
         Assert.Equal(370734000012345984d, Assert.Single((await QueryAsync(sharePoint)).Rows).Values["Amount"]);
     }
 
-    private static CamlQueryRequest Everything(bool allowsParts) => new(HttpSharePoint.Site, List.Id, "<View />", PagingInfo: null, allowsParts);
+    private static CamlQueryRequest Everything(bool allowsParts) => new(HttpSharePoint.Site, List.Id, "<View />", PagingInfo: null, allowsParts, ColumnsSince: default);
 
     private static Task<CamlQueryPage> QueryAsync(HttpSharePoint sharePoint, bool allowsParts = true) =>
         sharePoint.Gateway.ExecuteCamlQueryAsync(Everything(allowsParts), CancellationToken.None);
@@ -231,7 +231,7 @@ public sealed class PnPCoreGatewayReadingTests
     private static async Task<IReadOnlyList<ColumnSchema>> ReadAsync(params HttpSharePoint.Field[] columns)
     {
         await using var sharePoint = await ServingAsync(columns);
-        return (await sharePoint.Gateway.LoadSchemaAsync(HttpSharePoint.Site, List, again: false, CancellationToken.None))!.Columns;
+        return (await sharePoint.Gateway.LoadSchemaAsync(HttpSharePoint.Site, List, again: false, kept: null, CancellationToken.None))!.Columns;
     }
 
     /// <summary>A Site whose List has these columns.</summary>

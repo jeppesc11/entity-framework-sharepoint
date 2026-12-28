@@ -84,7 +84,7 @@ public sealed class SeveralTenantsTests
     }
 
     /// <summary>
-    /// SharePoint tells with an answer how much is left of what it allows. PnP.Core (1.18) goes by the last one it got, from whichever host, before each request to any.
+    /// An answer may tell how much is left of what the application may send, though Microsoft writes that SharePoint Online does not. PnP.Core (1.18) goes by the last one it got, from whichever host, before each request to any.
     /// </summary>
     /// <param name="leastLeft">PnP.Core's option, in percent; <c>null</c> for its default.</param>
     [Theory]

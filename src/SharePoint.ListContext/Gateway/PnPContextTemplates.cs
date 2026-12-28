@@ -65,7 +65,7 @@ internal static class PnPContextTemplates
     {
         if (provider is null)
         {
-            return OpenAsItSignsInAsync(factory, site);
+            return OpenAsync();
         }
 
         return Templates.GetValue(scope, _ => new SiteTemplates<PnPContext>(Lifetime, scope.Clock))
@@ -74,8 +74,8 @@ internal static class PnPContextTemplates
         async Task<PnPContext> OpenAsync()
         {
             // Without the token of whoever needs it first: others may wait for it too.
-            using var own = OwnRequestScope.Begin(CancellationToken.None);
-            return await factory.CreateAsync(site, provider).ConfigureAwait(false);
+            using var own = OwnRequestScope.Begin(OwnRequests.ToOpen(site), CancellationToken.None);
+            return await (provider is null ? OpenAsItSignsInAsync(factory, site) : factory.CreateAsync(site, provider)).ConfigureAwait(false);
         }
     }
 

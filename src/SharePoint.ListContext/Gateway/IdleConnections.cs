@@ -33,7 +33,7 @@ internal sealed class IdleConnections<T>(TimeSpan lifetime, int most, TimeProvid
     /// </summary>
     private readonly ConditionalWeakTable<IAuthenticationProvider, List<Opened<T>>> _keptBy = new();
 
-    /// <summary>When each Site was last forgotten.</summary>
+    /// <summary>Until when what was opened to each Site is forgotten.</summary>
     private readonly Dictionary<Uri, DateTimeOffset> _forgotten = [];
 
     /// <summary>Takes a connection to a Site that is idle, or opens one. It is the caller's until they give it back.</summary>
@@ -84,12 +84,12 @@ internal sealed class IdleConnections<T>(TimeSpan lifetime, int most, TimeProvid
         }
     }
 
-    /// <summary>Has nobody be given a connection to a Site that was opened before now, also one that somebody still uses.</summary>
-    public void Forget(Uri site)
+    /// <summary>Has nobody be given a connection to a Site that was opened before then, or at that very moment, also one that somebody still uses.</summary>
+    public void Forget(Uri site, DateTimeOffset then)
     {
         lock (_sync)
         {
-            _forgotten[site] = clock.GetUtcNow();
+            _forgotten[site] = _forgotten.TryGetValue(site, out var before) && before > then ? before : then;
             DropOld();
         }
     }

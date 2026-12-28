@@ -1,27 +1,29 @@
 using System.Globalization;
+using System.Net;
 
 namespace SharePoint.Lists.Gateway;
 
 /// <summary>
 /// A request of the library's own being sent: set around what the gateway has PnP.Core send, and seen by the <see cref="GivingUpHandler"/> through the
-/// async flow, so it is told apart from what the application sends itself through PnP.Core, which uses the same HTTP client. It brings the caller's token along,
-/// which PnP.Core is not given (<see cref="PnPCoreSharePointGateway.ConnectAsync"/>).
+/// async flow. It brings the caller's token along, which PnP.Core is not given (<see cref="PnPCoreSharePointGateway.ConnectAsync"/>).
 /// </summary>
 /// <remarks>
+/// <para>
+/// The application's own code runs in the flow too, such as a sign-in, an HTTP handler and a logger, and what it sends through PnP.Core uses the same HTTP client. So a request is the library's
+/// only if it asks what the library does (<see cref="IsForAsync"/>). The <see cref="GivingUpHandler"/> is the outermost, and finds out once for all of them.
+/// </para>
+/// <para>
 /// It is sent, and its answer read, in the invariant culture. PnP.Core 1.18 and 1.19 write SharePoint's error numbers, which are negative, and find the address of the Site in that of a
 /// request, by the culture of the thread. In Swedish and Arabic a number then begins with something else than <c>-</c>, and in Thai a batch goes to a wrong address. Nothing else mends the
-/// address, so a sign-in, an HTTP handler and a logger of the application's see that culture too. The language of texts, <see cref="CultureInfo.CurrentUICulture"/>, stays.
+/// address, so a sign-in, an HTTP handler and a logger of the application's see that culture too. What the application starts there goes on in it, since .NET has no culture that can
+/// be ended. The language of texts, <see cref="CultureInfo.CurrentUICulture"/>, stays.
+/// </para>
 /// </remarks>
-internal sealed class OwnRequestScope : IDisposable
+internal sealed class OwnRequestScope : FlowMark<OwnRequestScope>, IDisposable
 {
-    private static readonly AsyncLocal<OwnRequestScope?> Latest = new();
+    private readonly IsOwnRequest _isOwn;
 
-    private volatile bool _ended;
-
-    private OwnRequestScope(CancellationToken caller) => Caller = caller;
-
-    /// <summary>The scope that this async flow is in, if it is sending a request of the library's own.</summary>
-    public static OwnRequestScope? Current => Latest.Value is { _ended: false } own ? own : null;
+    private OwnRequestScope(IsOwnRequest isOwn, CancellationToken caller) => (_isOwn, Caller) = (isOwn, caller);
 
     /// <summary>The token of the only one who wants the answers. What has not been sent when it is cancelled is not sent any more.</summary>
     public CancellationToken Caller { get; }
@@ -30,20 +32,71 @@ internal sealed class OwnRequestScope : IDisposable
     /// Marks the rest of the calling async flow as sending requests of the library's own. Only an async method may call it: .NET gives whoever called that their own culture back, also when
     /// it fails.
     /// </summary>
+    /// <param name="isOwn">Tells which requests they are, one of <see cref="OwnRequests"/>.</param>
     /// <param name="caller">
     /// The caller's token, or none if the answers are wanted also without the caller, since List Contexts share some.
     /// </param>
-    public static OwnRequestScope Begin(CancellationToken caller)
+    public static OwnRequestScope Begin(IsOwnRequest isOwn, CancellationToken caller)
     {
         CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
-        return Latest.Value = new OwnRequestScope(caller);
+        var own = new OwnRequestScope(isOwn, caller);
+        own.Mark();
+        return own;
     }
 
+    /// <summary>Whether a request in this flow is the library's, and not one of the application's.</summary>
+    public Task<bool> IsForAsync(HttpRequestMessage request, CancellationToken cancellationToken) => _isOwn(request, cancellationToken);
+
+    public void Dispose() => End();
+}
+
+/// <summary>Whether a request is one that the library has PnP.Core send.</summary>
+internal delegate Task<bool> IsOwnRequest(HttpRequestMessage request, CancellationToken cancellationToken);
+
+/// <summary>
+/// The requests that the library has PnP.Core send, each told by what it asks for. The object says nothing of that, since PnP.Core makes it. If the application asks for the very same, it is
+/// taken for the library's.
+/// </summary>
+internal static class OwnRequests
+{
+    /// <summary>Those that PnP.Core opens a Site with: its Web, and its Site Collection.</summary>
+    public static IsOwnRequest ToOpen(Uri site)
+    {
+        var api = $"{site.GetLeftPart(UriPartial.Path).TrimEnd('/')}/_api/";
+        return (request, _) => Task.FromResult(IsRead(request) && (Is(request, $"{api}Web") || Is(request, $"{api}Site")));
+
+        static bool Is(HttpRequestMessage request, string address) => request.RequestUri!.GetLeftPart(UriPartial.Path).Equals(address, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>The one that loads a List by its id.</summary>
+    public static IsOwnRequest ToLoad(Guid list) =>
+        (request, _) => Task.FromResult(IsRead(request) &&
+            request.RequestUri!.AbsolutePath.EndsWith("/_api/web/lists", StringComparison.OrdinalIgnoreCase) &&
+            request.RequestUri.Query.Contains($"{list}", StringComparison.OrdinalIgnoreCase));
+
     /// <summary>
-    /// Ends it wherever it has flowed to, and not only here: what the application starts in the meantime, such as a log that writes in the background, may go on
-    /// long after it.
+    /// A CAML query. PnP.Core puts the view into the XML of the request, where it is escaped. The answer to one that is not known for the library's would be read wrongly
+    /// (<see cref="QueryAnswerHandler"/>), so this goes by nothing that another version of PnP.Core might write in another way.
     /// </summary>
-    public void Dispose() => _ended = true;
+    public static IsOwnRequest ToQuery(CamlQueryRequest query) =>
+        async (request, cancellationToken) =>
+            request.Method == HttpMethod.Post &&
+            request.RequestUri!.AbsolutePath.EndsWith("/ProcessQuery", StringComparison.OrdinalIgnoreCase) &&
+            await RequestsInBatch.BodyOfAsync(request, cancellationToken).ConfigureAwait(false) is var body &&
+            body.Contains($"{query.ListId}", StringComparison.OrdinalIgnoreCase) &&
+            WebUtility.HtmlDecode(body).Contains(query.ViewXml, StringComparison.Ordinal);
+
+    /// <summary>A batch of the library's own requests. PnP.Core sends one that reads by itself, if it is alone in its batch.</summary>
+    public static IsOwnRequest ToSend(IReadOnlyList<RestRequest> requests) =>
+        async (request, cancellationToken) =>
+            (IsRead(request) && requests.Any(own => own.Method == HttpMethod.Get && request.RequestUri!.AbsoluteUri.Contains($"/{own.Url}", StringComparison.OrdinalIgnoreCase))) ||
+            await RequestsInBatch.IsOfAsync(request, requests, cancellationToken).ConfigureAwait(false);
+
+    /// <summary>The write batch that the flow is sending (<see cref="WriteScope"/>).</summary>
+    public static async Task<bool> ToSave(HttpRequestMessage request, CancellationToken cancellationToken) =>
+        WriteScope.Current is { } write && await write.IsForAsync(request, cancellationToken).ConfigureAwait(false);
+
+    private static bool IsRead(HttpRequestMessage request) => request.Method == HttpMethod.Get && request.RequestUri is not null;
 }
 
 /// <summary>
