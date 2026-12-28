@@ -6,7 +6,20 @@ namespace SharePoint.Lists;
 /// </summary>
 public sealed class ListViewThresholdException : InvalidOperationException
 {
-    internal ListViewThresholdException(string list, Uri site, bool incrementalResultsAllowed, Exception sharePointError)
+    /// <summary>
+    /// Makes what a query throws, for an application's own tests. The message is that of a query that does not allow incremental results.
+    /// </summary>
+    /// <param name="list">The List, as the model identifies it, e.g. <c>Lists/Orders</c>.</param>
+    /// <param name="site">The Site of the List.</param>
+    /// <param name="innerException">SharePoint's error, if there is one.</param>
+    public ListViewThresholdException(string list, Uri site, Exception? innerException = null)
+        : this(list, site, incrementalResultsAllowed: false, innerException)
+    {
+        ArgumentNullException.ThrowIfNull(list);
+        ArgumentNullException.ThrowIfNull(site);
+    }
+
+    internal ListViewThresholdException(string list, Uri site, bool incrementalResultsAllowed, Exception? sharePointError)
         : base(MessageFor(list, site, incrementalResultsAllowed), sharePointError)
     {
         List = list;

@@ -114,6 +114,8 @@ skip in memory. On [a large List](#large-lists), only the order of the id works.
   gives: only the type knows what it takes for equal. Put it in a `string?` first, which is `null` where the parameter is missing.
 - Text is compared as SharePoint does it, without regard to upper and lower case or to spaces at the end: `o.Title == "chairs"` finds `Chairs` too. Nor does it tell `æ` from
   `ae`, or `ß` from `ss`. In memory they differ, so group by a text with `StringComparer.OrdinalIgnoreCase`. An empty search text finds nothing: leave the `Where` out then.
+- A text with a character that no request can carry is refused: a control character other than a tab or a line break, or half an emoji, as a text has that was cut after
+  20 characters. The error names the property and the character, such as `U+000B`, and not the text. Take such characters out of what users search for.
 - Any column can be compared with `null`, to find the items where it is empty, whatever its type. Otherwise an empty one counts as `null` does in C#: `o.Stage != "Closed"` finds
   the orders without a stage too, and `o.Customer!.City != "Aarhus"` those without a customer, while `o.DueDate < limit` leaves out those without a date.
 - Of a hyperlink, a term or a lookup that is a value, you can only ask whether it is `null`: `p.Link == null`, but not `p.Link!.Url == url`. Where the column takes
@@ -447,7 +449,7 @@ says why:
 - **SharePoint throttles your application**: a query throws a `ThrottledException`. Its `RetryAfter` is how long SharePoint still asks to wait, or `null` if it did not say. A save
   throws a `SaveChangesException` that has it as its `InnerException`, and the next save sends what was not saved.
 - **SharePoint is slow to answer**, or the connection has gone silent, as when a firewall drops it: a query throws a `TimeoutException`, and the next one asks again. A save has
-  [an Unknown Outcome](saving.md#when-no-answer-arrives).
+  [an Unknown Outcome](saving.md#when-no-answer-arrives), or has sent nothing if it was still opening the Site.
 
 Neither is an `OperationCanceledException`. That one says that your application has cancelled, so code that ignores it misses neither. PnP.Core's `options.HttpRequests.Timeout`, in
 `AddPnPCore`, sets the limit: [a job can wait longer](sign-in.md#more-settings).

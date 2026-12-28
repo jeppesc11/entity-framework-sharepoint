@@ -30,7 +30,7 @@ internal sealed class SiteConnections(ISharePointGateway gateway) : ISharePointG
     public Task<IReadOnlyList<ResolvedList>> ResolveListsAsync(Uri site, IReadOnlyList<ListIdentity> lists, CancellationToken cancellationToken) =>
         RequestAsync(site, () => gateway.ResolveListsAsync(site, lists, cancellationToken), cancellationToken);
 
-    public Task<ListSchema> LoadSchemaAsync(Uri site, ResolvedList list, bool again, CancellationToken cancellationToken) =>
+    public Task<ListSchema?> LoadSchemaAsync(Uri site, ResolvedList list, bool again, CancellationToken cancellationToken) =>
         RequestAsync(site, () => gateway.LoadSchemaAsync(site, list, again, cancellationToken), cancellationToken);
 
     public Task<IReadOnlyList<int?>> EnsureUsersAsync(Uri site, IReadOnlyList<string> names, CancellationToken cancellationToken) =>

@@ -134,6 +134,11 @@ public sealed class ListSet<TEntity> : IListQueryable<TEntity>
     /// this List Context knows the Entity only partly, as a <c>Select</c> made it with some of its columns (name the columns to send, with
     /// <see cref="Update(TEntity, Expression{Func{TEntity, object}}, bool)"/>).
     /// <para>
+    /// A <c>Select</c> makes an Entity with a constructor, an initializer or both, as in <c>o => new Order(o.Id, o.Version) { Title = o.Title }</c>. One that a
+    /// method of yours makes there, as in <c>o => Order.Make(o.Id, o.Version, o.Title)</c>, is not known to be partly read, since the method may have had it
+    /// already, e.g. from a cache. If it has its version, this writes it whole, and empties the columns that the method was not given. So name the columns to send.
+    /// </para>
+    /// <para>
     /// A multi-value lookup whose ids are as this List Context read them is left out too. SharePoint may have left items out of them
     /// (<see cref="CollectionNavigationBuilder{TEntity, TRelated}.ViaLookup(string)"/> says which), and writing them back would remove
     /// those from the lookup. Name the ids property to write them all the same.

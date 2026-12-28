@@ -33,7 +33,7 @@ internal static class ModelValidator
             foreach (var group in entities.GroupBy(e => e.List))
             {
                 var schema = found.FirstOrDefault(l => l.Identity == group.Key) is { } list
-                    ? await FindSchemaAsync(gateway, site, list, cancellationToken).ConfigureAwait(false)
+                    ? await gateway.LoadSchemaAsync(site, list, again: true, cancellationToken).ConfigureAwait(false)
                     : null;
                 deviations.AddRange(group.SelectMany(entity => schema is null ? [entity.NoList(site)] : DeviationsOf(entity, schema, site)));
             }
@@ -45,19 +45,6 @@ internal static class ModelValidator
             throw new InvalidOperationException(
                 $"The Sites bound to List Context '{context.GetType().Name}' deviate from its model ({count}):" +
                 string.Concat(deviations.Select(d => $"{Environment.NewLine}- {d}")));
-        }
-    }
-
-    /// <summary>The schema of a List as it is now; <c>null</c> if the List is gone since it was found.</summary>
-    private static async Task<ListSchema?> FindSchemaAsync(ISharePointGateway gateway, Uri site, ResolvedList list, CancellationToken cancellationToken)
-    {
-        try
-        {
-            return await gateway.LoadSchemaAsync(site, list, again: true, cancellationToken).ConfigureAwait(false);
-        }
-        catch (SharePointListNotFoundException)
-        {
-            return null;
         }
     }
 
