@@ -141,6 +141,36 @@ public sealed class ThrottledTests
         Assert.Empty(sharePoint.Sent);
     }
 
+    /// <summary>
+    /// Such as one that waits for a token or a lock of its own. No host has asked for anything then, and whoever sets a longer limit looks in the wrong place. One that is on
+    /// all clients of the application sits around PnP.Core's retry handler, and one on PnP.Core's client inside it.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_query_that_a_handler_of_the_applications_own_holds_back_throws_a_TimeoutException_that_says_so(bool isAround)
+    {
+        var waits = false;
+        await using var sharePoint = TimeLimitTests.WithALimitOf(seconds: 1, services =>
+        {
+            if (isAround)
+            {
+                services.ConfigureHttpClientDefaults(client => client.AddHttpMessageHandler(() => new WaitsForSomethingElse(() => waits)));
+            }
+            else
+            {
+                services.AddHttpClient(nameof(SharePointRestClient)).AddHttpMessageHandler(() => new WaitsForSomethingElse(() => waits));
+            }
+        });
+        await using var context = await TimeLimitTests.OpenAsync(sharePoint);
+        waits = true;
+
+        var error = await Assert.ThrowsAsync<TimeoutException>(() => context.Notes.ToListAsync());
+
+        Assert.Contains("An HTTP handler that the application has added to PnP.Core's client did not pass it on.", error.Message);
+        Assert.Empty(sharePoint.Sent);
+    }
+
     /// <summary>PnP.Core would throw a <see cref="ServiceException"/> then. One <c>catch</c> is enough for both ways to give up, as it is with Entity Framework.</summary>
     [Theory]
     [InlineData(HttpStatusCode.TooManyRequests, 1)]
@@ -279,6 +309,15 @@ public sealed class ThrottledTests
     }
 
     /// <summary>With the answers to queries only, so that the Site can be opened.</summary>
+    private sealed class WaitsForSomethingElse(Func<bool> waits) : DelegatingHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            await Task.Delay(waits() ? Timeout.Infinite : 0, cancellationToken);
+            return await base.SendAsync(request, cancellationToken);
+        }
+    }
+
     private sealed class TellsThatLittleIsLeft : DelegatingHandler
     {
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)

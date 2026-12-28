@@ -42,6 +42,7 @@ internal sealed class SentRequest : FlowMark<SentRequest>, IDisposable
     private CancellationTokenRegistration _whenCallerGoes;
     private bool _hadToWait;
     private bool _hasLeft;
+    private bool _isWithTheApplication;
 
     private SentRequest(CancellationToken caller, CancellationToken limit)
     {
@@ -66,7 +67,10 @@ internal sealed class SentRequest : FlowMark<SentRequest>, IDisposable
     /// Whether it has never left, and has not come to the Throttle Gate either. PnP.Core holds a request back by itself once SharePoint has said that little is left of what it allows the
     /// application, and goes by the last answer from any host.
     /// </summary>
-    public bool WasHeldBack => !_hadToWait && !_hasLeft;
+    public bool WasHeldBack => !_hadToWait && !_hasLeft && !_isWithTheApplication;
+
+    /// <summary>Whether an HTTP handler of the application's own has got it, and has never passed it on.</summary>
+    public bool IsWithTheApplication => !_hadToWait && !_hasLeft && _isWithTheApplication;
 
     /// <summary>Marks the rest of the calling async flow as sending the request.</summary>
     /// <param name="caller">The token of the only one who wants the answer.</param>
@@ -80,6 +84,9 @@ internal sealed class SentRequest : FlowMark<SentRequest>, IDisposable
 
     /// <summary>Marks the rest of the calling async flow as sending something else, which the application has begun while a request of the library's own is on its way.</summary>
     public static void SendsAnother() => MarkNone();
+
+    /// <summary>It comes to PnP.Core's retry handler, or to the application's own handlers around and inside that.</summary>
+    public void ComesTo(bool theApplication) => _isWithTheApplication = theApplication;
 
     /// <summary>SharePoint has it wait, at the Throttle Gate or after a refusal.</summary>
     public void Waits()
@@ -124,8 +131,21 @@ internal sealed class SentRequest : FlowMark<SentRequest>, IDisposable
 }
 
 /// <summary>
+/// Notes whose handlers a request of the library's own comes to next, so that one which never leaves is not said to be throttled when a handler of the application's has held it. PnP.Core
+/// holds requests back inside its retry handler, and the application may have handlers of its own around that and inside it.
+/// </summary>
+internal sealed class ComesToHandler(bool theApplication) : DelegatingHandler
+{
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        SentRequest.Current?.ComesTo(theApplication);
+        return base.SendAsync(request, cancellationToken);
+    }
+}
+
+/// <summary>
 /// Has a request of the library's own that is given up end with an error that says what happened: a <see cref="ThrottledException"/> if throttling took any of its time, and a
-/// <see cref="TimeoutException"/> if SharePoint was only slow to answer. When its time is up, PnP.Core throws the <see cref="OperationCanceledException"/> that .NET gives a caller
+/// <see cref="TimeoutException"/> if SharePoint was only slow to answer, or a handler of the application's to pass it on. When its time is up, PnP.Core throws the <see cref="OperationCanceledException"/> that .NET gives a caller
 /// who has cancelled, and which applications ignore. After its last try it throws one that names no host.
 /// </summary>
 /// <remarks>
@@ -159,6 +179,13 @@ internal sealed class GivingUpHandler(ThrottleGate gate, TimeLimit limit) : Dele
             if (sent.WasHeldBack)
             {
                 throw ThrottledException.HeldBack(address.Authority, reason, replaced);
+            }
+
+            if (sent.IsWithTheApplication)
+            {
+                throw new TimeoutException(
+                    $"A request to {address.GetLeftPart(UriPartial.Path)} was given up before it was sent: {reason} An HTTP handler that the application has added to PnP.Core's client did " +
+                    "not pass it on.", replaced);
             }
 
             throw sent.WasThrottled
