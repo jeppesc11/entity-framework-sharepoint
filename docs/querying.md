@@ -110,6 +110,8 @@ skip in memory. On [a large List](#large-lists), only the order of the id works.
   `StartsWith`, and `Contains` on a list, cannot be negated.
 - What you compare has to be a column as it is. `EndsWith`, `ToLower`, `o.DueDate!.Value.Year == 2026` and one column compared with another are refused. For a year, use
   `o.DueDate >= from && o.DueDate < to`.
+- Compare with a value of the column's own type, or one that C# makes into it. A type with an `==` of its own is refused, such as the `StringValues` that `Request.Query["city"]`
+  gives: only the type knows what it takes for equal. Put it in a `string?` first, which is `null` where the parameter is missing.
 - Text is compared as SharePoint does it, without regard to upper and lower case or to spaces at the end: `o.Title == "chairs"` finds `Chairs` too. Nor does it tell `æ` from
   `ae`, or `ß` from `ss`. In memory they differ, so group by a text with `StringComparer.OrdinalIgnoreCase`. An empty search text finds nothing: leave the `Where` out then.
 - Any column can be compared with `null`, to find the items where it is empty, whatever its type. Otherwise an empty one counts as `null` does in C#: `o.Stage != "Closed"` finds

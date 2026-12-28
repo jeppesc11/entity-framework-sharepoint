@@ -240,11 +240,13 @@ internal sealed class PredicateTranslator
     }
 
     /// <summary>The values that a condition asks one value of a column to be one of; <c>null</c> if it asks for anything else.</summary>
-    private static IReadOnlyList<object>? ValuesFor(ParameterExpression one, Expression condition) =>
+    private IReadOnlyList<object>? ValuesFor(ParameterExpression one, Expression condition) =>
         condition switch
         {
             BinaryExpression { NodeType: ExpressionType.OrElse } or =>
                 ValuesFor(one, or.Left) is { } left && ValuesFor(one, or.Right) is { } right ? [.. left.Union(right)] : null,
+            BinaryExpression { NodeType: ExpressionType.Equal } equal when ByRulesOfAType(equal) is { } refused && refused.Compared == one =>
+                throw Untranslatable(equal, refused.Reason),
             BinaryExpression { NodeType: ExpressionType.Equal } equal when StripConversions(equal.Left) == one => KnownValue(equal.Right),
             BinaryExpression { NodeType: ExpressionType.Equal } equal when StripConversions(equal.Right) == one => KnownValue(equal.Left),
             MethodCallExpression call when ContainsIn(call) is { } contains && StripConversions(contains.Item) == one => KnownValues(contains.Source),
@@ -488,6 +490,11 @@ internal sealed class PredicateTranslator
             return NavigationComparison(binary, op, navigation);
         }
 
+        if (ByRulesOfAType(binary) is { } refused && ColumnOf(refused.Compared) is not null)
+        {
+            throw Untranslatable(binary, refused.Reason);
+        }
+
         if (ColumnOf(binary.Left) is { } left && TryEvaluate(binary.Right, out var value))
         {
             return Compare(op, left, value, binary, negate);
@@ -500,6 +507,45 @@ internal sealed class PredicateTranslator
 
         throw Untranslatable(binary, "CAML can only compare a column of the Entity, or of an Entity it references, with a value");
     }
+
+    /// <summary>
+    /// What is compared with a value by the rules of another type than that of the column, and why that is refused. The type has an operator for it, as
+    /// <c>StringValues</c> has an <c>==</c> with a <c>string</c>, or C# converts what is compared to the type. Either may do anything, such as take a value
+    /// for <c>null</c>. <c>null</c> for any other comparison.
+    /// </summary>
+    private static (Expression Compared, string Reason)? ByRulesOfAType(BinaryExpression comparison)
+    {
+        var (compared, value) = ParameterFinder.IsIn(comparison.Left) ? (comparison.Left, comparison.Right) : (comparison.Right, comparison.Left);
+        if (ParameterFinder.IsIn(value))
+        {
+            return null;
+        }
+
+        var type = OperatorBetweenTwoTypes(comparison)?.DeclaringType;
+        while (compared is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked } convert)
+        {
+            // Some of C#'s own conversions are methods too, such as that of an int to a decimal.
+            if (convert.Method?.Name == "op_Implicit" && !IsLossless(convert.Operand.Type, convert.Type))
+            {
+                type ??= PropertyTypes.WithoutNull(convert.Type);
+            }
+
+            compared = convert.Operand;
+        }
+
+        return type is null
+            ? null
+            : (compared,
+                $"C# compares these by the rules of type {PropertyTypes.NameOf(type)} itself, which SharePoint cannot follow; compare with a value of the column's own " +
+                $"type, for example by putting it in a variable of type {PropertyTypes.NameOf(PropertyTypes.WithoutNull(compared.Type))}? first");
+    }
+
+    /// <summary>
+    /// The operator of a comparison between two different types; <c>null</c> for any other. C# has none of its own: it converts one side to the type of the
+    /// other first.
+    /// </summary>
+    private static MethodInfo? OperatorBetweenTwoTypes(BinaryExpression comparison) =>
+        comparison.Method is { } method && method.GetParameters() is [var left, var right] && left.ParameterType != right.ParameterType ? method : null;
 
     /// <summary>The Relationship behind a navigation of the Entity being filtered, such as <c>r.Customer</c>; <c>null</c> for any other expression.</summary>
     private Relationship? NavigationOf(Expression expression) =>
@@ -514,7 +560,10 @@ internal sealed class PredicateTranslator
     private Filter NavigationComparison(BinaryExpression binary, ComparisonOperator op, Relationship navigation)
     {
         var other = NavigationOf(binary.Left) is null ? binary.Left : binary.Right;
-        if (op is not (ComparisonOperator.Eq or ComparisonOperator.Neq) || !TryEvaluate(other, out var value) || value is not null)
+        if (op is not (ComparisonOperator.Eq or ComparisonOperator.Neq)
+            || OperatorBetweenTwoTypes(binary) is not null
+            || !TryEvaluate(other, out var value)
+            || value is not null)
         {
             throw Untranslatable(binary,
                 $"a navigation can only be compared with null; compare its id instead, e.g. r.{navigation.Navigation.Name}.{navigation.Referenced.IdProperty.Name} == id");
