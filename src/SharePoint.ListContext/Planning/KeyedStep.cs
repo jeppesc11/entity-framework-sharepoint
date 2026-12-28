@@ -101,12 +101,13 @@ internal sealed record FollowUp(Segment From, ServerJoin Join, Selection Fills) 
 
 /// <summary>What an In-Memory Join fills: a navigation of each Entity that holds keys, with the items of another List that they name.</summary>
 /// <param name="From">The segment it starts from.</param>
+/// <param name="Include">The included navigation it follows.</param>
 /// <param name="Referencing">
 /// The navigation path to the Entities that hold the keys: those of the segment, or, for a join continued with <c>ThenInclude</c>,
 /// those a Server Join in it finds.
 /// </param>
 /// <param name="Into">The segment the step reads, for the steps that start from it.</param>
-internal abstract record InMemoryJoin(Segment From, string Referencing, Segment Into) : Fill(From)
+internal abstract record InMemoryJoin(Segment From, IncludeNode Include, string Referencing, Segment Into) : Fill(From)
 {
     public override QueryPlanStepKind Kind => QueryPlanStepKind.InMemoryJoin;
 
@@ -119,10 +120,12 @@ internal abstract record InMemoryJoin(Segment From, string Referencing, Segment 
 
 /// <summary>An In-Memory Join over a Logical Relationship: it fills the navigation with the item that has the referencing key.</summary>
 /// <param name="From">The segment it starts from.</param>
-/// <param name="Relationship">The Logical Relationship followed.</param>
+/// <param name="Include">The included navigation it follows.</param>
+/// <param name="Relationship">The Logical Relationship of that navigation.</param>
 /// <param name="Referencing">The navigation path to the Entities that hold the keys.</param>
 /// <param name="Into">The segment the step reads.</param>
-internal sealed record LogicalJoin(Segment From, LogicalRelationship Relationship, string Referencing, Segment Into) : InMemoryJoin(From, Referencing, Into)
+internal sealed record LogicalJoin(Segment From, IncludeNode Include, LogicalRelationship Relationship, string Referencing, Segment Into)
+    : InMemoryJoin(From, Include, Referencing, Into)
 {
     public override string KeysFrom => $"{Relationship.Referencing.Name}.{Relationship.ReferencingKey.Property.Name}";
 
@@ -134,13 +137,15 @@ internal sealed record LogicalJoin(Segment From, LogicalRelationship Relationshi
 /// the lookup's values.
 /// </summary>
 /// <param name="From">The segment it starts from.</param>
-/// <param name="Relationship">The multi-value lookup whose collection navigation is filled.</param>
+/// <param name="Include">The included navigation it follows.</param>
+/// <param name="Relationship">The multi-value lookup whose collection navigation that is.</param>
 /// <param name="Referencing">The navigation path to the Entities whose lookup it follows.</param>
 /// <param name="Into">The segment the step reads.</param>
-internal sealed record MultiLookupJoin(Segment From, MultiLookupRelationship Relationship, string Referencing, Segment Into) : InMemoryJoin(From, Referencing, Into)
+internal sealed record MultiLookupJoin(Segment From, IncludeNode Include, MultiLookupRelationship Relationship, string Referencing, Segment Into)
+    : InMemoryJoin(From, Include, Referencing, Into)
 {
     /// <summary>Whether the query goes on from the items it fetches, with a Server Join of the same fetch or with a later step.</summary>
-    public required bool LeadsOn { get; init; }
+    public bool LeadsOn => Include.Children.Count > 0;
 
     public override string KeysFrom => $"the ids in lookup column {Relationship.Referencing.Name}.{Relationship.LookupColumn}";
 
