@@ -117,6 +117,20 @@ public sealed class TooManyConditionsTests
         Assert.Empty(gateway.Requests);
     }
 
+    [Fact]
+    public async Task None_of_20000_values_is_refused_and_nothing_is_sent()
+    {
+        var (gateway, _) = Projects.Fake();
+        await using var context = Projects.Context(gateway);
+        var numbers = Enumerable.Range(1, 20_000).ToList();
+        var titles = numbers.Select(number => $"No {number}").ToList();
+
+        await AssertRefusedAsync(context.ProjectRequests.Where(r => !numbers.Contains(r.Id)), conditions: 20_000);
+        await AssertRefusedAsync(context.ProjectRequests.Where(r => !titles.Contains(r.Title!)), conditions: 40_000);
+
+        Assert.Empty(gateway.Requests);
+    }
+
     /// <summary>A condition that an empty title meets too is sent as two. Inside an Or, one that a lookup with several values holds one of some ids is one for each.</summary>
     [Fact]
     public async Task Conditions_count_as_they_are_sent()

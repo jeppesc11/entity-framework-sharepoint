@@ -127,7 +127,7 @@ There is nothing wrong with your `DbContext` then. Call `AsListQueryable()` on t
 ## Filters
 
 - Use `==`, `!=`, `<`, `<=`, `>`, `>=`, `&&`, `||`, `!` and `null`, `Contains` and `StartsWith` on text, and `Contains` on a list of values. Text `Contains` and
-  `StartsWith`, and `Contains` on a list, cannot be negated.
+  `StartsWith` cannot be negated.
 - What you compare has to be a column as it is. `EndsWith`, `ToLower`, `o.DueDate!.Value.Year == 2026` and one column compared with another are refused. For a year, use
   `o.DueDate >= from && o.DueDate < to`.
 - A cast that keeps every value changes nothing: `(long)o.Id == 5` is `o.Id == 5`. One that does not is refused, as `(int)o.Amount == 5` is, which would find 5.5 too.
@@ -151,7 +151,8 @@ There is nothing wrong with your `DbContext` then. Call `AsListQueryable()` on t
 - For each of several values that are known before the query runs, such as the words in a search box, ask with `Any` or `All`, as in the first sample below. The condition can be
   any that a filter can have, and use several properties of each value: `pairs.Any(p => o.Stage == p.Stage && o.Customer!.City == p.City)`. For no values, `Any` finds nothing
   and `All` everything, as in C#. Each word [is a condition](#many-conditions). Leave empty words out: one finds nothing, and so `All` would not either.
-- For "none of these", add a `Where` for each, as in the second. That is for a few values, as [SharePoint takes only some hundreds of conditions](#many-conditions):
+- For "none of these", write `!` before `Contains` on a list, as in the second. It finds the orders without a stage too, unless there is a `null` in the list. That is for a few
+  values, as [SharePoint takes only some hundreds of conditions](#many-conditions):
 
 ```csharp
 var words = "chairs lamps".Split(' ', StringSplitOptions.RemoveEmptyEntries);
@@ -161,20 +162,16 @@ var withEveryWord = await context.Orders.Where(o => words.All(w => o.Title!.Cont
 ```
 
 ```csharp
-IListQueryable<Order> rest = context.Orders;
-foreach (var stage in new[] { "In progress", "Closed" })
-{
-    rest = rest.Where(o => o.Stage != stage);
-}
-
-var untouched = await rest.ToListAsync();
+string[] leftOut = ["In progress", "Closed"];
+var untouched = await context.Orders.Where(o => !leftOut.Contains(o.Stage)).ToListAsync();
 ```
 
 ### Many conditions
 
-SharePoint takes only some hundreds of conditions in one query. It has answered one with 150 `Where`s such as those above, and refused one with 300. What counts is what is sent:
+SharePoint takes only some hundreds of conditions in one query. It has answered one with 150 times `!=` on a text, and refused one with 300. What counts is what is sent:
 
-- Each comparison is a condition. `!=` is two on most columns, as it asks for the items where the column is empty too. On the id it is one. So a `Where` above is two.
+- Each comparison is a condition. `!=` is two on most columns, as it asks for the items where the column is empty too. On the id it is one.
+- `!leftOut.Contains(o.Stage)` is `!=` for each value, so it is four conditions above.
 - `ids.Contains(o.Id)` and `titles.Contains(o.Title)` are one condition for each 500 values. So is `ids.Any(id => id == o.Id)`. With any other condition, `Any` and `All` ask it
   once for each value.
 - A [column with several values](#lookups-with-several-values) is asked for "none of these" with a condition for each value. So it is for "one of these" inside `||`, and always
