@@ -26,6 +26,7 @@ public sealed class PackageTests
                 "SharePoint.Lists.IIncludableQueryable`2",
                 "SharePoint.Lists.IListContextFactory`1",
                 "SharePoint.Lists.IListQueryable`1",
+                "SharePoint.Lists.IListQueryableBase`1",
                 "SharePoint.Lists.InvalidChangeException",
                 "SharePoint.Lists.IOrderedListQueryable`1",
                 "SharePoint.Lists.IUnsupportedGroupJoin`1",
