@@ -150,6 +150,7 @@ internal sealed class SaveLog(ILogger logger, Uri site, IReadOnlyList<IReadOnlyL
             WriteResponse.Failed { Error: var error } => $"Failed, {WithoutMessage(error)}",
             WriteResponse.Throttled { Error: var error } => $"Failed, {WithoutMessage(error)}",
             WriteResponse.TimedOut { Error: var error } => $"{ChangeOutcome.Unknown}, {WithoutMessage(error)}",
+            WriteResponse.Unidentified => $"{ChangeOutcome.Unknown}, no id in the response",
             _ => $"{ChangeOutcome.Unknown}, no response",
         };
 

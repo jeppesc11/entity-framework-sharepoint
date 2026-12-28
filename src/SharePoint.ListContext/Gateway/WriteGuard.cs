@@ -42,9 +42,12 @@ internal sealed partial class WriteScope : IDisposable
 
     /// <summary>
     /// The status of each answer in the response, in the order of the requests: fewer than there were requests if the response was
-    /// cut short, and none if it was not SharePoint's, e.g. a proxy's page.
+    /// cut short, and none if it was not SharePoint's, e.g. a proxy's page. If fewer came in a response that <see cref="IsComplete"/>, nothing tells whose they are.
     /// </summary>
     public IReadOnlyList<HttpStatusCode> Answers { get; private set; } = [];
+
+    /// <summary>Whether the response came to its end, with the line that closes the last answer. One that was cut short on its way has none.</summary>
+    public bool IsComplete { get; private set; }
 
     /// <summary>Marks the rest of the calling async flow as sending a write batch.</summary>
     public static WriteScope Begin() => Latest.Value = new WriteScope();
@@ -73,14 +76,21 @@ internal sealed partial class WriteScope : IDisposable
     }
 
     /// <summary>A response arrived, with this body.</summary>
-    internal void Answered(string body) =>
+    internal void Answered(string body)
+    {
         Answers = StatusLine().Matches(body)
             .Select(line => (HttpStatusCode)int.Parse(line.Groups["status"].ValueSpan, CultureInfo.InvariantCulture))
             .ToList();
+        IsComplete = LastLine().IsMatch(body);
+    }
 
     /// <summary>The first line of each answer in a batch's response. No JSON has a line like it, since a line break in a value is escaped.</summary>
     [GeneratedRegex(@"^HTTP/1\.1 (?<status>\d{3})\b", RegexOptions.Multiline | RegexOptions.CultureInvariant)]
     private static partial Regex StatusLine();
+
+    /// <summary>The line that ends a batch's response, e.g. <c>--batchresponse_1--</c>. The one between two answers has no hyphens after it.</summary>
+    [GeneratedRegex(@"^--\S+--\s*\z", RegexOptions.Multiline | RegexOptions.CultureInvariant)]
+    private static partial Regex LastLine();
 
     /// <summary>
     /// Ends it wherever it has flowed to, and not only here, as <see cref="OwnRequestScope.Dispose"/> does. Otherwise, what the application starts in the meantime would have its own requests
