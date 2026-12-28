@@ -128,7 +128,7 @@ public sealed class PnPCoreGatewayReadingTests
 
         var schema = await sharePoint.Gateway.LoadSchemaAsync(HttpSharePoint.Site, List, again: false, CancellationToken.None);
 
-        Assert.Equal([new ContentTypeSchema("0x0100A1", "Item")], schema.ContentTypes);
+        Assert.Equal([new ContentTypeSchema("0x0100A1", "Item")], schema!.ContentTypes);
     }
 
     /// <summary>PnP.Core does not know the type, and leaves it as SharePoint's answer has it (verified on a tenant).</summary>
@@ -153,7 +153,7 @@ public sealed class PnPCoreGatewayReadingTests
     private static async Task<IReadOnlyList<ColumnSchema>> ReadAsync(params HttpSharePoint.Field[] columns)
     {
         await using var sharePoint = await ServingAsync(columns);
-        return (await sharePoint.Gateway.LoadSchemaAsync(HttpSharePoint.Site, List, again: false, CancellationToken.None)).Columns;
+        return (await sharePoint.Gateway.LoadSchemaAsync(HttpSharePoint.Site, List, again: false, CancellationToken.None))!.Columns;
     }
 
     /// <summary>A Site whose List has these columns.</summary>

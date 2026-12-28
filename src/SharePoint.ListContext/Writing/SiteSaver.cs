@@ -137,6 +137,14 @@ internal sealed class SiteSaver(ListContext context, Uri site, IReadOnlyList<IRe
                 "not tell whether it carried them out. They are not sent again.");
         }
 
+        var unidentified = responses.Count(response => response is WriteResponse.Unidentified);
+        if (unidentified > 0)
+        {
+            return new WriteOutcomeUnknownException(
+                $"SharePoint answered {unidentified} of {sent} changes to Site {site} without the id of the item that it should have added, which does not tell whether it did. " +
+                "They are not sent again.");
+        }
+
         var answered = responses.Count(response => response is not WriteResponse.Unanswered);
         return answered == sent
             ? null

@@ -50,6 +50,12 @@ internal sealed class SaveLog(ILogger logger, Uri site, IReadOnlyList<IReadOnlyL
             "Nothing to save in List Context {ListContext}: no Add, Update or Remove is registered. Changes are not tracked, so an item that was " +
             "changed needs an Update.");
 
+    private static readonly Action<ILogger, string, string, Exception?> UnsentSave =
+        LoggerMessage.Define<string, string>(
+            LogLevel.Debug,
+            new EventId(14, "UnsentSave"),
+            "Nothing was sent, since a Site could not be asked for what the save needs ({Reason}):" + Environment.NewLine + "{Outcomes}");
+
     // The text of a message is only built when it is written.
     private bool IsOn => logger.IsEnabled(LogLevel.Debug);
 
@@ -60,6 +66,18 @@ internal sealed class SaveLog(ILogger logger, Uri site, IReadOnlyList<IReadOnlyL
     /// <param name="logger">The logger.</param>
     /// <param name="listContext">The name of the List Context.</param>
     public static void NothingToSave(ILogger logger, string listContext) => NothingRegistered(logger, listContext, null);
+
+    /// <summary>Something kept the save from reaching a Site before it had any batches.</summary>
+    /// <param name="logger">The logger.</param>
+    /// <param name="queue">Every change of the save.</param>
+    /// <param name="reason">What it was.</param>
+    public static void NothingSent(ILogger logger, IReadOnlyList<PendingChange> queue, Exception reason)
+    {
+        if (logger.IsEnabled(LogLevel.Debug))
+        {
+            UnsentSave(logger, reason.GetType().Name, string.Join(Environment.NewLine, queue.Select(change => PerChange(change, $"{ChangeOutcome.NotSent}"))), null);
+        }
+    }
 
     /// <summary>A batch is about to be sent.</summary>
     /// <param name="index">The batch, by its place among the Site's.</param>
@@ -120,8 +138,9 @@ internal sealed class SaveLog(ILogger logger, Uri site, IReadOnlyList<IReadOnlyL
 
     /// <summary>Each change of a batch with its outcome, one per line.</summary>
     private static string PerChange(IReadOnlyList<PlannedChange> batch, Func<int, string> outcome) =>
-        string.Join(Environment.NewLine, batch.Select((planned, i) =>
-            $"{planned.Change.Kind} of {planned.Change.Model.Name} to List {planned.Change.Model.List}: {outcome(i)}"));
+        string.Join(Environment.NewLine, batch.Select((planned, i) => PerChange(planned.Change, outcome(i))));
+
+    private static string PerChange(PendingChange change, string outcome) => $"{change.Kind} of {change.Model.Name} to List {change.Model.List}: {outcome}";
 
     private static string OutcomeOf(WriteResponse response) =>
         response switch
@@ -131,6 +150,7 @@ internal sealed class SaveLog(ILogger logger, Uri site, IReadOnlyList<IReadOnlyL
             WriteResponse.Failed { Error: var error } => $"Failed, {WithoutMessage(error)}",
             WriteResponse.Throttled { Error: var error } => $"Failed, {WithoutMessage(error)}",
             WriteResponse.TimedOut { Error: var error } => $"{ChangeOutcome.Unknown}, {WithoutMessage(error)}",
+            WriteResponse.Unidentified => $"{ChangeOutcome.Unknown}, no id in the response",
             _ => $"{ChangeOutcome.Unknown}, no response",
         };
 

@@ -159,6 +159,10 @@ public abstract class ListContext : IDisposable, IAsyncDisposable
     /// registered while it runs is sent by the next save, and a second save while one runs is refused.
     /// </para>
     /// <para>
+    /// An override can do something of its own before and after a save, or stand in for one in a test. It cannot read which changes are registered, and so cannot fill in who made them:
+    /// SharePoint writes <c>Created</c>, <c>Author</c>, <c>Modified</c> and <c>Editor</c> itself.
+    /// </para>
+    /// <para>
     /// A change is sent again only if SharePoint refused it, since an Add that is sent twice may make two items. Whether it did goes by how the batch is answered:
     /// </para>
     /// <list type="bullet">
@@ -234,7 +238,8 @@ public abstract class ListContext : IDisposable, IAsyncDisposable
     /// SharePoint removes along with a removed one, since that is a folder or a lookup column has Cascade delete, are not counted either.
     /// </returns>
     /// <exception cref="SaveChangesException">
-    /// Not every change succeeded. <see cref="SaveChangesException.Changes"/> gives every change of the save with its outcome.
+    /// Not every change succeeded. <see cref="SaveChangesException.Changes"/> gives every change of the save with its outcome. If something kept the save from reaching one of its
+    /// Sites before it had sent anything, such as a refusal or a sign-in that failed, they are all <see cref="ChangeOutcome.NotSent"/>.
     /// </exception>
     /// <exception cref="InvalidOperationException">
     /// A save of this List Context is already running; or a change cannot be written, e.g. its Entity maps a column type the
@@ -248,7 +253,7 @@ public abstract class ListContext : IDisposable, IAsyncDisposable
     /// and the property, and the column where there is one; nothing was sent. Rules SharePoint owns, such as unique columns, lengths and
     /// column validation, are left to it: a change it refuses is reported on its own in a <see cref="SaveChangesException"/>.
     /// </exception>
-    public async Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
+    public virtual async Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
     {
         ThrowIfDisposed();
         var changes = _pendingChanges.BeginSave(GetType().Name);

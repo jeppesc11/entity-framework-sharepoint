@@ -129,6 +129,31 @@ public sealed class SaveLoggingTests
         Assert.All(log.Entries, e => Assert.DoesNotContain("Secret", e.Message));
     }
 
+    [Fact]
+    public async Task A_save_that_could_not_open_a_Site_logs_that_none_of_its_changes_were_sent_and_why()
+    {
+        var log = new RecordingLoggerProvider();
+        using var loggerFactory = LoggerFactory.Create(logging => logging.AddProvider(log).SetMinimumLevel(LogLevel.Debug));
+        var (gateway, _) = Notes.Fake();
+        gateway.RefusesToOpen = _ => new InvalidOperationException("Secret");
+        await using var context = Notes.Context(gateway, loggerFactory);
+        context.Notes.Add(new Note { Title = "Secret" });
+        context.Notes.Remove(new Note { Id = 7 });
+
+        await Assert.ThrowsAsync<SaveChangesException>(() => context.SaveChangesAsync());
+
+        var entry = Assert.Single(log.Entries, e => e.Category == "SharePoint.Lists.Save");
+        Assert.Equal((LogLevel.Debug, "UnsentSave"), (entry.Level, entry.EventId.Name));
+        Assert.Equal(
+            [
+                "Nothing was sent, since a Site could not be asked for what the save needs (InvalidOperationException):",
+                "Add of Note to List Lists/Notes: NotSent",
+                "Recycle of Note to List Lists/Notes: NotSent",
+            ],
+            Lines(entry.Message));
+        Assert.DoesNotContain("Secret", entry.Message);
+    }
+
     private static string[] Lines(string message) => message.Split(Environment.NewLine);
 
     [Fact]
