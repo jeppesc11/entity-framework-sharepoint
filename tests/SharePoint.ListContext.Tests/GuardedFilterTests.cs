@@ -12,6 +12,9 @@ public sealed class GuardedFilterTests
     /// <summary>What a user searches for.</summary>
     private sealed record Form(Level Level, bool Active, double Rate, string City);
 
+    /// <summary>Whom a search is for: their roles, and the ids of the colleagues in their team.</summary>
+    public sealed record User(string[] Roles, int[] Team);
+
     /// <summary>Gives a filter its values, and notes which of them it asks for.</summary>
     public sealed class Notes
     {
@@ -193,6 +196,39 @@ public sealed class GuardedFilterTests
         Assert.Throws<InvalidOperationException>(() => filter.Compile()(new Colleague { Hired = DateTime.UtcNow }));
 
         await Assert.ThrowsAsync<InvalidOperationException>(() => AskAsync(filter));
+    }
+
+    /// <summary>
+    /// Filters in which an array is asked for something that does not depend on the item, as in a check of roles. C# 14 makes a span of the array for that, which
+    /// .NET's interpreter of expressions cannot handle.
+    /// </summary>
+    public static TheoryData<string, Func<User, Expression<Func<Colleague, bool>>>> OfArrays()
+    {
+        List<int> wanted = [4, 9, 11, 12];
+        string[] all = ["reader", "editor"];
+        return new()
+        {
+            { "beside ||", user => c => user.Roles.Contains("editor") || c.Level == Level.Lead },
+            { "beside &&", user => c => user.Roles.Contains("editor") && c.Level == Level.Lead },
+            { "after !", user => c => !user.Roles.Contains("editor") && c.Level == Level.Lead },
+            { "in a value", user => c => c.Level == (user.Roles.Contains("editor") ? Level.Lead : Level.Junior) },
+            { "in a lambda", user => c => wanted.Where(id => user.Team.Contains(id)).Contains(c.Id) },
+            { "SequenceEqual", user => c => user.Roles.SequenceEqual(all) || c.Level == Level.Lead },
+        };
+    }
+
+    [Theory]
+    [MemberData(nameof(OfArrays))]
+    public async Task An_array_answers_as_it_does_in_CSharp(string shape, Func<User, Expression<Func<Colleague, bool>>> filter)
+    {
+        _ = shape;
+
+        var found = await FoundAsCSharpDoesAsync(filter(new(["reader", "editor"], [9, 12, 13])));
+
+        // Without what is asked for, with nothing in it, and null, which C# makes an empty span of.
+        Assert.NotEqual(found, await FoundAsCSharpDoesAsync(filter(new(["reader"], [13]))));
+        Assert.NotEqual(found, await FoundAsCSharpDoesAsync(filter(new([], []))));
+        Assert.NotEqual(found, await FoundAsCSharpDoesAsync(filter(new(null!, null!))));
     }
 
     /// <summary>A part may give another answer each time, as one that reads a clock does.</summary>
