@@ -69,6 +69,34 @@ public sealed class ConcurrentSaveTests
         Assert.Equal(["Kept"], list.Rows.Select(r => r.Values["Title"]));
     }
 
+    /// <summary>The documentation of <see cref="ListContext.DiscardPendingChange"/> and the guide to saving say so: what stops a save is its token.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_change_discarded_before_its_batch_leaves_is_still_saved_unless_the_save_is_cancelled(bool isCancelled)
+    {
+        var (gateway, list) = Notes.Fake();
+        await using var context = Notes.Context(gateway);
+        using var cancellation = new CancellationTokenSource();
+        var last = new Note { Title = "Last" };
+        context.Notes.AddRange([.. Enumerable.Range(1, 100).Select(i => new Note { Title = $"Note {i}" }), last]);
+        gateway.OnWriteBatch = _ =>
+        {
+            gateway.OnWriteBatch = null;
+            Assert.True(context.DiscardPendingChange(last));
+            if (isCancelled)
+            {
+                cancellation.Cancel();
+            }
+        };
+
+        var error = await Record.ExceptionAsync(() => context.SaveChangesAsync(cancellation.Token));
+
+        Assert.Equal(isCancelled ? 100 : 101, list.Rows.Count);
+        Assert.Equal(isCancelled ? ChangeOutcome.NotSent : null, (error as SaveChangesException)?.Changes[^1].Outcome);
+        Assert.Equal(0, await context.SaveChangesAsync());
+    }
+
     [Fact]
     public async Task A_save_after_one_that_was_refused_or_failed_runs()
     {

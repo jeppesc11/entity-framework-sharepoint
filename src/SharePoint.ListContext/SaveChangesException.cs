@@ -214,8 +214,8 @@ public sealed class SharePointError
     /// </summary>
     private const string NoNumberOfItsOwn = "-2147467259";
 
-    /// <summary>What SharePoint calls its error for a value that has to be unique and is not (verified on a tenant).</summary>
-    private const string Duplicate = "SPDuplicateValuesFoundException";
+    /// <summary>The number SharePoint gives any change of a List that is gone, with a <c>404</c>. An item that is gone on a List that is there has others (verified on a tenant).</summary>
+    private const string NoSuchList = "-2130575322";
 
     /// <summary>Makes an error of SharePoint's, for an application's own tests.</summary>
     /// <param name="statusCode">The HTTP status code, e.g. 412 for a Version Conflict.</param>
@@ -256,8 +256,8 @@ public sealed class SharePointError
     /// </summary>
     internal bool IsConflict => StatusCode == 412 || (StatusCode == 409 && SaveConflicts.Contains(Number));
 
-    /// <summary>Whether another item holds a value that has to be unique, which only a List that is there can tell.</summary>
-    internal bool IsDuplicate => Code?.Contains(Duplicate, StringComparison.Ordinal) == true;
+    /// <summary>Whether SharePoint has no List with the id that the change was sent to.</summary>
+    internal bool IsOfAListThatIsGone => StatusCode == 404 && Number == NoSuchList;
 
     /// <summary>Whether SharePoint may take the change if it is sent again, or say then what is wrong with it.</summary>
     internal bool IsWorthAnotherTry => StatusCode == 500 && Number == NoNumberOfItsOwn;

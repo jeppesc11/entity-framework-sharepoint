@@ -427,7 +427,7 @@ internal sealed class FakeSharePointGateway : ISharePointGateway
         return _company.Task.WaitAsync(TimeSpan.FromSeconds(60));
     }
 
-    /// <summary>The answer to a change of a List that is gone, with the status and the number that SharePoint gave an Add (verified on a tenant).</summary>
+    /// <summary>The answer to a change of a List that is gone, with the status and the number that SharePoint gives every kind of change then (verified on a tenant).</summary>
     private static WriteResponse NoList => new WriteResponse.Failed(new SharePointError(404, "-2130575322, System.IO.FileNotFoundException", "The list does not exist."));
 
     private FakeList? Find(Uri site, Guid id) => _lists.SingleOrDefault(l => l.Site == site && l.Id == id);

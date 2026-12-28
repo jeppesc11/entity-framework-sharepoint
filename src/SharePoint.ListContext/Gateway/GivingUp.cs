@@ -7,7 +7,7 @@ using SharePoint.Lists.Tracing;
 
 namespace SharePoint.Lists.Gateway;
 
-/// <summary>PnP.Core's time limit for a request, with all its tries and the waits between them.</summary>
+/// <summary>PnP.Core's time limit for a request, with all its tries and the waits between them. For a write batch it is that until the batch leaves, which then has it all for its answer.</summary>
 /// <param name="Seconds">The limit, as <c>options.HttpRequests.Timeout</c> sets it. PnP.Core takes <c>-1</c> for none.</param>
 internal sealed record TimeLimit(int Seconds)
 {
@@ -16,6 +16,9 @@ internal sealed record TimeLimit(int Seconds)
 
     /// <summary>How long to wait for a request of another's. Without a limit, that is as long as it is usually: whoever has waited in vain can send their own.</summary>
     public TimeSpan ForAnothers => TimeSpan.FromSeconds(Seconds == Timeout.Infinite ? Usual : Seconds);
+
+    /// <summary>How long a write batch that has left may wait for its answer.</summary>
+    public TimeSpan ForAnswer => Seconds == Timeout.Infinite ? Timeout.InfiniteTimeSpan : TimeSpan.FromSeconds(Seconds);
 
     /// <summary>The limit that an application has set. It has none before it has registered PnP.Core.</summary>
     public static TimeLimit Of(IServiceProvider services) => new(services.GetService<IOptions<PnPGlobalSettingsOptions>>()?.Value.HttpTimeout ?? Usual);
@@ -44,23 +47,32 @@ internal sealed record TimeLimit(int Seconds)
 /// <remarks>
 /// When its caller goes, it is given up only while it waits: at the Throttle Gate, or in PnP.Core for its next try. A try that has left goes on until it is answered, or until a time
 /// limit ends it, which another handler may have too. So a save that is cancelled waits for what comes of a batch that has left, and sends none that SharePoint has refused.
+/// <para>
+/// The limit goes on for a query that has left, which can just be asked again. A write batch has the whole of it from then on, however long it has waited before: cut off, up to 100 changes
+/// would have an Unknown Outcome. If SharePoint refuses it, it counts from the beginning again, so it neither waits nor leaves once more when that time is up.
+/// </para>
 /// </remarks>
 internal sealed class SentRequest : FlowMark<SentRequest>, IDisposable
 {
     private readonly long _begun = Stopwatch.GetTimestamp();
     private readonly ThrottledTime? _throttled = TracedOperation.ThrottledInFlow;
     private readonly CancellationToken _caller;
-    private readonly CancellationTokenSource _givenUp;
+    private readonly CancellationToken _limit;
+    private readonly TimeSpan? _forAnswer;
+    private readonly CancellationTokenSource _givenUp = new();
     private CancellationTokenRegistration _whenCallerGoes;
+    private CancellationTokenRegistration _whenTimeIsUp;
     private bool _hadToWait;
     private bool _hasLeft;
     private bool _isWithTheApplication;
 
-    private SentRequest(CancellationToken caller, CancellationToken limit)
+    private SentRequest(TimeSpan? forAnswer, CancellationToken caller, CancellationToken limit)
     {
         _caller = caller;
-        _givenUp = CancellationTokenSource.CreateLinkedTokenSource(limit);
+        _limit = limit;
+        _forAnswer = forAnswer;
         _whenCallerGoes = caller.Register(_givenUp.Cancel);
+        _whenTimeIsUp = limit.Register(_givenUp.Cancel);
     }
 
     /// <summary>What it is sent with: cancelled when its time is up, and when its caller goes while it waits.</summary>
@@ -85,11 +97,12 @@ internal sealed class SentRequest : FlowMark<SentRequest>, IDisposable
     public bool IsWithTheApplication => !_hadToWait && !_hasLeft && _isWithTheApplication;
 
     /// <summary>Marks the rest of the calling async flow as sending the request.</summary>
+    /// <param name="forAnswer">How long each try has for its answer from when it leaves, whatever the limit says; <c>null</c> if it has what is left of that.</param>
     /// <param name="caller">The token of the only one who wants the answer.</param>
     /// <param name="limit">Cancelled when the time of the request is up.</param>
-    public static SentRequest Begin(CancellationToken caller, CancellationToken limit)
+    public static SentRequest Begin(TimeSpan? forAnswer, CancellationToken caller, CancellationToken limit)
     {
-        var sent = new SentRequest(caller, limit);
+        var sent = new SentRequest(forAnswer, caller, limit);
         sent.Mark();
         return sent;
     }
@@ -111,13 +124,20 @@ internal sealed class SentRequest : FlowMark<SentRequest>, IDisposable
     }
 
     /// <summary>A try leaves for SharePoint. From now on it is left to be answered.</summary>
-    /// <exception cref="OperationCanceledException">The caller has gone before that, so it is not sent.</exception>
+    /// <exception cref="OperationCanceledException">The caller has gone before that, or the time of a write batch was up, so it is not sent.</exception>
     public void Leaves()
     {
         // In this order, so that a caller who goes in between does not cut it off when it has just been sent.
         _throttled?.Ends(this);
         _whenCallerGoes.Dispose();
         _caller.ThrowIfCancellationRequested();
+        if (_forAnswer is { } time)
+        {
+            _whenTimeIsUp.Dispose();
+            _givenUp.Token.ThrowIfCancellationRequested();
+            _givenUp.CancelAfter(time);
+        }
+
         _hasLeft = true;
     }
 
@@ -130,6 +150,13 @@ internal sealed class SentRequest : FlowMark<SentRequest>, IDisposable
         if (!HasEnded)
         {
             _whenCallerGoes = _caller.Register(_givenUp.Cancel);
+            if (_forAnswer is not null)
+            {
+                // Gives it up at once if the limit has passed meanwhile.
+                _givenUp.CancelAfter(Timeout.InfiniteTimeSpan);
+                _whenTimeIsUp.Dispose();
+                _whenTimeIsUp = _limit.Register(_givenUp.Cancel);
+            }
         }
     }
 
@@ -138,6 +165,7 @@ internal sealed class SentRequest : FlowMark<SentRequest>, IDisposable
         End();
         _throttled?.Ends(this);
         _whenCallerGoes.Dispose();
+        _whenTimeIsUp.Dispose();
         _givenUp.Dispose();
     }
 }
@@ -180,7 +208,7 @@ internal sealed class GivingUpHandler(ThrottleGate gate, TimeLimit limit) : Dele
         }
 
         own.Sends();
-        using var sent = SentRequest.Begin(own.Caller, limit: cancellationToken);
+        using var sent = SentRequest.Begin(WriteScope.Current is null ? null : limit.ForAnswer, own.Caller, limit: cancellationToken);
         try
         {
             return await base.SendAsync(request, sent.GivenUp).ConfigureAwait(false);
