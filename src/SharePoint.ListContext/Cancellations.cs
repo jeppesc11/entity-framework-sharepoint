@@ -1,5 +1,6 @@
 namespace SharePoint.Lists;
 
+/// <summary>What there is to know of callers that cancel, and of the work that goes on without them.</summary>
 internal static class Cancellations
 {
     /// <summary>
@@ -8,4 +9,18 @@ internal static class Cancellations
     /// </summary>
     public static bool Caused(this CancellationToken token, Exception error) =>
         token.IsCancellationRequested && error is OperationCanceledException cancelled && cancelled.CancellationToken == token;
+
+    /// <summary>
+    /// Looks at what goes wrong with work that may go on without its caller. If everybody has stopped waiting for it by then, it would be reported to the
+    /// application as unobserved.
+    /// </summary>
+    public static Task<T> Observed<T>(this Task<T> work)
+    {
+        _ = work.ContinueWith(
+            failed => failed.Exception,
+            CancellationToken.None,
+            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
+        return work;
+    }
 }

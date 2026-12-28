@@ -11,8 +11,8 @@ namespace SharePoint.Lists.Gateway;
 /// (named by <c>AddHttpClient&lt;SharePointRestClient&gt;()</c>). Options post-configuration runs after
 /// every configuration, so they land around PnP.Core's retry handler and inside it whether <c>AddPnPCore</c> was called before
 /// <c>AddListContext</c> or after it. Registered once, however many List Contexts are added. The
-/// <see cref="GivingUpHandler"/> goes around all others, since a refused request waits in PnP.Core's retry handler. The rest go innermost. The
-/// <see cref="WholeAnswerHandler"/> comes first, around the others, so that they know of a refusal as soon as its status has come:
+/// <see cref="GivingUpHandler"/> goes around all others, since a refused request waits in PnP.Core's retry handler, and that wait can only be ended from
+/// outside. The rest go innermost. The <see cref="WholeAnswerHandler"/> comes first, around the others, so that they know of a refusal as soon as its status has come:
 /// inside them, a write batch refused with a 429 whose text never comes would have an Unknown Outcome. Then comes the
 /// <see cref="ThrottleGateHandler"/>, and then the <see cref="WriteGuardHandler"/>, inside the gate, so it sees each
 /// attempt that actually leaves: outside it, a write batch given up while it waits at the gate would count as sent, and its

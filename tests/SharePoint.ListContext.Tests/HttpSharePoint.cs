@@ -88,6 +88,9 @@ internal sealed partial class HttpSharePoint : HttpMessageHandler, IAsyncDisposa
     /// <summary>How long SharePoint works on a request before it answers, by the URL as in <see cref="Arrives"/>.</summary>
     public Func<string, TimeSpan> Takes { get; set; } = _ => TimeSpan.Zero;
 
+    /// <summary>What has to be done before SharePoint answers a request, by the URL as in <see cref="Arrives"/>. It is asked for each, once the request has come.</summary>
+    public Func<string, Task> AnswersAfter { get; set; } = _ => Task.CompletedTask;
+
     /// <summary>
     /// The status of a refusal, and how long it asks to wait, if it does, by the URL as in <see cref="Arrives"/>; <c>null</c> to answer the request. It is asked for each.
     /// </summary>
@@ -155,7 +158,7 @@ internal sealed partial class HttpSharePoint : HttpMessageHandler, IAsyncDisposa
         var url = Uri.UnescapeDataString(path)[(site.AbsolutePath.Length + 1)..];
         Sent.Enqueue(url);
         var arrival = Arrives(url);
-        await WorkAsync(Takes(url), cancellationToken);
+        await WorkAsync(Takes(url), AnswersAfter(url), cancellationToken);
         if (Refuses(url) is var (status, retryAfter))
         {
             var refusal = new HttpResponseMessage(status);
@@ -173,11 +176,12 @@ internal sealed partial class HttpSharePoint : HttpMessageHandler, IAsyncDisposa
     }
 
     /// <summary>A request that is cancelled meanwhile fails as over a real connection, where the innermost error is that of an aborted I/O operation.</summary>
-    private static async Task WorkAsync(TimeSpan time, CancellationToken cancellationToken)
+    private static async Task WorkAsync(TimeSpan time, Task done, CancellationToken cancellationToken)
     {
         try
         {
             await Task.Delay(time, cancellationToken);
+            await done.WaitAsync(cancellationToken);
         }
         catch (OperationCanceledException)
         {

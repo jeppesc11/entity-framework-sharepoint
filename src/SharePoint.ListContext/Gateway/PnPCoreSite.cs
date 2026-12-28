@@ -59,9 +59,25 @@ internal sealed class PnPCoreSite(PnPContext context) : IDisposable
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        var list = await Context.Web.Lists.GetByIdAsync(id, ListProperties).ConfigureAwait(false)
+        var list = await LoadAsync(id).ConfigureAwait(false)
             ?? throw new InvalidOperationException($"List {id} does not exist on Site {Context.Uri}.");
         return _lists.GetOrAdd(id, list);
+    }
+
+    /// <summary>Loads a list; <c>null</c> if the Site has none with this id.</summary>
+    private async Task<IList?> LoadAsync(Guid id)
+    {
+        try
+        {
+            return await Context.Web.Lists.GetByIdAsync(id, ListProperties).ConfigureAwait(false);
+        }
+        catch
+        {
+            // PnP.Core (1.18 and 1.19) keeps a request that has failed, or was given up, in the context's current batch. It would send it again
+            // along with the next one, and then find no list for that either.
+            Context.CurrentBatch.Requests.Clear();
+            throw;
+        }
     }
 
     /// <summary>

@@ -245,8 +245,9 @@ answers a client expects:
 A `400` for a `Remove` is no proof that the item is gone if a lookup with [*Restrict delete*](#when-a-customer-is-removed) may point at it. SharePoint refuses that too, and nobody has
 tried with which status. Read the item then, and answer `409 Conflict` if it is there.
 
-Every asynchronous method takes a `CancellationToken`. A save that is cancelled stops between two batches: what was sent by then is saved, and a `SaveChangesException` says which.
-If nothing was sent yet, it throws an `OperationCanceledException`, and nothing is saved.
+Every asynchronous method takes a `CancellationToken`. [A query ends at once](querying.md#cancelling-a-query) when it is cancelled. A save waits for the batch that is under way, since
+nobody would know otherwise what came of it, and stops before the next: what was sent by then is saved, and a `SaveChangesException` says which. If nothing was sent yet, it
+throws an `OperationCanceledException`, and nothing is saved.
 Give each request a context of its own, as a scoped service is: a second save on one context while the first runs is refused.
 
 **An Entity with a hyperlink, managed metadata or a lookup to a List that is not scaffolded can neither be returned as JSON nor received.** The types of those are PnP.Core's:

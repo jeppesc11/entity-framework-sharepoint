@@ -304,6 +304,22 @@ public sealed class PnPCoreGatewayTests
         Assert.Equal($"SharePoint refused to look up users on Site {HttpSharePoint.Site}, with status 403: Access denied.", error.Message);
     }
 
+    /// <summary>That SharePoint throttles is told to one who waits in vain, and not to one who has gone.</summary>
+    [Fact]
+    public async Task What_is_cancelled_while_it_waits_for_the_next_try_ends_as_cancelled()
+    {
+        await using var sharePoint = await HttpSharePoint.ConnectAsync();
+        using var cancellation = new CancellationTokenSource();
+        sharePoint.Refuses = _ =>
+        {
+            cancellation.Cancel();
+            return (HttpStatusCode.TooManyRequests, TimeSpan.FromMinutes(1));
+        };
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => sharePoint.Gateway.EnsureUsersAsync(HttpSharePoint.Site, ["ann@contoso.com"], cancellation.Token).WaitAsync(TimeSpan.FromSeconds(10)));
+    }
+
     /// <summary>
     /// SharePoint's answer to a write it carried out (each verified on a tenant): an Add's holds the new item's id and ETag, a
     /// recycle's the id it has in the recycle bin, and those to a <c>PATCH</c> and to a deletion nothing.

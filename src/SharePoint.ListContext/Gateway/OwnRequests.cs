@@ -1,8 +1,9 @@
 namespace SharePoint.Lists.Gateway;
 
 /// <summary>
-/// A request of the library's own being sent: set around what the gateway has PnP.Core send, and seen by the <see cref="WholeAnswerHandler"/> through the
-/// async flow, so it is told apart from what the application sends itself through PnP.Core, which uses the same HTTP client.
+/// A request of the library's own being sent: set around what the gateway has PnP.Core send, and seen by the <see cref="GivingUpHandler"/> through the
+/// async flow, so it is told apart from what the application sends itself through PnP.Core, which uses the same HTTP client. It brings the caller's token along,
+/// which PnP.Core is not given (<see cref="PnPCoreSharePointGateway.ConnectAsync"/>).
 /// </summary>
 internal sealed class OwnRequestScope : IDisposable
 {
@@ -10,15 +11,19 @@ internal sealed class OwnRequestScope : IDisposable
 
     private volatile bool _ended;
 
-    private OwnRequestScope()
-    {
-    }
+    private OwnRequestScope(CancellationToken caller) => Caller = caller;
 
-    /// <summary>Whether this async flow is sending a request of the library's own.</summary>
-    public static bool IsActive => Latest.Value is { _ended: false };
+    /// <summary>The scope that this async flow is in, if it is sending a request of the library's own.</summary>
+    public static OwnRequestScope? Current => Latest.Value is { _ended: false } own ? own : null;
+
+    /// <summary>The token of the only one who wants the answers. What has not been sent when it is cancelled is not sent any more.</summary>
+    public CancellationToken Caller { get; }
 
     /// <summary>Marks the rest of the calling async flow as sending requests of the library's own.</summary>
-    public static OwnRequestScope Begin() => Latest.Value = new OwnRequestScope();
+    /// <param name="caller">
+    /// The caller's token, or none if the answers are wanted also without the caller: List Contexts share some, and a save has to tell what came of it.
+    /// </param>
+    public static OwnRequestScope Begin(CancellationToken caller) => Latest.Value = new OwnRequestScope(caller);
 
     /// <summary>
     /// Ends it wherever it has flowed to, and not only here: what the application starts in the meantime, such as a log that writes in the background, may go on
@@ -42,15 +47,22 @@ internal sealed class WholeAnswerHandler : DelegatingHandler
 {
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
-        if (!OwnRequestScope.IsActive)
+        if (SentRequest.Current is not { } sent)
         {
             return await base.SendAsync(request, cancellationToken).ConfigureAwait(false);
         }
 
-        var response = await base.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var response = await base.SendAsync(request, cancellationToken).ConfigureAwait(false);
 
-        // Reading the content buffers it, so PnP.Core can still read it. That goes for an error too, whose text PnP.Core puts in its exception.
-        await response.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
-        return response;
+            // Reading the content buffers it, so PnP.Core can still read it. That goes for an error too, whose text PnP.Core puts in its exception.
+            await response.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
+            return response;
+        }
+        finally
+        {
+            sent.ComesBack();
+        }
     }
 }

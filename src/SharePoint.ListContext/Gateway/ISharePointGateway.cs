@@ -8,6 +8,8 @@ namespace SharePoint.Lists.Gateway;
 /// Every request ends, if only with an error, however long its answer takes: List Contexts share what some of them give, and nothing else limits how
 /// long they wait for it together (<see cref="Metadata.ListMetadataCache"/>). One that takes too long ends with a <see cref="ThrottledException"/> or a
 /// <see cref="TimeoutException"/>, and with an <see cref="OperationCanceledException"/> only if the application has cancelled it.
+/// A token that is cancelled keeps what has not been sent from being sent, and no more: a request that has left goes on, and the method with it.
+/// <see cref="SiteConnections"/> lets the caller go all the same, and sends the Site nothing else until the method ends.
 /// </summary>
 internal interface ISharePointGateway
 {

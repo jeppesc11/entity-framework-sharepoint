@@ -202,8 +202,8 @@ public abstract class ListContext : IDisposable, IAsyncDisposable
     /// </para>
     /// </summary>
     /// <param name="cancellationToken">
-    /// Cancels the save between batches. If some changes were already sent, a <see cref="SaveChangesException"/> says what
-    /// happened to each, the rest being <see cref="ChangeOutcome.NotSent"/>.
+    /// Cancels the save between batches. One that is under way is waited for, since nobody would know otherwise what came of it. If some changes were already sent, a
+    /// <see cref="SaveChangesException"/> says what happened to each, the rest being <see cref="ChangeOutcome.NotSent"/>.
     /// </param>
     /// <returns>
     /// The number of changes saved. Items that SharePoint removes along with a removed one, since that is a folder or a lookup column has Cascade delete, are not counted.
@@ -301,7 +301,7 @@ public abstract class ListContext : IDisposable, IAsyncDisposable
     /// E-mail addresses, user principal names or login names (<c>i:0#.f|membership|…</c>). Not display names, which SharePoint would
     /// take too, though two people can have the same.
     /// </param>
-    /// <param name="cancellationToken">Cancels before the requests are sent.</param>
+    /// <param name="cancellationToken">Cancels at once, also while SharePoint works on it. A user that it was asked for by then may be added to the Site all the same.</param>
     /// <returns>
     /// The id of each user found, by what it was asked for as, whatever its case. One SharePoint does not find, e.g. someone who has
     /// left, is not in it.

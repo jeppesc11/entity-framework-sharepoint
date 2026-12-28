@@ -69,6 +69,13 @@ internal static class PnPContextTemplates
         }
 
         return Templates.GetValue(scope, _ => new SiteTemplates<PnPContext>(Lifetime, scope.Clock))
-            .CopyAsync(site, provider, () => factory.CreateAsync(site, provider), template => template.CloneAsync(), CancellationToken.None);
+            .CopyAsync(site, provider, OpenAsync, template => template.CloneAsync(), CancellationToken.None);
+
+        async Task<PnPContext> OpenAsync()
+        {
+            // Without the token of whoever needs it first: others may wait for it too.
+            using var own = OwnRequestScope.Begin(CancellationToken.None);
+            return await factory.CreateAsync(site, provider).ConfigureAwait(false);
+        }
     }
 }

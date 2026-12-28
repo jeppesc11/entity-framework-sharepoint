@@ -23,7 +23,7 @@ internal sealed class SharedTask<T>
     public SharedTask(Func<SharedTask<T>, Task<T>> start, Action<SharedTask<T>> forget)
     {
         var flow = ExecutionContext.Capture();
-        _work = new Lazy<Task<T>>(() => Observed(RunAsync(flow, start, forget)));
+        _work = new Lazy<Task<T>>(() => RunAsync(flow, start, forget).Observed());
     }
 
     /// <summary>Work that is done already.</summary>
@@ -81,17 +81,6 @@ internal sealed class SharedTask<T>
             forget(this);
             throw;
         }
-    }
-
-    /// <summary>Looks at a failure, so that one every caller has stopped waiting for is not reported to the application as unobserved.</summary>
-    private static Task<T> Observed(Task<T> work)
-    {
-        _ = work.ContinueWith(
-            failed => failed.Exception,
-            CancellationToken.None,
-            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
-            TaskScheduler.Default);
-        return work;
     }
 }
 

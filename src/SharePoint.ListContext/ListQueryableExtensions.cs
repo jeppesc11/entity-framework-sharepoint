@@ -9,8 +9,14 @@ namespace SharePoint.Lists;
 /// terminal operators that run a query, and plan inspection. A terminal operator's predicate is translated exactly like <c>Where</c>, and its row limit is sent to SharePoint.
 /// </summary>
 /// <remarks>
+/// <para>
 /// A terminal operator throws a <see cref="ThrottledException"/> if SharePoint throttles the application for longer than a request may take, and a <see cref="TimeoutException"/> if
 /// SharePoint is only slow to answer. An <see cref="OperationCanceledException"/> always means that the application has cancelled.
+/// </para>
+/// <para>
+/// A query that is cancelled throws that at once, also while SharePoint works on it, or has it wait. A request that has been sent by then goes on, and the next one of the List
+/// Context to that Site waits for its answer. One that still waits, since SharePoint throttles the application, is not sent any more.
+/// </para>
 /// </remarks>
 public static class ListQueryableExtensions
 {

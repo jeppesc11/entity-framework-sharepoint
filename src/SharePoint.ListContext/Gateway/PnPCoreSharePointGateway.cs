@@ -14,7 +14,8 @@ namespace SharePoint.Lists.Gateway;
 /// connected Site. Every item fetch runs through <see cref="IList.LoadItemsByCamlQueryViaCsomAsync"/>. Resolving Lists, writing
 /// and looking up users are modules of their own, <see cref="PnPCoreListResolution"/>, <see cref="PnPCoreWriteBatch"/> and
 /// <see cref="PnPCoreUsers"/>, given the context of the Site.
-/// Each method that has PnP.Core send something does so in an <see cref="OwnRequestScope"/>: a request whose answer stalls would never end without it.
+/// Each method that has PnP.Core send something does so in an <see cref="OwnRequestScope"/>: without it, a request whose answer stalls would never end, and one that
+/// waits since SharePoint throttles would still be sent for a caller who has gone.
 /// </summary>
 /// <remarks>
 /// The unit tests replace this gateway with a fake. Its writes, its user lookups, which requests it saves and what comes of an answer that does not arrive
@@ -42,13 +43,13 @@ internal sealed class PnPCoreSharePointGateway(Func<IPnPContextFactory> contextF
     public async Task<IDisposable> ConnectAsync(Uri site, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        using var own = OwnRequestScope.Begin();
 
         // The query's token is deliberately not passed to PnP.Core: it keeps the token given to CreateAsync for every
-        // later request on the context, so one cancelled query would fail every later query on the Site. Cancellation is
-        // checked between requests instead. Nor does opening stop for it: the List Context shares one connection per
+        // later request on the context, so one cancelled query would fail every later query on the Site. The scope of each
+        // request has it instead. Opening does not stop for it: the List Context shares one connection per
         // Site among its concurrent queries. A Site that has been opened with the same provider before is idle or cloned,
         // sending no request.
+        using var own = OwnRequestScope.Begin(CancellationToken.None);
         var factory = contextFactory();
         var provider = PnPContextTemplates.ProviderOf(factory);
         var idle = IdleSites.GetValue(metadataScope, scope => new(PnPContextTemplates.Lifetime, MostIdle, scope.Clock));
@@ -76,7 +77,7 @@ internal sealed class PnPCoreSharePointGateway(Func<IPnPContextFactory> contextF
     /// </remarks>
     public async Task<IReadOnlyList<ResolvedList>> ResolveListsAsync(Uri site, IReadOnlyList<ListIdentity> lists, CancellationToken cancellationToken)
     {
-        using var own = OwnRequestScope.Begin();
+        using var own = OwnRequestScope.Begin(cancellationToken);
         var open = Connected(site).Site;
         var resolved = await PnPCoreListResolution.ResolveListsAsync(open.Context, lists, PnPCoreSite.ListProperties, cancellationToken)
             .ConfigureAwait(false);
@@ -90,7 +91,7 @@ internal sealed class PnPCoreSharePointGateway(Func<IPnPContextFactory> contextF
 
     public async Task<ListSchema> LoadSchemaAsync(Uri site, ResolvedList list, bool again, CancellationToken cancellationToken)
     {
-        using var own = OwnRequestScope.Begin();
+        using var own = OwnRequestScope.Begin(cancellationToken);
         var connection = Connected(site);
         if (again)
         {
@@ -137,7 +138,7 @@ internal sealed class PnPCoreSharePointGateway(Func<IPnPContextFactory> contextF
 
     public async Task<IReadOnlyList<int?>> EnsureUsersAsync(Uri site, IReadOnlyList<string> names, CancellationToken cancellationToken)
     {
-        using var own = OwnRequestScope.Begin();
+        using var own = OwnRequestScope.Begin(cancellationToken);
         return await PnPCoreUsers.EnsureAsync(Connected(site).Site.Context, names, cancellationToken).ConfigureAwait(false);
     }
 
@@ -147,7 +148,7 @@ internal sealed class PnPCoreSharePointGateway(Func<IPnPContextFactory> contextF
 
     public async Task<CamlQueryPage> ExecuteCamlQueryAsync(CamlQueryRequest request, CancellationToken cancellationToken)
     {
-        using var own = OwnRequestScope.Begin();
+        using var own = OwnRequestScope.Begin(cancellationToken);
         var open = Connected(request.Site).Site;
         var list = await open.GetListAsync(request.ListId, cancellationToken).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
@@ -184,7 +185,9 @@ internal sealed class PnPCoreSharePointGateway(Func<IPnPContextFactory> contextF
     public async Task<IReadOnlyList<WriteResponse>> SendWriteBatchAsync(Uri site, IReadOnlyList<WriteRequest> requests, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        using var own = OwnRequestScope.Begin();
+
+        // Without the token: a save that is cancelled waits for what comes of its batch all the same.
+        using var own = OwnRequestScope.Begin(CancellationToken.None);
         return await PnPCoreWriteBatch.SendAsync(() => Connected(site).Site.Context, requests).ConfigureAwait(false);
     }
 
