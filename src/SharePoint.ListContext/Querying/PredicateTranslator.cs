@@ -1,7 +1,6 @@
 using System.Collections;
 using System.Collections.Immutable;
 using System.Diagnostics.CodeAnalysis;
-using System.Globalization;
 using System.Linq.Expressions;
 using System.Reflection;
 using System.Runtime.CompilerServices;
@@ -502,8 +501,8 @@ internal sealed partial class PredicateTranslator
             throw Untranslatable(expression, $"column '{column.ColumnName}' {(column.HoldsSeveral ? "holds several values" : "can only be compared with null")}");
         }
 
-        var present = values.Where(v => v is not null).Select(v => ChoiceOrValue(column, v!, expression)).ToList();
-        var hasNull = present.Count < values.Count;
+        var present = values.Where(v => v is not null).SelectMany(v => ChoicesOrValue(column, v!, expression)).Distinct().ToList();
+        var hasNull = values.Contains(null);
 
         if (present.Count == 0)
         {
@@ -773,11 +772,14 @@ internal sealed partial class PredicateTranslator
                 "compare with == or !=, or use Contains on a local collection of the members you want");
         }
 
-        var comparison = new ComparisonFilter(op, column, ChoiceOrValue(column, value, expression));
+        var compared = ChoicesOrValue(column, value, expression);
         if (op is ComparisonOperator.Eq)
         {
-            return value is false ? OrEmpty(comparison, column) : comparison;
+            Filter equal = compared is [var one] ? new ComparisonFilter(op, column, one) : new InFilter(column, compared);
+            return value is false ? OrEmpty(equal, column) : equal;
         }
+
+        var comparison = Filter.AllOf([.. compared.Select(one => new ComparisonFilter(op, column, one))]);
 
         // In C# 'x != v' and a negated '<', '>' etc. are true for null, but few CAML comparisons match an empty column.
         var leavesOutEmpty = op is ComparisonOperator.Neq ? !column.NeqFindsEmpty : negated;
@@ -805,12 +807,12 @@ internal sealed partial class PredicateTranslator
     }
 
     /// <summary>
-    /// The value a column is compared with: for a Choice column, the name of the enum member, which the materializer maps
+    /// The value a column is compared with: for a Choice column, each name of the enum member (<see cref="EnumChoices"/>), which the materializer maps
     /// the choice of that name to. The C# compiler compares enums as numbers, so the value may arrive as one, also of a wider
     /// type than the enum's; a number that is no member's matches no choice, so it throws rather than sending a number. A
     /// <see cref="DateTime"/> that does not say which instant it is throws too, as a save refuses it.
     /// </summary>
-    private object ChoiceOrValue(FilterColumn column, object value, Expression expression)
+    private IReadOnlyList<object> ChoicesOrValue(FilterColumn column, object value, Expression expression)
     {
         if (value is DateTime { Kind: DateTimeKind.Unspecified })
         {
@@ -821,16 +823,12 @@ internal sealed partial class PredicateTranslator
 
         if (column.Kind != ValueKind.Choice)
         {
-            return value;
+            return [value];
         }
 
         var enumType = column.EnumType!;
-
-        // The members are made what the value is, as C# does it. The other way, a byte would keep 2 of 258.
-        var member = Enum.GetValues(enumType).Cast<object>()
-            .FirstOrDefault(member => value.Equals(Convert.ChangeType(member, value.GetType(), CultureInfo.InvariantCulture)));
-        return member is not null
-            ? Enum.GetName(enumType, member)!
+        return EnumChoices.NamesOf(enumType, value).ToList() is [_, ..] names
+            ? names
             : throw Untranslatable(expression, $"column '{column.ColumnName}' is compared with a value that is not a member of enum {enumType.Name}, so it matches no choice");
     }
 
