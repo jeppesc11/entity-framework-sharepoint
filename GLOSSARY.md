@@ -125,5 +125,5 @@ _Avoid_: Soft delete
 ## Scaffolding
 
 **Scaffold**:
-To generate the Entities and the List Context as C# from Lists that already exist, with `dotnet listcontext scaffold`. It only reads from SharePoint. What it leaves out, or what the generated model cannot do, it reports as a warning; it never guesses silently.
+To generate the Entities and the List Context as C# from Lists that already exist, with `dotnet listcontext scaffold`. It only reads from SharePoint. What it leaves out, or what the generated model cannot do, it reports as a warning; it never guesses silently. Done again, it keeps the names that the files it replaces have for a List or a column.
 _Avoid_: Reverse engineer, import, generate (when the whole step is meant)
