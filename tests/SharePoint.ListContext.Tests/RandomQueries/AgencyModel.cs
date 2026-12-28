@@ -174,11 +174,11 @@ internal sealed class AgencyContext(ListContextOptions options) : ListContext(op
         ["GuardIds"] = FieldType.User,
     };
 
-    /// <summary>The formula of an office's label, which gives text. It is not empty where the city is.</summary>
-    public const string LabelFormula = "=[City]&\"!\"";
+    /// <summary>The formula of an office's label, which gives text: one of no characters where the city is empty.</summary>
+    public const string LabelFormula = "=IF(ISBLANK([City]),\"\",[City]&\"!\")";
 
-    /// <summary>What <see cref="LabelFormula"/> gives.</summary>
-    public static string LabelOf(object office) => $"{((Office)office).City}!";
+    /// <summary>What <see cref="LabelFormula"/> gives, as the library reads it.</summary>
+    public static string? LabelOf(object office) => ((Office)office).City is { } city ? $"{city}!" : null;
 
     protected override void OnModelCreating(ListModelBuilder model)
     {

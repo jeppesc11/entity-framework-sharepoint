@@ -106,8 +106,10 @@ internal sealed class SimulatedView
         var values = condition.Descendants("Value").ToList();
         return name switch
         {
-            "IsNull" => held is null || ShowsNothing(field, held),
-            "IsNotNull" => held is not null && !ShowsNothing(field, held),
+
+            // A calculated text of no characters is empty too, though it is read as "".
+            "IsNull" => held is null or "" || ShowsNothing(field, held),
+            "IsNotNull" => held is not (null or "") && !ShowsNothing(field, held),
             "In" when values.Count is > 0 and <= CamlWhere.MaxInValues => values.Exists(value => Holds(held, value)),
             "Eq" => Holds(held, values.Single()),
 

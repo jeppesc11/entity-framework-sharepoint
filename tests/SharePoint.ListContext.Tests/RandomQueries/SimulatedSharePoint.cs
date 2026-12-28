@@ -113,6 +113,7 @@ internal sealed class SimulatedSharePoint : ISharePointGateway
     private static object? Stored(object? value, FieldType type, SiteTimeZone zone) =>
         (type, value) switch
         {
+            (FieldType.Calculated, null) => "",
             (_, null) => null,
             (FieldType.Number or FieldType.Currency, _) => Convert.ToDouble(value, CultureInfo.InvariantCulture),
             (FieldType.Choice, _) => value.ToString(),

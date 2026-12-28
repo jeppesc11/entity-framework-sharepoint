@@ -15,6 +15,9 @@ public sealed class ItStatement
     public string? Remark { get; set; }
     public double? Amount { get; set; }
     public double? Doubled { get; set; }
+
+    /// <summary>A calculated text, of no characters where the remark is empty.</summary>
+    public string? Echo { get; set; }
     public int? Owner { get; set; }
     public int? EngagementId { get; set; }
     public ItTypedEngagement? Engagement { get; set; }
@@ -80,6 +83,7 @@ public sealed class StatementTests(CrossSites sites, ITestOutputHelper output) :
         await list.Fields.AddTextAsync("Remark", new FieldTextOptions());
         await list.Fields.AddNumberAsync("Amount", new FieldNumberOptions());
         await list.Fields.AddCalculatedAsync("Doubled", new FieldCalculatedOptions { Formula = "=[Amount]*2", OutputType = FieldType.Number });
+        await list.Fields.AddCalculatedAsync("Echo", new FieldCalculatedOptions { Formula = "=IF(ISBLANK([Remark]),\"\",[Remark])", OutputType = FieldType.Text });
         await list.Fields.AddUserAsync("Owner", new FieldUserOptions());
         await list.Fields.AddLookupAsync("Engagement", new FieldLookupOptions { LookupListId = engagements, LookupFieldName = "Title" });
         await list.Fields.AddLookupMultiAsync("Engagements", new FieldLookupOptions { LookupListId = engagements, LookupFieldName = "Title" });
@@ -127,6 +131,16 @@ public sealed class StatementTests(CrossSites sites, ITestOutputHelper output) :
         await FindsAsReadAsync(s => s.Remark == null);
         await FindsAsReadAsync(s => s.Remark == null || s.Remark == "");
         await FindsAsReadAsync(s => s.Remark != null && s.Remark != "");
+
+        // The library reads a calculated text of no characters as null, as SharePoint finds it.
+        Assert.Equal(all.Select(s => s.Remark), all.Select(s => s.Echo));
+        await FindsAsReadAsync(s => s.Echo == "");
+        await FindsAsReadAsync(s => s.Echo != "");
+        await FindsAsReadAsync(s => s.Echo == null);
+        await FindsAsReadAsync(s => s.Echo != null);
+        await FindsAsReadAsync(s => s.Echo == null || s.Echo == "");
+        await FindsAsReadAsync(s => s.Echo != "some");
+        await FindsAsReadAsync(s => new[] { "", "some" }.Contains(s.Echo));
 
         async Task FindsAsReadAsync(Expression<Func<ItStatement, bool>> condition) =>
             Assert.Equal(all.Where(condition.Compile()).Select(s => s.Title).Order(), (await remarks.Where(condition).ToListAsync()).Select(s => s.Title).Order());

@@ -161,7 +161,7 @@ public partial class Order
   what follows a `<` otherwise, without an error.
 - **Choices** are text, since a choice such as `In progress` cannot be an enum member. In a class that you write yourself, an enum works for a column with one value, if every choice
   is a valid C# name, but you cannot order by it.
-- **A calculated column** is read, filtered and ordered by like any other, and never written.
+- **A calculated column** is read, filtered and ordered by like any other, and never written. A text of no characters is `null`, as in every other column of text.
 - **Hyperlinks, terms, and lookups to a List that is not scaffolded** are small records of the library's. A `HyperlinkValue` has a `Url` and a `Description`, a `TermValue` a
   `TermId` and a `Label`, and a `LookupItemValue` a `LookupId`, the item's id, and a `LookupValue`, what the lookup shows of it. Where the column is empty, the property is
   `null`, or a list without any if the column takes several.
