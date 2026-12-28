@@ -222,6 +222,11 @@ public sealed class ScaffoldAgainTests : IDisposable
     [Fact]
     public async Task With_force_a_generated_file_that_cannot_be_opened_for_writing_keeps_everything_from_being_written()
     {
+        if (Machine.MayWriteAnything)
+        {
+            return;
+        }
+
         await ScaffoldAsync();
         var order = Read("Order.cs");
         File.SetAttributes(PathOf("PortalContext.cs"), FileAttributes.ReadOnly);
