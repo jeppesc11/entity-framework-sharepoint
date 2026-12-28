@@ -59,7 +59,7 @@ public sealed class GuideTests(CrossSites sites, ITestOutputHelper log) : IDispo
         // From here on the samples write.
         ("var order = new Order { Title = \"Chairs\"",
             "await using var other = factory.Create(); var saved = await other.Orders.Include(o => o.Customer).SingleAsync(o => o.Id == order.Id); Print([saved.Title, saved.Stage, saved.Customer!.Title]);",
-            "Chairs, Planned, Fabrikam"),
+            "Chairs, In progress, Fabrikam"),
         ("var customer = new Customer {",
             "var lamps = await context.Orders.Include(o => o.Customer).OrderByDescending(o => o.Id).FirstAsync(); Print([lamps.Title, lamps.Customer!.City]);",
             "Lamps, Odense"),

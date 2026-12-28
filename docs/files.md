@@ -83,7 +83,7 @@ Register the class as you do any other, with `builder.Services.AddTransient<Cont
 
 ## What the library does not do
 
-PnP.Core does, for one item at a time, by the item's id. This changes the stage of many orders without a new version of each, and without the application as the one who
+PnP.Core does it, one item at a time, by the item's id. This sample changes the stage of many orders. None gets a new version, and your application is not shown as the one who
 changed them last:
 
 ```csharp

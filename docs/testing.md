@@ -155,7 +155,7 @@ public sealed class OrderServiceTests
 ```
 
 The last test makes the version conflict itself: a change that `Failed` with the status 412 is one. With another status, such as 404 for an order that was deleted,
-`IsVersionConflict` is false. [What can happen to a change](saving.md#what-is-refused) has the other outcomes that are worth a test.
+`IsVersionConflict` is false. [What can happen to a change](saving.md#what-sharepoint-refuses) has the other outcomes that are worth a test.
 
 ## Try the queries on a test Site
 
