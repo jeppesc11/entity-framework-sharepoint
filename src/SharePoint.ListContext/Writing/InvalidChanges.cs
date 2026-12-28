@@ -174,7 +174,8 @@ internal static class InvalidChanges
             return referenced is int and > 0 && Equals(key, referenced) ? null : Disagrees(change, site, logical, written, key is null ? "no item (null)" : $"item {key}", points);
         }
 
-        if (KeyComparer.AsSharePoint.Equals(key, referenced))
+        // Two keys that are one on some Site may be so on this one: then a query gave the Entity the item that it is saved with.
+        if (KeyComparer.OnSomeSite.Equals(key, referenced))
         {
             return null;
         }

@@ -19,7 +19,28 @@ internal abstract class NavigationFiller(KeyedStep step, StepReader reader)
     /// <summary>What the step does for a page, given the keys it holds that are to be fetched.</summary>
     /// <param name="keys">The keys.</param>
     /// <param name="fill">Fills the navigations from the rows fetched.</param>
-    protected Pass PassBy(IReadOnlyList<object> keys, Action<IReadOnlyList<SharePointRow>> fill) => new(Step, reader, keys, fill);
+    protected Pass PassBy(IReadOnlyList<object> keys, Action<IReadOnlyList<SharePointRow>> fill) =>
+        PassBy(async cancellationToken =>
+        {
+            var rows = await RowsAsync(keys, cancellationToken).ConfigureAwait(false);
+            return () => fill(rows);
+        });
+
+    /// <summary>What the step does for a page, given how it fetches.</summary>
+    /// <param name="fetchAsync">Fetches, and gives what fills the navigations. Steps on other Sites may fetch at the same time, so it materializes nothing itself.</param>
+    protected Pass PassBy(Func<CancellationToken, Task<Action>> fetchAsync) => new(Step.Site, fetchAsync);
+
+    /// <summary>The rows of the step's List that hold one of these keys; no keys, and nothing is requested.</summary>
+    protected async Task<IReadOnlyList<SharePointRow>> RowsAsync(IEnumerable<object> keys, CancellationToken cancellationToken)
+    {
+        var rows = new List<SharePointRow>();
+        await foreach (var row in reader.RowsAsync(Step.KeyedFetch, keys, cancellationToken).ConfigureAwait(false))
+        {
+            rows.Add(row);
+        }
+
+        return rows;
+    }
 
     /// <summary>What the step does for a page, if it fetches by the ids of items.</summary>
     /// <remarks>
@@ -45,26 +66,17 @@ internal abstract class NavigationFiller(KeyedStep step, StepReader reader)
 }
 
 /// <summary>What one step fetched by key does for one page: it fetches rows by the keys the page holds, and fills navigations from them.</summary>
-/// <param name="step">The step.</param>
-/// <param name="reader">Reads the step's List.</param>
-/// <param name="keys">The keys to fetch by; none, and nothing is requested.</param>
-/// <param name="fill">Fills the navigations from the rows fetched.</param>
-internal sealed class Pass(KeyedStep step, StepReader reader, IReadOnlyList<object> keys, Action<IReadOnlyList<SharePointRow>> fill)
+/// <param name="site">The Site it fetches from.</param>
+/// <param name="fetchAsync">Fetches the rows, and gives what fills the navigations from them.</param>
+internal sealed class Pass(Uri site, Func<CancellationToken, Task<Action>> fetchAsync)
 {
-    private readonly List<SharePointRow> _rows = [];
+    private Action? _fill;
 
     /// <summary>The Site it fetches from.</summary>
-    public Uri Site => step.Site;
+    public Uri Site { get; } = site;
 
-    public async Task FetchAsync(CancellationToken cancellationToken)
-    {
-        await foreach (var row in reader.RowsAsync(step.KeyedFetch, keys, cancellationToken).ConfigureAwait(false))
-        {
-            _rows.Add(row);
-        }
-    }
+    public async Task FetchAsync(CancellationToken cancellationToken) => _fill = await fetchAsync(cancellationToken).ConfigureAwait(false);
 
     /// <summary>Fills the navigations, once the rows are fetched.</summary>
-    public void Fill() => fill(_rows);
+    public void Fill() => _fill?.Invoke();
 }
-

@@ -25,23 +25,31 @@ internal sealed class ListMetadataSource(
     /// Returns the id of an Entity's List on its Site, and the List's schema there. The schema may be from before a column that the
     /// Entity maps was added, so one without it is read again before the Site is said to lack it.
     /// </summary>
-    /// <exception cref="InvalidOperationException">The Site does not have the List.</exception>
-    public async Task<ListMetadata> GetAsync(EntityModel entity, CancellationToken cancellationToken) =>
-        await FindAsync(entity, cancellationToken).ConfigureAwait(false) ?? throw Missing(entity);
+    /// <exception cref="InvalidOperationException">The Site does not have the List. If it had when its id was looked up, a <see cref="ListGoneException"/> is inside.</exception>
+    public async Task<ListMetadata> GetAsync(EntityModel entity, CancellationToken cancellationToken)
+    {
+        var site = siteFor(entity.SiteRole);
+        var list = await ResolveAsync(entity, site, cancellationToken).ConfigureAwait(false) ?? throw Missing(entity);
+        return await ReadAsync(entity, site, list, cancellationToken).ConfigureAwait(false) ??
+               throw new InvalidOperationException(entity.NoList(site), new ListGoneException(entity, list.Id, site));
+    }
 
     /// <summary>As <see cref="GetAsync"/>, but <c>null</c> if the Site does not have the List: whatever this throws comes from the Site or the way there.</summary>
     public async Task<ListMetadata?> FindAsync(EntityModel entity, CancellationToken cancellationToken)
     {
         var site = siteFor(entity.SiteRole);
-        if (await ResolveAsync(entity, site, cancellationToken).ConfigureAwait(false) is not { } list)
-        {
-            return null;
-        }
+        return await ResolveAsync(entity, site, cancellationToken).ConfigureAwait(false) is { } list
+            ? await ReadAsync(entity, site, list, cancellationToken).ConfigureAwait(false)
+            : null;
+    }
 
+    /// <summary>The List of an Entity with its schema; <c>null</c> if the Site gives none with that id any more.</summary>
+    private async Task<ListMetadata?> ReadAsync(EntityModel entity, Uri site, ResolvedList list, CancellationToken cancellationToken)
+    {
         var schema = await _cache.GetSchemaAsync(gateway, site, list, lifetime, clock.GetUtcNow(), cancellationToken).ConfigureAwait(false);
         if (schema is null)
         {
-            _cache.Doubt(site, list);
+            _cache.Doubt(site, list.Id);
         }
         else if (!entity.IsCompleteIn(schema))
         {
@@ -77,7 +85,7 @@ internal sealed class ListMetadataSource(
         var schema = await _cache.ReloadSchemaAsync(gateway, site, list, lifetime, clock.GetUtcNow(), cancellationToken).ConfigureAwait(false);
         if (schema is null)
         {
-            _cache.Doubt(site, list);
+            _cache.Doubt(site, list.Id);
         }
 
         return schema;
@@ -91,7 +99,7 @@ internal sealed class ListMetadataSource(
     public Guid? KnownIdOf(EntityModel entity) => _cache.KnownIdOf(siteFor(entity.SiteRole), entity.List, lifetime, clock.GetUtcNow());
 
     /// <summary>Has an Entity's List looked up again before it is next used: SharePoint has refused something by its id, and the List may have been made again since.</summary>
-    public void Doubt(EntityModel entity, Guid id) => _cache.Doubt(siteFor(entity.SiteRole), new ResolvedList(id, entity.List));
+    public void Doubt(EntityModel entity, Guid id) => _cache.Doubt(siteFor(entity.SiteRole), id);
 
     /// <summary>
     /// Looks up the Lists of some Entities, whatever is kept, along with the others of their Site Roles, which were mostly made again with them: that is one request for each Site Role. The
@@ -126,4 +134,16 @@ internal sealed class ListMetadataSource(
     /// <summary>The error for an Entity whose List its Site does not have.</summary>
     public InvalidOperationException Missing(EntityModel entity) =>
         new(entity.NoList(siteFor(entity.SiteRole)));
+}
+
+/// <summary>
+/// Why a List that was looked up is said not to exist: its Site gave an id for it, and then no List with that id. It may have been deleted in between, and made again.
+/// </summary>
+internal sealed class ListGoneException(EntityModel entity, Guid id, Uri site) : Exception($"Site {site} gives no List with id {id}.")
+{
+    /// <summary>The Entity whose List it is.</summary>
+    public EntityModel Entity { get; } = entity;
+
+    /// <summary>The id that the List had.</summary>
+    public Guid Id { get; } = id;
 }

@@ -143,7 +143,8 @@ foreach (var deviation in overview)
 }
 ```
 
-- Each has its `Site`, its `List` and the internal name of its `Column`, which is `null` if the List itself is missing. Its text is the sentence that `ValidateModelAsync` has for it.
+- Each has its `Site`, its `List` and the internal name of its `Column`, which is `null` if the List itself is missing. Its `Message`, which is also
+  its text, is the sentence that `ValidateModelAsync` has for it. All of it is there as JSON too, for a web page.
 - **`StopsOnlyAdds` is set for a required column that your class does not have, or only reads.** If it has no default value, every `Add` to that List is refused, but queries and updates
   work. `ValidateModelAsync` does not throw for it, so an application that only reads still starts.
 

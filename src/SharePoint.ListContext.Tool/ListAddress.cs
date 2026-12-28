@@ -40,7 +40,11 @@ internal static partial class ListAddress
         return $"--list {value} is not a List's URL on its Site. Write {string.Join(" or ", instead)} instead.";
     }
 
-    private static string Option(string value) => value.Contains(' ') ? $"--list \"{value}\"" : $"--list {value}";
+    /// <summary>The option as it can be pasted. What a shell reads as its own between quotes too is in no Site Role, and percent-encoded in the List's URL.</summary>
+    private static string Option(string value) => ReadByShells().IsMatch(value) ? $"--list \"{value}\"" : $"--list {value}";
+
+    [GeneratedRegex(@"[^\p{L}\p{Nd}/:_.=%-]")]
+    private static partial Regex ReadByShells();
 
     /// <summary>The Sites that an address can be on: every one, if it does not say where the Site is.</summary>
     private static IReadOnlyList<RequestedSite> SitesOf(GroupCollection parts, IReadOnlyList<RequestedSite> sites)

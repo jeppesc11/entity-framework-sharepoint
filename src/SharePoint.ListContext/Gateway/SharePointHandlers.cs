@@ -17,7 +17,7 @@ namespace SharePoint.Lists.Gateway;
 /// <see cref="ThrottleGateHandler"/>, and then the <see cref="WriteGuardHandler"/>, inside the gate, so it sees each
 /// attempt that actually leaves: outside it, a write batch given up while it waits at the gate would count as sent, and its
 /// changes would have an Unknown Outcome. Last comes the <see cref="QueryAnswerHandler"/>, which changes what PnP.Core
-/// would read wrong in the answer to a query.
+/// would read wrong in the answer to a query. Around PnP.Core's retry handler, and around the application's own, a <see cref="ComesToHandler"/> notes how far a request has come.
 /// </summary>
 /// <remarks>
 /// Before that, it takes off every resilience handler that the application has put on this client, or on all its clients, as the service defaults of .NET Aspire do.
@@ -35,6 +35,15 @@ internal sealed class SharePointHandlers(ThrottleGate gate) : IPostConfigureOpti
                 foreach (var unwanted in builder.AdditionalHandlers.Where(handler => IsResilienceHandler(handler.GetType())).ToList())
                 {
                     builder.AdditionalHandlers.Remove(unwanted);
+                }
+
+                // In a version of PnP.Core that has no handler of this name, one that never leaves is said to be held back by PnP.Core.
+                if (builder.AdditionalHandlers.FirstOrDefault(handler => handler.GetType().Name == "SharePointRestRetryHandler") is { } retries)
+                {
+                    var at = builder.AdditionalHandlers.IndexOf(retries);
+                    builder.AdditionalHandlers.Insert(at + 1, new ComesToHandler(theApplication: true));
+                    builder.AdditionalHandlers.Insert(at, new ComesToHandler(theApplication: false));
+                    builder.AdditionalHandlers.Insert(0, new ComesToHandler(theApplication: true));
                 }
 
                 var limit = new TimeLimit(builder.Services.GetRequiredService<IOptions<PnPGlobalSettingsOptions>>().Value.HttpTimeout);

@@ -22,7 +22,7 @@ internal static class PnPCoreUsers
     /// <param name="names">The users, by e-mail address or login name.</param>
     /// <param name="cancellationToken">Checked before each batch is sent.</param>
     /// <returns>Each user's id on the Site, in the order of the names; <c>null</c> for one SharePoint does not find.</returns>
-    /// <exception cref="InvalidOperationException">SharePoint refused for another reason.</exception>
+    /// <exception cref="InvalidOperationException">SharePoint refused for another reason, or an answer is missing.</exception>
     public static async Task<IReadOnlyList<int?>> EnsureAsync(PnPContext site, IReadOnlyList<string> names, CancellationToken cancellationToken)
     {
         var ids = new List<int?>(names.Count);
@@ -30,24 +30,37 @@ internal static class PnPCoreUsers
         {
             cancellationToken.ThrowIfCancellationRequested();
             var batch = new PnPCoreRestBatch(site);
+            using var own = OwnRequestScope.Begin(OwnRequests.ToSend(batch.Requests), cancellationToken);
             foreach (var name in chunk)
             {
                 await batch.AddAsync(HttpMethod.Post, "_api/web/ensureuser", JsonSerializer.Serialize(new { logonName = name })).ConfigureAwait(false);
             }
 
-            var answers = await batch.SendAsync().ConfigureAwait(false);
-            ids.AddRange(answers.Select(answer => IdOf(answer, site.Uri)));
+            ids.AddRange((await AnswersAsync(batch, site.Uri).ConfigureAwait(false)).Select(answer => IdOf(answer, site.Uri)));
         }
 
         return ids;
+    }
+
+    private static async Task<IReadOnlyList<RestAnswer>> AnswersAsync(PnPCoreRestBatch batch, Uri site)
+    {
+        try
+        {
+            return await batch.SendAsync().ConfigureAwait(false);
+        }
+        catch (Exception error) when (error is JsonException or KeyNotFoundException)
+        {
+            // Such as a proxy's page. PnP.Core throws the other one for a response that comes to its end without any answer.
+            throw Unanswered(site, error);
+        }
     }
 
     private static int? IdOf(RestAnswer answer, Uri site)
     {
         if (answer.Refusal is not { } refusal)
         {
-            using var user = answer.Read();
-            return user.RootElement.GetProperty("Id").GetInt32();
+            // If an answer is left out, PnP.Core gives a user that about the next, and the last has none. Then all of them count for nothing.
+            return IdIn(answer) ?? throw Unanswered(site);
         }
 
         if (refusal is { StatusCode: HttpStatusCode.BadRequest, Error: SharePointRestError { ServerErrorCode: NoSuchUserErrorCode } })
@@ -58,4 +71,23 @@ internal static class PnPCoreUsers
         throw new InvalidOperationException(
             $"SharePoint refused to look up users on Site {site}, with status {SharePointAnswer.Of(refusal)}.");
     }
+
+    /// <summary>The id in an answer about a user; <c>null</c> if it does not have one.</summary>
+    private static int? IdIn(RestAnswer answer)
+    {
+        try
+        {
+            using var user = JsonDocument.Parse(answer.Json ?? "");
+            return user.RootElement is { ValueKind: JsonValueKind.Object } root && root.TryGetProperty("Id", out var id) && id.ValueKind == JsonValueKind.Number && id.TryGetInt32(out var found)
+                ? found
+                : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    private static InvalidOperationException Unanswered(Uri site, Exception? readingError = null) =>
+        new($"Looking up users on Site {site} failed: SharePoint's answer is missing: {SharePointAnswerMissingException.Cause} Try again.", readingError);
 }

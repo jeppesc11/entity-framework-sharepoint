@@ -378,7 +378,7 @@ public abstract class ListContext : IDisposable, IAsyncDisposable
     /// Costs a request per 100 users, each time: keep the ids if the same users are needed again and again.
     /// </remarks>
     /// <exception cref="ArgumentException">One of the names is neither an e-mail address nor a login name.</exception>
-    /// <exception cref="InvalidOperationException">The Site Role is not bound, or SharePoint refused for another reason than not finding a user.</exception>
+    /// <exception cref="InvalidOperationException">The Site Role is not bound, SharePoint refused for another reason than not finding a user, or its answer is missing.</exception>
     /// <exception cref="ThrottledException">SharePoint throttles the application for longer than a request may take.</exception>
     /// <exception cref="TimeoutException">SharePoint was too slow to answer.</exception>
     public async Task<IReadOnlyDictionary<string, int>> EnsureUsersAsync(

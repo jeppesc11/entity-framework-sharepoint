@@ -88,7 +88,9 @@ internal static class UnsupportedOperators
             nameof(Queryable.ElementAt) or nameof(Queryable.ElementAtOrDefault) => ElementAt,
             nameof(Queryable.Skip) => Skip,
             nameof(Queryable.GroupBy) => GroupBy,
-            nameof(Queryable.Join) => Join,
+
+            // .NET 8 has neither the left nor the right one, so their names are texts.
+            nameof(Queryable.Join) or nameof(Queryable.GroupJoin) or "LeftJoin" or "RightJoin" => Join,
             nameof(Queryable.Distinct) => Distinct,
             _ => null,
         };

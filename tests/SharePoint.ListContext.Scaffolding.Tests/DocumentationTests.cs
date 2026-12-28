@@ -197,7 +197,10 @@ public sealed partial class DocumentationTests : IDisposable
         NewApplication.Console(packages).Build(files, program);
 
         var missing = Assert.Throws<InvalidOperationException>(() => NewApplication.Console(packages.Except([Hosting])).Build(files, program));
-        Assert.Contains("'Hosting' does not exist in the namespace 'Microsoft.Extensions'", missing.Message);
+
+        // The namespace is there on .NET 11, which has the package of its abstractions with it, but what creates a host is not.
+        Assert.Contains(
+            Environment.Version.Major < 11 ? "'Hosting' does not exist in the namespace 'Microsoft.Extensions'" : "The name 'Host' does not exist in the current context", missing.Message);
     }
 
     /// <summary>It is for choosing the library, and for getting started with it. The guides have the rest.</summary>

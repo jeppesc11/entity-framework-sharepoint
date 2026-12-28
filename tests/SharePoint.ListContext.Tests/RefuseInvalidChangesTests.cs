@@ -444,6 +444,8 @@ public sealed class RefuseInvalidChangesTests
     [InlineData("C-001", "C-001 ")]
     [InlineData("Kærby", "KAERBY")]
     [InlineData("Strasse 1", "Straße 1")]
+    [InlineData("Cœur 7", "COEUR 7")]
+    [InlineData("ﬁn 7", "fin 7")]
     public async Task An_Entity_and_the_item_that_Include_found_by_its_key_agree_though_the_two_write_it_otherwise(string referencing, string referenced)
     {
         var (gateway, engagements, clients, _) = Engagements.Fake();
@@ -459,6 +461,19 @@ public sealed class RefuseInvalidChangesTests
         Assert.Equal(1, await context.SaveChangesAsync());
         var written = Assert.Single(engagements.Rows).Values;
         Assert.Equal(("Audit 2027", referencing), (written["Title"], written["ClientNumber"]));
+    }
+
+    /// <summary>.NET throws for a text with half an emoji in it, when asked for its form in Unicode.</summary>
+    [Fact]
+    public async Task Two_keys_that_end_in_half_an_emoji_are_compared_all_the_same()
+    {
+        var (gateway, _, _, _) = Engagements.Fake();
+        await using var context = Engagements.Context(gateway);
+        context.Engagements.Add(new Engagement { Title = "Audit", ClientNumber = "Kærby \uD83D", Client = new HubClient { Id = 1, ClientNumber = "Kolding \uD83D" } });
+
+        var error = await Assert.ThrowsAnyAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+
+        Assert.Contains("names another key than its 'HubClient.ClientNumber'", error.Message);
     }
 
     [Fact]
