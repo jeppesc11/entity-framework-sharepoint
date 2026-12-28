@@ -95,6 +95,15 @@ public sealed class DayTests(CrossSites sites, ITestOutputHelper output) : IAsyn
             await SameAsync(d => two.Contains(d.Day!.Value), d => d is { } day && two.Contains(day));
             await SameAsync(d => d.Day == null, d => d is null);
 
+            // Runs of days over each change of the clocks, each sent as one range, whose days are not in order here.
+            DateOnly[] runs = [.. days.Skip(1).Where(d => d != new DateOnly(2026, 6, 15)).Reverse()];
+            await SameAsync(d => runs.Contains(d.Day!.Value), d => d is { } day && runs.Contains(day));
+            DateOnly?[] runsOrNone = [.. runs, null];
+            await SameAsync(d => runsOrNone.Contains(d.Day), d => runsOrNone.Contains(d));
+            Assert.Equal(
+                read.Where(d => d.AfterId is { } id && runs.Contains(read.Single(other => other.Id == id).Day!.Value)).Select(d => d.Id).Order(),
+                (await context.Days.Where(d => runs.Contains(d.After!.Day!.Value)).ToListAsync()).Select(d => d.Id).Order());
+
             // On a related column, and through a join.
             var after = await context.Days.Include(d => d.After).Where(d => d.After!.Day == new DateOnly(2026, 4, 5)).SingleAsync();
             Assert.Equal((new DateOnly(2026, 4, 6), new DateOnly(2026, 4, 5)), (after.Day, after.After!.Day));

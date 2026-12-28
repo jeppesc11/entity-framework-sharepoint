@@ -174,6 +174,7 @@ SharePoint takes only some hundreds of conditions in one query. It has answered 
 - `!leftOut.Contains(o.Stage)` is `!=` for each value, so it is four conditions above.
 - `ids.Contains(o.Id)` and `titles.Contains(o.Title)` are one condition for each 500 values. So is `ids.Any(id => id == o.Id)`. With any other condition, `Any` and `All` ask it
   once for each value.
+- With a list of `DateOnly`, `Contains` is two conditions for each [run of days](#dates).
 - A [column with several values](#lookups-with-several-values) is asked for "none of these" with a condition for each value. So it is for "one of these" inside `||`, and always
   if it is a choice.
 
@@ -365,6 +366,8 @@ People and choices with several values are lists too, and are asked the same: wi
 - A `DateOnly` holds the day a date-only column shows in the Site's own time zone. A filter compares whole days. The library goes by
   SharePoint's own rules for the time zone, on every operating system. .NET's differ in some, and on Linux for older dates: if you convert the `DateTime` yourself there, 15 June 1960
   on a Danish Site becomes the 14th.
+- Days in a list, as in `days.Contains(day)`, count as [two conditions](#many-conditions) for each run of days that follow each other, in whatever order they come. A whole month is
+  two, and all the Mondays of a year are over a hundred. After `!`, each day counts on its own.
 
 ## Items by id
 

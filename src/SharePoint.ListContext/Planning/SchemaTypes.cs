@@ -85,30 +85,53 @@ internal static class SchemaTypes
 
     /// <summary>
     /// A condition on days as one on instants. A date-only column may hold any instant of its day (verified on a tenant), so a day is all
-    /// of them, from its first up to the next day's first.
+    /// of them, from its first up to the next day's first, and days that follow each other are all from the first day's first up to where the last one ends.
     /// </summary>
     private static Filter ByInstant(ColumnFilter condition, SiteTimeZone zone) =>
         condition switch
         {
             ComparisonFilter { Value: DateOnly day } comparison => Compare(comparison.Operator, comparison.Column, day, zone),
-            InFilter days => Filter.AnyOf([.. days.Values.Distinct().Select(day => Compare(ComparisonOperator.Eq, days.Column, (DateOnly)day, zone))]),
+            InFilter days => Filter.AnyOf([.. RunsOf(days.Values.Cast<DateOnly>()).Select(run => Within(days.Column, run.First, run.Last, zone))]),
             _ => condition with { Column = condition.Column with { Kind = ValueKind.DateTime } },
         };
+
+    /// <summary>The runs of days that follow each other among some days, in the order of time.</summary>
+    private static List<(DateOnly First, DateOnly Last)> RunsOf(IEnumerable<DateOnly> days)
+    {
+        var runs = new List<(DateOnly First, DateOnly Last)>();
+        foreach (var day in days.Distinct().Order())
+        {
+            if (runs is [.., var run] && day.DayNumber == run.Last.DayNumber + 1)
+            {
+                runs[^1] = run with { Last = day };
+            }
+            else
+            {
+                runs.Add((day, day));
+            }
+        }
+
+        return runs;
+    }
+
+    private static AndFilter Within(FilterColumn column, DateOnly first, DateOnly last, SiteTimeZone zone) =>
+        new(At(ComparisonOperator.Geq, column, zone.StartOf(first)), At(ComparisonOperator.Lt, column, zone.EndOf(last)));
 
     private static Filter Compare(ComparisonOperator op, FilterColumn column, DateOnly day, SiteTimeZone zone)
     {
         var (start, end) = (zone.StartOf(day), zone.EndOf(day));
         return op switch
         {
-            ComparisonOperator.Eq => new AndFilter(At(ComparisonOperator.Geq, start), At(ComparisonOperator.Lt, end)),
-            ComparisonOperator.Neq => new OrFilter(At(ComparisonOperator.Lt, start), At(ComparisonOperator.Geq, end)),
-            ComparisonOperator.Lt => At(ComparisonOperator.Lt, start),
-            ComparisonOperator.Leq => At(ComparisonOperator.Lt, end),
-            ComparisonOperator.Gt => At(ComparisonOperator.Geq, end),
-            ComparisonOperator.Geq => At(ComparisonOperator.Geq, start),
+            ComparisonOperator.Eq => Within(column, day, day, zone),
+            ComparisonOperator.Neq => new OrFilter(At(ComparisonOperator.Lt, column, start), At(ComparisonOperator.Geq, column, end)),
+            ComparisonOperator.Lt => At(ComparisonOperator.Lt, column, start),
+            ComparisonOperator.Leq => At(ComparisonOperator.Lt, column, end),
+            ComparisonOperator.Gt => At(ComparisonOperator.Geq, column, end),
+            ComparisonOperator.Geq => At(ComparisonOperator.Geq, column, start),
             _ => throw new InvalidOperationException($"{op} does not compare days."),
         };
-
-        ComparisonFilter At(ComparisonOperator at, DateTime instant) => new(at, column with { Kind = ValueKind.DateTime }, instant);
     }
+
+    private static ComparisonFilter At(ComparisonOperator op, FilterColumn column, DateTime instant) =>
+        new(op, column with { Kind = ValueKind.DateTime }, instant);
 }
