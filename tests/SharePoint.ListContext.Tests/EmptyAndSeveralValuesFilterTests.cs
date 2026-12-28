@@ -329,6 +329,38 @@ public sealed class EmptyAndSeveralValuesFilterTests
         await Assert.ThrowsAsync<NotSupportedException>(() => context.Pages.Where(filter).ToListAsync());
     }
 
+    private sealed record Search(string Owner);
+
+    /// <summary>
+    /// C# compares an object with a text by what it is, and not by what it prints itself as, which may be personal. A text is one also where the filter knows it as an object.
+    /// </summary>
+    [Fact]
+    public async Task An_object_that_is_no_text_is_refused_and_not_sent_as_the_text_of_it()
+    {
+        await using var context = Context();
+        List<object> objects = [new Search("Kirsten")];
+        List<object> texts = ["Kirsten"];
+
+        foreach (var filter in new Expression<Func<Page, bool>>[] { IsTitle(objects[0]), p => objects.Contains(p.Title!), p => p.Colors!.Any(c => objects.Contains(c)) })
+        {
+            var error = await Assert.ThrowsAsync<NotSupportedException>(() => context.Pages.Where(filter).ToListAsync());
+
+            Assert.Contains("holds text, and is compared with an object of type Search; compare it with a string", error.Message);
+            Assert.DoesNotContain("Kirsten", error.Message);
+        }
+
+        foreach (var filter in new Expression<Func<Page, bool>>[] { IsTitle(texts[0]), p => texts.Contains(p.Title!), p => p.Colors!.Any(c => texts.Contains(c)) })
+        {
+            Assert.Contains(">Kirsten</Value>", Assert.Single((await context.Pages.Where(filter).ToQueryPlanAsync()).Steps).Caml);
+        }
+
+        static Expression<Func<Page, bool>> IsTitle(object value)
+        {
+            var page = Expression.Parameter(typeof(Page), "p");
+            return Expression.Lambda<Func<Page, bool>>(Expression.Equal(Expression.Constant(value, typeof(object)), Expression.Property(page, nameof(Page.Title))), page);
+        }
+    }
+
     [Fact]
     public async Task What_can_be_asked_of_several_values_is_said_where_something_else_is()
     {

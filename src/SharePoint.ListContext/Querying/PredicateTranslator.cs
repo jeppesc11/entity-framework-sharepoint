@@ -215,7 +215,7 @@ internal sealed partial class PredicateTranslator
         }
 
         return TryEvaluate(contains.Item, out var one) && one is not null
-            ? Holds(column, [one], negate)
+            ? Holds(column, [one], call, negate)
             : throw Untranslatable(call, "the value to look for must be known before the query runs, not null");
     }
 
@@ -250,7 +250,7 @@ internal sealed partial class PredicateTranslator
 
         if (IdsIn(onItem) is { } known)
         {
-            return Holds(ids, known, negate);
+            return Holds(ids, known, call, negate);
         }
 
         ConditionLimit.ThrowIfPassed(lookup.Referenced, onItem);
@@ -306,7 +306,7 @@ internal sealed partial class PredicateTranslator
         if (SeveralIn(any.Source) is { } column)
         {
             return ValuesFor(one, condition.Body, isAllFoundByNone: negate) is { } values
-                ? Holds(column, values, negate)
+                ? Holds(column, values, call, negate)
                 : throw Untranslatable(call,
                     $"column '{column.ColumnName}' holds several values, and SharePoint can only be asked whether it holds one of some, " +
                     $"as in Any({one.Name} => values.Contains({one.Name}))");
@@ -317,7 +317,7 @@ internal sealed partial class PredicateTranslator
             && StripConversions(contains.Item) == one
             && SeveralIn(contains.Source) is { } asked
             && KnownValues(any.Source, isAllFoundByNone: negate) is { } known
-                ? Holds(asked, known, negate)
+                ? Holds(asked, known, call, negate)
                 : null;
     }
 
@@ -376,8 +376,13 @@ internal sealed partial class PredicateTranslator
     }
 
     /// <summary>The condition that a column holding several values holds one of those given or, negated, none of them.</summary>
-    private static Filter Holds(FilterColumn column, IReadOnlyList<object> values, bool negate)
+    private Filter Holds(FilterColumn column, IReadOnlyList<object> values, Expression expression, bool negate)
     {
+        foreach (var value in values)
+        {
+            ThrowIfNoText(column, value, expression);
+        }
+
         if (values.Count == 0)
         {
             return negate ? Filter.Everything : Filter.Nothing;
@@ -823,6 +828,7 @@ internal sealed partial class PredicateTranslator
 
         if (column.Kind != ValueKind.Choice)
         {
+            ThrowIfNoText(column, value, expression);
             return [value];
         }
 
@@ -830,6 +836,18 @@ internal sealed partial class PredicateTranslator
         return EnumChoices.NamesOf(enumType, value).ToList() is [_, ..] names
             ? names
             : throw Untranslatable(expression, $"column '{column.ColumnName}' is compared with a value that is not a member of enum {enumType.Name}, so it matches no choice");
+    }
+
+    /// <summary>
+    /// Refuses an object of another type than <c>string</c> for a column that holds text: C# compares any two objects, and does not go by what the object prints itself as.
+    /// </summary>
+    private void ThrowIfNoText(FilterColumn column, object value, Expression expression)
+    {
+        if (column.Kind == ValueKind.Text && value is not string)
+        {
+            throw Untranslatable(expression,
+                $"column '{column.ColumnName}' holds text, and is compared with an object of type {PropertyTypes.NameOf(value.GetType())}; compare it with a string");
+        }
     }
 
     private static ComparisonOperator Invert(ComparisonOperator op) =>
