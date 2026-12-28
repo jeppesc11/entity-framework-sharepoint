@@ -5,7 +5,7 @@
     <RootNamespace>SharePoint.Lists</RootNamespace>
 
     <PackageId>SharePoint.ListContext</PackageId>
-    <Description>Entity Framework-style LINQ querying and saving of SharePoint Online (Microsoft 365) list items, built on PnP.Core. It takes no CSOM. Changes are not tracked: an item that you changed is saved only if you call Update for it. This is an independent project, not affiliated with Microsoft.</Description>
+    <Description>Queries and saves the items of SharePoint Online (Microsoft 365) lists from C#, as Entity Framework does it for a database: LINQ becomes CAML, with joins. Built on PnP.Core, it does not need Microsoft's CSOM package. Changes are not tracked: an item that you changed is saved only if you call Update for it. This is an independent project, not affiliated with Microsoft.</Description>
     <PackageTags>SharePoint;SharePointOnline;Microsoft365;PnP;LINQ;CAML;CSOM;ORM</PackageTags>
   </PropertyGroup>
 
