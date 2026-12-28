@@ -11,10 +11,10 @@ namespace SharePoint.Lists.Querying;
 /// <param name="parameter">The selector's parameter.</param>
 internal sealed class SelectorPaths(EntityModel root, ParameterExpression parameter)
 {
-    /// <summary>The operators whose result holds no Entities but those of their one source.</summary>
+    /// <summary>The operators whose result holds no Entities but those of their one source, whatever it takes them as.</summary>
     private static readonly HashSet<string> Passing =
     [
-        nameof(Enumerable.AsEnumerable), nameof(Enumerable.ToList), nameof(Enumerable.ToArray), nameof(Enumerable.ToHashSet),
+        nameof(Enumerable.AsEnumerable), nameof(Enumerable.Cast), nameof(Enumerable.OfType), nameof(Enumerable.ToList), nameof(Enumerable.ToArray), nameof(Enumerable.ToHashSet),
         nameof(Enumerable.Where), nameof(Enumerable.Distinct), nameof(Enumerable.DistinctBy), nameof(Enumerable.Reverse), nameof(Enumerable.Chunk),
         nameof(Enumerable.OrderBy), nameof(Enumerable.OrderByDescending), nameof(Enumerable.ThenBy), nameof(Enumerable.ThenByDescending),
         nameof(Enumerable.Take), nameof(Enumerable.TakeLast), nameof(Enumerable.TakeWhile), nameof(Enumerable.Skip), nameof(Enumerable.SkipLast), nameof(Enumerable.SkipWhile),
@@ -47,7 +47,7 @@ internal sealed class SelectorPaths(EntityModel root, ParameterExpression parame
             ParameterExpression one => one == parameter ? [] : _items.GetValueOrDefault(one),
             MemberExpression { Expression: { } entity } member =>
                 ToOne(entity) is { } path && EntityAt(path).FindRelationship(member.Member.Name) is { } relationship ? [.. path, relationship] : null,
-            UnaryExpression { NodeType: ExpressionType.Convert } converted => To(converted.Operand),
+            UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.TypeAs } converted => To(converted.Operand),
             MethodCallExpression call => Through(call),
             _ => null,
         };
@@ -58,12 +58,14 @@ internal sealed class SelectorPaths(EntityModel root, ParameterExpression parame
 
     /// <summary>
     /// The Relationship that a member follows from an Entity of the query to which no path is known, so that it is not known what to fetch;
-    /// <c>null</c> for any other member. An Entity from elsewhere, such as a captured list, holds what it holds.
+    /// <c>null</c> for any other member. An Entity from elsewhere, such as a captured list, holds what it holds. One that is taken as a base class or an
+    /// interface may be of any class that has it.
     /// </summary>
     public Relationship? FollowedFromUnknown(MemberExpression member) =>
-        member.Expression is { } entity && To(entity) is null && _reachable.TryGetValue(entity.Type, out var model) &&
-        model.FindRelationship(member.Member.Name) is { } relationship && IsOfQuery(entity)
-            ? relationship
+        member.Expression is { } entity && To(entity) is null &&
+        _reachable.Values.Where(model => entity.Type.IsAssignableFrom(model.ClrType)).Select(model => model.FindRelationship(member.Member.Name))
+            .FirstOrDefault(relationship => relationship is not null) is { } followed && IsOfQuery(entity)
+            ? followed
             : null;
 
     /// <summary>Notes what the parameters of the lambdas in a call stand for. It has to be done before what is in them is asked for.</summary>
@@ -72,9 +74,14 @@ internal sealed class SelectorPaths(EntityModel root, ParameterExpression parame
         var sources = SourcesOf(call).ToList();
         var known = sources.Select(To).OfType<IReadOnlyList<Relationship>>().ToList();
         var isOfQuery = known.Count > 0 || sources.Exists(IsOfQuery);
+        var isNeverRun = sources is [var only] && HoldsNone(only);
         foreach (var one in call.Arguments.OfType<LambdaExpression>().SelectMany(lambda => lambda.Parameters))
         {
-            if (known is [var path] && Holds(one.Type, EntityAt(path).ClrType))
+            if (isNeverRun)
+            {
+                _items[one] = To(sources[0]);
+            }
+            else if (known is [var path] && Holds(one.Type, EntityAt(path).ClrType))
             {
                 _items[one] = path;
             }
@@ -148,6 +155,9 @@ internal sealed class SelectorPaths(EntityModel root, ParameterExpression parame
         return passes ? To(call.Object ?? call.Arguments[0]) : null;
     }
 
+    /// <summary>Whether no Entity that a path leads to fits the type of the expression, as after an <c>OfType</c> of another class, so that it yields none.</summary>
+    private bool HoldsNone(Expression expression) => To(expression) is { } path && !Holds(expression.Type, EntityAt(path).ClrType);
+
     /// <summary>Whether what an expression yields comes from the query, whatever the way.</summary>
     private bool IsOfQuery(Expression expression)
     {
@@ -182,6 +192,8 @@ internal sealed class SelectorPaths(EntityModel root, ParameterExpression parame
     private sealed class QueryFinder(SelectorPaths paths) : ExpressionVisitor
     {
         public bool IsFound { get; private set; }
+
+        public override Expression? Visit(Expression? node) => node is null || paths.HoldsNone(node) ? node : base.Visit(node);
 
         protected override Expression VisitParameter(ParameterExpression node)
         {

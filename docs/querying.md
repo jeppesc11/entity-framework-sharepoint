@@ -205,7 +205,10 @@ customer that you find on an order is always whole.
   has the key. The lookup keeps the id of a deleted item: `o.CustomerId` has it, and so does `o.Customer!.Id` in a `Select`.
 - There is no lazy loading: use `Include` and `ThenInclude`, or read the related columns in a `Select`.
 - A relationship goes one way. For the orders of a customer, query the orders: `context.Orders.Where(o => o.CustomerId == customer.Id)`.
-- A filter can follow one relationship, as in `o.Customer!.City`, but not a second one from there: find the customers' ids first, and use `ids.Contains(o.CustomerId!.Value)`.
+- A filter can follow several lookups, as a `Select` can. If a customer had a lookup to its country, `o.Customer!.Country!.Title == "Denmark"` would be one request too. Where one
+  of the lookups leads to no item, the column counts as empty. It has to be a line of text, or a calculated one that gives text and is compared as a whole. More than one
+  relationship away, you cannot filter by any other column, by whether there is an item, across a relationship of your own, or from a lookup with several values. That is the
+  library's limit, not SharePoint's. Find the customers' ids first then, and use `ids.Contains(o.CustomerId!.Value)`. The error says how.
 - A filter on a related text column is part of the join, and so is `==` on a calculated one that gives text. For any other type, a choice among them, and across a relationship
   of your own, the library finds the related items first, and then asks for the items that point at them. Such a condition can be combined with others by `&&`, but by `||` only
   with one on the same related item, or on the id that the lookup holds. A query can have it across one relationship only, and throws if it is ordered while more than 500
@@ -372,7 +375,7 @@ works on a List of any size, but how long it takes depends on whether an index h
 - SharePoint goes by the first indexed column in the filter, so put that one before any other that is indexed: `o.CustomerId == 1 && o.Modified > date` took one request, and
   `o.Modified > date && o.CustomerId == 1` two, since 7,996 of the orders were modified after that date.
 - `||` takes one request between conditions on the same indexed column, as in `o.CustomerId == 1 || o.CustomerId == 2`, but not between two columns, even if both are indexed.
-- A related column has no index here. A filter on one, such as `o.Customer!.City == "Aarhus"`, takes one request only with an indexed condition beside it.
+- A related column has no index here, however many lookups away. A filter on one, such as `o.Customer!.City == "Aarhus"`, takes one request only with an indexed condition beside it.
 - A lookup or person column with several values cannot be indexed, and need not be. To [ask for one of its values, for one of some, or for none at all](#lookups-with-several-values)
   takes one request, if at most 5,000 items match. "None of these" takes more, and so does any question to a choice with several values.
 

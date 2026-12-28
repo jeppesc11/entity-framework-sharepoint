@@ -216,6 +216,51 @@ public sealed class ProjectCharlieTests(ITestOutputHelper output) : IAsyncLifeti
     }
 
     [TenantFact]
+    public async Task A_filter_follows_several_lookups_in_one_request_also_past_the_threshold()
+    {
+        // No condition here is on an index but the last, so past the threshold SharePoint answers in parts.
+        await using var small = _tenant.Charlie<Small>();
+        await AssertFiltersAsync(small);
+        await using var large = _tenant.Charlie<Large>();
+        await AssertFiltersAsync(large);
+
+        var one = await large.OrderTasks.Include(t => t.Order).ThenInclude(o => o!.Customer).Where(t => t.Order != null && t.Order.Customer != null).Take(1).SingleAsync();
+        var number = one.Order!.Customer!.CustomerNo;
+        var found = await large.OrderTasks.Where(t => t.OrderId == one.OrderId && t.Order!.Customer!.CustomerNo == number).WithoutIncrementalResults().ToListAsync();
+        Assert.Contains(one.Id, found.Select(t => t.Id));
+        Assert.Empty(await large.OrderTasks.Where(t => t.OrderId == one.OrderId && t.Order!.Customer!.CustomerNo == "none").WithoutIncrementalResults().ToListAsync());
+
+        static async Task AssertFiltersAsync<TSet>(CharlieContext<TSet> charlie) where TSet : IBenchmarkSet
+        {
+            var tasks = await charlie.OrderTasks.Include(t => t.Order).ThenInclude(o => o!.Customer).ToListAsync();
+            var main = await charlie.Main.Include(m => m.OrderTask).ThenInclude(t => t!.Order).ThenInclude(o => o!.Customer).ToListAsync();
+            var number = tasks.First(t => t.Order?.Customer?.CustomerNo is not null).Order!.Customer!.CustomerNo!;
+            var part = number[..^1];
+            string?[] numbers = [number, "none"];
+
+            await AssertFindsAsync(tasks.Where(t => t.Order?.Customer?.CustomerNo == number), charlie.OrderTasks.Where(t => t.Order!.Customer!.CustomerNo == number), t => t.Id);
+            await AssertFindsAsync(tasks.Where(t => t.Order?.Customer?.CustomerNo != number), charlie.OrderTasks.Where(t => t.Order!.Customer!.CustomerNo != number), t => t.Id);
+            await AssertFindsAsync(tasks.Where(t => t.Order?.Customer?.CustomerNo is null), charlie.OrderTasks.Where(t => t.Order!.Customer!.CustomerNo == null), t => t.Id);
+            await AssertFindsAsync(
+                tasks.Where(t => t.Order?.Customer?.CustomerNo?.StartsWith(part, StringComparison.OrdinalIgnoreCase) == true),
+                charlie.OrderTasks.Where(t => t.Order!.Customer!.CustomerNo!.StartsWith(part)),
+                t => t.Id);
+            await AssertFindsAsync(
+                tasks.Where(t => numbers.Contains(t.Order?.Customer?.CustomerNo ?? "")), charlie.OrderTasks.Where(t => numbers.Contains(t.Order!.Customer!.CustomerNo)), t => t.Id);
+            await AssertFindsAsync(
+                main.Where(m => m.OrderTask?.Order?.Customer?.CustomerNo == number || m.Id == 1),
+                charlie.Main.Where(m => m.OrderTask!.Order!.Customer!.CustomerNo == number || m.Id == 1),
+                m => m.Id);
+        }
+
+        static async Task AssertFindsAsync<TEntity>(IEnumerable<TEntity> due, IListQueryable<TEntity> query, Func<TEntity, int> id)
+        {
+            Assert.Single((await query.ToQueryPlanAsync()).Steps);
+            Assert.Equal(due.Select(id).Order(), (await query.ToListAsync()).Select(id).Order());
+        }
+    }
+
+    [TenantFact]
     public async Task A_query_follows_paging_to_the_end_of_the_List()
     {
         await using var charlie = _tenant.Charlie<Small>();

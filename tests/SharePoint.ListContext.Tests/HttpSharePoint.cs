@@ -375,7 +375,7 @@ internal sealed partial class HttpSharePoint : HttpMessageHandler, IAsyncDisposa
         }
     }
 
-    [GeneratedRegex(@"^(?<method>[A-Z]+) (?<url>https://\S+) HTTP/1\.1\n(?<headers>(?:[^\n]+\n)*)(?<body>.*?)(?=^--)", RegexOptions.Multiline | RegexOptions.Singleline)]
+    [GeneratedRegex(@"^(?<method>[A-Z]+) (?<url>https://[^\n]+) HTTP/1\.1\n(?<headers>(?:[^\n]+\n)*)(?<body>.*?)(?=^--)", RegexOptions.Multiline | RegexOptions.Singleline)]
     private static partial Regex RequestPart();
 
     [GeneratedRegex(@"[?&]\$select=(?<names>[^&]+)")]
