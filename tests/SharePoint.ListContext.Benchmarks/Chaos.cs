@@ -15,11 +15,11 @@ public static class Chaos
     private sealed record Snapshot(string OrderTitle, string CustomerNo, List<int?> CustomerIds, Dictionary<string, List<string>> Results);
 
     /// <summary>Records every scenario's rows. Run it without Dev Proxy.</summary>
-    public static async Task SnapshotAsync(IListContextFactory<BenchmarkContext> lists, Uri site, string path)
+    public static async Task SnapshotAsync(IListContextFactory<BenchmarkContext> lists, string path)
     {
         var data = await Benchmark.Data.LoadAsync(lists);
         var results = new Dictionary<string, List<string>>();
-        foreach (var scenario in Benchmark.Scenarios(site, data))
+        foreach (var scenario in Benchmark.Scenarios(data))
         {
             await using var context = lists.Create();
             results[scenario.Name] = Sorted(await scenario.ListContext(context));
@@ -31,11 +31,11 @@ public static class Chaos
     }
 
     /// <summary>Returns 0 if no query returned a wrong answer and every scenario that failed later succeeded again.</summary>
-    public static async Task<int> RunAsync(IListContextFactory<BenchmarkContext> lists, Uri site, string path, int rounds, int parallel)
+    public static async Task<int> RunAsync(IListContextFactory<BenchmarkContext> lists, string path, int rounds, int parallel)
     {
         var snapshot = JsonSerializer.Deserialize<Snapshot>(await File.ReadAllTextAsync(path))!;
         var data = new Benchmark.Data(snapshot.OrderTitle, snapshot.CustomerNo, snapshot.CustomerIds);
-        var scenarios = Benchmark.Scenarios(site, data).ToList();
+        var scenarios = Benchmark.Scenarios(data).ToList();
         var expectedMain = snapshot.Results["Every main item (paging)"];
         var outcomes = new ConcurrentQueue<(int Round, string Scenario, string Outcome)>();
 
