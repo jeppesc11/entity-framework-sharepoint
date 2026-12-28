@@ -25,6 +25,7 @@ internal static class ColumnTypes
             "Currency" => new("decimal?"),
             "Integer" => new("int?"),
             "Boolean" => new("bool?"),
+            "ModStat" => new("int?"),
             "DateTime" => new(column.IsDateOnly ? "DateOnly?" : "DateTime?", "System"),
             "User" => new("int?"),
             "UserMulti" => new("IReadOnlyList<int>?", Collections),

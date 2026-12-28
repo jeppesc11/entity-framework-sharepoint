@@ -149,6 +149,8 @@ public partial class Order
 | The same, with several values | `IReadOnlyList<int>? OrdersIds` and `IReadOnlyList<Order>? Orders` |
 | Lookup to a List that is not scaffolded, with several values | `LookupItemValue?`, `IReadOnlyList<LookupItemValue>?` |
 
+- **A List that requires approval** also gives its class an `int? ModerationStatus`, which is only read, and a warning, since
+  [a query may return items that are not approved](querying.md#lists-that-require-approval).
 - **Multiple lines** hold HTML if the column allows formatting, both when you read them and when you save them. HTML-encode plain text for such a column: SharePoint drops
   what follows a `<` otherwise, without an error.
 - **Choices** are text, since a choice such as `In progress` cannot be an enum member. In a class that you write yourself, an enum works for a column with one value, if every choice

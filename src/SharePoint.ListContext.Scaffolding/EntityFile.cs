@@ -83,13 +83,18 @@ internal static partial class EntityFile
             (referenced.Properties.All(p => ColumnTypes.ComesWithJoin(p.Column)) ? "." : ", but columns such as choices, people and lookups are fetched separately.");
     }
 
-    /// <summary>What a column takes: whether a value is required, its choices, or that it takes none. Empty if there is nothing to say.</summary>
+    /// <summary>What a column takes: whether a value is required, its choices, that it takes none, or what its numbers mean. Empty if there is nothing to say.</summary>
     private static string Remarks(ColumnSchema column)
     {
         var remarks = new List<string>();
         if (column.ResultType is not null)
         {
             remarks.Add("Calculated by SharePoint, and never saved.");
+        }
+
+        if (column.IsApprovalStatus)
+        {
+            remarks.Add("0 is approved, 1 rejected, 2 pending, 3 a draft, and 4 scheduled. It is only read, and never saved.");
         }
 
         if (column.Required)
