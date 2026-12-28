@@ -57,6 +57,22 @@ public sealed class PackageTests
         Assert.Empty(used.Except(AskedFor()));
     }
 
+    /// <summary>
+    /// Every application that takes the library gets these. So the library knows the handlers of <c>Microsoft.Extensions.Http.Resilience</c> by name (ADR 0001).
+    /// </summary>
+    [Fact]
+    public void The_package_asks_for_PnP_Core_and_five_of_Microsofts_packages_and_for_no_other() =>
+        Assert.Equal(
+            [
+                "Microsoft.Extensions.Configuration.Abstractions",
+                "Microsoft.Extensions.DependencyInjection.Abstractions",
+                "Microsoft.Extensions.Http",
+                "Microsoft.Extensions.Logging.Abstractions",
+                "Microsoft.Extensions.Options",
+                "PnP.Core",
+            ],
+            AskedFor().Order(StringComparer.Ordinal));
+
     /// <summary>What the library's package asks for, for the framework that the tests run on. .NET lists it in a file next to them.</summary>
     private static IReadOnlyList<string> AskedFor()
     {

@@ -46,6 +46,21 @@ public sealed class WriteGuardTests
         Assert.Contains("Unable to read data from the transport connection", error.Message);
     }
 
+    /// <summary>As .NET gives up a connection that is not made within its <c>ConnectTimeout</c>. The limit is inside the guard, which only sees the error.</summary>
+    [Fact]
+    public async Task A_write_batch_that_a_limit_of_the_connection_ended_says_which_and_after_how_many_seconds()
+    {
+        await using var pipeline = Pipeline.Create();
+        pipeline.SharePoint.Next(new TaskCanceledException(
+            "The operation was canceled.", new TimeoutException("A connection could not be established within the configured ConnectTimeout.")));
+
+        using var scope = WriteScope.Begin();
+        var error = await Assert.ThrowsAsync<WriteOutcomeUnknownException>(() => pipeline.Client.SendAsync(Post(), CancellationToken.None));
+
+        Assert.Equal(1, pipeline.SharePoint.Sent);
+        Assert.Matches(@"failed after \d+ seconds \(.*within the configured ConnectTimeout\.\)", error.Message);
+    }
+
     [Theory]
     [InlineData(HttpStatusCode.TooManyRequests)]
     [InlineData(HttpStatusCode.ServiceUnavailable)]

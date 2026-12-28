@@ -1,0 +1,211 @@
+using System.Diagnostics;
+using System.Net;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Http.Resilience;
+using PnP.Core;
+using PnP.Core.Services;
+using PnP.Core.Services.Builder.Configuration;
+using Polly;
+
+namespace SharePoint.Lists.Tests;
+
+/// <summary>
+/// .NET's resilience handlers, which an application may have on all its HTTP clients, as the service defaults of .NET Aspire put the standard one there. It gives up a
+/// try after 10 seconds, and then sends the request again. PnP.Core and the Throttle Gate do that work for SharePoint, so <c>AddListContext</c> takes such handlers off
+/// PnP.Core's client for it. They are the real ones here, with PnP.Core over a stubbed connection.
+/// </summary>
+public sealed class ResilienceHandlerTests
+{
+    private const string Batch = "_api/$batch";
+    private const string Query = "_vti_bin/client.svc/ProcessQuery";
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task The_standard_handler_on_all_clients_is_taken_off_only_the_one_for_SharePoint_whichever_is_registered_first(bool isFirst) =>
+        await IsTakenOffOnlyTheClientForSharePointAsync(http => http.AddStandardResilienceHandler(), isFirst);
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task The_standard_hedging_handler_is_taken_off_too_whichever_is_registered_first(bool isFirst) =>
+        await IsTakenOffOnlyTheClientForSharePointAsync(http => http.AddStandardHedgingHandler(), isFirst);
+
+    [Fact]
+    public async Task A_resilience_handler_with_a_pipeline_of_the_applications_own_is_taken_off_too() =>
+        await IsTakenOffOnlyTheClientForSharePointAsync(http => http.AddResilienceHandler("own", pipeline => pipeline.AddTimeout(TimeSpan.FromSeconds(10))), isFirst: true);
+
+#if NET10_0_OR_GREATER
+    /// <summary>In the version of the package that the tests have on .NET 8, nothing can derive from its handler.</summary>
+    [Fact]
+    public async Task A_handler_of_the_applications_own_that_derives_from_Microsofts_is_taken_off_too() =>
+        await IsTakenOffOnlyTheClientForSharePointAsync(http => http.AddHttpMessageHandler(() => new Derived()), isFirst: true);
+
+    private sealed class Derived() : ResilienceHandler(ResiliencePipeline<HttpResponseMessage>.Empty);
+#endif
+
+    [Fact]
+    public async Task A_query_and_a_save_that_take_longer_than_the_handler_allows_succeed_and_are_sent_once()
+    {
+        await using var sharePoint = ReusedConnectionTests.Serving(HttpSharePoint.ForListContexts(AddStandardHandlerWithShortLimits));
+        await using var context = sharePoint.CreateListContext();
+        await context.Notes.ToListAsync();
+        sharePoint.Sent.Clear();
+        sharePoint.Takes = _ => TimeSpan.FromSeconds(1.5);
+
+        Assert.Equal("A", Assert.Single(await context.Notes.ToListAsync()).Title);
+        context.Notes.Add(new Note { Title = "B" });
+        Assert.Equal(1, await context.SaveChangesAsync());
+
+        Assert.Equal([Query, Batch], sharePoint.Sent);
+    }
+
+    [Fact]
+    public async Task When_SharePoint_asks_for_a_longer_wait_than_the_handler_allows_a_query_and_a_save_wait_it_out_and_succeed()
+    {
+        await using var sharePoint = ReusedConnectionTests.Serving(HttpSharePoint.ForListContexts(AddStandardHandlerWithShortLimits));
+        await using var context = sharePoint.CreateListContext();
+        await context.Notes.ToListAsync();
+        sharePoint.Sent.Clear();
+        var refused = new HashSet<string>();
+        sharePoint.Refuses = url => refused.Add(url) ? (HttpStatusCode.TooManyRequests, TimeSpan.FromSeconds(2)) : null;
+        var started = Stopwatch.GetTimestamp();
+
+        Assert.Equal("A", Assert.Single(await context.Notes.ToListAsync()).Title);
+        context.Notes.Add(new Note { Title = "B" });
+        Assert.Equal(1, await context.SaveChangesAsync());
+
+        Assert.Equal([Query, Query, Batch, Batch], sharePoint.Sent);
+        Assert.True(Stopwatch.GetElapsedTime(started) > TimeSpan.FromSeconds(3.9));
+    }
+
+    /// <summary>The guide to querying says so.</summary>
+    [Fact]
+    public void The_standard_handler_ends_each_try_after_10_seconds_unless_the_application_sets_another_limit() =>
+        Assert.Equal(TimeSpan.FromSeconds(10), new HttpStandardResilienceOptions().AttemptTimeout.Timeout);
+
+    /// <summary>The handler would send it again. That is all that the application loses, as the guide to querying says.</summary>
+    [Theory]
+    [InlineData(HttpStatusCode.InternalServerError)]
+    [InlineData(HttpStatusCode.BadGateway)]
+    public async Task A_query_that_is_answered_with_500_or_502_is_not_sent_again(HttpStatusCode status)
+    {
+        await using var sharePoint = ReusedConnectionTests.Serving(HttpSharePoint.ForListContexts());
+        await using var context = sharePoint.CreateListContext();
+        await context.Notes.ToListAsync();
+        sharePoint.Sent.Clear();
+        sharePoint.Refuses = _ => (status, null);
+
+        await Assert.ThrowsAsync<SharePointRestServiceException>(() => context.Notes.ToListAsync());
+
+        Assert.Equal([Query], sharePoint.Sent);
+    }
+
+    /// <summary>The package switches off the time limit of a client that gets one, since the handler has its own. PnP.Core sets the limit of its client after that.</summary>
+    [Fact]
+    public async Task A_save_that_takes_longer_than_PnP_Cores_own_limit_has_an_Unknown_Outcome_and_the_error_has_the_limit_in_seconds()
+    {
+        var error = await ErrorOfASaveThatIsGivenUpAsync(services => services
+            .ConfigureHttpClientDefaults(http => http.AddStandardResilienceHandler())
+            .PostConfigure<PnPCoreOptions>(options => options.HttpRequests.Timeout = 1));
+
+        Assert.Matches(@"a time limit ended the request after [1-9] seconds\. PnP\.Core's own limit is 1 seconds, set with options\.HttpRequests\.Timeout", error);
+    }
+
+    [Fact]
+    public async Task When_another_handler_has_a_shorter_limit_the_error_says_after_how_many_seconds_it_ended_the_save_and_that_PnP_Core_allows_more()
+    {
+        var error = await ErrorOfASaveThatIsGivenUpAsync(services => services.ConfigureHttpClientDefaults(http => http.AddHttpMessageHandler(() => new GivesUpAfterASecond())));
+
+        Assert.Matches(@"a time limit ended the request after [1-9] seconds\. PnP\.Core's own limit is 100 seconds, set with options\.HttpRequests\.Timeout", error);
+    }
+
+    /// <summary>Saves a change that SharePoint takes a minute for, which is sent once and has an Unknown Outcome.</summary>
+    /// <param name="register">Registers what gives it up before that.</param>
+    /// <returns>Why there was no answer.</returns>
+    private static async Task<string> ErrorOfASaveThatIsGivenUpAsync(Action<IServiceCollection> register)
+    {
+        await using var sharePoint = ReusedConnectionTests.Serving(HttpSharePoint.ForListContexts(register));
+        await using var context = sharePoint.CreateListContext();
+        await context.Notes.ToListAsync();
+        sharePoint.Sent.Clear();
+        sharePoint.Takes = _ => TimeSpan.FromMinutes(1);
+        context.Notes.Add(new Note { Title = "B" });
+
+        var error = await Assert.ThrowsAsync<SaveChangesException>(() => context.SaveChangesAsync().WaitAsync(TimeSpan.FromSeconds(10)));
+
+        Assert.Equal(ChangeOutcome.Unknown, Assert.Single(error.Changes).Outcome);
+        Assert.Equal([Batch], sharePoint.Sent);
+        return Assert.IsType<TimeoutException>(error.InnerException).Message;
+    }
+
+    /// <summary>
+    /// With a resilience handler on all its clients, between two other handlers, the application has the same client for SharePoint as without it, and the two
+    /// others are still there. Its other clients keep all three.
+    /// </summary>
+    private static async Task IsTakenOffOnlyTheClientForSharePointAsync(Action<IHttpClientBuilder> addResilienceHandler, bool isFirst)
+    {
+        var without = await HandlersAsync(_ => { }, isFirst);
+        var with = await HandlersAsync(addResilienceHandler, isFirst);
+
+        Assert.Equal(without[nameof(SharePointRestClient)], with[nameof(SharePointRestClient)]);
+        Assert.Equal([typeof(Outer), typeof(Inner)], with[nameof(SharePointRestClient)].Where(handler => handler.DeclaringType == typeof(ResilienceHandlerTests)));
+        Assert.True(with[nameof(MicrosoftGraphClient)].Count > without[nameof(MicrosoftGraphClient)].Count);
+        Assert.True(with["Contoso"].Count > without["Contoso"].Count);
+    }
+
+    /// <summary>What an application's clients send through, outermost first, by the name of the client.</summary>
+    private static async Task<IReadOnlyDictionary<string, IReadOnlyList<Type>>> HandlersAsync(Action<IHttpClientBuilder> addResilienceHandler, bool isFirst)
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        if (isFirst)
+        {
+            AddToAllClients();
+        }
+
+        services.AddPnPCore(options => options.DisableTelemetry = true);
+        services.AddListContext<NotesContext>();
+        if (!isFirst)
+        {
+            AddToAllClients();
+        }
+
+        await using var provider = services.BuildServiceProvider();
+        var clients = provider.GetRequiredService<IHttpMessageHandlerFactory>();
+        return new[] { nameof(SharePointRestClient), nameof(MicrosoftGraphClient), "Contoso" }.ToDictionary(
+            client => client,
+            IReadOnlyList<Type> (client) => ThrottleGateTests.Chain(clients.CreateHandler(client)).Select(handler => handler.GetType()).ToList());
+
+        void AddToAllClients() => services.ConfigureHttpClientDefaults(http =>
+        {
+            http.AddHttpMessageHandler(() => new Outer());
+            addResilienceHandler(http);
+            http.AddHttpMessageHandler(() => new Inner());
+        });
+    }
+
+    /// <summary>On all clients, with the shortest limits that the first version of the package takes: a second for each try, and hardly more for all of them.</summary>
+    private static void AddStandardHandlerWithShortLimits(IServiceCollection services) =>
+        services.ConfigureHttpClientDefaults(http => http.AddStandardResilienceHandler(options =>
+        {
+            options.AttemptTimeout.Timeout = TimeSpan.FromSeconds(1);
+            options.TotalRequestTimeout.Timeout = TimeSpan.FromSeconds(1.1);
+            options.CircuitBreaker.SamplingDuration = TimeSpan.FromSeconds(2);
+        }));
+
+    /// <summary>As an application may write one: it leaves the error as it comes.</summary>
+    private sealed class GivesUpAfterASecond : DelegatingHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            limit.CancelAfter(TimeSpan.FromSeconds(1));
+            return await base.SendAsync(request, limit.Token);
+        }
+    }
+
+    private sealed class Outer : DelegatingHandler;
+
+    private sealed class Inner : DelegatingHandler;
+}

@@ -363,6 +363,14 @@ a query throws PnP.Core's `ServiceException`, and a save a `SaveChangesException
 Nor does a query wait for ever if the connection goes silent, as when a firewall drops it. Each request ends after 100 seconds, however much of its answer has come. The query
 then fails, and the next one asks again. PnP.Core's `options.HttpRequests.Timeout`, in `AddPnPCore`, sets the limit.
 
+**`AddListContext` takes .NET's resilience handlers off the client that PnP.Core sends to SharePoint with.** Many applications have the standard one on all their HTTP clients,
+as the service defaults of .NET Aspire put it there. It ends each try after 10 seconds, also that of a save which SharePoint is still working on. PnP.Core does the same work,
+and its options set the limits: the timeout above, and `options.HttpRequests.SharePointRest` for how often it tries again. It does not try again after a 500 or 502. Your
+other clients keep their handlers.
+
+The client is called `SharePointRestClient`. Do not put any other handler on it that gives up or sends again. The library leaves it there, and a save that it cuts off has
+[an Unknown Outcome](saving.md#when-no-answer-arrives).
+
 [Name your application](sign-in.md#two-more-settings) to be served first. [The Playground](../samples/SharePoint.ListContext.Playground/README.md#when-sharepoint-is-busy-slow-or-fails)
 lets you see it happen, with Dev Proxy.
 

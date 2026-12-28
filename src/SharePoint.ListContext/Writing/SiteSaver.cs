@@ -102,10 +102,10 @@ internal sealed class SiteSaver(ListContext context, Uri site, IReadOnlyList<IRe
     /// </summary>
     private Exception? Answered(IReadOnlyList<PlannedChange> batch, IReadOnlyList<WriteResponse> responses)
     {
-        var answered = responses.Count(response => response is not WriteResponse.Unanswered);
+        var answered = responses.Count(response => response is WriteResponse.Succeeded or WriteResponse.Failed);
         Exception? stopped = answered == batch.Count
             ? null
-            : new InvalidOperationException(
+            : responses.OfType<WriteResponse.Lost>().FirstOrDefault()?.Reason ?? new InvalidOperationException(
                 $"The SharePoint gateway answered a write batch of {batch.Count} requests to Site {site} with {answered} responses.");
         foreach (var (planned, response) in batch.Zip(responses))
         {

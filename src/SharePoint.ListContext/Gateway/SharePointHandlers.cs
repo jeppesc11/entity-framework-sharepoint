@@ -18,6 +18,11 @@ namespace SharePoint.Lists.Gateway;
 /// changes would have an Unknown Outcome. Last comes the <see cref="TermCollectionHandler"/>, which makes a multi-value managed
 /// metadata column readable to PnP.Core.
 /// </summary>
+/// <remarks>
+/// Before that, it takes off every resilience handler that the application has put on this client, or on all its clients, as the service defaults of .NET Aspire do.
+/// Such a handler sits around PnP.Core's own retry handler, and gives up what PnP.Core and the Throttle Gate would still wait for. A save that is cut off so has an
+/// Unknown Outcome (ADR 0001).
+/// </remarks>
 internal sealed class SharePointHandlers(ThrottleGate gate) : IPostConfigureOptions<HttpClientFactoryOptions>
 {
     public void PostConfigure(string? name, HttpClientFactoryOptions options)
@@ -26,13 +31,27 @@ internal sealed class SharePointHandlers(ThrottleGate gate) : IPostConfigureOpti
         {
             options.HttpMessageHandlerBuilderActions.Add(builder =>
             {
+                foreach (var unwanted in builder.AdditionalHandlers.Where(handler => IsResilienceHandler(handler.GetType())).ToList())
+                {
+                    builder.AdditionalHandlers.Remove(unwanted);
+                }
+
                 // Asked for only now: a logger that sends its log over HTTP may itself need the HTTP clients to be made.
                 var logger = builder.Services.GetRequiredService<ILoggerFactory>().CreateLogger(ListContext.ThrottlingLogCategory);
                 builder.AdditionalHandlers.Add(new WholeAnswerHandler());
                 builder.AdditionalHandlers.Add(new ThrottleGateHandler(gate, logger));
-                builder.AdditionalHandlers.Add(new WriteGuardHandler());
+                builder.AdditionalHandlers.Add(new WriteGuardHandler(builder.Services.GetRequiredService<IOptions<PnPGlobalSettingsOptions>>().Value.HttpTimeout));
                 builder.AdditionalHandlers.Add(new TermCollectionHandler());
             });
         }
     }
+
+    /// <summary>
+    /// Whether this is the type that all handlers of <c>Microsoft.Extensions.Http.Resilience</c> have, or one that derives from it. The library does not refer to that
+    /// package, so it goes by the name. Before version 8.2 of the package, the type was in another namespace.
+    /// </summary>
+    private static bool IsResilienceHandler(Type? type) =>
+        type is not null &&
+        (type.FullName is "Microsoft.Extensions.Http.Resilience.ResilienceHandler" or "Microsoft.Extensions.Http.Resilience.Internal.ResilienceHandler" ||
+         IsResilienceHandler(type.BaseType));
 }
