@@ -40,6 +40,32 @@ internal static class OutputFolder
         return files;
     }
 
+    /// <summary>
+    /// Fails as <see cref="Read"/> and <see cref="Write"/> would, as far as it can be told before there is anything to write: for whoever would have to sign in to
+    /// find out.
+    /// </summary>
+    /// <param name="folder">The folder, which need not exist.</param>
+    /// <param name="names">The names of files that will be written.</param>
+    /// <param name="force">Whether files the tool generated before are read, and then replaced.</param>
+    /// <exception cref="ScaffoldingException">A file cannot be read, or may not be replaced.</exception>
+    public static void Check(string folder, IEnumerable<string> names, bool force)
+    {
+        if (force)
+        {
+            Read(folder);
+        }
+
+        var targets = TargetsIn(folder, names);
+        try
+        {
+            Claim(targets, force);
+        }
+        finally
+        {
+            Release(targets);
+        }
+    }
+
     /// <summary>Writes the files, or none if one of them exists that may not be replaced.</summary>
     /// <param name="folder">The folder, created if needed.</param>
     /// <param name="files">The files to write.</param>
@@ -50,23 +76,15 @@ internal static class OutputFolder
     public static WrittenFiles Write(string folder, IReadOnlyList<ScaffoldedFile> files, bool force)
     {
         RefuseTheSameNameTwice(files);
-        var targets = files.Select(f => new Target(Path.GetFullPath(Path.Combine(folder, f.Name)), Encoding.UTF8.GetBytes(f.Content))).ToList();
+        var targets = TargetsIn(folder, files.Select(f => f.Name));
         try
         {
-            if (force)
-            {
-                OpenGenerated(targets);
-            }
-            else
-            {
-                RefuseExisting(targets);
-            }
-
-            WriteAll(folder, targets);
+            Claim(targets, force);
+            WriteAll(folder, [.. targets.Zip(files, (target, file) => (target, Encoding.UTF8.GetBytes(file.Content)))]);
         }
         finally
         {
-            targets.ForEach(t => t.Existing?.Dispose());
+            Release(targets);
         }
 
         return new WrittenFiles(targets.Select(t => t.Path).ToList(), LeftOver(folder, files));
@@ -82,6 +100,24 @@ internal static class OutputFolder
                 $"Nothing was written, since {string.Join(" and ", same.Select(f => f.Name))} would be the same file. Name one of the classes differently.");
         }
     }
+
+    private static List<Target> TargetsIn(string folder, IEnumerable<string> names) =>
+        names.Select(name => new Target(Path.GetFullPath(Path.Combine(folder, name)))).ToList();
+
+    /// <summary>Makes sure that every file may be written. Those that are replaced are open from then on, until <see cref="Release"/>.</summary>
+    private static void Claim(List<Target> targets, bool force)
+    {
+        if (force)
+        {
+            OpenGenerated(targets);
+        }
+        else
+        {
+            RefuseExisting(targets);
+        }
+    }
+
+    private static void Release(List<Target> targets) => targets.ForEach(t => t.Existing?.Dispose());
 
     private static void RefuseExisting(List<Target> targets)
     {
@@ -132,10 +168,10 @@ internal static class OutputFolder
     /// Writes the files, new ones first: creating one fails if a file has turned up in its place, and then nothing is
     /// replaced yet.
     /// </summary>
-    private static void WriteAll(string folder, List<Target> targets)
+    private static void WriteAll(string folder, IReadOnlyList<(Target Target, byte[] Content)> files)
     {
         var written = new List<string>();
-        foreach (var target in targets.OrderBy(t => t.Existing is not null))
+        foreach (var (target, content) in files.OrderBy(f => f.Target.Existing is not null))
         {
             var opened = false;
             try
@@ -146,8 +182,8 @@ internal static class OutputFolder
 
                 // Written over what is there and cut off last, so a file only partly replaced still starts with the header.
                 file.Position = 0;
-                file.Write(target.Content);
-                file.SetLength(target.Content.Length);
+                file.Write(content);
+                file.SetLength(content.Length);
             }
             catch (Exception failure)
             {
@@ -213,11 +249,9 @@ internal static class OutputFolder
     }
 
     /// <summary>A file to write.</summary>
-    private sealed class Target(string path, byte[] content)
+    private sealed class Target(string path)
     {
         public string Path { get; } = path;
-
-        public byte[] Content { get; } = content;
 
         /// <summary>The generated file it replaces, open; <c>null</c> if there is none.</summary>
         public FileStream? Existing { get; set; }

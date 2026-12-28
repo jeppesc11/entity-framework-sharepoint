@@ -1,6 +1,7 @@
 # Saving
 
-**Changes are not tracked: an item that you changed is saved only if you call `Update` for it.** No error tells you [if you forget](#if-you-forget-an-update).
+**Changes are not tracked: an item that you changed is saved only if you call `Update` for it.** No error tells you [if you forget](#if-you-forget-an-update),
+at most a warning when you build.
 
 `Add`, `Update` and `Remove` register a change. Nothing is sent until `SaveChangesAsync`, which sends the changes in batches of up to 100, and below the 2 MB SharePoint
 takes in one request. What is saved is what your objects hold at that moment. The examples use [the model from Scaffolding](scaffolding.md).
@@ -15,8 +16,22 @@ Afterwards an object has its new id, but not what SharePoint filled in or rounde
 
 ## If you forget an `Update`
 
-The change is lost, without an error. The number that `SaveChangesAsync` returns can tell you. It is how many changes were saved, one for each item, and it is 0 if nothing was
-registered. What you forgot is not counted: if you change two orders, and call `Update` for one of them, it is 1.
+The change is lost, without an error. When you build, the compiler warns of it, if it can see that the item was read, changed and not registered before the save:
+
+```text
+warning SPLC001: What is set in 'Order.Stage' is not saved: no Update is registered for the item. Changes are not tracked, so an item that was changed needs an Update.
+```
+
+The warning comes with the package. It is silent when in doubt, so not every change that is lost gets one:
+
+- **Found**: an item, or the items of a list, that one method reads and changes, and does not register before it saves, whatever else it saves.
+- **Missed**: an item that is changed or saved in another method, or changed by a mapper. Any method of yours that gets the item may register it, so nothing is said of it then. The
+  same goes if you put it in a field or in a list, or use it in a lambda. Of several items that were read together, all pass if one is registered.
+- **Missed too**: a related item, as in `order.Customer.City = "Odense"`, and a value that you add to a list that a property holds.
+- **Not lost at all**: if you change an item only to show it, and save something else, you get the warning as well. Turn it off there with `#pragma warning disable SPLC001`.
+
+What the compiler misses, the number that `SaveChangesAsync` returns can tell you. It is how many changes were saved, one for each item, and it is 0 if nothing was registered.
+What you forgot is not counted: if you change two orders, and call `Update` for one of them, it is 1.
 
 A save with nothing registered also writes a line to the log, at `Information` in the category `SharePoint.Lists.Save`:
 
@@ -143,7 +158,7 @@ catch (SaveChangesException failure)
 | `Succeeded` | SharePoint made the change. |
 | `Failed` | SharePoint refused it. `Error` has its `StatusCode`, `Code` and `Message`, and `IsVersionConflict` tells whether it was because someone else changed the item. |
 | `NotSent` | It was never sent: a batch before it got no answer, SharePoint throttles your application, or the save was cancelled. |
-| `Unknown` | [SharePoint's answer never arrived](#when-no-answer-arrives), so nobody knows whether it made the change. |
+| `Unknown` | [SharePoint's answer never arrived, or does not tell](#when-no-answer-arrives), so nobody knows whether it made the change. |
 
 Either way, what was not saved stays registered, and the next save tries it again. Correct it, drop it with `context.DiscardPendingChange(entity)`, or go on with a new context.
 If you update the object again, that is one change with the update that is still registered. `DiscardPendingChange` drops all that is registered for the object: to keep one of
@@ -317,6 +332,14 @@ themselves, and no save sends anything until you have dealt with them:
 3. If it was not made, make it again, for an update on the object that you just read.
 
 The `InnerException` of the `SaveChangesException` says why there was no answer, and after how many seconds if [a time limit](querying.md#when-sharepoint-is-busy) ended the request.
+
+Some answers do not tell either, and the `InnerException` has their status:
+
+- **For a whole batch**, any error that is no refusal, such as a 500, a 504, or a 503 that does not say how long to wait. A gateway between your application and SharePoint may
+  answer so when it has lost the connection to SharePoint. All changes of the batch are `Unknown` then.
+- **For a single change**, a 408 or a 504: something took too long. An `Add`, or a `Remove` to the recycle bin, is `Unknown` then. An update or a permanent delete is `Failed`: it
+  may have been made too, but it does no harm to save it again. The update is then refused as [a version conflict](#when-somebody-else-was-faster), or writes the same once
+  more if it overwrites, and the delete fails, since the item is gone.
 
 ## People
 

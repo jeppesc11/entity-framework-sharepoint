@@ -235,7 +235,8 @@ public sealed partial class FieldValuesAsJsonTests
     private static async Task<IReadOnlyList<T>> RunAsync<T>(IReadOnlyList<ScaffoldedFile> files, string statements)
     {
         var assembly = GeneratedAssembly.Compile(files, ProgramOf(statements));
-        var list = HttpSharePoint.ListOf(Guid.NewGuid(), [.. Columns.Select(FakeSharePoint.SchemaOf)]);
+        var list = HttpSharePoint.ListOf(
+            Guid.NewGuid(), [.. Columns.Select(FakeSharePoint.SchemaOf).Select(column => new HttpSharePoint.Field(column.InternalName, column.Type, column.TypeAsString))]);
         await using var sharePoint = HttpSharePoint.ForListContexts();
         sharePoint.AnswerAlone = path => path.Contains("/_api/web/", StringComparison.Ordinal) ? (HttpStatusCode.OK, list) : null;
         sharePoint.Items = Items;

@@ -48,7 +48,8 @@ An interface of our own is a seam with two implementations, a test's fake being 
 
 A change is done when all of these hold:
 
-1. `dotnet build --warnaserror` and `dotnet test` are green for the whole solution.
+1. `dotnet build --warnaserror`, `dotnet test` and `dotnet pack` are green for the whole solution. Packing compares the public API with that of the last release:
+   [CONTRIBUTING.md](../../CONTRIBUTING.md#changing-the-public-api) says what to do about a break.
 2. If it changes how queries are planned or run, `dotnet test tests/SharePoint.ListContext.Tests --filter RandomQueryTests` is green too with `LISTCONTEXT_RANDOM_QUERIES=20000`, which takes a couple of minutes. The queries only meet what their model, `RandomQueries/AgencyModel.cs`, holds. So a new kind of column or Relationship goes in there too, and if the change is about a limit, enough of them that some queries pass it. A failure names the query, and is the same every time: turn it into a test of its own.
 3. If it changes a request, or how an answer is read, the tenant suite is green too. `dotnet test` skips it; `tests/SharePoint.ListContext.IntegrationTests/README.md` says how to run it. It writes to a real tenant, so ask first, and run one at a time: a run deletes the Sites of any other. Say so if it has not run.
 4. What the guides say has been tried. `GuideTests` runs every sample on a tenant, so a new one says there what it should find, also where there is nothing to find. What they say of SharePoint in words has a test too, such as those in `StatementTests`. What cannot be tried is not in the guides, or they say so.

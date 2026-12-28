@@ -85,13 +85,19 @@ public abstract class ListContext : IDisposable, IAsyncDisposable
 
     /// <summary>The List ids and schemas the List Context reads, from the process-wide cache; created on first use, like <see cref="Gateway"/>.</summary>
     internal ListMetadataSource Metadata =>
-        _metadata ??= new ListMetadataSource(Gateway, Model, SiteFor, _options.SchemaLifetime, _options.Clock);
+        _metadata ??= new ListMetadataSource(Gateway, Model, SiteFor, _options.SchemaLifetime, Clock);
 
-    /// <summary>The logger that says what each query sent, once it has run (<see cref="Execution.QueryLog"/>).</summary>
+    /// <summary>Tells how old a List's schema is, and how long a query takes.</summary>
+    internal TimeProvider Clock => _options.Clock;
+
+    /// <summary>The logger that says what came of each query, once it has ended (<see cref="Execution.QueryLog"/>).</summary>
     internal ILogger QueryLogger { get; }
 
     /// <summary>The logger that says what each save sent, and what came of it, or that it had nothing to save (<see cref="SaveLog"/>).</summary>
     internal ILogger SaveLogger { get; }
+
+    /// <summary>The most requests that a query may take before the log warns of it.</summary>
+    internal int MostRequests => _options.MostRequests;
 
     /// <summary>Whether queries that don't say otherwise allow incremental results.</summary>
     internal bool AllowIncrementalResultsByDefault => _options.AllowIncrementalResults;
@@ -139,7 +145,7 @@ public abstract class ListContext : IDisposable, IAsyncDisposable
 
     /// <summary>
     /// Sends the Pending Changes registered with <see cref="ListSet{TEntity}.Add(TEntity)"/>,
-    /// <see cref="ListSet{TEntity}.Update(TEntity)"/> and <see cref="ListSet{TEntity}.Remove"/>. Changes are not tracked, unlike in Entity
+    /// <see cref="ListSet{TEntity}.Update(TEntity)"/> and <see cref="ListSet{TEntity}.Remove(TEntity, bool)"/>. Changes are not tracked, unlike in Entity
     /// Framework: an Entity that was changed is saved only if an Update is registered for it, and no error tells if that was forgotten.
     /// <para>
     /// They are sent as REST requests (ADR 0005): per Site, in batches of at most 100, in the order they were registered, the Sites in parallel. An added Entity gets
@@ -148,18 +154,33 @@ public abstract class ListContext : IDisposable, IAsyncDisposable
     /// Version Conflict (<see cref="ChangeResult.IsVersionConflict"/>), and overwrites or deletes nothing; a recycle, and an
     /// Update told to overwrite, are not version-checked. SharePoint has no transactions, so one change failing does not stop or undo the others, on its Site
     /// or another: the changes that succeeded leave the queue, the others stay, so fixing the cause and saving again sends
-    /// only them. A batch whose response never arrives (a <c>504</c>, a timeout, a lost connection) is never resent: its
-    /// changes have an <see cref="ChangeOutcome.Unknown"/> outcome, that Site's later batches are not sent, and no save
-    /// sends anything until those changes are resolved with <see cref="DiscardPendingChange"/>. Only a batch SharePoint
-    /// refuses before doing anything (<c>429</c>, <c>503</c>) is retried, after waiting at the Throttle Gate. If that takes too long,
-    /// its changes are <see cref="ChangeOutcome.Failed"/>, or <see cref="ChangeOutcome.NotSent"/> if it never left, and the reason is a
-    /// <see cref="ThrottledException"/>. What is sent and each change's outcome, whether sent or not, are logged at Debug level, under <c>SharePoint.Lists.Save</c>,
+    /// only them. What is sent and each change's outcome, whether sent or not, are logged at Debug level, under <c>SharePoint.Lists.Save</c>,
     /// without any column value. If nothing was registered, a line there says so at Information level. A save sends the changes registered when it starts; one
     /// registered while it runs is sent by the next save, and a second save while one runs is refused.
     /// </para>
     /// <para>
+    /// A change is sent again only if SharePoint refused it, since an Add that is sent twice may make two items. Whether it did goes by how the batch is answered:
+    /// </para>
+    /// <list type="bullet">
+    /// <item><description>With a <c>429</c>, or a <c>503</c> that has a <c>Retry-After</c>: SharePoint throttles the application, and has done nothing. The batch is sent again, after
+    /// waiting at the Throttle Gate. If that takes too long, its changes are <see cref="ChangeOutcome.Failed"/>, or <see cref="ChangeOutcome.NotSent"/> if it never left, and the
+    /// reason is a <see cref="ThrottledException"/>.</description></item>
+    /// <item><description>With a <c>401</c>, <c>403</c> or <c>404</c>, or a <c>400</c> or <c>413</c> if it has only one change: SharePoint has done nothing, and its changes are
+    /// <see cref="ChangeOutcome.Failed"/>.</description></item>
+    /// <item><description>With any other error, such as a <c>500</c>, a <c>504</c> or a <c>503</c> without <c>Retry-After</c>, or not at all (a timeout, a lost connection): SharePoint
+    /// may have carried it out, since a gateway on the way may have lost the response. The batch is not sent again, and its changes have an
+    /// <see cref="ChangeOutcome.Unknown"/> outcome.</description></item>
+    /// <item><description>Change by change, as SharePoint does otherwise: one that is answered with an error is <see cref="ChangeOutcome.Failed"/>. But a <c>408</c> and a <c>504</c> say
+    /// only that something took too long, so an Add or a recycle with one of these has an <see cref="ChangeOutcome.Unknown"/> outcome. Any other change does no harm if it is
+    /// saved again.</description></item>
+    /// </list>
+    /// <para>
+    /// After an <see cref="ChangeOutcome.Unknown"/> outcome, that Site's later batches are not sent, and no save sends anything until those changes are resolved with
+    /// <see cref="DiscardPendingChange"/>.
+    /// </para>
+    /// <para>
     /// A save makes one change for each item. Two Updates of one object are one, made where the first was registered, which
-    /// writes the columns of both. A <see cref="ListSet{TEntity}.Remove"/> takes back an Add of the object that is not saved yet.
+    /// writes the columns of both. A <see cref="ListSet{TEntity}.Remove(TEntity, bool)"/> takes back an Add of the object that is not saved yet.
     /// A change that a save did not save is still registered, so an Update after one that failed is one change with it too. Any
     /// other two changes for one item are refused.
     /// </para>

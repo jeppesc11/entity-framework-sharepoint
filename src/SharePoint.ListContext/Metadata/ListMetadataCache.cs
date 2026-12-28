@@ -48,7 +48,10 @@ internal sealed class ListMetadataCache
     {
         // A List that its user may not see is missing from another's.
         var resolved = await SharedTask.WaitAsync(
-            () => ResolutionFor(gateway, model, entity, site), found => found.Any(l => l.Identity == entity.List), cancellationToken).ConfigureAwait(false);
+            () => ResolutionFor(gateway, model, entity, site),
+            () => ResolveAloneAsync(gateway, model, entity, site),
+            found => found.Any(l => l.Identity == entity.List),
+            cancellationToken).ConfigureAwait(false);
         return resolved.FirstOrDefault(l => l.Identity == entity.List)
             ?? throw new InvalidOperationException(
                 $"List {entity.List} of Entity '{entity.Name}' (Site Role {entity.SiteRole}) does not exist on Site {site}.");
@@ -65,11 +68,7 @@ internal sealed class ListMetadataCache
                 return (kept.Work, IsOwn: false);
             }
 
-            var lists = model.ListsIn(entity.SiteRole)
-                .Append(entity.List)
-                .Distinct()
-                .Where(l => !_resolutions.ContainsKey(new ListOnSite(site, l)))
-                .ToList();
+            var lists = ListsWith(entity, model).Where(l => !_resolutions.ContainsKey(new ListOnSite(site, l))).ToList();
             var resolution = new SharedTask<IReadOnlyList<ResolvedList>>(
                 async resolving =>
                 {
@@ -90,6 +89,36 @@ internal sealed class ListMetadataCache
     }
 
     /// <summary>
+    /// Resolves an Entity's List on a Site for one caller, along with those of its Site Role that nobody has found yet. Those it finds are kept, in place of what others are still
+    /// looking for: they may not see them.
+    /// </summary>
+    private async Task<IReadOnlyList<ResolvedList>> ResolveAloneAsync(ISharePointGateway gateway, ListModel model, EntityModel entity, Uri site)
+    {
+        List<ListIdentity> lists;
+        lock (_sync)
+        {
+            lists = ListsWith(entity, model).Where(l => l == entity.List || !IsFound(new ListOnSite(site, l))).ToList();
+        }
+
+        var found = await gateway.ResolveListsAsync(site, lists, CancellationToken.None).ConfigureAwait(false);
+        var resolution = new Resolution(new SharedTask<IReadOnlyList<ResolvedList>>(found), IsSchemaRead: false);
+        lock (_sync)
+        {
+            foreach (var key in found.Select(l => new ListOnSite(site, l.Identity)).Where(key => !IsFound(key)))
+            {
+                _resolutions[key] = resolution;
+            }
+        }
+
+        return found;
+    }
+
+    /// <summary>The List of an Entity, and the others of its Site Role.</summary>
+    private static IEnumerable<ListIdentity> ListsWith(EntityModel entity, ListModel model) => model.ListsIn(entity.SiteRole).Append(entity.List).Distinct();
+
+    private bool IsFound(ListOnSite key) => _resolutions.TryGetValue(key, out var kept) && kept.Work.TryGetResult(out _);
+
+    /// <summary>
     /// Returns the schema of a List on a Site: the cached one unless it is older than <paramref name="lifetime"/>, else one
     /// read again, which concurrent callers share.
     /// </summary>
@@ -102,7 +131,7 @@ internal sealed class ListMetadataCache
         CancellationToken cancellationToken)
     {
         var key = new ListOnSite(site, list.Identity);
-        return SharedTask.WaitAsync(FindOrKeep, cancellationToken);
+        return SharedTask.WaitAsync(FindOrKeep, () => ReloadSchemaAsync(gateway, site, list, lifetime, now, CancellationToken.None), cancellationToken);
 
         (SharedTask<ListSchema> Work, bool IsOwn) FindOrKeep()
         {
@@ -127,7 +156,7 @@ internal sealed class ListMetadataCache
 
     /// <summary>
     /// Reads the schema of a List on a Site again, whatever is cached. From then on it is the cached one, unless that was read later
-    /// than <paramref name="now"/>.
+    /// than <paramref name="now"/>. One that somebody else is still reading gives way: SharePoint may refuse that one.
     /// </summary>
     public async Task<ListSchema> ReloadSchemaAsync(
         ISharePointGateway gateway,
@@ -141,7 +170,7 @@ internal sealed class ListMetadataCache
         var key = new ListOnSite(site, list.Identity);
         lock (_sync)
         {
-            if (!_schemas.TryGetValue(key, out var cached) || cached.LoadedAt <= now)
+            if (!_schemas.TryGetValue(key, out var cached) || cached.LoadedAt <= now || !cached.Load.TryGetResult(out _))
             {
                 Keep(key, new SharedTask<ListSchema>(schema), lifetime, now);
             }

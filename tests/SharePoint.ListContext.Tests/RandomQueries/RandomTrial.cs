@@ -51,7 +51,7 @@ internal sealed class RandomTrial : IAsyncDisposable
     public LogCheck? CheckLog { get; init; }
 
     /// <summary>What <c>LoggedRequests.Check</c> does.</summary>
-    public delegate void LogCheck(EntityModel root, IReadOnlyList<object> found, IReadOnlyList<IReadOnlyList<Relationship>> included);
+    public delegate void LogCheck(EntityModel root, int items, IReadOnlyList<object> found, IReadOnlyList<IReadOnlyList<Relationship>> included);
 
     /// <summary>
     /// Makes many trials, with the seeds from 0. Fails if any does, with how many of them and how the first did, or if the library
@@ -128,14 +128,14 @@ internal sealed class RandomTrial : IAsyncDisposable
         }
 
         _returned.Check();
-        CheckLog?.Invoke(_root, found, included);
+        CheckLog?.Invoke(_root, found.Count, found, included);
     }
 
     private async Task SelectAsync<T>() where T : class
     {
         var (asked, meant) = Filtered<T>();
-        var selector = _query.Selector<T>();
-        var query = Paths().Aggregate(asked, (query, path) => query.Include(path)).Select(selector);
+        var (selector, included) = (_query.Selector<T>(), Paths());
+        var query = included.Aggregate(asked, (query, path) => query.Include(path)).Select(selector);
         if (await RefusesAsync(query))
         {
             return;
@@ -148,7 +148,9 @@ internal sealed class RandomTrial : IAsyncDisposable
         }
 
         Assert.Equal(meant.Select(_inMemory.Run(selector)).Select(_returned.Describe), found.Select(_returned.Describe));
-        CheckLog?.Invoke(_root, [], []);
+        _returned.TakeSelected(found, meant.ToList(), NamedReads.Filled(_root, selector, included));
+        _returned.Check();
+        CheckLog?.Invoke(_root, found.Count, [], []);
     }
 
     private async Task StreamAsync<T>() where T : class
@@ -160,8 +162,10 @@ internal sealed class RandomTrial : IAsyncDisposable
             return;
         }
 
+        var items = 0;
         await foreach (var entity in query.AsAsyncEnumerable())
         {
+            items++;
             foreach (var reached in _returned.Take(entity, included).Where(_ => _random.Next(4) == 0))
             {
                 Change(reached);
@@ -169,7 +173,7 @@ internal sealed class RandomTrial : IAsyncDisposable
         }
 
         _returned.Check();
-        CheckLog?.Invoke(_root, [], []);
+        CheckLog?.Invoke(_root, items, [], []);
     }
 
     private async Task FindAsync<T>() where T : class
@@ -183,7 +187,7 @@ internal sealed class RandomTrial : IAsyncDisposable
         }
 
         Assert.Equal(meant.Select(IdOf), found);
-        CheckLog?.Invoke(_root, [], []);
+        CheckLog?.Invoke(_root, found.Count, [], []);
     }
 
     private int IdOf<T>(T entity) where T : class => _root.IdOf(entity);

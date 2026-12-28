@@ -16,7 +16,11 @@ internal static partial class Guides
     /// <summary>The guide whose command gives the model that the samples of every guide use.</summary>
     public const string Scaffolding = "docs/scaffolding.md";
 
+    public const string Querying = "docs/querying.md";
+
     public const string Saving = "docs/saving.md";
+
+    public const string SigningIn = "docs/sign-in.md";
 
     public const string Playground = "samples/SharePoint.ListContext.Playground";
 
@@ -38,8 +42,22 @@ internal static partial class Guides
     /// <summary>A document without its samples.</summary>
     public static string Prose(string document) => Sample().Replace(Text(document), "");
 
+    /// <summary>What a document says right before the one of its samples that has these words in it: after the sample before that, or from the top.</summary>
+    public static string Before(string document, string words)
+    {
+        var text = Text(document);
+        var samples = Sample().Matches(text).ToList();
+        var sample = samples.Single(m => m.Groups[2].Value.Contains(words, StringComparison.Ordinal));
+        var from = samples.TakeWhile(m => m != sample).Select(m => m.Index + m.Length).LastOrDefault();
+        return text[from..sample.Index];
+    }
+
     /// <summary>The C# samples that use the model of a document's command.</summary>
     public static List<string> SamplesUsing(string model) => (model == Readme ? [Readme] : All).SelectMany(document => Samples(document, "csharp")).ToList();
+
+    /// <summary>What the guides show of the log for two of their samples. The time that a query takes is another every time.</summary>
+    public static IReadOnlyList<string> LinesOfQueriesThatRan =>
+        Samples(Querying, "text").Single(sample => sample.StartsWith("Ran a query", StringComparison.Ordinal) && !sample.Contains(" failed ", StringComparison.Ordinal)).Split('\n');
 
     /// <summary>The commands of a document that scaffold.</summary>
     public static IEnumerable<string> Commands(string document) =>

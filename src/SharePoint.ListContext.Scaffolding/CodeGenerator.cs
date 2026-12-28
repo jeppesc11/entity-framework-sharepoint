@@ -11,7 +11,7 @@ internal static class CodeGenerator
     public static ScaffoldedCode Generate(IReadOnlyList<SelectedList> lists, ScaffoldOptions options, EarlierNames? earlier = null)
     {
         earlier ??= EarlierNames.None;
-        Names.Check(options);
+        Names.Check(options, [.. lists.Where(l => l.EntityName is not null).Select(l => new AskedName(l.EntityName!, l.SiteRole, l.Schema.Url))]);
 
         var warnings = new List<string>();
         var entityNames = Names.Entities(lists, options, earlier, warnings);
@@ -21,8 +21,8 @@ internal static class CodeGenerator
             .ToList();
         return new ScaffoldedCode(
             [
-                .. entities.Select(e => new ScaffoldedFile($"{e.Name}.cs", EntityFile.Write(e, entities, options))),
-                new ScaffoldedFile($"{options.ContextName}.cs", ListContextFile.Write(entities, options)),
+                .. entities.Select(e => new ScaffoldedFile(ScaffoldedFile.NameOf(e.Name), EntityFile.Write(e, entities, options))),
+                new ScaffoldedFile(ScaffoldedFile.NameOf(options.ContextName), ListContextFile.Write(entities, options)),
             ],
             warnings);
 

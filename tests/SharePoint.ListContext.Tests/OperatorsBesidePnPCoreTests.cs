@@ -62,7 +62,7 @@ public sealed class OperatorsBesidePnPCoreTests
 
     private delegate Task<List<UserCustomerRelation>> RelationsQuery(ListSet<UserCustomerRelation> relations);
 
-    /// <summary>Compiled, never run: PnP.Core opens no context without a tenant.</summary>
+    /// <summary>Compiled, never run: which operator each call binds to is settled then.</summary>
     private static async Task PnPCoresOperatorsStayPnPCores(PnPContext context)
     {
         IList orders = await context.Web.Lists.GetByTitleAsync("Orders", l => l.Fields.QueryProperties(f => f.InternalName));

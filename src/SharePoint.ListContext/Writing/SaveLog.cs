@@ -128,9 +128,11 @@ internal sealed class SaveLog(ILogger logger, Uri site, IReadOnlyList<IReadOnlyL
         {
             WriteResponse.Succeeded { ItemId: var id, Version: { } version } => $"Succeeded, item {id}, Item Version {version}",
             WriteResponse.Succeeded { ItemId: var id } => $"Succeeded, item {id}",
-            WriteResponse.Failed { Error: { Code: { } code } error } => $"Failed, {error.StatusCode} {code}",
-            WriteResponse.Failed { Error: var error } => $"Failed, {error.StatusCode}",
-            WriteResponse.Throttled { Error: var error } => $"Failed, {error.StatusCode}",
+            WriteResponse.Failed { Error: var error } => $"Failed, {WithoutMessage(error)}",
+            WriteResponse.Throttled { Error: var error } => $"Failed, {WithoutMessage(error)}",
+            WriteResponse.TimedOut { Error: var error } => $"{ChangeOutcome.Unknown}, {WithoutMessage(error)}",
             _ => $"{ChangeOutcome.Unknown}, no response",
         };
+
+    private static string WithoutMessage(SharePointError error) => error.Code is { } code ? $"{error.StatusCode} {code}" : $"{error.StatusCode}";
 }

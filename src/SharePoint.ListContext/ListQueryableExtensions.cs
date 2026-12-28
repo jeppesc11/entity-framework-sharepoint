@@ -83,7 +83,10 @@ public static class ListQueryableExtensions
     public static IListQueryable<TEntity> Take<TEntity>(this IListQueryable<TEntity> source, int count) =>
         ListQuery(Queryable.Take(source, count));
 
-    /// <summary>Makes something of each item, and reads only the columns that takes, also through navigations.</summary>
+    /// <summary>
+    /// Makes something of each item, and reads only the columns that takes, also through navigations. An Entity that it returns has a navigation filled if that is
+    /// included, or if the selector returns the related item as well, and then with the whole item. What the selector only reads of a related item is not on the Entity.
+    /// </summary>
     /// <param name="source">The query.</param>
     /// <param name="selector">What to make of an item, e.g. <c>r => new { r.Title, r.Customer!.City }</c>.</param>
     public static IListQueryable<TResult> Select<TEntity, TResult>(this IListQueryable<TEntity> source, Expression<Func<TEntity, TResult>> selector) =>
@@ -267,8 +270,9 @@ public static class ListQueryableExtensions
     /// returns whole, as in Entity Framework.
     /// </para>
     /// <para>
-    /// What a query came to is told in the log once it has run, at Information level in the category <c>SharePoint.Lists.Query</c>: how many requests
-    /// it took, what SharePoint joined, and what was fetched separately, and why.
+    /// What a query came to is told in the log once it has run, in the category <c>SharePoint.Lists.Query</c>: how many requests it took, what SharePoint
+    /// joined, and what was fetched separately, and why. That is at Information level, or a warning if it took more requests than
+    /// <see cref="ListContextOptions.WarnOfMoreRequestsThan"/> says.
     /// </para>
     /// </summary>
     /// <param name="source">The query.</param>
@@ -345,17 +349,12 @@ public static class ListQueryableExtensions
         ProviderOf(source).PlanAsync(source.Expression, cancellationToken);
 
     /// <summary>Runs the query as <see cref="Narrowed"/>, and tells how it was planned too.</summary>
-    private static async Task<(List<TEntity> Entities, QueryPlan Plan)> RunAsync<TEntity>(
+    private static Task<(List<TEntity> Entities, QueryPlan Plan)> RunAsync<TEntity>(
         IListQueryable<TEntity> source,
         Expression<Func<TEntity, bool>>? predicate,
         int rowLimit,
-        CancellationToken cancellationToken)
-    {
-        var provider = ProviderOf(source);
-        var plan = await provider.PlanAsync(Narrowed(source, predicate, rowLimit), cancellationToken).ConfigureAwait(false);
-        var entities = await provider.ToListAsync<TEntity>(plan, cancellationToken).ConfigureAwait(false);
-        return (entities, plan);
-    }
+        CancellationToken cancellationToken) =>
+        ProviderOf(source).RunAsync<TEntity>(Narrowed(source, predicate, rowLimit), cancellationToken);
 
     /// <summary>
     /// The query narrowed by an optional predicate, composed as <c>Where</c> so it is translated exactly like one,

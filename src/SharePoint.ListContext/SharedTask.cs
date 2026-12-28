@@ -87,36 +87,54 @@ internal sealed class SharedTask<T>
 /// <summary>How callers share work that is kept.</summary>
 internal static class SharedTask
 {
-    /// <inheritdoc cref="WaitAsync{T}(Func{ValueTuple{SharedTask{T}, bool}}, Func{T, bool}, CancellationToken)" />
-    public static Task<T> WaitAsync<T>(Func<(SharedTask<T> Work, bool IsOwn)> findOrKeep, CancellationToken cancellationToken) =>
-        WaitAsync(findOrKeep, _ => true, cancellationToken);
+    /// <summary>
+    /// How many times a caller waits for another's work in vain before it does its own. Once is too few: if SharePoint fails for everybody, hundreds of callers would each send
+    /// requests at once.
+    /// </summary>
+    private const int MostInVain = 2;
+
+    /// <summary>
+    /// How many times the caller has done so. It goes along in the flow, since what it asks for itself may need something that is shared too: finding the Lists of a Site takes that the
+    /// Site is open.
+    /// </summary>
+    private static readonly AsyncLocal<int> WaitedInVain = new();
+
+    /// <inheritdoc cref="WaitAsync{T}(Func{ValueTuple{SharedTask{T}, bool}}, Func{Task{T}}, Func{T, bool}, CancellationToken)" />
+    public static Task<T> WaitAsync<T>(Func<(SharedTask<T> Work, bool IsOwn)> findOrKeep, Func<Task<T>> askAlone, CancellationToken cancellationToken) =>
+        WaitAsync(findOrKeep, askAlone, _ => true, cancellationToken);
 
     /// <summary>
     /// The result of work that is kept for every List Context. It runs over the connections of the one that asked first, and as the user that one signs
     /// in as. So it may fail, or lack something, for what is wrong with that one alone: it was disposed, its Site refuses, or its user may not see what
-    /// this caller's may. When another's will not do, this caller looks once more, and keeps work of its own, unless yet another was quicker.
+    /// this caller's may. When another's will not do, this caller looks once more, and keeps work of its own, unless yet another was quicker. When that
+    /// will not do either, it asks for itself, and waits for nobody.
     /// </summary>
     /// <param name="findOrKeep">Finds the work, or makes and keeps it. <c>IsOwn</c> tells which.</param>
+    /// <param name="askAlone">Does the work for this caller alone, and keeps what comes of it for the others.</param>
     /// <param name="willDo">Whether another's result has what this caller needs.</param>
     /// <param name="cancellationToken">Ends the waiting, not the work.</param>
     public static async Task<T> WaitAsync<T>(
-        Func<(SharedTask<T> Work, bool IsOwn)> findOrKeep, Func<T, bool> willDo, CancellationToken cancellationToken)
+        Func<(SharedTask<T> Work, bool IsOwn)> findOrKeep, Func<Task<T>> askAlone, Func<T, bool> willDo, CancellationToken cancellationToken)
     {
-        cancellationToken.ThrowIfCancellationRequested();
-        var (work, isOwn) = findOrKeep();
-        try
+        for (var inVain = WaitedInVain.Value; inVain < MostInVain; WaitedInVain.Value = ++inVain)
         {
-            var result = await work.WaitAsync(cancellationToken).ConfigureAwait(false);
-            if (isOwn || willDo(result))
+            cancellationToken.ThrowIfCancellationRequested();
+            var (work, isOwn) = findOrKeep();
+            try
             {
-                return result;
+                var result = await work.WaitAsync(cancellationToken).ConfigureAwait(false);
+                if (isOwn || willDo(result))
+                {
+                    return result;
+                }
+            }
+            catch (Exception error) when (!isOwn && !cancellationToken.Caused(error))
+            {
+                // Another's, so it says nothing of what this caller would get.
             }
         }
-        catch (Exception error) when (!isOwn && !cancellationToken.Caused(error))
-        {
-            // Another's, so it says nothing of what this caller would get.
-        }
 
-        return await findOrKeep().Work.WaitAsync(cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        return await askAlone().Observed().WaitAsync(cancellationToken).ConfigureAwait(false);
     }
 }

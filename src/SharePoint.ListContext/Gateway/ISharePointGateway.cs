@@ -78,13 +78,14 @@ internal interface ISharePointGateway
     /// requests. SharePoint batches are not transactional: a request SharePoint refuses does not stop the others, so it
     /// is reported on the request that caused it, never thrown, and so is one its response has no answer to. A batch SharePoint
     /// refused as a whole before doing anything comes back as a failure of each request, with why it was given up if it was still
-    /// throttled after every retry. The batch is sent once, resent only after a refusal made before doing anything (<c>429</c>, <c>503</c>).
+    /// throttled after every retry. The batch is sent once, resent only after a refusal made before doing anything (<c>429</c>, or <c>503</c>
+    /// with <c>Retry-After</c>).
     /// </summary>
     /// <exception cref="WriteBatchNotSentException">The batch never left, e.g. no access token could be acquired.</exception>
     /// <exception cref="Exception">
-    /// Any other exception, except a cancellation through <paramref name="cancellationToken"/> before sending, means the
-    /// batch's response never arrived (a <c>504</c>, a timeout, a lost connection): SharePoint may have carried out any of
-    /// its requests, so they have an Unknown Outcome.
+    /// Any other exception, except a cancellation through <paramref name="cancellationToken"/> before sending, means that the
+    /// batch's response never arrived (a timeout, a lost connection), or does not tell what SharePoint did (a <c>500</c>, a <c>504</c>, a <c>503</c>
+    /// without <c>Retry-After</c>): SharePoint may have carried out any of its requests, so they have an Unknown Outcome.
     /// </exception>
     Task<IReadOnlyList<WriteResponse>> SendWriteBatchAsync(Uri site, IReadOnlyList<WriteRequest> requests, CancellationToken cancellationToken);
 }
@@ -295,7 +296,7 @@ internal abstract record WriteResponse
     /// </param>
     public sealed record Succeeded(int ItemId, ItemVersion? Version) : WriteResponse;
 
-    /// <summary>SharePoint did not carry it out.</summary>
+    /// <summary>SharePoint did not carry it out, or took too long for one that does no harm if it is sent again.</summary>
     /// <param name="Error">SharePoint's error.</param>
     public sealed record Failed(SharePointError Error) : WriteResponse;
 
@@ -304,10 +305,17 @@ internal abstract record WriteResponse
     /// <param name="Reason">Why the batch was given up.</param>
     public sealed record Throttled(SharePointError Error, Exception Reason) : WriteResponse;
 
+    /// <summary>
+    /// SharePoint answered an <see cref="WriteRequest.Add"/> or a <see cref="WriteRequest.Recycle"/> with a <c>408</c> or a <c>504</c>. Both say that something took too long, not that
+    /// nothing was done, so whether SharePoint carried it out is unknown. Any other write is <see cref="Failed"/> then, since it does no harm to send it again.
+    /// </summary>
+    /// <param name="Error">SharePoint's error.</param>
+    public sealed record TimedOut(SharePointError Error) : WriteResponse;
+
     /// <summary>The batch's response has no answer to it, so whether SharePoint carried it out is unknown.</summary>
     public sealed record Unanswered : WriteResponse;
 
-    /// <summary>SharePoint said to try it again, and the batch it was then sent in got no response, so whether SharePoint carried it out is unknown.</summary>
-    /// <param name="Reason">Why that batch got none.</param>
+    /// <summary>SharePoint said to try it again, and no response tells what came of the batch it was then sent in, so whether SharePoint carried it out is unknown.</summary>
+    /// <param name="Reason">Why none does.</param>
     public sealed record Lost(Exception Reason) : WriteResponse;
 }

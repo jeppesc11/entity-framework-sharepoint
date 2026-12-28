@@ -29,7 +29,7 @@ internal sealed class Materializer
     private readonly QueryItems _all;
     private readonly SiteTimeZone? _zone;
     private readonly ColumnReader _reader;
-    private readonly List<(ServerJoin Join, Materializer Related)> _joins = [];
+    private readonly List<(ServerJoin Join, IncludeNode Include, Materializer Related)> _joins = [];
 
     /// <summary>The Optional Columns the List lacks.</summary>
     private readonly HashSet<string> _lacking;
@@ -88,12 +88,12 @@ internal sealed class Materializer
     public Materializer AddJoin(ServerJoin join, ListSchema referencedSchema)
     {
         CheckLookupColumn(join.Relationship);
-        var related = new Materializer(join.Selection ?? Selection.Whole(join.Relationship.Referenced), referencedSchema, _site, join.Navigation, _all, _zone);
+        var related = new Materializer(join.Include?.Selection ?? Selection.Whole(join.Relationship.Referenced), referencedSchema, _site, join.Navigation, _all, _zone);
 
         // A join made only to filter leaves the navigation null.
-        if (join.Selection is not null)
+        if (join.Include is { } include)
         {
-            _joins.Add((join, related));
+            _joins.Add((join, include, related));
         }
 
         return related;
@@ -147,9 +147,9 @@ internal sealed class Materializer
             item.LookupIds = LookupIdsIn(row);
         }
 
-        foreach (var (join, related) in _joins)
+        foreach (var (join, include, related) in _joins)
         {
-            item.SetNavigation(join.Relationship, related.MaterializeJoined(join, row, page)?.Instance);
+            item.SetNavigation(include, related.MaterializeJoined(join, row, page)?.Instance);
         }
 
         return item;
@@ -247,7 +247,7 @@ internal sealed class Materializer
 
         // Even on an instance an earlier row or level created: it may have been reached by a path that did not
         // continue the join.
-        foreach (var (child, related) in _joins)
+        foreach (var (child, include, related) in _joins)
         {
             var referenced = related.MaterializeJoined(child, row, page);
             if (referenced is not null && !item.IsCallers)
@@ -255,7 +255,7 @@ internal sealed class Materializer
                 child.Relationship.IdProperty?.SetValue(item.Instance, referenced.Id);
             }
 
-            item.SetNavigation(child.Relationship, referenced?.Instance);
+            item.SetNavigation(include, referenced?.Instance);
         }
 
         return item;

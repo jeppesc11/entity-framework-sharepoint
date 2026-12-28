@@ -64,7 +64,7 @@ public sealed class RemoveFoldersTests
         var (gateway, library, context) = Fake();
         await using var _1 = context;
 
-        context.Contracts.RemoveRange(await context.Contracts.ToListAsync(), recursive: recursive);
+        context.Contracts.RemoveRange(await context.Contracts.ToListAsync(), permanently: false, recursive: recursive);
 
         Assert.Equal([4, 5, 6], (await SentAsync(gateway, context)).Cast<WriteRequest.Recycle>().Select(r => r.ItemId));
         Assert.Equal([4, 5, 6], library.Recycled.Select(r => r.Id));

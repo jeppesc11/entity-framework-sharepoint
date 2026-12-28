@@ -49,6 +49,7 @@ Run it in the folder of your project.
 | `--force` | Replaces the files it wrote before, when you [scaffold again](#scaffolding-again). |
 | `--client-id`, `--tenant-id`, `--certificate-thumbprint` | How to [sign in](sign-in.md). |
 | `--help` | Shows all of this. |
+| `--version` | Shows which version of the tool you have. |
 
 ### Which Lists
 
@@ -227,6 +228,17 @@ number that differs from its own in any other way, the query fails too, and says
 ## Scaffolding again
 
 When the Lists have changed, run the same command with `--force`.
+
+**Keep the command with the project**, such as in a script beside it. The files do not tell which options they were made with, and with others you get other classes.
+Keep the tool's version there too, in a tool manifest, so that everybody scaffolds with the same one:
+
+```sh
+dotnet new tool-manifest
+dotnet tool install SharePoint.ListContext.Tool
+```
+
+Commit the `dotnet-tools.json` that this makes. Whoever gets the project then runs `dotnet tool restore` once, and `dotnet listcontext` is that version anywhere in the
+folder of the manifest.
 
 - Without `--force`, nothing is written if any of the files exists.
 - With it, files the tool generated are replaced. If a file of the same name does not start with the tool's header, it may be yours: the tool stops, and writes nothing.

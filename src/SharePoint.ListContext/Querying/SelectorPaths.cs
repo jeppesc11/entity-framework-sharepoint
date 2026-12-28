@@ -100,6 +100,28 @@ internal sealed class SelectorPaths(EntityModel root, ParameterExpression parame
         && !SourcesOf(call).Any(argument => To(argument) is null && MayHoldEntities(argument.Type))
         && call.Arguments.OfType<LambdaExpression>().SelectMany(lambda => lambda.Parameters).All(one => _items.GetValueOrDefault(one) is not null || !MayHoldEntities(one.Type));
 
+    /// <summary>Whether a value of a type can be an instance of a class, or hold some: as a sequence, or as anything else made with it as a type argument.</summary>
+    public static bool Holds(Type type, Type entity)
+    {
+        var (seen, next) = (new HashSet<Type>(), new Stack<Type>([type]));
+        while (next.TryPop(out var held))
+        {
+            if (held.IsAssignableFrom(entity))
+            {
+                return true;
+            }
+
+            // A type may be a sequence of itself.
+            var inside = held.GetInterfaces().Prepend(held).SelectMany(one => one.GetGenericArguments());
+            foreach (var argument in inside.Where(seen.Add))
+            {
+                next.Push(argument);
+            }
+        }
+
+        return false;
+    }
+
     /// <summary>What a call takes its Entities from: the object it is called on and its arguments, but for lambdas.</summary>
     public static IEnumerable<Expression> SourcesOf(MethodCallExpression call) =>
         (call.Object is { } instance ? call.Arguments.Prepend(instance) : call.Arguments).Where(argument => argument is not LambdaExpression);
@@ -134,28 +156,6 @@ internal sealed class SelectorPaths(EntityModel root, ParameterExpression parame
     /// <summary>Whether the instances of a class are equal by what they hold, as those of a record are, and not only if they are the same one.</summary>
     private static bool ComparesByValue(Type entity) =>
         entity.GetMethod(nameof(Equals), [typeof(object)])!.DeclaringType != typeof(object) || entity.IsAssignableTo(typeof(IEquatable<>).MakeGenericType(entity));
-
-    /// <summary>Whether a value of a type can be an instance of a class, or hold some: as a sequence, or as anything else made with it as a type argument.</summary>
-    private static bool Holds(Type type, Type entity)
-    {
-        var (seen, next) = (new HashSet<Type>(), new Stack<Type>([type]));
-        while (next.TryPop(out var held))
-        {
-            if (held.IsAssignableFrom(entity))
-            {
-                return true;
-            }
-
-            // A type may be a sequence of itself.
-            var inside = held.GetInterfaces().Prepend(held).SelectMany(one => one.GetGenericArguments());
-            foreach (var argument in inside.Where(seen.Add))
-            {
-                next.Push(argument);
-            }
-        }
-
-        return false;
-    }
 
     private static Dictionary<Type, EntityModel> Reachable(EntityModel root)
     {

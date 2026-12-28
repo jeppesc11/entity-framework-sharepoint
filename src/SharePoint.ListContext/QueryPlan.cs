@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using SharePoint.Lists.Modeling;
 using SharePoint.Lists.Planning;
+using SharePoint.Lists.Querying;
 
 namespace SharePoint.Lists;
 
@@ -66,9 +67,9 @@ public sealed class QueryPlan
 
     /// <summary>
     /// The <c>Select</c> selector, run on each item once its navigations are filled, with the ids its row's lookups hold
-    /// (<see cref="Execution.QueryItem.LookupIds"/>); <c>null</c> to return the items.
+    /// (<see cref="Execution.QueryItem.LookupIds"/>) and where the navigations lead that only the selector goes by; <c>null</c> to return the items.
     /// </summary>
-    internal Func<object, IReadOnlyList<int?>, object?>? Projection { get; init; }
+    internal Func<object, IReadOnlyList<int?>, UnfilledNavigations, object?>? Projection { get; init; }
 
     /// <summary>
     /// The text properties the query is ordered by. Which of them hold multiple lines, by which SharePoint does not sort, only the List's schema
