@@ -52,8 +52,7 @@ internal static class ColumnTypes
     /// <summary>
     /// Whether SharePoint's join brings a column of the item that a lookup points at. The library fetches every other column of it in a request of its own.
     /// </summary>
-    public static bool ComesWithJoin(ColumnSchema column) =>
-        column is { Type: "Text" or "Number" or "Currency" or "DateTime" } or { Type: "Calculated", ResultType: "Text" };
+    public static bool ComesWithJoin(ColumnSchema column) => column.Type is "Text" or "Number" or "Currency" or "DateTime";
 
     /// <summary>
     /// What a column is that the library reads but refuses to write as its <see cref="PropertyType"/>, so that an Add, and

@@ -1087,6 +1087,35 @@ public sealed class KeptNamesTests : IDisposable
             Assert.Single(_warnings));
     }
 
+    /// <summary>Such files do not build either, though the developer chose the name.</summary>
+    [Fact]
+    public async Task A_name_that_the_command_asks_for_gets_a_number_if_the_developer_has_a_type_of_it()
+    {
+        await WriteAsync("Own.cs", "#pragma warning disable CS1591\nnamespace Contoso.Sales; public enum Region { North }");
+        _sites.Add(Sales, "Lists/Regions");
+
+        await ScaffoldAsync("--site", SalesSite, "--list", "Lists/Regions=Region");
+
+        Assert.NotNull(GeneratedAssembly.Compile(Files()).Type("Contoso.Sales.Region2"));
+        Assert.Equal(
+            "warning: Region2 is the Entity of List Lists/Regions in Site Role Sales. It is not called Region, since Region is a type of yours, in Own.cs.",
+            Assert.Single(_warnings));
+    }
+
+    /// <summary>The type of the same name came later. Code goes by the class that was there, so that one is not called something else.</summary>
+    [Fact]
+    public async Task A_class_that_has_the_name_already_keeps_it_when_the_developer_adds_a_type_of_that_name()
+    {
+        _sites.Add(Sales, "Lists/Regions");
+        await ScaffoldAsync("--site", SalesSite, "--list", "Lists/Regions=Region");
+        await WriteAsync("Own.cs", "namespace Contoso.Sales; public enum Region { North }");
+
+        await ScaffoldAsync("--site", SalesSite, "--list", "Lists/Regions=Region");
+
+        Assert.Contains(Files(), file => file.Name == "Region.cs");
+        Assert.Empty(_warnings);
+    }
+
     /// <summary>A partial class may be the developer's own part of the one that is generated, also if that was deleted to have all names given anew.</summary>
     [Theory]
     [InlineData("namespace Contoso.Sales; public partial class Regions { public class Nested { } }")]

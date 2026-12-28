@@ -145,8 +145,6 @@ public sealed class SeveralLookupsFilterTests
         { o => o.Customer!.Country!.Title!.StartsWith("Swe"), [2] },
         { o => Nordic.Contains(o.Customer!.Country!.Title), [1, 2] },
         { o => DenmarkOrNone.Contains(o.Customer!.Country!.Title), [1, 3, 4, 5, 6, 7] },
-        { o => o.Customer!.Country!.Label == "Sweden!", [2] },
-        { o => o.Customer!.Country!.Label != "Sweden!", [1, 3, 4, 5, 6, 7] },
 
         // Three lookups away, one of them back to a List that is joined already.
         { o => o.Customer!.Country!.Continent!.Title == "Europe", [1, 2] },
@@ -267,7 +265,7 @@ public sealed class SeveralLookupsFilterTests
         { o => o.Customer!.Country!.Area!.Value > 40, ByCustomer },
         { o => o.Customer!.Country!.Area == null, ByCustomer },
         { o => o.Customer!.Country!.Kind == "Kingdom", ByCustomer },
-        { o => o.Customer!.Country!.Label!.Contains("mark"), ByCustomer },
+        { o => o.Customer!.Country!.Label == "Sweden!", ByCustomer },
         { o => o.Title == "O2" || o.Customer!.Country!.Label!.StartsWith("Den"), ByCustomer },
 
         // A Relationship of one's own, or lookups with several values, on the way.

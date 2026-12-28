@@ -2,7 +2,7 @@
 
 ### Issue tracker
 
-Issues are tracked in GitHub Issues for jeppesc11/entity-framework-sharepoint, using the `gh` CLI. See `docs/agents/issue-tracker.md`.
+Issues are tracked in GitHub Issues for jeppesc11/sharepoint-listcontext, using the `gh` CLI. See `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 

@@ -1,4 +1,5 @@
 using System.Xml.Linq;
+using SharePoint.Lists.Gateway;
 using SharePoint.Lists.Modeling;
 using SharePoint.Lists.Querying;
 
@@ -43,6 +44,16 @@ internal sealed record KeyedFetch(FilterColumn Key, IReadOnlyList<ViewField> Vie
     /// limit; <c>null</c> for the plain view.
     /// </summary>
     public Func<XElement, string>? Around { get; init; }
+
+    /// <summary>
+    /// The same fetch from a List whose columns are known, as they are once there are keys to ask for. A text may be what a formula gives (<see cref="ValueKind.Calculated"/>), which is asked
+    /// for otherwise.
+    /// </summary>
+    public KeyedFetch From(ListSchema schema)
+    {
+        var key = SchemaTypes.TextOf(Key, schema);
+        return this with { Key = key, KeysPerRequest = Math.Min(KeysPerRequest, ValueChunks.PerRequest(key)) };
+    }
 
     /// <summary>The CAML of the request for one chunk of keys; <paramref name="first"/> for the first chunk.</summary>
     public string Caml(IReadOnlyCollection<object> chunk, bool first = false)

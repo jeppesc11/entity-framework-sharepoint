@@ -23,8 +23,8 @@ public sealed class FailedFormulaTests
     {
         _parts = _gateway.AddList(SiteUrl, "Lists/Parts")
             .Column("Title", FieldType.Text)
-            .Column("UnitPrice", FieldType.Calculated, resultType: FieldType.Number)
-            .Column("Label", FieldType.Calculated, resultType: FieldType.Text)
+            .Column("UnitPrice", FieldType.Calculated)
+            .Column("Label", FieldType.Calculated)
             .Row(1, ("Title", "Leg"), ("UnitPrice", 2.5), ("Label", "P-1"))
             .Row(2, ("Title", "Top"), ("UnitPrice", Failed), ("Label", Failed))
             .Row(3, ("Title", "Bolt"), ("UnitPrice", Failed), ("Label", "P-3"));
@@ -67,18 +67,17 @@ public sealed class FailedFormulaTests
         Assert.Empty(Warnings);
     }
 
-    /// <summary>The text comes through the join, and the number by a request of its own.</summary>
     [Fact]
     public async Task A_related_item_is_read_with_null_too()
     {
         _kits
-            .Row(7, ("Title", "Table"), ("Part", Lookup(2)), ("Part_Title", new Projected(2, "Top")), ("Part_Label", Failed))
-            .Row(8, ("Title", "Desk"), ("Part", Lookup(2)), ("Part_Title", new Projected(2, "Top")), ("Part_Label", Failed));
+            .Row(7, ("Title", "Table"), ("Part", Lookup(2)), ("Part_Title", new Projected(2, "Top")))
+            .Row(8, ("Title", "Desk"), ("Part", Lookup(2)), ("Part_Title", new Projected(2, "Top")));
         await using var context = Open();
 
         var kits = await context.Kits.Include(k => k.Part).ToListAsync();
         Assert.Equal([("Top", null, null), ("Top", null, null)], kits.Select(k => (k.Part!.Title, k.Part.UnitPrice, k.Part.Label)));
-        Assert.Equal([WarningOf("Label", items: 1, first: 2), WarningOf("UnitPrice", items: 1, first: 2)], Warnings);
+        Assert.Equal([WarningOf("UnitPrice", items: 1, first: 2), WarningOf("Label", items: 1, first: 2)], Warnings);
 
         Assert.Equal([(null, null), (null, null)], (await context.Kits.Select(k => new { k.Part!.UnitPrice, k.Part.Label }).ToListAsync()).Select(k => (k.UnitPrice, k.Label)));
     }
@@ -97,6 +96,56 @@ public sealed class FailedFormulaTests
         Assert.Contains("P-3", filter);
         Assert.DoesNotContain(nameof(FailedFormula), filter);
         Assert.Contains(WarningOf("Label", items: 1, first: 2), Warnings);
+    }
+
+    /// <summary>An <c>In</c> with texts finds no number, though the property of the part has it as text.</summary>
+    [Fact]
+    public async Task A_key_that_a_formula_gives_is_asked_for_as_a_number_too_if_it_reads_as_one()
+    {
+        _parts.Row(4, ("Title", "Foot"), ("UnitPrice", 1d), ("Label", 12d));
+        _kits.Row(7, ("Title", "Table"), ("PartLabel", "P-1")).Row(8, ("Title", "Desk"), ("PartLabel", "12"));
+        await using var context = Open();
+
+        var included = await context.Kits.Include(k => k.Labelled).ToListAsync();
+
+        Assert.Equal(["Leg", "Foot"], included.Select(k => k.Labelled?.Title));
+        Assert.Contains(
+            """<Or><In><FieldRef Name="Label" /><Values><Value Type="Text">P-1</Value><Value Type="Text">12</Value></Values></In>""" +
+            """<Eq><FieldRef Name="Label" /><Value Type="Number">12</Value></Eq></Or>""",
+            _gateway.CamlRequests.Last().ViewXml);
+    }
+
+    [Fact]
+    public async Task A_filter_across_a_key_that_a_formula_gives_on_both_Lists_goes_by_the_text_that_the_properties_have()
+    {
+        _parts.Row(4, ("Title", "Leg"), ("UnitPrice", 1d), ("Label", 12d));
+        _kits.Columns.RemoveAll(column => column.InternalName == "PartLabel");
+        _kits.Column("PartLabel", FieldType.Calculated).Row(7, ("Title", "Table"), ("PartLabel", "P-1")).Row(8, ("Title", "Desk"), ("PartLabel", 12d)).Row(9, ("Title", "Chair"), ("PartLabel", 13d));
+        await using var context = Open();
+
+        var found = await context.Kits.Where(k => k.Labelled!.Title == "Leg").ToListAsync();
+
+        Assert.Equal([("Table", "P-1"), ("Desk", "12")], found.Select(k => (k.Title, k.PartLabel)));
+    }
+
+    /// <summary>Each may be asked for as a text and as a number, and SharePoint takes some 1,500 values in one query.</summary>
+    [Fact]
+    public async Task An_ordered_query_takes_half_as_many_keys_that_a_formula_gives()
+    {
+        for (var i = 1; i <= 751; i++)
+        {
+            _parts.Row(1000 + i, ("Title", "Bolt"), ("UnitPrice", 1d), ("Label", (double)(1000 + i)));
+        }
+
+        _kits.Columns.RemoveAll(column => column.InternalName == "PartLabel");
+        _kits.Column("PartLabel", FieldType.Calculated);
+        await using var context = Open();
+
+        var error = await Assert.ThrowsAsync<NotSupportedException>(() => context.Kits.Where(k => k.Labelled!.UnitPrice == 1).OrderBy(k => k.Title).ToListAsync());
+
+        Assert.Contains("more than the 750 one request carries then", error.Message);
+        await context.Kits.Where(k => k.Labelled!.UnitPrice == 1).ToListAsync();
+        Assert.All(_gateway.CamlRequests, request => Assert.InRange(request.ViewXml.Split("<Value ").Length - 1, 0, 1500));
     }
 
     [Fact]

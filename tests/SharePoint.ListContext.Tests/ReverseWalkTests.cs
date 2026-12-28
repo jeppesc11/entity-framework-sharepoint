@@ -492,6 +492,17 @@ public sealed class ReverseWalkTests
     }
 
     [Fact]
+    public async Task A_walk_across_Sites_that_finds_nothing_asks_nothing_of_the_Site_of_the_query()
+    {
+        var (gateway, _, _, _) = Fake();
+        await using var context = Context(gateway);
+
+        Assert.Empty(await context.Engagements.Where(e => e.Client!.Title == "Nobody").ToListAsync());
+
+        Assert.Equal([new Uri(HubUrl)], gateway.Connections.Select(connection => connection.Site));
+    }
+
+    [Fact]
     public async Task Conditions_across_one_Relationship_are_walked_together_in_one_request()
     {
         var (gateway, _, _, _) = Fake();

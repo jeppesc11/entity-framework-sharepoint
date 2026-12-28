@@ -109,7 +109,12 @@ internal sealed class SimulatedSharePoint : ISharePointGateway
     {
         var values = RandomItems.OwnColumnsOf(entity).ToDictionary(
             column => column.ColumnName,
-            column => items.IsEmpty(instance, column.Property.Name) ? null : Stored(column.Property.GetValue(instance), RandomItems.TypeOf(column), zone));
+            column => RandomItems.TypeOf(column) switch
+            {
+                FieldType.Calculated => AgencyContext.ResultOf(instance),
+                _ when items.IsEmpty(instance, column.Property.Name) => null,
+                var type => Stored(column.Property.GetValue(instance), type, zone),
+            });
         foreach (var lookup in entity.Lookups)
         {
             values.Add(lookup.LookupColumn, lookup is SingleLookupRelationship single ? items.IdIn(instance, single) : items.IdsIn(instance, lookup).ToArray());
@@ -122,7 +127,6 @@ internal sealed class SimulatedSharePoint : ISharePointGateway
     private static object? Stored(object? value, FieldType type, SiteTimeZone zone) =>
         (type, value) switch
         {
-            (FieldType.Calculated, null) => "",
             (_, null) => null,
             (FieldType.Number or FieldType.Currency, _) => Convert.ToDouble(value, CultureInfo.InvariantCulture),
             (FieldType.Choice, _) => value.ToString(),
@@ -164,7 +168,7 @@ internal sealed class SimulatedList(Uri site, ListIdentity identity, SharePointT
     public SimulatedItem? Find(int id) => (_byId ??= Items.ToDictionary(item => item.Id)).GetValueOrDefault(id);
 
     public void AddColumn(string name, FieldType type, bool dateOnly, bool holdsSeveral) =>
-        _columns.Add(new ColumnSchema(name, type, holdsSeveral) { ResultType = type is FieldType.Calculated ? FieldType.Text : null, IsDateOnly = dateOnly });
+        _columns.Add(new ColumnSchema(name, type, holdsSeveral) { IsDateOnly = dateOnly });
 
     public void AddLookup(LookupRelationship lookup, SimulatedList target)
     {
@@ -188,6 +192,7 @@ internal sealed class SimulatedList(Uri site, ListIdentity identity, SharePointT
 
 /// <summary>
 /// An item, with the value of each column by its name: a number as a <c>double</c>, a lookup or a person by id, several of them as an
-/// <c>int[]</c>, several choices as a <c>string[]</c>, and an empty one as <c>null</c>.
+/// <c>int[]</c>, several choices as a <c>string[]</c>, and an empty one as <c>null</c>. A calculated column holds what its formula gives: a text, a <c>double</c>, a <c>bool</c>, or a
+/// <see cref="FailedFormula"/>.
 /// </summary>
 internal sealed record SimulatedItem(int Id, int Version, IReadOnlyDictionary<string, object?> Values);

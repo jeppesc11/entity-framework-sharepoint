@@ -7,7 +7,7 @@ public sealed class QueryLoggingTests
 {
     private const string SeveralValues = "SharePoint cannot join through a lookup with several values";
     private const string OwnRelationship = "SharePoint joins only across lookups";
-    private const string OtherColumns = "a join brings only lines of text, numbers, amounts, dates and calculated text";
+    private const string OtherColumns = "a join brings only lines of text, numbers, amounts and dates";
 
     [Fact]
     public async Task Executing_a_query_logs_its_Query_Plan_at_Debug_level()
@@ -163,7 +163,7 @@ public sealed class QueryLoggingTests
         var (orders, _, accounts) = Accounts.Fake();
         accounts.Row(7, ("Notes", null), ("Revenue", 9d), ("Since", null), ("Tier", "Gold"), ("AccountRegion", Relations.NoLookup()));
         await LogsAsync(orders, AtCustomer<AccountsContext>(), context => context.Orders.Where(o => o.Account!.Revenue > 5),
-            "Ran a query on List Lists/Orders. Requests sent: 2. Items: 0. Filtered separately: Account (SharePoint filters through a join only by a line of text, or the whole of a calculated one).");
+            "Ran a query on List Lists/Orders. Requests sent: 2. Items: 0. Filtered separately: Account (SharePoint filters through a join only by a line of text).");
     }
 
     [Fact]

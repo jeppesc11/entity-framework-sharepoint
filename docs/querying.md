@@ -227,11 +227,12 @@ A query has at most 500 conditions, however they are joined. What counts is what
 
 - `Contains` on a list is one condition for each 500 values, or two for each [run of days](#dates).
 - `!=` is two, as it asks for the empty ones too, and so is each value of a `Contains` with `!` before it. On the id it is one.
+- Of [a calculated column](scaffolding.md#column-types), a text that a number reads as, such as `"2026"`, is asked for as both: that is two conditions, and four with `!=`.
 - `Any` and `All` ask their condition once for each value, but an `Any` with `==` counts as `Contains`. A [column with several values](#lookups-with-several-values) is asked
   once for each value too, for "none of these", inside `||`, and always if it is a choice. Of conditions on ids of such a column, SharePoint takes some 300.
 - Where `&&` and `||` stand inside each other by turns, SharePoint takes conditions 158 deep. A chain of either one may be as long as 500.
 
-What the lists name counts as well: SharePoint takes some 1,500 texts or 2,000 ids in one query. Without an order, the library asks for more in several requests, and gives you
+What the lists name counts as well: SharePoint takes some 1,500 texts or 2,000 ids in one query, and a text that is asked for as a number too counts twice. Without an order, the library asks for more in several requests, and gives you
 each item once. Where it cannot, SharePoint refuses the query, and the error says how many values it names. Ask for some of them in each of several queries then, and put together
 in memory what they find.
 
@@ -249,8 +250,8 @@ var orders = await context.Orders
     .ToListAsync();
 ```
 
-SharePoint can join across lookup columns, and take columns with a line of text, a number, an amount or a date along from the related List, and calculated ones that give text.
-The library fetches the rest in further queries, and matches it itself: other types of columns, a choice among them, lookups with several values, and [relationships of your
+SharePoint can join across lookup columns, and take columns with a line of text, a number, an amount or a date along from the related List. The library fetches the rest in
+further queries, and matches it itself: other types of columns, choices and calculated ones among them, lookups with several values, and [relationships of your
 own](scaffolding.md#your-own-code), such as those to another Site. You write the same either way, and [the log](#seeing-what-is-sent) says which of the two it came to.
 
 `Include` reads every column of the related item. **A `Select` reads only the columns it names**, by each relationship those that it names by that one, so it may save a
@@ -271,11 +272,10 @@ customer that you find on an order is always whole.
   has the key. The lookup keeps the id of a deleted item: `o.CustomerId` has it, and so does `o.Customer!.Id` in a `Select`.
 - For the orders of a customer, query the orders: `context.Orders.Where(o => o.CustomerId == customer.Id)`.
 - A filter can follow several lookups, as a `Select` can. If a customer had a lookup to its country, `o.Customer!.Country!.Title == "Denmark"` would be one request too. Where
-  one of the lookups leads to no item, the column counts as empty. It has to be a line of text, or a calculated one that gives text and is compared as a whole. For anything
-  else, such as whether there is an item, find the customers' ids first, and use `ids.Contains(o.CustomerId!.Value)`. The error says how.
-- A filter on a related text column is part of the join, and so is `==` on a calculated one that gives text. For any other type, a choice among them, and across a relationship
-  of your own, the library finds the related items first, and then asks for the items that point at them. The comments in [the scaffolded classes](scaffolding.md#what-you-get)
-  say which properties this is true of.
+  one of the lookups leads to no item, the column counts as empty. It has to be a line of text. For anything else, such as whether there is an item, find the customers' ids
+  first, and use `ids.Contains(o.CustomerId!.Value)`. The error says how.
+- A filter on a related text column is part of the join. For any other type, choices and calculated ones among them, and across a relationship of your own, the library finds the
+  related items first, and then asks for the items that point at them. The comments in [the scaffolded classes](scaffolding.md#what-you-get) say which properties this is true of.
 - Across a relationship of your own, `o.Product == null` would find the orders without a product, and so would `!=` and `== null` on the columns of `Product`. `Include` the
   product, and look for `null` in memory.
 - A filter on `o.CustomerId`, or on `o.Customer!.Id`, goes by the id the lookup holds. `o.Customer == null` goes by the customer, as `Include` does: it finds the orders
@@ -506,7 +506,7 @@ You are told of such an order while the List is still small. The [Query Plan](#s
 2,500 items, one time for each List and order while your application runs:
 
 ```text
-A query on List Lists/Orders on Site https://contoso.sharepoint.com/sites/sales-denmark is ordered by DueDate. SharePoint refuses that once the List has more than 5,000 items, since column 'Due_x0020_Date' (DueDate) has no index. The List has 2501. Index that column, or start the filter with a condition on an indexed column, one that leaves at most 5,000 items. See https://github.com/jeppesc11/entity-framework-sharepoint/blob/main/docs/querying.md#large-lists
+A query on List Lists/Orders on Site https://contoso.sharepoint.com/sites/sales-denmark is ordered by DueDate. SharePoint refuses that once the List has more than 5,000 items, since column 'Due_x0020_Date' (DueDate) has no index. The List has 2501. Index that column, or start the filter with a condition on an indexed column, one that leaves at most 5,000 items. See https://github.com/jeppesc11/sharepoint-listcontext/blob/main/docs/querying.md#large-lists
 ```
 
 Neither knows how many items your condition on an indexed column leaves. If that is more than 5,000, the order throws all the same.
@@ -540,7 +540,8 @@ The line of a query that failed or took many requests [has more](production.md#o
 
 `ToQueryPlanAsync` shows all that a query sends to SharePoint, without fetching any items. It needs a connection where the CAML goes by the columns
 that a List has: if SharePoint joins another List, or for a filter on an enum or a `DateOnly`, for example. It also connects to tell whether SharePoint will
-[refuse an order](#large-lists) on a large List. For many other queries, [it needs none](testing.md#what-a-query-sends-without-a-connection).
+[refuse an order](#large-lists) on a large List, and whether [a formula](scaffolding.md#column-types) gives the text that you filter by. For many other queries,
+[it needs none](testing.md#what-a-query-sends-without-a-connection).
 
 ```csharp
 var limit = new DateTime(2026, 12, 31, 0, 0, 0, DateTimeKind.Utc);

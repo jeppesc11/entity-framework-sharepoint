@@ -195,7 +195,7 @@ With a delegated permission, the user who signs in needs access to the Site as w
 **Not all of this is tested.** The table goes by [PnP PowerShell's guide to permissions](https://pnp.github.io/powershell/articles/determinepermissions.html), which says what
 PnP PowerShell needs for the same. What has been tried here, on a real tenant and from Windows, is signing in to the tool in the browser, and signing in with a certificate for
 an app that has full control of every Site. The commands that give an app `Sites.Selected` and a Site go by PnP PowerShell's documentation too. If a smaller permission turns
-out not to be enough, [please say so](https://github.com/jeppesc11/entity-framework-sharepoint/issues).
+out not to be enough, [please say so](https://github.com/jeppesc11/sharepoint-listcontext/issues).
 
 ## More settings
 
@@ -360,7 +360,7 @@ builder.Services.AddPnPCore(options =>
 - In the browser, it is `PnPCoreAuthenticationInteractiveOptions`, with a `RedirectUri` besides, and [for each of your users](#as-each-of-your-users)
   `PnPCoreAuthenticationOnBehalfOfOptions`.
 
-If you have a tenant in one of these clouds, [please say how it went](https://github.com/jeppesc11/entity-framework-sharepoint/issues).
+If you have a tenant in one of these clouds, [please say how it went](https://github.com/jeppesc11/sharepoint-listcontext/issues).
 
 ## With a managed identity, or a token of your own
 

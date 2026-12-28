@@ -85,9 +85,12 @@ internal sealed class ColumnReader(EntityModel entity, Uri site, SiteTimeZone? z
             return new DateTimeOffset(DateTime.SpecifyKind(utc, DateTimeKind.Utc));
         }
 
-        return targetType.IsEnum && value is string choice
-            ? MemberOf(targetType, choice, column, itemId)
-            : Converted(value, targetType, column, itemId);
+        return value switch
+        {
+            string choice when targetType.IsEnum => MemberOf(targetType, choice, column, itemId),
+            double number when targetType == typeof(string) => NumberColumns.TextOf(number),
+            _ => Converted(value, targetType, column, itemId),
+        };
     }
 
     /// <summary>

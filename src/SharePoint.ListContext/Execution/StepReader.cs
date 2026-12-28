@@ -31,6 +31,7 @@ internal sealed class StepReader(ISharePointGateway gateway, QueryPlanStep step,
     public async IAsyncEnumerable<SharePointRow> RowsAsync(
         KeyedFetch fetch, IEnumerable<object> keys, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
+        fetch = fetch.From(list.Schema);
         foreach (var chunk in keys.Distinct().Chunk(fetch.KeysPerRequest))
         {
             sent.CountChunk(step);

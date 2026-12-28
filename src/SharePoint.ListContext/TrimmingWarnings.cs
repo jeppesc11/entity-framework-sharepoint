@@ -13,7 +13,7 @@ internal static class TrimmingWarnings
     public const string NativeAot = "SharePoint.ListContext does not support native AOT. The application can be trimmed instead: set " + Settings + ".";
 
     /// <summary>The part of the guide to production that says how to publish a trimmed application.</summary>
-    public const string Guide = "https://github.com/jeppesc11/entity-framework-sharepoint/blob/main/docs/production.md#in-a-trimmed-application";
+    public const string Guide = "https://github.com/jeppesc11/sharepoint-listcontext/blob/main/docs/production.md#in-a-trimmed-application";
 
     private const string Settings = "TrimMode to partial and JsonSerializerIsReflectionEnabledByDefault to true in its project";
 }

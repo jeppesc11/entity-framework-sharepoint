@@ -21,14 +21,15 @@ namespace SharePoint.Lists.Planning;
 /// </remarks>
 internal sealed partial class QueryPlanner
 {
-    /// <summary>What <see cref="ProjectedAs"/> comes to, as the log says it.</summary>
-    public const string ProjectsOnly = "a join brings only lines of text, numbers, amounts, dates and calculated text";
+    /// <summary>What <see cref="Projects"/> comes to, as the log says it.</summary>
+    public const string ProjectsOnly = "a join brings only lines of text, numbers, amounts and dates";
 
     /// <summary>What <see cref="FiltersThroughJoin"/> comes to, as the log says it.</summary>
-    public const string FiltersOnly = "SharePoint filters through a join only by a line of text, or the whole of a calculated one";
+    public const string FiltersOnly = "SharePoint filters through a join only by a line of text";
 
     private readonly LogicalQuery _query;
     private readonly ListContext _context;
+    private readonly bool _isToRun;
     private readonly CancellationToken _cancellationToken;
     private readonly bool _allowIncrementalResults;
 
@@ -38,10 +39,11 @@ internal sealed partial class QueryPlanner
     /// <summary>The steps after the query's own planned so far, in plan order.</summary>
     private readonly List<KeyedStep> _keyed = [];
 
-    private QueryPlanner(LogicalQuery query, ListContext context, ListSchema? orderedSchema, CancellationToken cancellationToken)
+    private QueryPlanner(LogicalQuery query, ListContext context, bool isToRun, ListSchema? orderedSchema, CancellationToken cancellationToken)
     {
         _query = query;
         _context = context;
+        _isToRun = isToRun;
         _orderedSchema = orderedSchema;
         _cancellationToken = cancellationToken;
         _allowIncrementalResults = query.AllowIncrementalResults ?? context.AllowIncrementalResultsByDefault;
@@ -64,7 +66,7 @@ internal sealed partial class QueryPlanner
         var orderedSchema = await OrderedSchemaAsync(query, context, isToRun, cancellationToken).ConfigureAwait(false);
         await InvalidQueries.ThrowIfInvalidAsync(query, orderedSchema, context, cancellationToken).ConfigureAwait(false);
         var includes = await WithoutLackingAsync(query.Includes, context, cancellationToken).ConfigureAwait(false);
-        return await new QueryPlanner(SharedItems.ReadAlike(query with { Includes = includes }), context, orderedSchema, cancellationToken).PlanAsync(site).ConfigureAwait(false);
+        return await new QueryPlanner(SharedItems.ReadAlike(query with { Includes = includes }), context, isToRun, orderedSchema, cancellationToken).PlanAsync(site).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -180,7 +182,7 @@ internal sealed partial class QueryPlanner
         return within;
     }
 
-    private Task<Filter> TypeAsync(Filter filter, EntityModel entity) => SchemaTypes.TypeAsync(filter, entity, _context, _cancellationToken);
+    private Task<Filter> TypeAsync(Filter filter, EntityModel entity) => SchemaTypes.TypeAsync(filter, entity, _context, _isToRun, _cancellationToken);
 
     /// <summary>
     /// The <c>Select</c> selector as a delegate over the materialized root item, the ids its lookups hold and where the navigations lead that only the
@@ -245,7 +247,7 @@ internal sealed partial class QueryPlanner
 
     /// <summary>
     /// An included lookup of one item becomes a Server Join that projects the Referenced Entity's Projectable Columns,
-    /// told apart by the Referenced List's schema (<see cref="ProjectedAs"/>). Every other column, and the ids of the
+    /// told apart by the Referenced List's schema (<see cref="Projects"/>). Every other column, and the ids of the
     /// included Entity's own lookups, come from a follow-up fetch by id. A <c>ThenInclude</c> under the include continues the
     /// same Server Join from the joined List, so a chain of Lookup Relationships is one CAML query; joins are added parent
     /// first. The join that continues over a lookup tells its id as well, unless it finds no item there.
@@ -253,16 +255,16 @@ internal sealed partial class QueryPlanner
     private async Task ServerJoinAsync(IncludeNode include, SingleLookupRelationship lookup, Segment segment, ServerJoin? parent)
     {
         // A Select may read only some of the Referenced Entity's columns.
-        var columns = await ReferencedColumnsAsync(lookup).ConfigureAwait(false);
-        var read = columns.Where(c => include.Selection.Columns.Contains(c.Key)).ToList();
-        var projected = read.Where(c => ProjectedAs(c.Value) is not null).Select(c => (c.Key, ProjectedAs(c.Value)!.Value));
+        var types = await ColumnTypesAsync(lookup).ConfigureAwait(false);
+        var read = types.Where(c => include.Selection.Columns.Contains(c.Key)).ToList();
+        var projected = read.Where(c => Projects(c.Value)).Select(c => (c.Key, c.Value));
         var join = ServerJoinOver(segment, lookup, projected, await NamesAsync(segment).ConfigureAwait(false), parent) with { Include = include };
         segment.Joins.Add(join);
 
         var followUp = new FollowUp(
             segment,
             join,
-            include.Selection with { Columns = read.Where(c => ProjectedAs(c.Value) is null).Select(c => c.Key).ToList(), NavigationIds = [] });
+            include.Selection with { Columns = read.Where(c => !Projects(c.Value)).Select(c => c.Key).ToList(), NavigationIds = [] });
         if (!followUp.Fills.IsEmpty)
         {
             segment.FollowUps[join.Path] = followUp;
@@ -334,41 +336,38 @@ internal sealed partial class QueryPlanner
         (relationship is not LogicalRelationship logical || followUp.Fills.Columns.Any(c => c.ColumnName == logical.ReferencingKey.ColumnName));
 
     /// <summary>
-    /// The type a Server Join projects a column's values as; <c>null</c> if it projects none. SharePoint projects Text, Number, Currency and DateTime
+    /// Whether a Server Join projects a column of this type: SharePoint projects Text, Number, Currency and DateTime
     /// values as text in a fixed format the library reads exactly (invariant numbers with 15 significant digits,
-    /// as a direct read returns them too; ISO 8601 UTC dates), and a calculated column that gives text, but refuses one that
-    /// gives anything else, verified against a live tenant. Other types come from a follow-up fetch by id.
+    /// as a direct read returns them too; ISO 8601 UTC dates), verified against a live tenant. Other types
+    /// come from a follow-up fetch by id.
     /// </summary>
-    private static FieldType? ProjectedAs(ColumnSchema column) =>
-        column switch
-        {
-            { Type: FieldType.Text or FieldType.Number or FieldType.Currency or FieldType.DateTime } => column.Type,
-            { Type: FieldType.Calculated, ResultType: FieldType.Text } => FieldType.Text,
-            _ => null,
-        };
+    /// <remarks>
+    /// SharePoint projects a calculated column that gives text too, but not as a direct read has it: a number that the formula gives as <c>2.50000000000000</c> in place of
+    /// <c>2.5</c>, and where the formula fails the number of the error, such as <c>0</c>, which nothing tells from a result. A filter there finds no number by its text, and not that a text is
+    /// empty (each verified on a tenant).
+    /// </remarks>
+    private static bool Projects(FieldType type) =>
+        type is FieldType.Text or FieldType.Number or FieldType.Currency or FieldType.DateTime;
 
     /// <summary>
-    /// Whether a condition on a related column runs on its projected field inside the Server Join. Only one on text does:
+    /// Whether a filter on a related column of this type runs on its projected field inside the Server Join. Only Text:
     /// SharePoint compares projected Number, Currency and DateTime values wrongly without an error (an <c>Eq</c> finds
     /// nothing, a Currency comparison finds nothing, a DateTime <c>Gt</c> acts as <c>Geq</c>), so a filter on
-    /// them takes a Reverse Walk, which compares them on their own List. So does one on a part of what a calculated column gives, which
-    /// SharePoint answers with an error of its database (verified on a tenant).
+    /// them takes a Reverse Walk, which compares them on their own List.
     /// </summary>
-    private static bool FiltersThroughJoin(ColumnFilter condition, ColumnSchema column) =>
-        ProjectedAs(column) is FieldType.Text
-        && (column.Type is FieldType.Text || condition is not ComparisonFilter { Operator: ComparisonOperator.Contains or ComparisonOperator.BeginsWith });
+    private static bool FiltersThroughJoin(FieldType type) => type is FieldType.Text;
 
     /// <summary>
-    /// The Referenced Entity's columns, in model order, with their schemas from the Referenced List, without the Optional
+    /// The types of the Referenced Entity's columns, in model order, from the Referenced List's schema, without the Optional
     /// Columns it lacks. A Lookup Relationship never leaves its Site Role, so the Referenced List is on the same Site.
     /// </summary>
-    private async Task<Dictionary<ColumnMapping, ColumnSchema>> ReferencedColumnsAsync(SingleLookupRelationship lookup)
+    private async Task<Dictionary<ColumnMapping, FieldType>> ColumnTypesAsync(SingleLookupRelationship lookup)
     {
         var referenced = lookup.Referenced;
         var (site, _, schema) = await _context.Metadata.GetAsync(referenced, _cancellationToken).ConfigureAwait(false);
         return referenced.Columns.Where(column => !referenced.Lacks(column.ColumnName, schema)).ToDictionary(
             column => column,
-            column => schema.FindColumn(column.ColumnName) ?? throw referenced.NoSuchColumn(column, site));
+            column => (schema.FindColumn(column.ColumnName) ?? throw referenced.NoSuchColumn(column, site)).Type);
     }
 
     /// <summary>

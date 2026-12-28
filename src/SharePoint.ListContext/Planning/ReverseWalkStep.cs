@@ -52,7 +52,7 @@ internal sealed class ReverseWalkStep(Relationship relationship, Uri site, strin
 
     /// <summary>What the items of the Referencing List hold of an item found; <c>null</c> if it holds no key.</summary>
     public object? KeyIn(SharePointRow row) =>
-        Relationship.ReferencedColumn == EntityModel.KeyColumnName
-            ? row.Id
-            : KeyProperty.ValueOrNone(row.Values.GetValueOrDefault(Relationship.ReferencedColumn));
+        Relationship is LogicalRelationship { ReferencedKey: var key } && key.ColumnName != EntityModel.KeyColumnName
+            ? key.ValueIn(row.Values.GetValueOrDefault(key.ColumnName))
+            : row.Id;
 }

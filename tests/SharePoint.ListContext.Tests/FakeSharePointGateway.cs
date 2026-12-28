@@ -835,8 +835,8 @@ internal sealed class FakeSharePointGateway : ISharePointGateway
         public Func<string, string, bool> AreOneText { get; set; } = SharePointText.English.Equals;
 
         /// <summary>
-        /// Whether a view finds an item, as far as its <c>In</c>s say, with which the library asks for items by key: SharePoint finds none that holds
-        /// none of the values, and none without an id, which the library asks for to find nothing. Any other condition counts as met, so a test gives the
+        /// Whether a view finds an item, as far as its <c>In</c>s say, with which the library asks for items by key, and the <c>Eq</c>s beside them for what a formula gives: SharePoint
+        /// finds none that holds none of the values, and none without an id, which the library asks for to find nothing. Any other condition counts as met, so a test gives the
         /// List only the items that meet it.
         /// </summary>
         internal bool Finds(SharePointRow row, XElement view) => view.Elements("Query").Elements("Where").Elements().All(condition => Meets(row, condition));
@@ -846,28 +846,32 @@ internal sealed class FakeSharePointGateway : ISharePointGateway
             {
                 "And" => condition.Elements().All(part => Meets(row, part)),
                 "Or" => condition.Elements().Any(part => Meets(row, part)),
-                "In" => HoldsOneOf(row, condition.Element("FieldRef")!, condition.Descendants("Value").Select(value => value.Value)),
-                "IsNull" => (string)condition.Element("FieldRef")!.Attribute("Name")! != EntityModel.KeyColumnName,
+                "In" => HoldsOneOf(row, condition),
+                "Eq" when Columns.Any(column => column.Type is FieldType.Calculated && column.InternalName == NameOf(condition)) => HoldsOneOf(row, condition),
+                "IsNull" => NameOf(condition) != EntityModel.KeyColumnName,
                 _ => true,
             };
 
-        private bool HoldsOneOf(SharePointRow row, XElement field, IEnumerable<string> values)
+        private static string NameOf(XElement condition) => (string)condition.Element("FieldRef")!.Attribute("Name")!;
+
+        private bool HoldsOneOf(SharePointRow row, XElement condition)
         {
-            var name = (string)field.Attribute("Name")!;
+            var name = NameOf(condition);
             var held = name == EntityModel.KeyColumnName ? row.Id : row.Values.GetValueOrDefault(name);
-            return values.Any(value => Holds(held, value, byId: field.Attribute("LookupId") is not null));
+            return condition.Descendants("Value").Any(value => Holds(held, value, byId: condition.Element("FieldRef")!.Attribute("LookupId") is not null));
         }
 
         /// <summary>Whether what an item holds is what a view asks for: of a lookup or a person its id, or what a join projects.</summary>
-        private bool Holds(object? held, string asked, bool byId) =>
+        private bool Holds(object? held, XElement asked, bool byId) =>
             held switch
             {
                 null or FailedFormula => false, // Whatever it is compared with (verified on a tenant).
-                string text => AreOneText(text, asked),
-                IFieldLookupValue lookup => byId ? lookup.LookupId == int.Parse(asked, CultureInfo.InvariantCulture) : Holds(lookup.LookupValue, asked, byId),
+                string text => AreOneText(text, asked.Value),
+                IFieldLookupValue lookup => byId ? lookup.LookupId == int.Parse(asked.Value, CultureInfo.InvariantCulture) : Holds(lookup.LookupValue, asked, byId),
                 IFieldValueCollection several => several.Values.Any(one => Holds(one, asked, byId)),
-                int or double => Convert.ToDouble(held, CultureInfo.InvariantCulture) == double.Parse(asked, CultureInfo.InvariantCulture),
-                _ => throw new NotSupportedException($"The fake does not compare a {held.GetType().Name} with '{asked}'."),
+                int or double when (string)asked.Attribute("Type")! == "Text" => false, // A number that a formula gives is no text (verified on a tenant).
+                int or double => Convert.ToDouble(held, CultureInfo.InvariantCulture) == double.Parse(asked.Value, CultureInfo.InvariantCulture),
+                _ => throw new NotSupportedException($"The fake does not compare a {held.GetType().Name} with '{asked.Value}'."),
             };
 
         internal bool ExceedsLookupColumnThreshold(string viewXml) =>
@@ -891,7 +895,6 @@ internal sealed class FakeSharePointGateway : ISharePointGateway
         /// <param name="defaultValue">The value SharePoint gives the column when an Add does not send it; <c>null</c> for none.</param>
         /// <param name="dateOnly">Whether a DateTime column holds days.</param>
         /// <param name="dependentLookup">Whether a lookup only shows more of the item that another one leads to.</param>
-        /// <param name="resultType">What a Calculated column gives.</param>
         /// <param name="indexed">Whether SharePoint has an index of it.</param>
         public FakeList Column(
             string internalName,
@@ -906,7 +909,6 @@ internal sealed class FakeSharePointGateway : ISharePointGateway
             string? defaultValue = null,
             bool dateOnly = false,
             bool dependentLookup = false,
-            FieldType? resultType = null,
             bool indexed = false)
         {
             Columns.Add(new ColumnSchema(internalName, type, allowsMultipleValues, typeAsString)
@@ -919,7 +921,6 @@ internal sealed class FakeSharePointGateway : ISharePointGateway
                 DefaultValue = defaultValue,
                 IsDateOnly = dateOnly,
                 IsDependentLookup = dependentLookup,
-                ResultType = resultType,
                 Indexed = indexed,
             });
             return this;

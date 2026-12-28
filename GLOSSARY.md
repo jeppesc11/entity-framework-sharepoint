@@ -73,7 +73,7 @@ Following a Relationship by fetching each List separately and matching the items
 _Avoid_: Client-side join, manual join
 
 **Projectable Column**:
-A column of a Referenced List that a Server Join reads: Text, Number, Currency and DateTime columns, and calculated ones that give text. SharePoint projects their values as text in a fixed format, verified against a live tenant, which the library reads back into exactly the value a direct read gives. Other columns of a Referenced List are fetched separately. Only one that holds text can be filtered inside the Server Join, and a calculated one only compared, not searched for a part: SharePoint compares projected Number, Currency and DateTime values wrongly without an error, so a filter on them takes a Reverse Walk.
+A column of a Referenced List that a Server Join reads: Text, Number, Currency and DateTime columns. SharePoint projects their values as text in a fixed format, verified against a live tenant, which the library reads back into exactly the value a direct read gives. Other columns of a Referenced List are fetched separately, calculated ones too: SharePoint projects those that give text, but a number that the formula gives as another text than a direct read. Only one that holds text can be filtered inside the Server Join: SharePoint compares projected Number, Currency and DateTime values wrongly without an error, so a filter on them takes a Reverse Walk.
 _Avoid_: Joinable column
 
 **Reverse Walk**:

@@ -111,17 +111,6 @@ public sealed class PnPCoreGatewayReadingTests
     }
 
     [Fact]
-    public async Task A_calculated_column_says_what_it_gives_and_no_other_column_does()
-    {
-        var columns = await ReadAsync(
-            new("Label", FieldType.Calculated) { OutputType = FieldType.Text },
-            new("Total", FieldType.Calculated) { OutputType = FieldType.Number },
-            new("Amount", FieldType.Number));
-
-        Assert.Equal([FieldType.Text, FieldType.Number, null], columns.Select(column => column.ResultType));
-    }
-
-    [Fact]
     public async Task A_List_has_the_content_types_that_SharePoint_gives_it()
     {
         await using var sharePoint = await ServingAsync(new HttpSharePoint.Field("Title", FieldType.Text));

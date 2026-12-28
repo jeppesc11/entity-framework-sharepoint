@@ -139,9 +139,8 @@ internal sealed partial class QueryPlanner
 
     private async Task<bool> NeedsReverseWalkAsync(Filter condition)
     {
-        foreach (var leaf in condition.Leaves.Where(l => l.Column.Via is not null))
+        foreach (var column in condition.Columns.Where(c => c.Via is not null))
         {
-            var column = leaf.Column;
             if (column.Via is not SingleLookupRelationship lookup)
             {
                 return true;
@@ -153,7 +152,7 @@ internal sealed partial class QueryPlanner
                 continue;
             }
 
-            if (column.RelatedColumn is { } related && FiltersThroughJoin(leaf, (await ReferencedColumnsAsync(lookup).ConfigureAwait(false))[related]))
+            if (column.RelatedColumn is { } related && FiltersThroughJoin((await ColumnTypesAsync(lookup).ConfigureAwait(false))[related]))
             {
                 continue;
             }
@@ -184,6 +183,7 @@ internal sealed partial class QueryPlanner
     private async Task<QueryRequests> RequestsAfterAsync(ReverseWalkFilter walk, Filter? filter, Segment segment)
     {
         var (relationship, referenced) = (walk.Relationship, walk.Relationship.Referenced);
+        Unreferencing(relationship, walk.Filter); // Refuses what it can tell without the columns, before their List is asked for them.
         var asked = await TypeAsync(walk.Filter, referenced).ConfigureAwait(false);
         var walkCaml = CamlView.Of(
             relationship is LookupRelationship ? CamlScope.ItemsAndFolders : CamlScope.Of(referenced),

@@ -173,7 +173,7 @@ public sealed class SplitStepTests
 
         Assert.Equal(
             "Ran a query on List Lists/Visits. Requests sent: 4. Items: 1. Joined by SharePoint: Deal.Office. Fetched separately: Deal (SharePoint joins only across lookups); " +
-            "Deal.Office.Notes (a join brings only lines of text, numbers, amounts, dates and calculated text); " +
+            "Deal.Office.Notes (a join brings only lines of text, numbers, amounts and dates); " +
             "Deal.F12, Deal.F13, Deal.F14 (SharePoint looks up at most 12 columns for one query).",
             Assert.Single(log.Queries));
     }

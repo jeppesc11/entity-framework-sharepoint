@@ -93,7 +93,7 @@ internal sealed partial record ScaffoldArguments(
     /// <summary>What a shell reads as its own between double quotes too: bash, PowerShell, which takes typographic quotes for plain ones, or both.</summary>
     private static readonly SearchValues<char> ReadBetweenQuotes = SearchValues.Create("$`!\"“”„");
 
-    private const string SigningInToAnotherCloud = "https://github.com/jeppesc11/entity-framework-sharepoint/blob/main/docs/sign-in.md#in-another-cloud";
+    private const string SigningInToAnotherCloud = "https://github.com/jeppesc11/sharepoint-listcontext/blob/main/docs/sign-in.md#in-another-cloud";
 
     /// <summary>The options that take a value.</summary>
     private static readonly string[] OptionsWithValue =

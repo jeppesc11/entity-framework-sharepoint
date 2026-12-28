@@ -10,7 +10,7 @@ namespace SharePoint.Lists.Querying;
 internal static class SeveralRelationships
 {
     /// <summary>How far the library goes. Of other columns SharePoint gives wrong answers through a join, and it joins across nothing but lookups of one item.</summary>
-    public const string Limit = "the library filters across more than one Relationship only by lookups of one item, and only on a line of text, or the whole of a calculated one";
+    public const string Limit = "the library filters across more than one Relationship only by lookups of one item, and only on a line of text";
 
     /// <summary>
     /// How C# reads the id of the item that a navigation leads to, of an item in a variable. By a lookup it is the one that the lookup holds, in a property of its own if the

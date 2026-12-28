@@ -13,7 +13,7 @@ namespace SharePoint.Lists.Tests;
 /// </summary>
 public sealed class SelectByNavigationTests
 {
-    private const string OtherColumns = "a join brings only lines of text, numbers, amounts, dates and calculated text";
+    private const string OtherColumns = "a join brings only lines of text, numbers, amounts and dates";
     private const string SeveralValues = "SharePoint cannot join through a lookup with several values";
 
     /// <summary>1 Contoso is active and part of 3, 2 Fabrikam is closed and part of none, and 3 Group is active and part of itself.</summary>

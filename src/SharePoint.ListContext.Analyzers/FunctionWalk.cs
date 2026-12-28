@@ -264,7 +264,7 @@ internal sealed class FunctionWalk
             }
             else
             {
-                Put(changed, target is IPropertyReferenceOperation { Instance: { } instance } ? instance : target);
+                Set(target, changed);
             }
         }
 

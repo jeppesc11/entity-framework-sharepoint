@@ -26,8 +26,14 @@ internal static class ValueChunks
             .OrderByDescending(many => many.Column.HoldsSeveral).ThenByDescending(many => many.Column == FilterColumn.Id)
             .FirstOrDefault();
 
-    /// <summary>How many values of a column one request asks for.</summary>
-    public static int PerRequest(FilterColumn column) => column == FilterColumn.Id || column.IsOfSeveralIds ? CamlWhere.MaxInValues : CamlWhere.MostValues;
+    /// <summary>How many values of a column one request asks for. What a formula gives may be asked for as a text and as a number.</summary>
+    public static int PerRequest(FilterColumn column) =>
+        column switch
+        {
+            _ when column == FilterColumn.Id || column.IsOfSeveralIds => CamlWhere.MaxInValues,
+            { Kind: ValueKind.Calculated } => CamlWhere.MostValues / 2,
+            _ => CamlWhere.MostValues,
+        };
 
     /// <summary>The requests of a query with a filter that asks for many values.</summary>
     /// <param name="filter">The query's filter.</param>

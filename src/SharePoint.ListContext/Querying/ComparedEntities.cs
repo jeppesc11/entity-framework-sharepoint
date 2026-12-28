@@ -90,13 +90,13 @@ internal sealed class ComparedEntities(SelectorPaths paths)
         }
 
         var among = WithoutCasts(call.Object ?? call.Arguments[0]);
-        return ParameterFinder.IsIn(among)
-            ? among is MethodCallExpression made && made.Arguments.Any(IsComparerOfApplication)
-            : ValueOf(among) is IEnumerable collection && ComparerOf(collection) is { } comparer && !IsOfDotNet(comparer);
+        return HeldValue.IsHeld(among)
+            ? HeldValue.Of(among) is IEnumerable collection && ComparerOf(collection) is { } comparer && !IsOfDotNet(comparer)
+            : among is MethodCallExpression made && made.Arguments.Any(IsComparerOfApplication);
     }
 
     private static bool IsComparerOfApplication(Expression argument) =>
-        IsComparer(argument.Type) && (ParameterFinder.IsIn(argument) || (ValueOf(argument) is { } comparer && !IsOfDotNet(comparer)));
+        IsComparer(argument.Type) && (!HeldValue.IsHeld(argument) || (HeldValue.Of(argument) is { } comparer && !IsOfDotNet(comparer)));
 
     /// <summary>What a set or a dictionary compares its keys by; <c>null</c> for any other collection.</summary>
     private static object? ComparerOf(IEnumerable collection) =>
@@ -112,10 +112,7 @@ internal sealed class ComparedEntities(SelectorPaths paths)
         type.GetInterfaces().Prepend(type).Where(one => one.IsGenericType && one.GetGenericTypeDefinition() == typeof(IEqualityComparer<>));
 
     /// <summary>Whether an expression is <c>null</c>, as far as can be told before the query runs.</summary>
-    private static bool IsNull(Expression node) => !ParameterFinder.IsIn(node) && ValueOf(node) is null;
-
-    /// <summary>What an expression gives that takes nothing from the items.</summary>
-    private static object? ValueOf(Expression node) => Expression.Lambda<Func<object?>>(Expression.Convert(node, typeof(object))).Compile(preferInterpretation: true)();
+    private static bool IsNull(Expression node) => HeldValue.IsHeld(node) && HeldValue.Of(node) is null;
 
     /// <summary>Finds what is not of the query among the Entities that an expression may yield.</summary>
     private sealed class ElsewhereFinder(SelectorPaths paths) : ExpressionVisitor
@@ -150,25 +147,6 @@ internal sealed class ComparedEntities(SelectorPaths paths)
                 Visit(node.Body);
             }
 
-            return node;
-        }
-    }
-
-    /// <summary>Finds a parameter of a lambda, whose value only the items tell.</summary>
-    private sealed class ParameterFinder : ExpressionVisitor
-    {
-        private bool _isFound;
-
-        public static bool IsIn(Expression node)
-        {
-            var finder = new ParameterFinder();
-            finder.Visit(node);
-            return finder._isFound;
-        }
-
-        protected override Expression VisitParameter(ParameterExpression node)
-        {
-            _isFound = true;
             return node;
         }
     }

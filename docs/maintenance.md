@@ -7,7 +7,7 @@ An application that uses this library goes through it for all that it reads and 
 - **There is one maintainer**, who is also the only one who can release a new version. Later, others may release too, once they have had a real change merged.
 - **The code was written by the maintainer together with Claude Code**, an AI tool, as the commits say.
 - **Nobody else has reviewed it.** If you know PnP.Core, please review how it saves, and how it translates LINQ to CAML, and say in public what you find:
-  [open an issue](https://github.com/jeppesc11/entity-framework-sharepoint/issues).
+  [open an issue](https://github.com/jeppesc11/sharepoint-listcontext/issues).
 - **There is no promise of how soon an issue is answered**, or that it is.
 - **If the maintainer stops, the README will say so**, and the repository will be archived. You keep what you have: NuGet does not delete packages, and
   the [MIT license](../LICENSE) lets anybody go on with the code. You can also [leave](alternatives.md#if-you-want-to-leave-again).

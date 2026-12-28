@@ -168,8 +168,13 @@ public partial class Order
   from before still hold it. Both are then read as `Step.Planned`, a filter on that finds both, and a save writes the one that the column has.
 - **A calculated column** is read, filtered and ordered by like any other, and never written. A formula takes an empty column for 0, as in Excel: `=[Price]*2` gives 0 for a product
   without a price, not `null`, and the day after a date that is empty is 31 December 1899. A text of no characters is `null`, as in every other column of text.
-  So is one whose formula fails for the item, as `=[Price]/[Quantity]` does where the quantity is 0, and the log [warns of it](production.md#of-a-query). No filter finds
-  that item by the column but `!= null`: neither `== null` nor `!= 5` does.
+- **A calculated column of text may hold numbers all the same.** `=YEAR([Due])` gives one, and `=[Stage]` gives 0 where the stage is empty. The property has them as text,
+  `"2026"` and `"0"`, and a yes or no as `"1"` or `"0"`. A filter by the whole text finds them, as `o.Year == "2026"` does. But `Contains` and `StartsWith` look only in
+  what is a text to SharePoint too, and an order has the texts before the numbers.
+- **And one of numbers may hold texts**, as `=LEFT([Code],4)` gives. The property has the number, but no filter by a number finds it. Have the formula give one:
+  `=VALUE(LEFT([Code],4))`.
+- **Where a formula fails** for an item, as `=[Price]/[Quantity]` does where the quantity is 0, the property is `null`, and the log [warns of it](production.md#of-a-query). A
+  filter by the column finds that item with `!= null`, and not with `== null` or `!= 5`. If the column gives text, `!= "Closed"` finds it too, but no `!=` with a number does.
 - **Hyperlinks, terms, and lookups to a List that is not scaffolded** are small records of the library's. A `HyperlinkValue` has a `Url` and a `Description`, a `TermValue` a
   `TermId` and a `Label`, and a `LookupItemValue` a `LookupId`, the item's id, and a `LookupValue`, what the lookup shows of it. Where the column is empty, the property is
   `null`, or a list without any if the column takes several.
@@ -319,7 +324,8 @@ folder of the manifest.
   properties stay on their columns.
 - **What your own part of a class has, no new property is called.** With a `Total` of yours in `Order.Own.cs`, the property of a new column `Total` is `Total2`, with a warning. The
   tool only sees the files in the folder that it writes to, so keep yours there.
-- **Nor is a new class called what a type of yours is**, in the same namespace. With an `enum Regions` of yours, the class of a new List `Regions` is `Regions2`, with a warning.
+- **Nor is a new class called what a type of yours is**, in the same namespace. With an `enum Regions` of yours, the class of a new List `Regions` is `Regions2`, with a warning, also
+  if the command asks for `Regions`.
 - When two of you scaffold on branches of their own, git may leave a conflict in the generated files. Take one side of all of them whole, and scaffold again. The tool refuses files
   that have a conflict in them.
 - When a List or a column is gone, a new one can get its name. **Read the warning that says so**: code using the name may still compile, but now reads something else.

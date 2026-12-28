@@ -215,6 +215,12 @@ internal enum ValueKind
     Lookup,
 
     /// <summary>
+    /// What the formula of a calculated column gives, as the text that a property has of it, whatever it is to SharePoint. Only the planner knows of one, by the List's schema, and
+    /// <see cref="Planning.CalculatedTexts"/> says how to ask for it.
+    /// </summary>
+    Calculated,
+
+    /// <summary>
     /// The value of a column that can only be asked whether it is empty: a hyperlink, managed metadata, a person or lookup read as
     /// a field value. SharePoint tells for each, for a lookup by its id (<see cref="FilterColumn.MayShowNothing"/>; verified on a tenant).
     /// </summary>

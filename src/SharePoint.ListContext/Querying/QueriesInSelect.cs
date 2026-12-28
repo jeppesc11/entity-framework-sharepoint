@@ -30,6 +30,13 @@ internal static class QueriesInSelect
         {
             // .NET's own operators give an IQueryable, whatever they go on from.
             MethodCallExpression { Arguments: [var source, ..] } call when call.Type.IsAssignableTo(typeof(IQueryable)) => QueriedBy(source),
-            { Type: var type } => type.GetInterfaces().Prepend(type).FirstOrDefault(one => one.IsGenericType && one.GetGenericTypeDefinition() == typeof(IListQueryable<>))?.GetGenericArguments()[0],
+            { Type: var type } when QueriedBy(type) is { } queried => queried,
+
+            // A variable of the type IQueryable<T> may hold a query on a List too.
+            { Type: var type } held when type.IsAssignableTo(typeof(IQueryable)) && HeldValue.IsHeld(held) && HeldValue.Of(held) is { } query => QueriedBy(query.GetType()),
+            _ => null,
         };
+
+    private static Type? QueriedBy(Type type) =>
+        type.GetInterfaces().Prepend(type).FirstOrDefault(one => one.IsGenericType && one.GetGenericTypeDefinition() == typeof(IListQueryable<>))?.GetGenericArguments()[0];
 }

@@ -111,12 +111,15 @@ internal sealed class SimulatedView
         var field = condition.Element("FieldRef")!;
         var held = Held(item, field);
         var values = condition.Descendants("Value").ToList();
+        if (_list.Columns.Any(column => column.InternalName == Text(field, "Name") && column.Type is FieldType.Calculated))
+        {
+            return IsMetBy(held!, condition, values);
+        }
+
         return name switch
         {
-
-            // A calculated text of no characters is empty too, though it is read as "".
-            "IsNull" => held is null or "" || ShowsNothing(field, held),
-            "IsNotNull" => held is not (null or "") && !ShowsNothing(field, held),
+            "IsNull" => held is null || ShowsNothing(field, held),
+            "IsNotNull" => held is not null && !ShowsNothing(field, held),
             "In" when values.Count is > 0 and <= CamlWhere.MaxInValues => values.Exists(value => Holds(held, value)),
             "Eq" => Holds(held, values.Single()),
 
@@ -135,6 +138,30 @@ internal sealed class SimulatedView
         };
     }
 
+    /// <summary>
+    /// Whether what a formula gives meets a condition. SharePoint keeps it as what it is, whatever type the column has been given, and compares it with a value of that type alone: with any
+    /// other it is neither equal nor different. Only what is typed <c>Calculated</c> differs from everything but the texts that are equal. A text of no characters is empty, and one that
+    /// fails is not (each verified on a tenant).
+    /// </summary>
+    private bool IsMetBy(object result, XElement condition, List<XElement> values)
+    {
+        var types = values.Select(value => Text(value, "Type")).Distinct().ToList();
+        return (condition.Name.LocalName, types) switch
+        {
+            ("IsNull", _) => result is "",
+            ("IsNotNull", _) => result is not "",
+            ("In" or "Eq", ["Text"]) => result is string && values.Exists(value => Holds(result, value)),
+            ("In" or "Eq", ["Number"]) => result is double && values.Exists(value => Holds(result, value)),
+            ("In" or "Eq", ["Boolean"]) => result is bool && values.Exists(value => Holds(result, value)),
+            ("Neq", ["Text"]) => result is string && !Holds(result, values.Single()),
+            ("Neq", ["Number"]) => result is double && !Holds(result, values.Single()),
+            ("Neq", ["Calculated"]) => result is not string text || _list.Language.Compare(text, values.Single().Value) != 0,
+            ("BeginsWith", ["Text"]) when values.Single().Value.Length > 0 => result is string text && text.StartsWith(values.Single().Value, StringComparison.OrdinalIgnoreCase),
+            ("Contains", ["Text"]) when values.Single().Value.Length > 0 => result is string text && text.Contains(values.Single().Value, StringComparison.OrdinalIgnoreCase),
+            _ => throw Refused(condition), // Such as an In with values of two types, which goes by the first of them.
+        };
+    }
+
     /// <summary>What an item holds in a field: in a column of its own, or in one of the item a join leads to.</summary>
     private object? Held(SimulatedItem item, XElement field)
     {
@@ -147,13 +174,8 @@ internal sealed class SimulatedView
                 return joined?.Version;
             }
 
-            // SharePoint compares a projected number or date wrongly, without an error, and looks for no part of what a projected calculated column gives.
-            return _joins[projected.Alias].To.Column(projected.Column).Type switch
-            {
-                FieldType.Text => joined?.Values[projected.Column],
-                FieldType.Calculated when field.Parent!.Name.LocalName is not ("Contains" or "BeginsWith") => joined?.Values[projected.Column],
-                _ => throw Refused(field),
-            };
+            // SharePoint compares a projected number or date wrongly, without an error, and what a projected calculated column gives as if it were always text.
+            return _joins[projected.Alias].To.Column(projected.Column).Type is FieldType.Text ? joined?.Values[projected.Column] : throw Refused(field);
         }
 
         if (name == EntityModel.KeyColumnName)
@@ -243,6 +265,7 @@ internal sealed class SimulatedView
                 (FieldType.MultiChoice, var choices) => (choices as string[])?.ToList(),
                 (FieldType.User, var id) => new FieldUserValue(id as int? ?? -1),
                 (FieldType.URL, var link) => new StubUrlValue((link as HyperlinkValue)?.Url, (link as HyperlinkValue)?.Description),
+                (FieldType.Calculated, bool isSo) => isSo ? "1" : "0",
                 (_, var value) => value,
             },
         };
@@ -251,7 +274,10 @@ internal sealed class SimulatedView
     /// <summary>An item that a lookup points at. One that is read by its id gives that in place of what it shows.</summary>
     private Projected Looked(string lookup, int id) => new(id, _byId.Contains(lookup) ? $"{id}" : Shown(lookup, id));
 
-    /// <summary>The text a join projects a value of an item as; <c>null</c> for an empty one.</summary>
+    /// <summary>
+    /// The text a join projects a value of an item as; <c>null</c> for an empty one. SharePoint projects a calculated column that gives text too, but where the formula fails, or gives a
+    /// number, as another text than a direct read gives (verified on a tenant). So the library must not ask for it.
+    /// </summary>
     private static string? TextOf(SimulatedItem item, SimulatedList list, string column)
     {
         if (column is EntityModel.KeyColumnName or EntityModel.VersionColumnName)
@@ -262,7 +288,7 @@ internal sealed class SimulatedView
         return (list.Column(column).Type, item.Values[column]) switch
         {
             (FieldType.Text or FieldType.Number or FieldType.Currency or FieldType.DateTime, null) => null,
-            (FieldType.Text or FieldType.Calculated, string text) => text,
+            (FieldType.Text, string text) => text,
             (FieldType.Number or FieldType.Currency, double number) => number.ToString("0.00000000000", CultureInfo.InvariantCulture),
             (FieldType.DateTime, DateTime instant) => Instants.TextOf(instant),
             _ => throw new InvalidOperationException($"SharePoint projects no column like '{column}' of List {list.Identity}."),

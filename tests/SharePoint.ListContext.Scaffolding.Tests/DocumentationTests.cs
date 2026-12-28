@@ -639,7 +639,7 @@ public sealed partial class DocumentationTests : IDisposable
     [Fact]
     public void The_link_in_the_log_leads_to_a_part_of_a_guide()
     {
-        const string repository = "https://github.com/jeppesc11/entity-framework-sharepoint/blob/main/";
+        const string repository = "https://github.com/jeppesc11/sharepoint-listcontext/blob/main/";
 
         var link = Assert.Single(
             new[] { Guides.Querying, Guides.Production }.SelectMany(guide => Guides.Samples(guide, "text")).SelectMany(sample => sample.Split(' ', '\n')).Where(word => word.StartsWith(repository, StringComparison.Ordinal)).Distinct());

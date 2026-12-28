@@ -52,7 +52,7 @@ internal sealed class HeldLambdas : ExpressionVisitor
 
         var met = _met;
         Visit(argument);
-        if (_met != met || Expression.Lambda<Func<LambdaExpression?>>(argument).Compile(preferInterpretation: true)() is not { } held)
+        if (_met != met || HeldValue.Of(argument) is not LambdaExpression held)
         {
             return argument;
         }
