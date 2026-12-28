@@ -3,6 +3,7 @@ using System.Net;
 using System.Reflection;
 using System.Text;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using Microsoft.ApplicationInsights;
 using Microsoft.ApplicationInsights.Channel;
 using Microsoft.ApplicationInsights.Extensibility;
@@ -44,7 +45,7 @@ public sealed class UsageDataTests
         {
             Assert.Equal(["data", "name", "tags", "time"], NamesIn(item.AsObject()));
             Assert.Equal(["ai.cloud.roleInstance", "ai.internal.sdkVersion"], NamesIn(item["tags"]!.AsObject()));
-            Assert.Equal(Environment.MachineName, item["tags"]!["ai.cloud.roleInstance"]!.GetValue<string>(), ignoreCase: true);
+            Assert.Matches($@"(?i)^{Regex.Escape(Environment.MachineName)}(\..+)?$", item["tags"]!["ai.cloud.roleInstance"]!.GetValue<string>()); // On macOS the domain is "local".
             Assert.Equal(Tenant.ToString(), Data(item)["AADTenantId"]!.GetValue<string>());
         });
         Assert.Equal(
@@ -57,7 +58,7 @@ public sealed class UsageDataTests
 
         var guide = Assert.Single(Guides.Prose(Guides.SigningIn).Split("\n- "), part => part.StartsWith("`options.DisableTelemetry = true`", StringComparison.Ordinal));
         Assert.All(
-            ["the tenant's id", "the computer's name", "the operating system", "PnP.Core's version", "the kind of each call", "nothing from a List"],
+            ["the tenant's id", "the computer's name and network domain", "the operating system", "PnP.Core's version", "the kind of each call", "nothing from a List"],
             words => Assert.Contains(words, guide.ReplaceLineEndings(" ")));
 
         static JsonObject Data(JsonNode item) => item["data"]!["baseData"]!["properties"]!.AsObject();

@@ -672,7 +672,10 @@ public sealed class ForgottenUpdateTests
         Assert.Empty(await Application.WarningsOfAsync(
             file.Replace("READ", "var order = await context.Orders.FirstAsync(); order.Stage = \"Closed\";", StringComparison.Ordinal)));
 
-    /// <summary>The time once grew with the third power of the columns, since each may throw: almost a minute for these, which now take a few seconds. An editor goes through them again and again.</summary>
+    /// <summary>
+    /// The time once grew with the third power of the columns, since each may throw: almost a minute for these, which now take a few seconds. An editor goes through them again and again.
+    /// The machines that GitHub has take ten times as long, with all the other tests at the same time.
+    /// </summary>
     [Theory]
     [InlineData("employee.C# = row[\"C#\"] ?? \"\"; ", 1)]
     [InlineData("employee.C# = row[\"C#\"] ?? \"\"; manager.C# = employee.C# ?? manager.C#; ", 0)]
@@ -709,13 +712,18 @@ public sealed class ForgottenUpdateTests
             """);
 
         Assert.Equal(warnings, found.Count);
-        Assert.InRange(watch.Elapsed, TimeSpan.Zero, TimeSpan.FromSeconds(30));
+        Assert.InRange(watch.Elapsed, TimeSpan.Zero, TimeSpan.FromMinutes(Environment.GetEnvironmentVariable("GITHUB_ACTIONS") is null ? 0.5 : 4));
     }
 
     /// <summary>The compiler can take it. The analyzer calls itself for each part, and a stack that is full ends the build without a word on where.</summary>
     [Fact]
     public async Task A_text_of_thousands_of_parts_is_passed_over_and_the_build_goes_on()
     {
+        if (OperatingSystem.IsMacOS() && Environment.Version.Major == 8)
+        {
+            return; // There the first compiler for .NET 8 overflows by itself, for any analyzer that leaves generated code out, as .NET's own do.
+        }
+
         var warnings = await Application.WarningsOfAsync($$"""
             internal class OrderService(SalesContext context)
             {
