@@ -110,6 +110,8 @@ skip in memory. On [a large List](#large-lists), only the order of the id works.
   `StartsWith`, and `Contains` on a list, cannot be negated.
 - What you compare has to be a column as it is. `EndsWith`, `ToLower`, `o.DueDate!.Value.Year == 2026` and one column compared with another are refused. For a year, use
   `o.DueDate >= from && o.DueDate < to`.
+- Compare with a value of the column's own type, or one that C# makes into it. A type with an `==` of its own is refused, such as the `StringValues` that `Request.Query["city"]`
+  gives: only the type knows what it takes for equal. Put it in a `string?` first, which is `null` where the parameter is missing.
 - Text is compared as SharePoint does it, without regard to upper and lower case or to spaces at the end: `o.Title == "chairs"` finds `Chairs` too. Nor does it tell `æ` from
   `ae`, or `ß` from `ss`. In memory they differ, so group by a text with `StringComparer.OrdinalIgnoreCase`. An empty search text finds nothing: leave the `Where` out then.
 - Any column can be compared with `null`, to find the items where it is empty, whatever its type. Otherwise an empty one counts as `null` does in C#: `o.Stage != "Closed"` finds
@@ -118,7 +120,7 @@ skip in memory. On [a large List](#large-lists), only the order of the id works.
   whatever the property says. So with `bool Done`, `!o.Done` finds the orders where `Done` is empty too, and the query throws at the first of them, since it cannot be
   read. With `bool? Done`, `o.Done != true` finds them, and `o.Done == false` leaves them out.
 - A column with several values is asked [whether it holds one, one of some, or any](#lookups-with-several-values).
-- For "none of these", add a `Where` for each. SharePoint takes about 150 conditions in one query, and answers more with "Cannot complete this action":
+- For "none of these", add a `Where` for each. That is for a few values, as [SharePoint takes only some hundreds of conditions](#many-conditions):
 
 ```csharp
 IListQueryable<Order> rest = context.Orders;
@@ -129,6 +131,20 @@ foreach (var stage in new[] { "In progress", "Closed" })
 
 var untouched = await rest.ToListAsync();
 ```
+
+### Many conditions
+
+SharePoint takes only some hundreds of conditions in one query. It has answered one with 150 `Where`s such as those above, and refused one with 300. What counts is what is sent:
+
+- Each comparison is a condition. `!=` is two on most columns, as it asks for the items where the column is empty too. On the id it is one. So a `Where` above is two.
+- `ids.Contains(o.Id)` and `titles.Contains(o.Title)` are one condition for each 500 values.
+- A [column with several values](#lookups-with-several-values) is asked for "none of these" with a condition for each value. So it is for "one of these" inside `||`, and always
+  if it is a choice.
+
+A query of more than 500 conditions throws a `NotSupportedException`, and is not sent. If SharePoint refuses one of more than 100, that throws a `NotSupportedException` too,
+which says how many there are. SharePoint's own error is its inner exception.
+
+So for "one of these", use `Contains`. For "none of these" with many values, read the columns that you need with a `Select`, and leave the items out in memory.
 
 ## Related items
 
