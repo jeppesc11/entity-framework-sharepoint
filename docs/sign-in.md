@@ -106,6 +106,8 @@ dotnet listcontext scaffold \
 dotnet add package Microsoft.Extensions.Hosting
 ```
 
+On .NET 8, put `--version "8.*"` after it. The newest version does not support .NET 8, and every build then warns of that.
+
 ```csharp
 using System.Security.Cryptography.X509Certificates;
 using Contoso.Sales;
