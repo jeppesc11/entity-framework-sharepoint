@@ -1,9 +1,11 @@
+using System.Runtime.CompilerServices;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
 using PnP.Core.Model.SharePoint;
 using PnP.Core.Services;
 using SharePoint.Lists.Gateway;
+using SharePoint.Lists.Metadata;
 
 namespace SharePoint.Lists.Tests;
 
@@ -11,12 +13,8 @@ namespace SharePoint.Lists.Tests;
 /// What is kept of the Sites that an application goes through, with PnP.Core over a stubbed connection. It saves requests, until it is too old to be used. Then it
 /// goes, or an application that goes through thousands of Sites would grow with each of them until it ends.
 /// </summary>
-[Collection(nameof(ReusedConnectionTests))]
 public sealed class SitesNoLongerUsedTests
 {
-    /// <summary>So long that the memory of the process tells how many of them are kept: 2 MB each.</summary>
-    private static readonly string Long = new('x', 1_000_000);
-
     private readonly FakeTimeProvider _clock = new(DateTimeOffset.UtcNow);
 
     /// <summary>Whoever opened them: an application may keep a provider for each of its users, who mostly come once.</summary>
@@ -26,27 +24,25 @@ public sealed class SitesNoLongerUsedTests
     public async Task What_Sites_were_opened_from_goes_once_their_time_has_passed_and_another_is_opened(bool eachByAUserOfItsOwn)
     {
         await using var sharePoint = Serving();
-        sharePoint.Morning = Long;
 
-        Assert.InRange(await MemoryTakenByAHundredSitesAsync(sharePoint, eachByAUserOfItsOwn), long.MinValue, 1_000_000);
+        await AssertGoesOnceItsTimeHasPassedAsync(sharePoint, site => WhatItWasOpenedFromAsync(sharePoint, site), eachByAUserOfItsOwn);
     }
 
     [Fact]
     public async Task The_columns_of_the_Lists_of_Sites_go_once_their_time_has_passed_and_another_is_opened()
     {
         await using var sharePoint = Serving();
-        ReusedConnectionTests.GiveNotes(sharePoint, new("Title", FieldType.Text, TypeAsString: Long), new("Amount", FieldType.Number));
 
-        Assert.InRange(await MemoryTakenByAHundredSitesAsync(sharePoint), long.MinValue, 1_000_000);
+        await AssertGoesOnceItsTimeHasPassedAsync(sharePoint, site => ColumnsOfItsListAsync(sharePoint, site));
     }
 
-    /// <summary>The ids take little, but the URL of the Site that they are kept for can be long.</summary>
+    /// <summary>They are kept by the URL of their Site, as all is that is kept of it.</summary>
     [Fact]
     public async Task The_ids_of_the_Lists_of_Sites_go_once_their_time_has_passed_and_another_is_opened()
     {
         await using var sharePoint = Serving();
 
-        Assert.InRange(await MemoryTakenByAHundredSitesAsync(sharePoint, path: new string('x', 30_000)), long.MinValue, 1_000_000);
+        await AssertGoesOnceItsTimeHasPassedAsync(sharePoint, site => Task.FromResult<object>(site));
     }
 
     /// <summary>
@@ -77,7 +73,7 @@ public sealed class SitesNoLongerUsedTests
     {
         await using var sharePoint = Serving();
         ReusedConnectionTests.GiveNotes(sharePoint, new("Title", FieldType.Choice) { Choices = ["Idea", "Draft"] }, new("Amount", FieldType.Number));
-        await using var open = CreateListContext(sharePoint, site: 0);
+        await using var open = CreateListContext(sharePoint, SiteNumber(0));
         await open.Notes.ToListAsync();
 
         ReusedConnectionTests.GiveNotes(sharePoint, new("Title", FieldType.Choice) { Choices = ["Idea"] }, new("Amount", FieldType.Number));
@@ -92,53 +88,89 @@ public sealed class SitesNoLongerUsedTests
     private HttpSharePoint Serving() =>
         ReusedConnectionTests.Serving(HttpSharePoint.ForListContexts(services => services.AddSingleton(new PnPCoreMetadataScope(_clock))));
 
-    /// <summary>How much more memory is in use than with one Site, once a hundred have been opened, their time has passed, and one more has been opened.</summary>
-    private async Task<long> MemoryTakenByAHundredSitesAsync(HttpSharePoint sharePoint, bool eachByAUserOfItsOwn = false, string path = "customer")
+    /// <summary>
+    /// Opens a hundred Sites, more than connections are kept, lets their time pass, and opens one more. Of each, the garbage collector then tells whether anything still holds what was kept.
+    /// The memory that the process takes would not tell: .NET lends each thread the arrays that answers are read with, and takes them back only after a while.
+    /// </summary>
+    /// <param name="sharePoint">SharePoint.</param>
+    /// <param name="keptOf">What is kept of a Site that has been read: the very object.</param>
+    /// <param name="eachByAUserOfItsOwn">Whether another user opens each, whom the application goes on knowing.</param>
+    private async Task AssertGoesOnceItsTimeHasPassedAsync(HttpSharePoint sharePoint, Func<Uri, Task<object>> keptOf, bool eachByAUserOfItsOwn = false)
     {
-        var users = Enumerable.Range(0, eachByAUserOfItsOwn ? 102 : 1).Select(number => new SignedInAs($"user{number}")).ToList();
-        await ReadAsync(sharePoint, site: 0);
-        var withOne = MemoryInUse(sharePoint);
-        for (var site = 1; site <= 100; site++)
+        var users = Enumerable.Range(0, eachByAUserOfItsOwn ? 101 : 1).Select(number => new SignedInAs($"user{number}")).ToList();
+        var kept = new List<WeakReference>();
+        for (var site = 0; site < 100; site++)
         {
             SignInWith(sharePoint, users[site % users.Count]);
-            await ReadAsync(sharePoint, site, path);
+            kept.Add(await ReadAsync(sharePoint, site, keptOf));
         }
+
+        Assert.Equal(100, StillThere(kept));
 
         // The ids are kept for as long after their time as somebody may be handed a connection from before.
         _clock.Advance(ListContextOptions.DefaultSchemaLifetime + PnPContextTemplates.Lifetime);
         SignInWith(sharePoint, users[^1]);
-        await ReadAsync(sharePoint, site: 101);
-        var taken = MemoryInUse(sharePoint) - withOne;
+        await ReadAsync(sharePoint, site: 100);
+
+        Assert.Equal(0, StillThere(kept));
         GC.KeepAlive(users);
-        return taken;
     }
 
-    private async Task ReadAsync(HttpSharePoint sharePoint, int site, string path = "customer")
+    private static int StillThere(IReadOnlyList<WeakReference> kept)
     {
-        await using var context = CreateListContext(sharePoint, site, path);
-        Assert.Equal("A", Assert.Single(await context.Notes.ToListAsync()).Title);
-    }
-
-    private NotesContext CreateListContext(HttpSharePoint sharePoint, int site, string path = "customer") =>
-        sharePoint.CreateListContext(options => options
-            .UseClock(_clock)
-            .BindSiteRole("CustomerSite", new Uri($"https://contoso.sharepoint.com/sites/{path}-{site}")));
-
-    private static void SignInWith(HttpSharePoint sharePoint, IAuthenticationProvider user) =>
-        sharePoint.Services.GetRequiredService<IOptions<PnPContextFactoryOptions>>().Value.DefaultAuthenticationProvider = user;
-
-    /// <summary>Without what the stub has recorded of the requests, some 10 KB for each Site.</summary>
-    private static long MemoryInUse(HttpSharePoint sharePoint)
-    {
-        sharePoint.Sent.Clear();
-        sharePoint.SentAs.Clear();
-        sharePoint.Batched.Clear();
         for (var i = 0; i < 3; i++)
         {
             GC.Collect();
             GC.WaitForPendingFinalizers();
         }
 
-        return GC.GetTotalMemory(forceFullCollection: true);
+        return kept.Count(one => one.IsAlive);
     }
+
+    /// <summary>Reads a Site, and holds nothing of it afterwards: a method of its own, since a caller's locals live until it returns.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private async Task<WeakReference> ReadAsync(HttpSharePoint sharePoint, int number, Func<Uri, Task<object>> keptOf)
+    {
+        var site = SiteNumber(number);
+        await ReadAsync(sharePoint, site);
+        sharePoint.Sent.Clear();
+        var kept = new WeakReference(await keptOf(site));
+        Assert.Empty(sharePoint.Sent);
+        return kept;
+    }
+
+    /// <summary>A text that came with the Site when it was opened, which every connection to it shares.</summary>
+    private static async Task<object> WhatItWasOpenedFromAsync(HttpSharePoint sharePoint, Uri site)
+    {
+        var factory = sharePoint.Services.GetRequiredService<IPnPContextFactory>();
+        var scope = sharePoint.Services.GetRequiredService<PnPCoreMetadataScope>();
+        using var context = await PnPContextTemplates.CreateAsync(factory, PnPContextTemplates.ProviderOf(factory), site, scope);
+        return context.Web.RegionalSettings.AM;
+    }
+
+    /// <summary>A text that came with a column, which the connection that read the List shares.</summary>
+    private async Task<object> ColumnsOfItsListAsync(HttpSharePoint sharePoint, Uri site)
+    {
+        var gateway = sharePoint.CreateGateway();
+        var notes = new ResolvedList(ReusedConnectionTests.NotesId, ListIdentity.Url("Lists/Notes"));
+        var schema = await ListMetadataCache.For(gateway).GetSchemaAsync(
+            gateway, site, notes, ListContextOptions.DefaultSchemaLifetime, _clock.GetUtcNow(), CancellationToken.None);
+        return schema!.Columns[0].TypeAsString!;
+    }
+
+    private Task ReadAsync(HttpSharePoint sharePoint, int site) => ReadAsync(sharePoint, SiteNumber(site));
+
+    private async Task ReadAsync(HttpSharePoint sharePoint, Uri site)
+    {
+        await using var context = CreateListContext(sharePoint, site);
+        Assert.Equal("A", Assert.Single(await context.Notes.ToListAsync()).Title);
+    }
+
+    private NotesContext CreateListContext(HttpSharePoint sharePoint, Uri site) =>
+        sharePoint.CreateListContext(options => options.UseClock(_clock).BindSiteRole("CustomerSite", site));
+
+    private static Uri SiteNumber(int number) => new($"https://contoso.sharepoint.com/sites/customer-{number}");
+
+    private static void SignInWith(HttpSharePoint sharePoint, IAuthenticationProvider user) =>
+        sharePoint.Services.GetRequiredService<IOptions<PnPContextFactoryOptions>>().Value.DefaultAuthenticationProvider = user;
 }

@@ -82,7 +82,7 @@ public sealed class UnreachableSiteSaveTests
     [Fact]
     public async Task The_first_save_on_a_Site_that_takes_longer_to_open_than_the_limit_is_NotSent_with_a_TimeoutException()
     {
-        await using var sharePoint = TimeLimitTests.WithALimitOf(seconds: 1);
+        await using var sharePoint = TimeLimitTests.WithALimitOf(seconds: 3);
         await using var context = sharePoint.CreateListContext();
         sharePoint.Takes = _ => TimeLimitTests.ForEver;
         RegisterTwo(context);

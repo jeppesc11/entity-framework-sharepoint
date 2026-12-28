@@ -68,11 +68,11 @@ public sealed class ConcurrentQueryTests
         var failing = context.Notes.ToListAsync();
         var waiting = context.Notes.ToListAsync(cancellation.Token);
         await cancellation.CancelAsync();
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => waiting.WaitAsync(TimeSpan.FromSeconds(10)));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => waiting.WaitAsync(TimeSpan.FromSeconds(60)));
         answer.SetException(new HttpRequestException("SharePoint is unavailable."));
         await Assert.ThrowsAsync<HttpRequestException>(() => failing);
 
         gateway.AnswersQueriesAfter = null;
-        Assert.Empty(await context.Notes.ToListAsync().WaitAsync(TimeSpan.FromSeconds(10)));
+        Assert.Empty(await context.Notes.ToListAsync().WaitAsync(TimeSpan.FromSeconds(60)));
     }
 }

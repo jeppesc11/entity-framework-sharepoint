@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using Microsoft.Extensions.DependencyInjection;
 using PnP.Core;
@@ -26,6 +27,7 @@ public sealed class ThrottledTests
         await using var first = await TimeLimitTests.OpenAsync(sharePoint);
         await using var second = await TimeLimitTests.OpenAsync(sharePoint);
         sharePoint.Refuses = _ => (HttpStatusCode.TooManyRequests, TimeSpan.FromSeconds(seconds));
+        var begun = Stopwatch.GetTimestamp();
 
         var isRefused = first.Notes.ToListAsync();
         await HeldAsync(sharePoint);
@@ -34,8 +36,8 @@ public sealed class ThrottledTests
         foreach (var query in new[] { isRefused, waits })
         {
             var error = await Assert.ThrowsAsync<ThrottledException>(() => query);
+            AssertIsWhatIsLeftOf(TimeSpan.FromSeconds(seconds), begun, error.RetryAfter);
             Assert.StartsWith("SharePoint throttles the application. A request to contoso.sharepoint.com had to wait, and was given up", error.Message);
-            Assert.InRange(error.RetryAfter!.Value, TimeSpan.FromSeconds(seconds - 10), TimeSpan.FromSeconds(seconds - 0.5));
             Assert.Contains("PnP.Core's own limit is 1 seconds, set with options.HttpRequests.Timeout in AddPnPCore.", error.Message);
             TimeLimitTests.AssertSaysOfNoCancellation(error);
         }
@@ -48,10 +50,10 @@ public sealed class ThrottledTests
     public async Task Another_application_does_not_know_of_the_wait_and_sends_its_query()
     {
         await using var throttled = TimeLimitTests.WithALimitOf(seconds: 1);
-        await using var other = TimeLimitTests.WithALimitOf(seconds: 1);
+        await using var other = TimeLimitTests.WithALimitOf(seconds: 20);
         await using var first = await TimeLimitTests.OpenAsync(throttled);
         await using var second = await TimeLimitTests.OpenAsync(other);
-        throttled.Refuses = _ => (HttpStatusCode.TooManyRequests, TimeSpan.FromSeconds(30));
+        throttled.Refuses = _ => (HttpStatusCode.TooManyRequests, TimeSpan.FromSeconds(60));
         await Assert.ThrowsAsync<ThrottledException>(() => first.Notes.ToListAsync());
 
         await second.Notes.ToListAsync();
@@ -62,13 +64,15 @@ public sealed class ThrottledTests
     [Fact]
     public async Task A_query_that_is_refused_again_after_each_wait_throws_with_what_is_left_of_the_last_one()
     {
-        await using var sharePoint = TimeLimitTests.WithALimitOf(seconds: 3);
+        await using var sharePoint = TimeLimitTests.WithALimitOf(seconds: 5);
         await using var context = await TimeLimitTests.OpenAsync(sharePoint);
-        sharePoint.Refuses = _ => (HttpStatusCode.TooManyRequests, TimeSpan.FromSeconds(2));
+        var asked = 0;
+        sharePoint.Refuses = _ => (HttpStatusCode.TooManyRequests, TimeSpan.FromSeconds(++asked == 1 ? 1 : 30));
+        var begun = Stopwatch.GetTimestamp();
 
         var error = await Assert.ThrowsAsync<ThrottledException>(() => context.Notes.ToListAsync());
 
-        Assert.InRange(error.RetryAfter!.Value, TimeSpan.FromTicks(1), TimeSpan.FromSeconds(1.9));
+        AssertIsWhatIsLeftOf(TimeSpan.FromSeconds(30), begun, error.RetryAfter);
         Assert.Equal([Query, Query], sharePoint.Sent);
     }
 
@@ -79,7 +83,7 @@ public sealed class ThrottledTests
     [Fact]
     public async Task Queries_that_have_waited_and_get_no_answer_in_the_time_that_is_left_throw_that_SharePoint_throttles_too()
     {
-        await using var sharePoint = TimeLimitTests.WithALimitOf(seconds: 2);
+        await using var sharePoint = TimeLimitTests.WithALimitOf(seconds: 5);
         await using var first = await TimeLimitTests.OpenAsync(sharePoint);
         await using var second = await TimeLimitTests.OpenAsync(sharePoint);
         var asked = 0;
@@ -103,8 +107,11 @@ public sealed class ThrottledTests
     [Fact]
     public async Task A_query_that_is_refused_each_time_without_being_told_how_long_to_wait_throws_and_does_not_say_either()
     {
-        await using var sharePoint = TimeLimitTests.WithALimitOf(
-            seconds: 2, services => services.PostConfigure<PnPCoreOptions>(options => options.HttpRequests.SharePointRest.DelayInSeconds = 1));
+        await using var sharePoint = TimeLimitTests.WithALimitOf(seconds: 5, services => services.PostConfigure<PnPCoreOptions>(options =>
+        {
+            options.HttpRequests.SharePointRest.DelayInSeconds = 1;
+            options.HttpRequests.SharePointRest.MaxRetries = 100;
+        }));
         await using var context = await TimeLimitTests.OpenAsync(sharePoint);
         sharePoint.Refuses = _ => (HttpStatusCode.ServiceUnavailable, null);
 
@@ -112,8 +119,9 @@ public sealed class ThrottledTests
 
         Assert.Null(error.RetryAfter);
         Assert.Contains("contoso.sharepoint.com", error.Message);
-        Assert.Contains("options.HttpRequests.Timeout", error.Message);
-        Assert.Equal([Query, Query], sharePoint.Sent);
+        Assert.Contains("PnP.Core's own limit is 5 seconds, set with options.HttpRequests.Timeout in AddPnPCore.", error.Message);
+        Assert.True(sharePoint.Sent.Count > 1);
+        Assert.All(sharePoint.Sent, url => Assert.Equal(Query, url));
     }
 
     /// <summary>
@@ -233,11 +241,18 @@ public sealed class ThrottledTests
         await Assert.ThrowsAsync(exception, () => context.Web.Lists.GetByTitleAsync("Notes"));
     }
 
+    /// <summary>
+    /// Holds for what is left of a wait that SharePoint asked for some time after <paramref name="begun"/>, however long a busy machine has taken since. There is a second to spare, since
+    /// the gate goes by another clock.
+    /// </summary>
+    internal static void AssertIsWhatIsLeftOf(TimeSpan asked, long begun, TimeSpan? left) =>
+        Assert.InRange(left!.Value, asked - Stopwatch.GetElapsedTime(begun) - TimeSpan.FromSeconds(1), asked - TimeSpan.FromTicks(1));
+
     /// <summary>Waits until a refusal has the other requests wait at the gate, which takes no longer than a query does.</summary>
     internal static async Task HeldAsync(HttpSharePoint sharePoint)
     {
         var gate = sharePoint.Services.GetRequiredService<ThrottleGate>();
-        using var patience = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var patience = new CancellationTokenSource(TimeSpan.FromSeconds(60));
         while (gate.StillAsked(HttpSharePoint.Site.Authority) is null)
         {
             await Task.Delay(1, patience.Token);

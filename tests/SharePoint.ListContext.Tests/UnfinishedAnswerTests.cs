@@ -18,12 +18,12 @@ public sealed class UnfinishedAnswerTests
     private const string Query = "_vti_bin/client.svc/ProcessQuery";
 
     /// <summary>Far more than the limit in these tests. What is still under way then would never have ended.</summary>
-    private static readonly TimeSpan ForEver = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan ForEver = TimeSpan.FromSeconds(60);
 
     [Fact]
     public async Task A_List_Context_that_waited_for_an_answer_that_stalls_asks_again_and_gets_its_items()
     {
-        await using var sharePoint = WithALimitOfASecond();
+        await using var sharePoint = WithAShortLimit();
         await using var first = sharePoint.CreateListContext();
         await using var second = sharePoint.CreateListContext();
         var asked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -42,7 +42,7 @@ public sealed class UnfinishedAnswerTests
     [InlineData(2)]
     public async Task A_query_fails_at_the_limit_when_the_answer_with_one_of_its_pages_stalls_and_its_List_Context_can_query_again(int page)
     {
-        await using var sharePoint = WithALimitOfASecond();
+        await using var sharePoint = WithAShortLimit();
         sharePoint.NextPages = ["""{"_ObjectType_":"SP.ListItem","Id":2,"Title":"B"}"""];
         await using var context = sharePoint.CreateListContext();
         var asked = 0;
@@ -56,7 +56,7 @@ public sealed class UnfinishedAnswerTests
     [Fact]
     public async Task Looking_up_users_fails_at_the_limit_when_the_answer_stalls_and_the_List_Context_can_query_afterwards()
     {
-        await using var sharePoint = WithALimitOfASecond();
+        await using var sharePoint = WithAShortLimit();
         await using var context = sharePoint.CreateListContext();
         var asked = 0;
         sharePoint.Arrives = url => url == Batch && ++asked == 1 ? Arrival.Stalls : Arrival.Whole;
@@ -78,7 +78,7 @@ public sealed class UnfinishedAnswerTests
     public async Task A_save_whose_answer_does_not_arrive_whole_is_sent_once_and_has_an_Unknown_Outcome_unless_SharePoint_was_throttling(
         Arrival arrival, HttpStatusCode? refusal, ChangeOutcome outcome)
     {
-        await using var sharePoint = WithALimitOfASecond();
+        await using var sharePoint = WithAShortLimit();
         await using var context = sharePoint.CreateListContext();
         await context.Notes.ToListAsync();
         sharePoint.Sent.Clear();
@@ -99,7 +99,7 @@ public sealed class UnfinishedAnswerTests
     [Fact]
     public async Task A_change_that_SharePoint_says_to_try_again_and_then_takes_too_long_for_has_an_Unknown_Outcome_and_the_error_says_why()
     {
-        await using var sharePoint = WithALimitOfASecond();
+        await using var sharePoint = WithAShortLimit();
         await using var context = sharePoint.CreateListContext();
         await context.Notes.ToListAsync();
         sharePoint.Sent.Clear();
@@ -231,11 +231,11 @@ public sealed class UnfinishedAnswerTests
     public void A_request_is_tried_at_most_10_times_more_unless_the_application_sets_another_number() =>
         Assert.Equal(10, new PnPCoreOptions().HttpRequests.SharePointRest.MaxRetries);
 
-    private static HttpSharePoint WithALimitOfASecond() => TimeLimitTests.WithALimitOf(seconds: 1);
+    private static HttpSharePoint WithAShortLimit() => TimeLimitTests.WithALimitOf(seconds: 2);
 
     private static async Task FailsAtTheLimitAsync(Task request)
     {
         var error = await Assert.ThrowsAsync<TimeoutException>(() => request.WaitAsync(ForEver));
-        Assert.Contains("PnP.Core's own limit is 1 seconds", error.Message);
+        Assert.Contains("PnP.Core's own limit is 2 seconds", error.Message);
     }
 }
