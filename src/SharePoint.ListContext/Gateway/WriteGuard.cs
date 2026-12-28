@@ -16,7 +16,7 @@ namespace SharePoint.Lists.Gateway;
 /// </remarks>
 internal sealed partial class WriteScope : FlowMark<WriteScope>, IDisposable
 {
-    private readonly long _begun = Stopwatch.GetTimestamp();
+    private long _left;
     private int _unrefused;
     private (HttpStatusCode? Refusal, string? RequestId) _before;
 
@@ -24,8 +24,8 @@ internal sealed partial class WriteScope : FlowMark<WriteScope>, IDisposable
 
     private WriteScope(IReadOnlyList<RestRequest> requests) => _requests = requests;
 
-    /// <summary>How long ago sending the batch began, with every attempt and the waits between them.</summary>
-    public TimeSpan Elapsed => Stopwatch.GetElapsedTime(_begun);
+    /// <summary>How long ago the latest attempt left. What it waited before that says nothing of how long SharePoint had for it.</summary>
+    public TimeSpan SinceItLeft => Stopwatch.GetElapsedTime(_left);
 
     /// <summary>How many times the batch was sent: more than once only after refusals. An attempt that no connection could be made for does not count.</summary>
     public int Attempts { get; private set; }
@@ -91,6 +91,7 @@ internal sealed partial class WriteScope : FlowMark<WriteScope>, IDisposable
         Refusal = null;
         RequestId = null;
         _unrefused++;
+        _left = Stopwatch.GetTimestamp();
     }
 
     /// <summary>SharePoint refused the attempt before doing anything: it may be resent.</summary>
@@ -220,10 +221,10 @@ internal sealed class WriteGuardHandler(TimeLimit limit) : DelegatingHandler
     private Exception NoResponse(HttpRequestMessage request, WriteScope scope, Exception lost, CancellationToken cancellationToken) =>
         cancellationToken.IsCancellationRequested
             ? new TimeoutException(
-                $"The write batch to {request.RequestUri} got no response: {limit.Ended(scope.Elapsed)} Whether SharePoint carried the batch out is unknown, " +
+                $"The write batch to {request.RequestUri} got no response: {limit.Ended(scope.SinceItLeft)} Whether SharePoint carried the batch out is unknown, " +
                 "and it is not resent.")
             : new WriteOutcomeUnknownException(
-                $"The write batch to {request.RequestUri} got no response, and failed after {scope.Elapsed.TotalSeconds:0} seconds ({Describe(lost)}): whether " +
+                $"The write batch to {request.RequestUri} got no response, and failed after {scope.SinceItLeft.TotalSeconds:0} seconds ({Describe(lost)}): whether " +
                 "SharePoint carried it out is unknown, and it is not resent.",
                 lost,
                 scope.RequestId is { } id ? new SharePointAnswer(null, null, id) : null);
