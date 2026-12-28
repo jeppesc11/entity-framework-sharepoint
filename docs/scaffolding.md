@@ -228,7 +228,7 @@ number that differs from its own in any other way, the query fails too, and says
 - `OnModelCreatingPartial` runs last, so what it says wins. A class can have only one, so everything you add to the model goes in there, one statement after the other. The
   other guides add [a version](saving.md#an-edit-form) to it, and [a document library](files.md#the-columns-of-files).
 - A property with a setter is a column, by its internal name. That is how you read a single system column, such as `public DateTime? Created { get; set; }`, if you
-  do not want all that `--system-columns` gives.
+  do not want all that `--system-columns` gives. The setter may be private, and a base class may declare the property.
 - A property without a setter is yours alone, such as one that works something out from the others. Use it on items you have read: a query cannot.
 
 ## Scaffolding again
