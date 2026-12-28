@@ -68,6 +68,14 @@ public sealed class PackageTests(Packages packages) : IClassFixture<Packages>
         Assert.All(packages[id].OwnDlls, path => Assert.NotEmpty(new Symbols(packages[id].Read(path)).Files));
     }
 
+    /// <summary>No one programs against the tool, and it holds a copy of the library that it is built on.</summary>
+    [Theory]
+    [InlineData(Library, 2)]
+    [InlineData(Scaffolding, 2)]
+    [InlineData(Tool, 0)]
+    public void The_documentation_is_in_the_packages_of_the_libraries_and_not_in_that_of_the_tool(string id, int files) =>
+        Assert.Equal(files, packages[id].Documentation.Count());
+
     /// <summary>What an application logs of an exception, and what its developer reports, then says where in the library it was. It takes no setting, and no file beside the DLL.</summary>
     [Fact]
     public void An_exception_from_inside_the_packed_library_has_the_file_and_the_line()

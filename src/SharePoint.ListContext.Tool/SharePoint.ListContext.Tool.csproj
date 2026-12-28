@@ -4,8 +4,8 @@
     <OutputType>Exe</OutputType>
     <TargetFrameworks>net8.0;net10.0</TargetFrameworks>
     <RootNamespace>SharePoint.Lists.Tool</RootNamespace>
-    <!-- No one programs against a tool, so its package leaves the documentation file out, and is not compared with its last release. -->
-    <PublishDocumentationFile>false</PublishDocumentationFile>
+    <!-- No one programs against a tool, so its package leaves out the documentation files, that of the library behind it too, and is not compared with its last release. -->
+    <PublishDocumentationFiles>false</PublishDocumentationFiles>
     <EnablePackageValidation>false</EnablePackageValidation>
 
     <!-- Starts on a newer major version of .NET where neither of these is installed, as dotnet ef does. Somebody who installs .NET today may have only that. -->

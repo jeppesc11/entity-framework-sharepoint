@@ -89,6 +89,11 @@ public sealed class Package : IDisposable
         .Where(entry => entry.Name.StartsWith("SharePoint.ListContext", StringComparison.Ordinal) && entry.Name.EndsWith(".dll", StringComparison.Ordinal))
         .Select(entry => entry.FullName);
 
+    /// <summary>The paths of the documentation that an editor shows of a DLL.</summary>
+    public IEnumerable<string> Documentation => _file.Entries
+        .Where(entry => entry.Name.StartsWith("SharePoint.ListContext", StringComparison.Ordinal) && entry.Name.EndsWith(".xml", StringComparison.Ordinal))
+        .Select(entry => entry.FullName);
+
     /// <summary>What the package says of itself, such as its <c>description</c>, or empty if it does not say.</summary>
     public string Value(string name) => Element(name)?.Value ?? "";
 
