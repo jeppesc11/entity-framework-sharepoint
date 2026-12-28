@@ -257,6 +257,18 @@ public sealed class ScaffoldAgainTests : IDisposable
         Assert.Equal(order, Read("Order.cs"));
     }
 
+    /// <summary>A folder may have a character in its name that ends a line. What follows it would look like a message of its own.</summary>
+    [Fact]
+    public async Task The_warning_about_a_file_that_is_left_over_is_on_one_line()
+    {
+        var folder = Path.Combine(_folder, "Model\u2028error");
+        await ScaffoldAsync("Order", "PortalContext", "--output", folder);
+
+        Assert.Equal(0, await ScaffoldAsync("Purchase", "PortalContext", "--output", folder, "--force"));
+
+        Assert.StartsWith($"warning: {Path.Combine(_folder, "Model error", "Order.cs")} was generated before", _error.ToString());
+    }
+
     [Fact]
     public async Task A_generated_file_replaced_under_a_name_in_another_casing_is_not_reported_as_left_over()
     {
@@ -411,7 +423,7 @@ public sealed class ScaffoldAgainTests : IDisposable
                 "--list", $"Lists/Orders={entity}",
                 "--context", context,
                 "--namespace", "Contoso.Portal",
-                "--output", _folder,
+                .. more.Contains("--output") ? Array.Empty<string>() : ["--output", _folder],
                 "--tenant-id", "contoso.onmicrosoft.com",
                 "--client-id", "11111111-2222-3333-4444-555555555555",
                 "--certificate-thumbprint", "ABCDEF",

@@ -122,6 +122,15 @@ public sealed class ColumnTypeTests
             code.Warnings);
     }
 
+    /// <summary>Nobody can give it a value, so it is not why an item cannot be added.</summary>
+    [Fact]
+    public void A_required_column_left_out_that_is_only_read_is_not_said_to_be_required()
+    {
+        var code = CodeGenerator.Generate([Orders(new ColumnSchema("Photo", "Photo", "Thumbnail") { Required = true, ReadOnly = true })], Options);
+
+        Assert.EndsWith(" is left out: columns of that type are not supported.", Assert.Single(code.Warnings));
+    }
+
     [Theory]
     [InlineData("Lookup")]
     [InlineData("LookupMulti")]
@@ -161,11 +170,13 @@ public sealed class ColumnTypeTests
         GeneratedAssembly.Compile(code.Files);
     }
 
-    [Fact]
-    public void A_person_whose_id_has_the_name_of_another_column_is_reported()
+    [Theory]
+    [InlineData("User")]
+    [InlineData("UserMulti")]
+    public void A_person_whose_id_has_the_name_of_another_column_is_reported(string columnType)
     {
         var code = CodeGenerator.Generate(
-            [Orders(new ColumnSchema("Owner", "Owner", "User"), new ColumnSchema("OwnerId", "Owner no.", "Number"))],
+            [Orders(new ColumnSchema("Owner", "Owner", columnType), new ColumnSchema("OwnerId", "Owner no.", "Number"))],
             Options);
 
         Assert.Equal(
