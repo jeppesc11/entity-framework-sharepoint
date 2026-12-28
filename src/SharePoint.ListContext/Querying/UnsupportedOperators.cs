@@ -37,6 +37,10 @@ internal static class UnsupportedOperators
     public const string Join =
         "SharePoint joins along a relationship. Follow it with Include(o => o.Customer), or with a related column in Where or Select, such as o.Customer!.City.";
 
+    public const string SelectMany =
+        "SharePoint gives one row for each item. Read the items with what they hold, and spread that out in memory: " +
+        "(await query.Select(s => new { s.Title, Orders = s.Orders!.Select(o => o.Title).ToList() }).ToListAsync()).SelectMany(s => s.Orders).";
+
     public const string Distinct =
         "SharePoint does not leave out what is the same. Read only the columns that you need, and do it in memory: " +
         "(await query.Select(o => o.Stage).ToListAsync()).Distinct().";
@@ -91,6 +95,7 @@ internal static class UnsupportedOperators
 
             // .NET 8 has neither the left nor the right one, so their names are texts.
             nameof(Queryable.Join) or nameof(Queryable.GroupJoin) or "LeftJoin" or "RightJoin" => Join,
+            nameof(Queryable.SelectMany) => SelectMany,
             nameof(Queryable.Distinct) => Distinct,
             _ => null,
         };

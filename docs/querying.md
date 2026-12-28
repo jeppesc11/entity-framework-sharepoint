@@ -102,8 +102,8 @@ SharePoint goes by the name, or by what the lookup shows.
 ### Instead of the LINQ methods Join, GroupBy, Count and Skip
 
 The compiler refuses the common ones (CS0619), and says what to write instead: `Join`, `LeftJoin`, `RightJoin`, `GroupJoin`, `GroupBy`, `Count`, `Sum`, `Max`, `Min`, `Average`,
-`Skip`, `ElementAt`, `Last`, `All`, `Contains` and `Distinct`, and Entity Framework Core's own, such as `AsNoTracking`, `TagWith`, `ForEachAsync`, `ExecuteUpdate`,
-`ExecuteDelete` and `Include("Customer")`. After another, such as `SkipWhile`, `ToListAsync` does not compile: its type arguments cannot be inferred (CS0411), or it is not
+`Skip`, `ElementAt`, `Last`, `All`, `Contains`, `Distinct` and `SelectMany`, and Entity Framework Core's own, such as `AsNoTracking`, `TagWith`, `ForEachAsync`,
+`ExecuteUpdate`, `ExecuteDelete` and `Include("Customer")`. After another, such as `SkipWhile`, `ToListAsync` does not compile: its type arguments cannot be inferred (CS0411), or it is not
 found (CS1061). On .NET 10, the error may name `AsyncEnumerable.ToListAsync`.
 
 If you write one of the asynchronous ones yourself, such as a `CountAsync` that counts in memory, have it take an `IListQueryable<T>`: the compiler then uses yours. If it takes an
@@ -127,6 +127,9 @@ only need to know whether there is one, use `AnyAsync`. It fetches nothing that 
 order](#the-limits) would be refused.
 
 **Last**: order it the other way, and take the first: `context.Orders.OrderByDescending(o => o.Id).FirstOrDefaultAsync()`.
+
+**SelectMany**, which a second `from` is too: read the items with what they hold, as in `Select(s => new { s.Title, Orders = s.Orders!.Select(o => o.Title).ToList() })`, and
+spread that out in memory, after `ToListAsync`.
 
 **Skip**: go on from the last item you have. In the order of the id:
 

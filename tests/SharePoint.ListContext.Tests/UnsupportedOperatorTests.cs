@@ -74,6 +74,11 @@ public sealed class UnsupportedOperatorTests
                     "await orders.GroupJoin(context.Customers, o => o.CustomerId, c => (int?)c.Id, (o, all) => new { o.Stage, Count = all.Count() }).ToListAsync()",
                     "orders.GroupJoin(context.Customers, o => o.Stage, c => c.City, (o, all) => o, StringComparer.Ordinal)",
                     "from o in orders join c in context.Customers on o.CustomerId equals c.Id into all from c in all.DefaultIfEmpty() select new { o.Id, c.City }"]),
+                ("SelectMany(s => s.Orders)", ["await context.Customers.SelectMany(c => c.Orders!).ToListAsync()", "context.Customers.SelectMany((c, i) => c.Orders!)",
+                    "context.Customers.SelectMany(c => c.Orders!, (c, o) => new { c.City, o.Stage })", "context.Customers.SelectMany((c, i) => c.Orders!, (c, o) => o.Stage)",
+                    "await (from c in context.Customers from o in c.Orders! select new { c.City, o.Stage }).ToListAsync()",
+                    "await (from c in context.Customers from o in c.Orders! where o.Total > 1 orderby o.Id select o).ToListAsync()",
+                    "from o in orders from c in context.Customers select new { o.Stage, c.City }"]),
                 ("Distinct(", ["orders.Distinct()", "orders.Distinct(EqualityComparer<Order>.Default)", "await orders.Select(o => o.Stage).Distinct().ToListAsync()"]),
                 ("Nothing is tracked", ["orders.AsNoTracking()", "await context.Orders.AsNoTracking().Where(o => o.Id > 1).ToListAsync()",
                     "orders.AsNoTrackingWithIdentityResolution()"]),
@@ -165,6 +170,7 @@ public sealed class UnsupportedOperatorTests
                 var customerIds = await context.Customers.Select(c => c.Id).ToListAsync();
                 var theirs = await query.Where(o => customerIds.Contains(o.CustomerId!.Value)).ToListAsync();
                 var fourth = (await query.OrderBy(o => o.Id).Take(index + 1).ToListAsync()).ElementAtOrDefault(index);
+                var spread = (await context.Customers.Select(s => new { s.City, Orders = s.Orders!.Select(o => o.Stage).ToList() }).ToListAsync()).SelectMany(s => s.Orders);
                 var asSet = (await query.Select(o => o.Stage).ToListAsync()).ToHashSet();
                 await foreach (var order in query.AsAsyncEnumerable())
                 {
@@ -280,6 +286,8 @@ public sealed class UnsupportedOperatorTests
         { "Include(o => o.Customer)", q => q.RightJoin(q, r => r.Id, r => r.Budget, (_, r) => r) },
 #endif
         { "Distinct(", q => q.Select(r => r.Title).Distinct() },
+        { "SelectMany(s => s.Orders)", q => q.SelectMany(r => r.Title!) },
+        { "SelectMany(s => s.Orders)", q => from r in q from other in q select new { r.Title, Other = other.Title } },
     };
 
     [Theory]
@@ -370,6 +378,7 @@ public sealed class UnsupportedOperatorTests
             {
                 public int Id { get; set; }
                 public string? City { get; set; }
+                public List<Order>? Orders { get; set; }
             }
 
             public class SalesContext(ListContextOptions options) : ListContext(options)
