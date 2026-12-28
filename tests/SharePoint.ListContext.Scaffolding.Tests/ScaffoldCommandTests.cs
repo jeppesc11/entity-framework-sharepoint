@@ -606,6 +606,43 @@ public sealed class ScaffoldCommandTests : IDisposable
         Assert.Contains(BrowserSignIn.RegisterAppCommand("contoso.onmicrosoft.com"), _output.ToString());
     }
 
+    /// <summary>As NuGet has it, so that it can be put in a tool manifest: without the commit that the assembly was built from.</summary>
+    [Theory]
+    [InlineData("--version")]
+    [InlineData("scaffold", "--version")]
+    public async Task Version_prints_the_version_and_nothing_else(params string[] arguments)
+    {
+        Assert.Equal(0, await RunAsync(arguments));
+
+        var version = Assert.Single(Lines(_output));
+        Assert.Matches(@"^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$", version);
+        Assert.StartsWith(typeof(ScaffoldCommand).Assembly.GetName().Version!.ToString(3), version);
+        Assert.Equal("", _error.ToString());
+    }
+
+    /// <summary>What was typed is not repeated: it may be a secret, as any other argument may.</summary>
+    [Theory]
+    [InlineData("hunter2")]
+    [InlineData("hunter2", "scaffold")]
+    [InlineData("Scaffold", "--context", "hunter2")]
+    [InlineData("--site", "Sales=https://contoso.sharepoint.com/sites/hunter2")]
+    public async Task A_command_that_the_tool_does_not_know_is_an_error_that_says_which_there_is(params string[] arguments)
+    {
+        Assert.Equal(1, await RunAsync(arguments));
+
+        Assert.Equal($"error: The only command is scaffold, as in dotnet listcontext scaffold. Pass --help to see its options.{Environment.NewLine}", _error.ToString());
+        Assert.Equal("", _output.ToString());
+    }
+
+    [Fact]
+    public async Task No_command_at_all_prints_the_help_as_an_error()
+    {
+        Assert.Equal(1, await RunAsync([]));
+
+        Assert.Contains("Usage: dotnet listcontext scaffold", _error.ToString());
+        Assert.Equal("", _output.ToString());
+    }
+
     private Task<int> RunAsync(string[] arguments) =>
         ScaffoldCommand.RunAsync(arguments, _output, _error, name => _variables.GetValueOrDefault(name), signIn =>
         {
