@@ -486,6 +486,93 @@ public sealed class ChangesOfOneObjectTests
         return (gateway, list, new OrdersContext(new ListContextOptions().BindSiteRole("CustomerSite", new Uri(SiteUrl)).UseGateway(gateway)));
     }
 
+    /// <summary>
+    /// The first Update was made of what the object was read as. Once that is outdated, and the object has got the new version to save one column of it, the others would overwrite
+    /// what somebody else has saved, and the version would let them pass. So it is after every save that did not save the Update, whatever stopped it.
+    /// </summary>
+    [Theory]
+    [InlineData("a Version Conflict", true)]
+    [InlineData("a Version Conflict", false)]
+    [InlineData("a refusal of SharePoint's", true)]
+    [InlineData("a refusal of the library's", true)]
+    [InlineData("a batch that never left", true)]
+    public async Task An_Update_that_was_not_saved_is_not_one_with_another_once_the_object_is_outdated(string why, bool hasNewVersion)
+    {
+        var (gateway, list, _) = Fake();
+        await using var context = new VersionedOrdersContext(new ListContextOptions().BindSiteRole("CustomerSite", new Uri(SiteUrl)).UseGateway(gateway));
+        var order = (await context.Orders.FindAsync(5))!;
+        var wrong = new VersionedOrder { Id = 6 };
+        order.Stage = "Closed";
+        context.Orders.Update(order);
+        if (why == "a batch that never left")
+        {
+            gateway.OnWriteBatch = _ => throw new WriteBatchNotSentException(new HttpRequestException("No connection."));
+        }
+        else if (why == "a refusal of SharePoint's")
+        {
+            list.RefusesChange = _ => new SharePointError(400, null, "Refused.");
+        }
+        else if (why == "a refusal of the library's")
+        {
+            context.Orders.Update(wrong);
+        }
+        else
+        {
+            list.ChangeElsewhere(5, ("Title", "Tables"));
+        }
+
+        await Assert.ThrowsAnyAsync<Exception>(() => context.SaveChangesAsync());
+        (list.RefusesChange, gateway.OnWriteBatch) = (null, null);
+        context.DiscardPendingChange(wrong);
+        if (why != "a Version Conflict")
+        {
+            list.ChangeElsewhere(5, ("Title", "Tables"));
+        }
+
+        if (hasNewVersion)
+        {
+            order.Version = 2;
+        }
+
+        context.Orders.Update(order, o => o.Stage);
+        var batches = gateway.WriteBatches.Count();
+        var error = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
+
+        Assert.Contains(
+            (why == "a Version Conflict" ? "The first was refused as a Version Conflict" : "A save has tried the first, and the object has got another Item Version since") +
+            ", so what the first writes may be outdated. ",
+            error.Message);
+        Assert.Contains("DiscardPendingChange(entity) drops all that is registered for the object: call it, ", error.Message);
+        await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync()); // The refusal leaves them two.
+        Assert.Equal(batches, gateway.WriteBatches.Count());
+
+        context.DiscardPendingChange(order);
+        order.Version = 2;
+        context.Orders.Update(order, o => o.Stage);
+        await context.SaveChangesAsync();
+        Assert.Equal(("Tables", "Closed"), (list.Rows[0].Values["Title"], list.Rows[0].Values["Stage"]));
+    }
+
+    /// <summary>It goes by no version, and is to be written whatever the item holds by now.</summary>
+    [Fact]
+    public async Task An_overwrite_that_was_not_saved_is_one_with_another_whatever_version_the_object_has()
+    {
+        var (gateway, list, _) = Fake();
+        await using var context = new VersionedOrdersContext(new ListContextOptions().BindSiteRole("CustomerSite", new Uri(SiteUrl)).UseGateway(gateway));
+        var order = (await context.Orders.FindAsync(5))!;
+        (order.Title, order.Stage) = ("Benches", "Closed");
+        context.Orders.Update(order, o => o.Title, overwrite: true);
+        list.RefusesChange = _ => new SharePointError(400, null, "Refused.");
+        await Assert.ThrowsAsync<SaveChangesException>(() => context.SaveChangesAsync());
+        list.RefusesChange = null;
+
+        order.Version = 2;
+        context.Orders.Update(order, o => o.Stage, overwrite: true);
+
+        Assert.Equal(1, await context.SaveChangesAsync());
+        Assert.Equal("""{"Title":"Benches","Stage":"Closed"}""", Sent(gateway).Last().Body);
+    }
+
     /// <summary>The id is read when the save runs, like all that an object holds, so one change would be left, for the last of the items, and nobody told of the others.</summary>
     [Theory]
     [InlineData(false)]
@@ -559,6 +646,23 @@ public sealed class ChangesOfOneObjectTests
         Assert.Equal(1, await context.SaveChangesAsync());
         Assert.Equal("""{"Title":"Benches","Stage":"Closed"}""", Sent(gateway).Last().Body);
         Assert.Equal(("Benches", "Closed"), (list.Rows[fromASave ? 3 : 0].Values["Title"], list.Rows[fromASave ? 3 : 0].Values["Stage"]));
+    }
+
+    /// <summary>An order that carries its version.</summary>
+    public sealed class VersionedOrder
+    {
+        public int Id { get; set; }
+        public string? Title { get; set; }
+        public string? Stage { get; set; }
+        public int? Version { get; set; }
+    }
+
+    private sealed class VersionedOrdersContext(ListContextOptions options) : ListContext(options)
+    {
+        public ListSet<VersionedOrder> Orders { get; set; } = null!;
+
+        protected override void OnModelCreating(ListModelBuilder model) =>
+            model.Entity<VersionedOrder>().ToList("Lists/Orders").InSiteRole("CustomerSite").HasVersion(o => o.Version);
     }
 
     /// <summary>Two orders that hold the same are equal, as two of a record are.</summary>

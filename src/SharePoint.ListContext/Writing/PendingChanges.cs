@@ -71,6 +71,7 @@ internal sealed class PendingChanges
 
             _saving = true;
             _begun.AddRange(_changes);
+            _begun.ForEach(change => change.Try());
             Clear();
             return [.. _begun];
         }

@@ -35,18 +35,52 @@ internal sealed class PendingChange(ChangeKind kind, object entity, EntityModel 
     /// </summary>
     public bool OutcomeUnknown { get; set; }
 
+    /// <summary>SharePoint refused it as a Version Conflict: what it writes was made of what the item held before somebody else changed it.</summary>
+    public bool IsOutdated { get; set; }
+
+    /// <summary>What the Entity's version property held when a save first tried the change; <c>null</c> if none has, or the Entity holds no version.</summary>
+    private int? TriedWith { get; set; }
+
+    private int? HeldVersion => Model.VersionProperty?.GetValue(Entity) is int held and > 0 ? held : null;
+
     /// <summary>The id that the Entity had when the change was registered, or the later of two that are one; <c>null</c> if it had none.</summary>
     private int? RegisteredId { get; init; } = model.IdOf(entity) is > 0 and var id ? id : null;
 
     /// <summary>
     /// This Update and a later one of the same Entity instance as one change, which writes the columns of both; <c>null</c> if they are two. They are if only one
     /// overwrites, if they are for two Lists, since the instance is registered as two Entities, if it named another item then, or if SharePoint may have carried out this one.
+    /// They also are if a save did not save this one, and the instance is outdated since: with the new version that it got for the later one, SharePoint would take the columns of
+    /// this one too, over what somebody else saved.
     /// </summary>
     public PendingChange? And(PendingChange later) =>
         Kind == ChangeKind.Update && later.Kind == ChangeKind.Update && !OutcomeUnknown && Model == later.Model && Overwrites == later.Overwrites
-            && (RegisteredId is null || RegisteredId == later.RegisteredId)
-            ? new PendingChange(Kind, Entity, Model, Columns.And(later.Columns)) { Overwrites = Overwrites, RegisteredId = later.RegisteredId }
+            && (RegisteredId is null || RegisteredId == later.RegisteredId) && WhyOutdated is null
+            ? new PendingChange(Kind, Entity, Model, Columns.And(later.Columns)) { Overwrites = Overwrites, RegisteredId = later.RegisteredId, TriedWith = TriedWith }
             : null;
+
+    /// <summary>A save begins that is to send the change.</summary>
+    public void Try() => TriedWith ??= HeldVersion;
+
+    /// <summary>Why the change may write what is outdated, over what somebody else saved; <c>null</c> if it does not, or is meant to, as an overwrite is.</summary>
+    private string? WhyOutdated
+    {
+        get
+        {
+            if (Overwrites)
+            {
+                return null;
+            }
+
+            if (IsOutdated)
+            {
+                return "The first was refused as a Version Conflict, so what the first writes may be outdated";
+            }
+
+            return TriedWith is { } version && version != HeldVersion
+                ? "A save has tried the first, and the object has got another Item Version since, so what the first writes may be outdated"
+                : null;
+        }
+    }
 
     /// <summary>
     /// Whether this is a Remove that takes back an earlier Add of the same Entity instance: not if that is for another List, nor if SharePoint may have carried it out, nor if the
@@ -59,7 +93,7 @@ internal sealed class PendingChange(ChangeKind kind, object entity, EntityModel 
     public string? WhyApart(PendingChange later)
     {
         return RegisteredId == later.RegisteredId
-            ? null
+            ? WhyOutdated
             : $"It had {IdOf(this)} at the first and {IdOf(later)} at the second, and one object is one item, so make a new object for each item";
 
         static string IdOf(PendingChange change) => change.RegisteredId is { } id ? $"the id {id}" : "no id";

@@ -167,6 +167,7 @@ internal sealed class SiteSaver(ListContext context, Uri site, IReadOnlyList<IRe
 
             case WriteResponse.Failed { Error: var error }:
                 _outcomes[planned] = planned.Result(ChangeOutcome.Failed, error);
+                planned.Change.IsOutdated = error.IsVersionConflict;
                 if (!error.IsVersionConflict)
                 {
                     // Whatever SharePoint says, the List may have been made again. The next save goes to the new one. This one does not start over: its changes name items by

@@ -200,7 +200,7 @@ catch (SaveChangesException failure)
 change, as `change.ToString()` gives it: they have the id of the item, and SharePoint's status and code. Print `Error.Message` on its own, as above, where such values may go.
 
 Either way, what was not saved stays registered, and the next save tries it again. Correct it, drop it with `context.DiscardPendingChange(entity)`, or go on with a new context.
-If you update the object again, that is one change with the update that is still registered. `DiscardPendingChange` drops all that is registered for the object: to keep one of
+If you update the object again, that is one change with the update that is still registered, unless [somebody else was faster](#when-somebody-else-was-faster). `DiscardPendingChange` drops all that is registered for the object: to keep one of
 two changes, register that one again.
 
 **If a Site cannot be opened, nothing is sent, also not to the other Sites of the save.** The first save on a Site opens it, unless a query has, and that fails when nobody can
@@ -273,6 +273,9 @@ catch (SaveChangesException failure) when (failure.Changes.Any(c => c.IsVersionC
     }
 }
 ```
+
+**Drop the update that was refused, also if you go on with the same object** and give it the [version](#an-edit-form) that the item has now. It may write what is outdated, over what somebody else
+saved, so a second update beside it is refused.
 
 ### An edit form
 
