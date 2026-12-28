@@ -32,6 +32,14 @@ internal static class ConditionLimit
         "from the first day to the last, as in o.Due >= first && o.Due <= last, and leave out in memory those that you do not want, or ask for fewer days at a time.";
 
     /// <summary>
+    /// What to write instead where it is the values that a column with several is asked for one of. A <c>Contains</c> on a collection of them is there already, but only one such
+    /// <c>In</c> may be sent, and only beside conditions that must all hold (<see cref="CamlWhere"/>).
+    /// </summary>
+    private static string InsteadOfSeveral(string column) =>
+        $"Most are values that column '{column}', which holds several, is asked for one of. Each is a condition: of choices always, and of ids beside ||, beside a condition on " +
+        $"another related item, or where a related item is asked for one of more than {CamlWhere.MaxInValues}. Ask for fewer values at a time, or for the ids in a query of their own.";
+
+    /// <summary>
     /// Refuses a filter that has too many conditions already as it is translated, before anything is sent for it, and before anything goes down into those that
     /// are nested in each other, which would use up the stack.
     /// </summary>
@@ -51,7 +59,7 @@ internal static class ConditionLimit
     {
         if (ConditionsIn(step.Caml) is > Most and var conditions)
         {
-            throw Passed(step.Entity, conditions, InsteadOf(step.Caml, conditions));
+            throw Passed(step.Entity, conditions, InsteadOf(step.Entity, step.Caml, conditions));
         }
     }
 
@@ -62,7 +70,7 @@ internal static class ConditionLimit
         PnPCoreQueryRefusals.IsOfTheQuery(error) && ConditionsIn(caml) is > Few and var conditions
             ? new NotSupportedException(
                 $"SharePoint refused a query on List {step.List} on Site {step.Site} (Entity '{step.Entity.Name}'). It has {conditions} conditions, which may be more than " +
-                $"SharePoint takes. {InsteadOf(caml, conditions)} SharePoint's own error is the inner exception.",
+                $"SharePoint takes. {InsteadOf(step.Entity, caml, conditions)} SharePoint's own error is the inner exception.",
                 error)
             : null;
 
@@ -70,7 +78,20 @@ internal static class ConditionLimit
     private static int ConditionsIn(string caml) => XElement.Parse(caml).Descendants("Where").Descendants("FieldRef").Count();
 
     /// <summary>What to write instead of a request with many conditions, by what most of them are.</summary>
-    private static string InsteadOf(string caml, int conditions) => 2 * RangesIn(caml) > conditions / 2 ? InsteadOfDays : Instead;
+    private static string InsteadOf(EntityModel entity, string caml, int conditions) =>
+        2 * RangesIn(caml) > conditions / 2 ? InsteadOfDays
+        : SeveralAskedForOneOf(entity, caml, conditions) is { } column ? InsteadOfSeveral(column)
+        : Instead;
+
+    /// <summary>The column with several values that more than half of the conditions ask for one; <c>null</c> for none.</summary>
+    private static string? SeveralAskedForOneOf(EntityModel entity, string caml, int conditions) =>
+        XElement.Parse(caml).Descendants("Where").Descendants("Eq").Elements("FieldRef").Select(field => field.Attribute("Name")!.Value)
+            .GroupBy(name => name)
+            .FirstOrDefault(asked => asked.Count() > conditions / 2 && HoldsSeveral(entity, asked.Key))?.Key;
+
+    private static bool HoldsSeveral(EntityModel entity, string columnName) =>
+        entity.Lookups.Any(lookup => lookup.HoldsSeveral && lookup.LookupColumn == columnName)
+        || entity.Columns.Any(column => column.ColumnName == columnName && (PropertyTypes.IsTextList(column.Property.PropertyType) || PropertyTypes.IsIdList(column.Property.PropertyType)));
 
     /// <summary>How often a request asks for the time from one instant up to another, which is how it asks for days (<see cref="SchemaTypes"/>).</summary>
     private static int RangesIn(string caml) =>
