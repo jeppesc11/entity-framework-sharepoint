@@ -38,7 +38,7 @@ internal static class CamlView
         int? take = null) =>
         new XElement("View",
             scope,
-            Query(CamlWhere.Both(filter is null ? null : CamlWhere.Condition(filter, areKeysOfSeveral), keys), orderings ?? []),
+            Query(CamlWhere.NotTooDeep(CamlWhere.Both(filter is null ? null : CamlWhere.Condition(filter, areKeysOfSeveral), keys)), orderings ?? []),
             ViewFields(fields, filter),
             CamlJoins.Render(joins ?? []),
             CamlPaging.RowLimit(take)).ToString(SaveOptions.DisableFormatting);

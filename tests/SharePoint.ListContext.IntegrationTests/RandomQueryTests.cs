@@ -1,6 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
 using PnP.Core.Model.SharePoint;
 using PnP.Core.Services;
+using SharePoint.Lists.Gateway;
 using SharePoint.Lists.Modeling;
 using SharePoint.Lists.Tests.RandomQueries;
 
@@ -32,11 +33,18 @@ public sealed class RandomQueryTests(CrossSites sites) : IAsyncLifetime
             context.Model,
             new Random(1),
             versionOf: (items, entity, original) => entity.Lookups.All(lookup => items.IdsIn(original, lookup).Count == 0) ? 1 : 2,
-            someAreGone: true);
+            someAreGone: true,
+            namesPeople: false);
         using (var agency = await _tenant.PnPContextAsync(sites.Customer1))
         using (var hub = await _tenant.PnPContextAsync(sites.Hub))
         {
-            await AddItemsAsync(items, await AddListsAsync(context.Model, siteRole => siteRole == "Hub" ? hub : agency));
+            var zones = new Dictionary<string, SiteTimeZone>();
+            foreach (var siteRole in context.Model.Entities.Select(entity => entity.SiteRole).Distinct())
+            {
+                zones[siteRole] = await context.Gateway.GetTimeZoneAsync(context.SiteFor(siteRole), CancellationToken.None);
+            }
+
+            await AddItemsAsync(items, await AddListsAsync(context.Model, siteRole => siteRole == "Hub" ? hub : agency), zones);
         }
 
         await context.ValidateModelAsync();
@@ -78,16 +86,21 @@ public sealed class RandomQueryTests(CrossSites sites) : IAsyncLifetime
             FieldType.Text => list.Fields.AddTextAsync(column.ColumnName, new FieldTextOptions()),
             FieldType.Choice => list.Fields.AddChoiceAsync(column.ColumnName, new FieldChoiceOptions { Choices = ["Any"], FillInChoice = true }),
             FieldType.Boolean => list.Fields.AddBooleanAsync(column.ColumnName, new FieldBooleanOptions()),
-            FieldType.DateTime => list.Fields.AddDateTimeAsync(column.ColumnName, new FieldDateTimeOptions { DisplayFormat = DateTimeFieldFormatType.DateTime }),
+            FieldType.MultiChoice => list.Fields.AddChoiceMultiAsync(column.ColumnName, new FieldChoiceMultiOptions { Choices = ["Any"], FillInChoice = true }),
+            FieldType.DateTime => list.Fields.AddDateTimeAsync(
+                column.ColumnName,
+                new FieldDateTimeOptions { DisplayFormat = PropertyTypes.IsDay(column.Property.PropertyType) ? DateTimeFieldFormatType.DateOnly : DateTimeFieldFormatType.DateTime }),
             FieldType.URL => list.Fields.AddUrlAsync(column.ColumnName, new FieldUrlOptions { DisplayFormat = UrlFieldFormatType.Hyperlink }),
             FieldType.Currency => list.Fields.AddCurrencyAsync(column.ColumnName, new FieldCurrencyOptions()),
             FieldType.Calculated => list.Fields.AddCalculatedAsync(column.ColumnName, new FieldCalculatedOptions { Formula = AgencyContext.LabelFormula, OutputType = FieldType.Text }),
+
+            FieldType.User when PropertyTypes.IsIdList(column.Property.PropertyType) => list.Fields.AddUserMultiAsync(column.ColumnName, new FieldUserOptions()),
 
             // The ids of people too, who are made up.
             _ => list.Fields.AddNumberAsync(column.ColumnName, new FieldNumberOptions()),
         };
 
-    private static async Task AddItemsAsync(RandomItems items, IReadOnlyDictionary<EntityModel, IList> lists)
+    private static async Task AddItemsAsync(RandomItems items, IReadOnlyDictionary<EntityModel, IList> lists, IReadOnlyDictionary<string, SiteTimeZone> zones)
     {
         var added = new List<(EntityModel Entity, object Original, IListItem Item)>();
         foreach (var (entity, list) in lists)
@@ -95,7 +108,8 @@ public sealed class RandomQueryTests(CrossSites sites) : IAsyncLifetime
             foreach (var original in items.Of(entity))
             {
                 var values = RandomItems.OwnColumnsOf(entity).Where(column => RandomItems.TypeOf(column) is not FieldType.Calculated)
-                    .ToDictionary(column => column.ColumnName, column => Written(column.Property.GetValue(original)));
+                    .Where(column => !PropertyTypes.IsIdList(column.Property.PropertyType)) // It names nobody.
+                    .ToDictionary(column => column.ColumnName, column => Written(column.Property.GetValue(original), zones[entity.SiteRole]));
                 added.Add((entity, original, await list.Items.AddBatchAsync(values.Where(value => value.Value is not null).ToDictionary(value => value.Key, value => value.Value!))));
             }
 
@@ -140,10 +154,11 @@ public sealed class RandomQueryTests(CrossSites sites) : IAsyncLifetime
     }
 
     /// <summary>A value as PnP.Core writes it.</summary>
-    private static object? Written(object? value) =>
+    private static object? Written(object? value, SiteTimeZone zone) =>
         value switch
         {
             Enum choice => choice.ToString(),
+            DateOnly day => zone.StartOf(day),
             decimal amount => (double)amount,
             HyperlinkValue link => new FieldUrlValue(link.Url, link.Description),
             _ => value,

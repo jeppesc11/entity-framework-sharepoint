@@ -31,7 +31,7 @@ internal sealed class ListQueryProvider(ListContext context) : IQueryProvider
     /// planning may then load List metadata, never items.
     /// </summary>
     public async Task<QueryPlan> PlanAsync(Expression expression, CancellationToken cancellationToken) =>
-        await QueryPlanner.PlanAsync(Translate(expression), context, cancellationToken).ConfigureAwait(false);
+        await QueryPlanner.PlanAsync(Translate(expression), context, isToRun: false, cancellationToken).ConfigureAwait(false);
 
     public async Task<List<TEntity>> ToListAsync<TEntity>(Expression expression, CancellationToken cancellationToken) =>
         (await RunAsync<TEntity>(expression, cancellationToken).ConfigureAwait(false)).Entities;

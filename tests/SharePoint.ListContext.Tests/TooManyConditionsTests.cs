@@ -2,6 +2,7 @@ using System.Linq.Expressions;
 using System.Net;
 using System.Xml.Linq;
 using PnP.Core;
+using PnP.Core.Model.SharePoint;
 
 namespace SharePoint.Lists.Tests;
 
@@ -145,8 +146,9 @@ public sealed class TooManyConditionsTests
         await rest.ToListAsync();
         await AssertRefusedAsync(rest.Where(p => p.Id > 1), conditions: 501);
         await AssertRefusedAsync(few.Where(p => titles.Contains(p.Title!) && p.Id > 1), conditions: 501); // One for each 500 titles.
-        await AssertRefusedAsync(context.Products.Where(p => p.Title == "a" || p.CategoryIds!.Any(id => ids.Contains(id))), conditions: 601);
-        await AssertRefusedAsync(context.Products.Where(p => p.Supplier!.Title == "a" && p.Id > 1 && (p.Title == "a" || p.CategoryIds!.Any(id => ids.Contains(id)))), conditions: 603);
+        await AssertRefusedAsync(context.Products.Where(p => p.Title == "a" || p.CategoryIds!.Any(id => ids.Contains(id))), conditions: 601, insteadOf: "ProductCategories");
+        await AssertRefusedAsync(
+            context.Products.Where(p => p.Supplier!.Title == "a" && p.Id > 1 && (p.Title == "a" || p.CategoryIds!.Any(id => ids.Contains(id)))), conditions: 603, insteadOf: "ProductCategories");
 
         Assert.Single(gateway.CamlRequests);
     }
@@ -159,9 +161,60 @@ public sealed class TooManyConditionsTests
         await using var context = Catalog.Context(gateway);
         var ids = Enumerable.Range(1, 600).ToList();
 
-        await AssertRefusedAsync(context.Products.Where(p => p.Categories!.Any(c => c.Title == "a") && p.CategoryIds!.Any(id => ids.Contains(id))), conditions: 601);
+        await AssertRefusedAsync(context.Products.Where(p => p.Categories!.Any(c => c.Title == "a") && p.CategoryIds!.Any(id => ids.Contains(id))), conditions: 601, insteadOf: "ProductCategories");
 
         Assert.Empty(gateway.CamlRequests);
+    }
+
+    /// <summary>To use Contains on the values, as is advised for others, is what the filter does already.</summary>
+    [Fact]
+    public async Task For_one_of_many_ids_of_a_related_item_or_of_many_choices_the_error_does_not_advise_what_is_written()
+    {
+        var gateway = new FakeSharePointGateway();
+        gateway.AddList(Relations.CustomerSiteUrl, "Lists/Bundles").Column("Parts", FieldType.Lookup, allowsMultipleValues: true)
+            .Column("Colors", FieldType.MultiChoice);
+        gateway.AddList(Relations.CustomerSiteUrl, "Lists/Lines").Column("Bundle", FieldType.Lookup);
+        await using var context = new BundlesContext(new ListContextOptions().BindSiteRole("CustomerSite", new Uri(Relations.CustomerSiteUrl)).UseGateway(gateway));
+        var ids = Enumerable.Range(1, 600).ToList();
+        var colors = ids.Select(id => $"Color {id}").ToList();
+
+        Assert.Equal(2, (await context.Bundles.Where(b => b.PartsIds!.Any(id => ids.Contains(id))).ToQueryPlanAsync()).ExpectedRequests);
+        await AssertRefusedAsync(context.Lines.Where(l => l.Bundle!.PartsIds!.Any(id => ids.Contains(id))), conditions: 600, insteadOf: "Parts");
+        await AssertRefusedAsync(context.Bundles.Where(b => b.Colors!.Any(color => colors.Contains(color))), conditions: 600, insteadOf: "Colors");
+        Assert.Empty(gateway.CamlRequests);
+    }
+
+    private sealed class Part
+    {
+        public int Id { get; set; }
+    }
+
+    private sealed class Bundle
+    {
+        public int Id { get; set; }
+        public List<int>? PartsIds { get; set; }
+        public List<Part>? Parts { get; set; }
+        public IReadOnlyList<string>? Colors { get; set; }
+    }
+
+    private sealed class Line
+    {
+        public int Id { get; set; }
+        public int? BundleId { get; set; }
+        public Bundle? Bundle { get; set; }
+    }
+
+    private sealed class BundlesContext(ListContextOptions options) : ListContext(options)
+    {
+        public ListSet<Bundle> Bundles { get; set; } = null!;
+        public ListSet<Line> Lines { get; set; } = null!;
+
+        protected override void OnModelCreating(ListModelBuilder model)
+        {
+            model.Entity<Part>().ToList("Lists/Parts").InSiteRole("CustomerSite");
+            model.Entity<Bundle>().ToList("Lists/Bundles").InSiteRole("CustomerSite").HasMany(b => b.Parts).ViaLookup("Parts", b => b.PartsIds);
+            model.Entity<Line>().ToList("Lists/Lines").InSiteRole("CustomerSite").HasOne(l => l.Bundle).ViaLookup("Bundle", l => l.BundleId);
+        }
     }
 
     [Theory]
@@ -239,18 +292,29 @@ public sealed class TooManyConditionsTests
             Expression.Call(typeof(Enumerable), nameof(Enumerable.Any), [typeof(T)], Expression.Property(product, several), condition), product);
     }
 
-    private static Task AssertRefusedAsync<T>(IListQueryable<T> query, int conditions) => AssertRefusedAsync(() => query.ToListAsync(), conditions);
+    private static Task AssertRefusedAsync<T>(IListQueryable<T> query, int conditions, string? insteadOf = null) =>
+        AssertRefusedAsync(() => query.ToListAsync(), conditions, insteadOf);
 
     /// <summary>
     /// Checks that a query is refused with the number of its conditions and what to write instead, but without the filter, which would be as long. It runs on a thread pool
     /// thread, whose stack is no larger than an application has.
     /// </summary>
-    private static async Task AssertRefusedAsync(Func<Task> askAsync, int conditions)
+    /// <param name="askAsync">Runs the query.</param>
+    /// <param name="conditions">How many conditions it has.</param>
+    /// <param name="insteadOf">The column with several values that it asks for one of too many; <c>null</c> for any other query.</param>
+    private static async Task AssertRefusedAsync(Func<Task> askAsync, int conditions, string? insteadOf = null)
     {
         var error = await Assert.ThrowsAsync<NotSupportedException>(() => Task.Run(askAsync));
 
         Assert.Contains($" {conditions} conditions", error.Message);
         Assert.Contains("more than 500 is not sent", error.Message);
+        if (insteadOf is not null)
+        {
+            Assert.Contains($"Most are values that column '{insteadOf}', which holds several, is asked for one of", error.Message);
+            Assert.DoesNotContain("use Contains on a collection of the values", error.Message);
+            return;
+        }
+
         Assert.Contains("For \"one of these\", use Contains", error.Message);
         Assert.Contains("For \"none of these\", read the columns you need, and leave the items out in memory", error.Message);
         Assert.InRange(error.Message.Length, 0, 500);

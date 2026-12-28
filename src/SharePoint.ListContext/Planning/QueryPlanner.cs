@@ -32,18 +32,27 @@ internal sealed partial class QueryPlanner
     private readonly CancellationToken _cancellationToken;
     private readonly bool _allowIncrementalResults;
 
+    /// <summary>The schema of the List that an ordered query starts from; <c>null</c> for a query that is not, or if it is not known (<see cref="OrderedSchemaAsync"/>).</summary>
+    private readonly ListSchema? _orderedSchema;
+
     /// <summary>The steps after the query's own planned so far, in plan order.</summary>
     private readonly List<KeyedStep> _keyed = [];
 
-    private QueryPlanner(LogicalQuery query, ListContext context, CancellationToken cancellationToken)
+    private QueryPlanner(LogicalQuery query, ListContext context, ListSchema? orderedSchema, CancellationToken cancellationToken)
     {
         _query = query;
         _context = context;
+        _orderedSchema = orderedSchema;
         _cancellationToken = cancellationToken;
         _allowIncrementalResults = query.AllowIncrementalResults ?? context.AllowIncrementalResultsByDefault;
     }
 
-    public static async Task<QueryPlan> PlanAsync(LogicalQuery query, ListContext context, CancellationToken cancellationToken)
+    /// <summary>Plans a query.</summary>
+    /// <param name="query">The query.</param>
+    /// <param name="context">The List Context to run it in.</param>
+    /// <param name="isToRun">Whether it is about to run, or somebody only asks for its plan.</param>
+    /// <param name="cancellationToken">Cancels the metadata requests.</param>
+    public static async Task<QueryPlan> PlanAsync(LogicalQuery query, ListContext context, bool isToRun, CancellationToken cancellationToken)
     {
         // A Site that is not bound is told of first, also for a query that needs no request at all.
         var site = context.SiteFor(query.Root.SiteRole);
@@ -52,9 +61,32 @@ internal sealed partial class QueryPlanner
             return new QueryPlan(query.Root, query: null, keyed: []);
         }
 
-        await InvalidQueries.ThrowIfInvalidAsync(query, context, cancellationToken).ConfigureAwait(false);
+        var orderedSchema = await OrderedSchemaAsync(query, context, isToRun, cancellationToken).ConfigureAwait(false);
+        await InvalidQueries.ThrowIfInvalidAsync(query, orderedSchema, context, cancellationToken).ConfigureAwait(false);
         var includes = await WithoutLackingAsync(query.Includes, context, cancellationToken).ConfigureAwait(false);
-        return await new QueryPlanner(SharedItems.ReadAlike(query with { Includes = includes }), context, cancellationToken).PlanAsync(site).ConfigureAwait(false);
+        return await new QueryPlanner(SharedItems.ReadAlike(query with { Includes = includes }), context, orderedSchema, cancellationToken).PlanAsync(site).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The schema of the List that a query starts from, if it takes one to tell whether SharePoint can order it so, also where the order is left out; <c>null</c> if not, or if
+    /// the Site does not have the List, which the query says when it runs. A query that is about to run needs the schema anyway. Whoever only asks for the plan may do so
+    /// without a connection, as the application's own tests do, and gets it all the same: it then does not say what only the schema tells.
+    /// </summary>
+    private static async Task<ListSchema?> OrderedSchemaAsync(LogicalQuery query, ListContext context, bool isToRun, CancellationToken cancellationToken)
+    {
+        if (!RefusedOrder.MayBe(query.OrderingsSaid))
+        {
+            return null;
+        }
+
+        try
+        {
+            return (await context.Metadata.FindAsync(query.Root, cancellationToken).ConfigureAwait(false))?.Schema;
+        }
+        catch (Exception) when (!isToRun && !cancellationToken.IsCancellationRequested)
+        {
+            return null;
+        }
     }
 
     private async Task<QueryPlan> PlanAsync(Uri site)
@@ -69,9 +101,6 @@ internal sealed partial class QueryPlanner
         var plan = new QueryPlan(_query.Root, query, await WithinThresholdAsync(_keyed).ConfigureAwait(false))
         {
             Projection = Compile(_query),
-            OrderedByText = _query.Root.Columns
-                .Where(column => column.Property.PropertyType == typeof(string) && _query.Orderings.Any(ordering => ordering.ColumnName == column.ColumnName))
-                .ToList(),
         };
         foreach (var step in plan.Steps)
         {
@@ -97,24 +126,10 @@ internal sealed partial class QueryPlanner
             Joins = segment.Joins,
             Selection = _query.Selection,
             ShownApart = filter is null ? [] : ShownApart(filter),
-            RefusedOrder = await RefusedOrderAsync(filter, (requests as QueryRequests.PerWalkedKeys)?.Fetch).ConfigureAwait(false),
+            RefusedOrder = _orderedSchema is null
+                ? null
+                : RefusedOrder.Of(_query.Root, _query.Orderings, filter, (requests as QueryRequests.PerWalkedKeys)?.Fetch, _orderedSchema),
         };
-    }
-
-    /// <summary>
-    /// The query's order, if SharePoint will refuse it once the List is large. Only the List's schema tells. An application's own tests plan queries without a connection, and are to go on
-    /// doing so, so such a plan does not say. Nor does that of a List which the Site does not have: the query says so when it runs.
-    /// </summary>
-    private async Task<RefusedOrder?> RefusedOrderAsync(Filter? filter, KeyedFetch? keys)
-    {
-        if (!RefusedOrder.MayBe(_query.Orderings) || !_context.HasGateway)
-        {
-            return null;
-        }
-
-        return await _context.Metadata.FindAsync(_query.Root, _cancellationToken).ConfigureAwait(false) is { Schema: var schema }
-            ? RefusedOrder.Of(_query.Root, _query.Orderings, filter, keys, schema)
-            : null;
     }
 
     /// <summary>

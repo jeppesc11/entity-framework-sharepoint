@@ -98,6 +98,10 @@ public sealed class DayTests(CrossSites sites, ITestOutputHelper output) : IAsyn
             // Runs of days over each change of the clocks, each sent as one range, whose days are not in order here.
             DateOnly[] runs = [.. days.Skip(1).Where(d => d != new DateOnly(2026, 6, 15)).Reverse()];
             await SameAsync(d => runs.Contains(d.Day!.Value), d => d is { } day && runs.Contains(day));
+
+            // Each is three conditions, so they are some 500, which SharePoint takes nested in halves.
+            var many = Enumerable.Range(0, 165).Select(number => runs[0].AddDays(2 * number)).ToList();
+            await SameAsync(d => !many.Contains(d.Day!.Value), d => d is not { } day || !many.Contains(day));
             DateOnly?[] runsOrNone = [.. runs, null];
             await SameAsync(d => runsOrNone.Contains(d.Day), d => runsOrNone.Contains(d));
             Assert.Equal(

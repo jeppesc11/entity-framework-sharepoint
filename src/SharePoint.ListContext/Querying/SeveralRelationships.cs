@@ -22,8 +22,7 @@ internal static class SeveralRelationships
             : $"{item}.{navigation.Navigation.Name}!.{navigation.Referenced.IdProperty.Name}";
 
     /// <summary>
-    /// What to do instead: filter the List that the first of the Relationships leads to in a query of its own. It is also what to do where a Reverse Walk
-    /// across one Relationship finds too much for a query that is ordered.
+    /// What to do instead: filter the List that the first of the Relationships leads to in a query of its own.
     /// </summary>
     public static string Instead(Relationship first)
     {

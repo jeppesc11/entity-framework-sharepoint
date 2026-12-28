@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using PnP.Core.Model.SharePoint;
 using SharePoint.Lists.Gateway;
 using SharePoint.Lists.Metadata;
 using SharePoint.Lists.Modeling;
@@ -57,14 +56,7 @@ internal sealed class QueryRun(
             yield break;
         }
 
-        var (schema, reader, materializer) = await PrepareAsync(query, query.Selection).ConfigureAwait(false);
-
-        // SharePoint would give the items in no order, without an error (verified on a tenant).
-        if (plan.OrderedByText.FirstOrDefault(column => schema.FindColumn(column.ColumnName)?.Type is FieldType.Note) is { } lines)
-        {
-            throw QueryTranslator.LinesOrdering(plan.Root, lines);
-        }
-
+        var (reader, materializer) = await PrepareAsync(query, query.Selection).ConfigureAwait(false);
         var rounds = await RoundsAsync().ConfigureAwait(false);
         Func<SharePointRow, ItemPage, QueryItem> materialize = ReachesItsOwnItems(query) ? materializer.Resolve : materializer.Materialize;
         await foreach (var rows in RowsAsync(query, reader, camls).ConfigureAwait(false))
@@ -90,17 +82,18 @@ internal sealed class QueryRun(
         query.Requests switch
         {
             QueryRequests.PerIds perIds => perIds.Camls,
-            QueryRequests.PerWalkedKeys walked => CamlsFor([.. (await WalkAsync(walked.Walk).ConfigureAwait(false)).Union(walked.Known, KeyComparer.ButForCase)], walked, query),
+            QueryRequests.PerWalkedKeys walked => CamlsFor(await WalkAsync(walked.Walk).ConfigureAwait(false), walked, query),
             var one => [one.Caml],
         };
 
     /// <summary>
-    /// The CAML of the query for each chunk of the keys a Reverse Walk found. No keys, no request, unless the first chunk also
-    /// matches items that reference nothing.
+    /// The CAML of the query for each chunk of the keys a Reverse Walk found, and of those that the filter names. No keys, no request, unless the first
+    /// chunk also matches items that reference nothing.
     /// </summary>
-    private static List<string> CamlsFor(IReadOnlyList<object> keys, QueryRequests.PerWalkedKeys walked, QueryStep query)
+    private static List<string> CamlsFor(IReadOnlyList<object> found, QueryRequests.PerWalkedKeys walked, QueryStep query)
     {
-        var chunks = keys.Chunk(KeyedFetch.ChunkSize).ToList();
+        var keys = found.Union(walked.Known, KeyComparer.ButForCase).ToList();
+        var chunks = keys.Chunk(walked.Fetch.KeysPerRequest).ToList();
         if (chunks.Count == 0 && walked.Fetch.FirstChunkAlso is not null)
         {
             chunks.Add([]);
@@ -108,7 +101,7 @@ internal sealed class QueryRun(
 
         if (chunks.Count > 1 && walked.IsOrdered)
         {
-            throw OrderedAcrossChunks(walked.Walk, query, keys.Count);
+            throw OrderLimit.Passed(query.Entity, query.Site, walked, found.Count, named: keys.Count - found.Count);
         }
 
         return chunks.Select((chunk, i) => walked.Fetch.Caml(chunk, first: i == 0)).ToList();
@@ -135,20 +128,6 @@ internal sealed class QueryRun(
 
         object? KeyIn(SharePointRow row) => unsendable.LeaveOut(walk.KeyIn(row), walk.Entity, row.Id, walk.Relationship.ReferencedColumn);
     }
-
-    /// <summary>
-    /// The error for an ordered query whose Reverse Walk found more keys than one request carries: SharePoint orders
-    /// each request's items on its own, so the items of several chunks cannot come back in one order. Ids or keys that the filter names itself go in
-    /// one request, however many there are, but for those that a multi-value lookup holds (<see cref="IdChunks"/>).
-    /// </summary>
-    private static NotSupportedException OrderedAcrossChunks(ReverseWalkStep walk, QueryStep query, int keys) =>
-        new($"The query on List {query.List} on Site {query.Site} is ordered, but its filter across '{walk.Relationship}' has the library find the related items first, " +
-            $"and it found {keys} keys in List {walk.List} on Site {walk.Site}, more than the {KeyedFetch.ChunkSize} one request carries then. " +
-            "SharePoint orders the items of each request on its own, so the items of several cannot be returned in one order. " +
-            (walk.Relationship is MultiLookupRelationship
-                ? "Narrow the filter so it matches fewer related items, or remove OrderBy and order the items in memory."
-                : $"Instead, {SeveralRelationships.Instead(walk.Relationship)}: what a filter names itself goes in one request, in order, however much it is. " +
-                  "Or narrow the filter so it matches fewer related items."));
 
     /// <summary>
     /// Whether a navigation path of the query shares the instances of the items it starts from (<see cref="SharedItems"/>). Only then are those
@@ -199,7 +178,7 @@ internal sealed class QueryRun(
 
     private async Task<NavigationFiller> FillerAsync(KeyedStep step)
     {
-        var (_, reader, materializer) = await PrepareAsync(step, step.Selection).ConfigureAwait(false);
+        var (reader, materializer) = await PrepareAsync(step, step.Selection).ConfigureAwait(false);
         return step.Fills switch
         {
             FollowUp followUp => new FollowUpFiller(step, followUp, reader, materializer),
@@ -212,7 +191,7 @@ internal sealed class QueryRun(
     /// <summary>What a step needs to run: a reader of its List, and a materializer checked against the schema of every List it reads.</summary>
     /// <param name="step">The step.</param>
     /// <param name="selection">What its items are filled with.</param>
-    private async Task<(ListSchema Schema, StepReader Reader, Materializer Materializer)> PrepareAsync(QueryPlanStep step, Selection selection)
+    private async Task<(StepReader Reader, Materializer Materializer)> PrepareAsync(QueryPlanStep step, Selection selection)
     {
         var found = await ListOfAsync(step.Entity).ConfigureAwait(false);
         var readsDays = step.Entity.HasDays || step.Joins.Any(join => join.Relationship.Referenced.HasDays);
@@ -230,7 +209,7 @@ internal sealed class QueryRun(
             joined.Add(join.Path, from.AddJoin(join, referenced));
         }
 
-        return (found.Schema, new StepReader(gateway, step, found, _sent), materializer);
+        return (new StepReader(gateway, step, found, _sent), materializer);
     }
 
     private async Task<ListMetadata> ListOfAsync(EntityModel entity)

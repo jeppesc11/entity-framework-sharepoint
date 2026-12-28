@@ -273,7 +273,7 @@ public sealed class MissingAnswerTests
         var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.EnsureUsersAsync("CustomerSite", ["ann@contoso.com", "bo@contoso.com"]));
 
         Assert.StartsWith("Looking up users on Site https://contoso.sharepoint.com/sites/a failed: SharePoint's answer is missing", error.Message);
-        Assert.DoesNotContain("ann@", error.ToString());
+        Assert.DoesNotContain("ann@", error.ToString(), StringComparison.Ordinal);
     }
 
     private static string ListsAreUnanswered(int count, int of) =>

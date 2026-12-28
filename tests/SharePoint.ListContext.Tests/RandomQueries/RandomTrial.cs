@@ -96,6 +96,9 @@ internal sealed class RandomTrial : IAsyncDisposable
     /// <summary>Asks which items meet a condition, by their ids: nothing else is read, so there may be some that cannot be.</summary>
     public Task FindAsync() => OfRootAsync(nameof(FindAsync));
 
+    /// <summary>Asks the same of a condition with many parts on one lookup.</summary>
+    public Task FindOnOneLookupAsync() => OfRootAsync(nameof(FindOnOneLookupAsync));
+
     /// <summary>Asks whether there is an item, of a query that says more than the answer depends on. There may be some items that cannot be read.</summary>
     public Task AnyAsync() => OfRootAsync(nameof(AnyAsync));
 
@@ -105,12 +108,14 @@ internal sealed class RandomTrial : IAsyncDisposable
 
     /// <summary>Runs one of the methods below for the class of the Entity it queries, which only the seed tells.</summary>
     private Task OfRootAsync(string trial) =>
-        (Task)GetType().GetMethods(BindingFlags.NonPublic | BindingFlags.Instance).Single(method => method.Name == trial).MakeGenericMethod(_root.ClrType).Invoke(this, null)!;
+        (Task)GetType().GetMethods(BindingFlags.NonPublic | BindingFlags.Instance).Single(method => method.Name == trial && method.GetParameters().Length == 0).MakeGenericMethod(_root.ClrType).Invoke(this, null)!;
 
     private async Task QueryAsync<T>() where T : class
     {
+        var orderings = _query.Orderings(_root);
+        _query.MayHaveLongLists = orderings.Count > 0;
         var (asked, meant) = Filtered<T>();
-        var (orderings, included) = (_query.Orderings(_root), Paths());
+        var included = Paths();
         (asked, meant) = (asked.By(orderings), meant.By(orderings, IdOf, _items.Language));
         if (_random.Next(3) == 0)
         {
@@ -179,9 +184,21 @@ internal sealed class RandomTrial : IAsyncDisposable
         CheckLog?.Invoke(_root, items, [], []);
     }
 
-    private async Task FindAsync<T>() where T : class
+    private Task FindAsync<T>() where T : class
     {
-        var (asked, meant) = Filtered<T>();
+        _query.MayHaveLongLists = true;
+        return FindAsync(Filtered<T>());
+    }
+
+    private Task FindOnOneLookupAsync<T>() where T : class
+    {
+        _query.MayHaveLongLists = true;
+        return FindAsync(Filtered(_query.ConditionOnOneLookup<T>()));
+    }
+
+    private async Task FindAsync<T>((IListQueryable<T> Asked, IEnumerable<T> Meant) filtered) where T : class
+    {
+        var (asked, meant) = filtered;
         var item = Expression.Parameter(typeof(T), "x");
         var ids = asked.Select(Expression.Lambda<Func<T, int>>(Expression.Property(item, _root.IdProperty), item));
         if (await RefusesAsync(ids) || await FoundAsync(ids) is not { } found)
@@ -189,12 +206,14 @@ internal sealed class RandomTrial : IAsyncDisposable
             return;
         }
 
-        Assert.Equal(meant.Select(IdOf), found);
+        // Of several requests, the items come in the order of those. Each comes once.
+        Assert.Equal(meant.Select(IdOf), found.Order());
         CheckLog?.Invoke(_root, found.Count, [], []);
     }
 
     private async Task AnyAsync<T>() where T : class
     {
+        _query.MayHaveLongLists = true;
         var (asked, meant) = Filtered<T>();
         var query = Paths().Aggregate(asked.By(_query.Orderings(_root)), (query, path) => query.Include(path));
         if (await RefusesAsync(query))
@@ -212,15 +231,13 @@ internal sealed class RandomTrial : IAsyncDisposable
     /// <summary>A query on the Entity, mostly with a condition, and what it means in memory.</summary>
     private (IListQueryable<T> Asked, IEnumerable<T> Meant) Filtered<T>() where T : class
     {
-        var (asked, meant) = ((IListQueryable<T>)_context.Set<T>(), _items.Of(_root).Cast<T>());
-        if (_random.Next(3) == 0)
-        {
-            return (asked, meant);
-        }
+        return _random.Next(3) == 0 ? (_context.Set<T>(), _items.Of(_root).Cast<T>()) : Filtered(_query.Condition<T>());
+    }
 
-        var condition = _query.Condition<T>();
+    private (IListQueryable<T> Asked, IEnumerable<T> Meant) Filtered<T>(Expression<Func<T, bool>> condition) where T : class
+    {
         _condition = condition;
-        return (asked.Where(condition), meant.Where(_inMemory.Run(condition)));
+        return (_context.Set<T>().Where(condition), _items.Of(_root).Cast<T>().Where(_inMemory.Run(condition)));
     }
 
     /// <summary>Some paths to include.</summary>
@@ -286,7 +303,7 @@ internal sealed class RandomTrial : IAsyncDisposable
         switch (_random.Next(3))
         {
             case 0 when lookups.Count > 0:
-                _returned.Point(entity, _random.Pick(lookups), _random.Next(4) == 0 ? null : _random.Next(1, RandomItems.Each + 1));
+                _returned.Point(entity, _random.Pick(lookups), _random.Next(4) == 0 ? null : _random.Next(1, _items.Of(_context.Model.GetEntity(lookups[0].Referencing.ClrType)).Count + 1));
                 break;
             case 1 when singles.Count > 0:
                 var navigation = _random.Pick(singles);

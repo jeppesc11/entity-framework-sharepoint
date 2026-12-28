@@ -32,6 +32,11 @@ internal sealed class InMemory(ListModel model, RandomItems items) : ExpressionV
             return node;
         }
 
+        if (from is UnaryExpression { NodeType: ExpressionType.Convert, Type.IsInterface: true } shared)
+        {
+            return Visit(Expression.Property(shared.Operand, node.Member.Name));
+        }
+
         var leadsToSeveral = OwnValueType.Of(from.Type) is null && model.GetEntity(from.Type).FindRelationship(node.Member.Name) is MultiLookupRelationship;
         return OrNull(Visit(from), there => Expression.MakeMemberAccess(there, node.Member), leadsToSeveral);
     }
@@ -96,7 +101,12 @@ internal sealed class InMemory(ListModel model, RandomItems items) : ExpressionV
 
         if (node.Arguments[^1].Type == typeof(string))
         {
-            return Call(nameof(OneOf), Expression.Constant(items.Language), node.Arguments[0], Visit(node.Arguments[1]));
+            return Call(nameof(OneOf), Expression.Constant(items.Language), OrEmpty(node.Arguments[0]), Visit(node.Arguments[1]));
+        }
+
+        if (node.Arguments[0].Type == typeof(IReadOnlyList<string>))
+        {
+            return node.Update(null, [OrEmpty(node.Arguments[0]), .. node.Arguments.Skip(1).Select(Visit)!]);
         }
 
         var met = base.VisitMethodCall(node);
@@ -104,6 +114,10 @@ internal sealed class InMemory(ListModel model, RandomItems items) : ExpressionV
             ? Expression.Condition(isEmpty, Call(nameof(HasFalse), node.Arguments[0]), met)
             : met;
     }
+
+    /// <summary>Several choices, none where the column is empty, though the property is <c>null</c> then.</summary>
+    private Expression OrEmpty(Expression several) =>
+        several.Type == typeof(IReadOnlyList<string>) ? Expression.Coalesce(Visit(several), Expression.Constant(Array.Empty<string>(), several.Type)) : several;
 
     /// <summary>The opposite of a condition, with <c>!</c> only before a part of it that has no opposite of its own; <c>null</c> for such a part.</summary>
     private static Expression? Negated(Expression condition) =>

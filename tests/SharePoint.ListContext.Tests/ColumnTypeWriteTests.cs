@@ -96,6 +96,7 @@ public sealed class ColumnTypeWriteTests
 
             Assert.True(context.TryGetVersion(read, out var version));
             Assert.Equal(2, version);
+            read.Body = null; // SharePoint keeps no text of no characters.
             Assert.Equivalent(read, await ReadAsync(gateway, item.Id), strict: true);
         }
     }
