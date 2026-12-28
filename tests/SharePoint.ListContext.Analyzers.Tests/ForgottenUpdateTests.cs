@@ -677,6 +677,32 @@ public sealed class ForgottenUpdateTests
         Assert.InRange(watch.Elapsed, TimeSpan.Zero, TimeSpan.FromSeconds(15));
     }
 
+    /// <summary>The compiler can take it. The analyzer calls itself for each part, and a stack that is full ends the build without a word on where.</summary>
+    [Fact]
+    public async Task A_text_of_thousands_of_parts_is_passed_over_and_the_build_goes_on()
+    {
+        var warnings = await Application.WarningsOfAsync($$"""
+            internal class OrderService(SalesContext context)
+            {
+                public async Task WriteAsync(int id)
+                {
+                    var text = ""{{string.Concat(Enumerable.Repeat(" + id", 3000))}};
+                    context.Orders.Add(new Order { Title = text });
+                    await context.SaveChangesAsync();
+                }
+
+                public async Task CloseAsync()
+                {
+                    var order = await context.Orders.FirstAsync();
+                    order.Stage = "Closed";
+                    await context.SaveChangesAsync();
+                }
+            }
+            """);
+
+        Assert.Equal(["SPLC001 at order.Stage"], warnings.Select(warning => $"{warning.Id} at {warning.At}"));
+    }
+
     /// <summary>What the guide to saving says is missed. The rest of it is in the tests above.</summary>
     [Theory]
     [InlineData("order.Customer!.City = \"Odense\";")]

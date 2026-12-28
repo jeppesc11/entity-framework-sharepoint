@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Runtime.CompilerServices;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.FlowAnalysis;
 using Microsoft.CodeAnalysis.Operations;
@@ -79,8 +80,11 @@ internal sealed class FunctionWalk
     }
 
     /// <summary>What the value of an expression may be, with what the expression does noted.</summary>
-    private IReadOnlyList<Value> ValueOf(IOperation operation) =>
-        operation switch
+    /// <exception cref="InsufficientExecutionStackException">The expression has a thousand parts, or more.</exception>
+    private IReadOnlyList<Value> ValueOf(IOperation operation)
+    {
+        RuntimeHelpers.EnsureSufficientExecutionStack();
+        return operation switch
         {
             IExpressionStatementOperation statement => ValueOf(statement.Operation),
             ILocalReferenceOperation reference => HeldBy(reference.Local),
@@ -104,6 +108,7 @@ internal sealed class FunctionWalk
             IIsPatternOperation match => Match(match),
             _ => Take(operation.ChildOperations),
         };
+    }
 
     private IReadOnlyList<Value> Keep(IFlowCaptureOperation capture)
     {

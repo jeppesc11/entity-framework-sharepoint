@@ -45,7 +45,14 @@ public sealed class ForgottenUpdateAnalyzer : DiagnosticAnalyzer
             var shared = Functions.SharedIn(whole.OriginalOperation);
             foreach (var function in Functions.In(whole))
             {
-                lost.UnionWith(FunctionWalk.LostIn(function, shared, library, code.Compilation, code.CancellationToken));
+                try
+                {
+                    lost.UnionWith(FunctionWalk.LostIn(function, shared, library, code.Compilation, code.CancellationToken));
+                }
+                catch (InsufficientExecutionStackException)
+                {
+                    // An expression in it is too long to go through, so what else it registers is not known, and nothing is said of it.
+                }
             }
         }
 
