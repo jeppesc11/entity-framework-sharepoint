@@ -263,6 +263,70 @@ public sealed class UnknownOutcomeTests
         Assert.Empty(gateway.WriteBatches);
     }
 
+    /// <summary>
+    /// Two changes of one object can be one, but not with one that SharePoint may have carried out: that would be sent again as part of the other, or forgotten
+    /// though the item is there.
+    /// </summary>
+    [Theory]
+    [InlineData("Update", false)]
+    [InlineData("Update", true)]
+    [InlineData("Remove", false)]
+    [InlineData("Remove", true)]
+    [InlineData("Remove permanently", false)]
+    [InlineData("Remove permanently", true)]
+    public async Task Another_change_of_the_object_does_not_resolve_it_also_if_it_was_registered_while_the_save_ran(string another, bool whileItRan)
+    {
+        var (gateway, list) = Notes.Fake();
+        list.Row(3, ("Title", "Read"), ("owshiddenversion", 1));
+        await using var context = Notes.Context(gateway);
+        var note = another == "Update" ? Assert.Single(await context.Notes.ToListAsync()) : new Note { Title = "New" };
+        if (another == "Update")
+        {
+            context.Notes.Update(note, n => n.Title);
+        }
+        else
+        {
+            context.Notes.Add(note);
+        }
+
+        gateway.OnWriteBatch = _ =>
+        {
+            if (whileItRan)
+            {
+                Register();
+            }
+
+            throw new HttpRequestException("The connection was reset.");
+        };
+        await Assert.ThrowsAsync<SaveChangesException>(() => context.SaveChangesAsync());
+        gateway.OnWriteBatch = null;
+        if (!whileItRan)
+        {
+            Register();
+        }
+
+        foreach (var _ in Enumerable.Range(0, 2))
+        {
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+            Assert.Contains("1 Pending Changes have an Unknown Outcome", error.Message);
+            Assert.Contains("DiscardPendingChange(entity) for each, which drops all that is registered for the object, and register again what should still be made", error.Message);
+        }
+
+        Assert.True(context.DiscardPendingChange(note));
+        Assert.Equal(0, await context.SaveChangesAsync());
+        Assert.Single(gateway.WriteBatches);
+
+        void Register()
+        {
+            switch (another)
+            {
+                case "Update": context.Notes.Update(note, n => n.Amount); break;
+                case "Remove": context.Notes.Remove(note); break;
+                default: context.Notes.Remove(note, permanently: true); break;
+            }
+        }
+    }
+
     /// <summary>Saves <paramref name="note"/> in a batch whose response never arrives.</summary>
     private static async Task LoseAsync(FakeSharePointGateway gateway, NotesContext context, Note note)
     {

@@ -47,22 +47,22 @@ internal static class WrittenValues
     }
 
     /// <summary>
-    /// Whether an Add, or an Update naming no columns, leaves a column out because the Entity holds nothing for it: an
+    /// Whether a change leaves out a column that it does not name, because the Entity holds nothing for it: an
     /// Optional Column the Site lacks, or a content type, without which SharePoint gives a new item the List's default and
     /// leaves an existing item's as it is.
     /// </summary>
     private static bool IsLeftOut(PendingChange change, WrittenColumn column, ListSchema schema) =>
-        change.Columns.IsWhole &&
+        !change.Columns.Names(column.Property) &&
         (change.Model.Lacks(column.ColumnName, schema) || schema.FindColumn(column.ColumnName) is { IsContentType: true }) &&
         IsEmpty(column.Property.GetValue(change.Entity));
 
     /// <summary>
-    /// Whether an Update naming no columns leaves a multi-value lookup out, because the Entity holds the ids as they were read: they
+    /// Whether an Update leaves out a multi-value lookup that it does not name, because the Entity holds the ids as they were read: they
     /// lack any Hidden Reference the item has, and writing them back would remove it from the item, without an error. An Add writes
     /// them, as there is no item yet that they were read of.
     /// </summary>
     private static bool IsAsRead(PendingChange change, WrittenColumn column, ItemVersions versions) =>
-        change.Columns.IsWhole && versions.HoldsIdsAsRead(change.Model, change.Entity, column.Property);
+        !change.Columns.Names(column.Property) && versions.HoldsIdsAsRead(change.Model, change.Entity, column.Property);
 
     /// <summary>A value for an Optional Column the Site lacks: leaving it out would lose it without a word.</summary>
     private static string? LackingColumn(PendingChange change, WrittenColumn column, ListSchema schema)
@@ -73,9 +73,9 @@ internal static class WrittenValues
         }
 
         return $"property '{change.Model.Name}.{column.Property.Name}' maps Optional Column '{column.ColumnName}', which the List lacks on this Site, " +
-            (change.Columns.IsWhole
-                ? "but holds a value, which would be lost. Set it to null"
-                : $"so it cannot be written. Leave it out of the columns the {change.Kind} names") +
+            (change.Columns.Names(column.Property)
+                ? $"so it cannot be written. Leave it out of the columns the {change.Kind} names"
+                : "but holds a value, which would be lost. Set it to null") +
             " where HasColumnAsync says the Site has no such column.";
     }
 

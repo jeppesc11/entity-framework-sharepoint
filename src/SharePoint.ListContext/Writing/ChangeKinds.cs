@@ -14,7 +14,7 @@ internal static class ChangeKinds
             _ => throw Unknown(kind),
         };
 
-    /// <summary>The change as a noun, e.g. <c>a Recycle and a permanent Delete</c>.</summary>
+    /// <summary>The change as a noun, e.g. <c>refuse the permanent Delete</c>.</summary>
     public static string Noun(this ChangeKind kind) =>
         kind switch
         {
