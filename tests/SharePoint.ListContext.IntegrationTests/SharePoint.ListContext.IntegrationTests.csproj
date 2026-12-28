@@ -5,6 +5,8 @@
     <TargetFramework>net10.0</TargetFramework>
     <RootNamespace>SharePoint.Lists.IntegrationTests</RootNamespace>
     <IsPackable>false</IsPackable>
+    <!-- Newer than what the library asks for, as in many applications. One that is given on the command line wins over this. -->
+    <PnPCoreVersion>1.19.0</PnPCoreVersion>
   </PropertyGroup>
 
   <!-- The samples of the guides are for web applications too. It has Microsoft.Extensions.Hosting. -->
@@ -15,8 +17,8 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="5.0.0" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
-    <PackageReference Include="PnP.Core.Admin" Version="1.19.0" />
-    <PackageReference Include="PnP.Core.Auth" Version="1.19.0" />
+    <PackageReference Include="PnP.Core.Admin" Version="$(PnPCoreVersion)" />
+    <PackageReference Include="PnP.Core.Auth" Version="$(PnPCoreVersion)" />
     <PackageReference Include="xunit" Version="2.9.3" />
     <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
   </ItemGroup>

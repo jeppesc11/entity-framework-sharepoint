@@ -21,13 +21,13 @@ public sealed class PackageTests
         var output = Directory.CreateTempSubdirectory("listcontext-");
         try
         {
-            // As it was built for this test. What is public has a check of its own.
+            // As it was built for this test. What is public has a check of its own. The version is a prerelease, since the tests may have one of PnP.Core, which a release cannot ask for.
             var configuration = typeof(PackageTests).Assembly.GetCustomAttribute<AssemblyConfigurationAttribute>()!.Configuration;
             using var pack = Process.Start(new ProcessStartInfo(
                 "dotnet",
                 [
                     "pack", Path.Combine(Repository, "src", "SharePoint.ListContext"), "--no-build", "--configuration", configuration, "--output", output.FullName,
-                    "-p:EnablePackageValidation=false",
+                    "-p:EnablePackageValidation=false", "-p:Version=99.0.0-test",
                 ])
             {
                 RedirectStandardOutput = true,

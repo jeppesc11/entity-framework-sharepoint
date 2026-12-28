@@ -7,6 +7,21 @@
     <LangVersion>latest</LangVersion>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
+    <!-- Every package, not only those that a project names. It is the default only for a project that is for .NET 10. -->
+    <NuGetAuditMode>all</NuGetAuditMode>
+  </PropertyGroup>
+
+  <!--
+    The version of every PnP.Core package: the lowest that the library takes. Another is given on the command line, for the tests of every night (nightly.yml) and by hand:
+    see CONTRIBUTING.md. What it warns of is not for this repository to mend then: members that it has made obsolete, and vulnerable packages that it brings along.
+  -->
+  <PropertyGroup Condition="'$(PnPCoreVersion)' != ''">
+    <WarningsNotAsErrors>$(WarningsNotAsErrors);CS0612;CS0618;NU1901;NU1902;NU1903;NU1904</WarningsNotAsErrors>
+    <!-- For the tests, which compile the guides' samples with no warning at all otherwise. -->
+    <DefineConstants>$(DefineConstants);ANOTHER_PNP_CORE</DefineConstants>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(PnPCoreVersion)' == ''">
+    <PnPCoreVersion>1.18.0</PnPCoreVersion>
   </PropertyGroup>
 
 </Project>

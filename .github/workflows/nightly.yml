@@ -1,0 +1,51 @@
+name: Nightly
+
+# The unit tests of dev with the newest versions of PnP.Core, which an application may bring along, and as it stands, which finds packages with a vulnerability that has become known.
+# A failure here says that something outside of this repository has changed, so it is no check on a pull request. GitHub runs the schedule from the default branch only.
+on:
+  schedule:
+    - cron: '23 2 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test ${{ matrix.with }}
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - with: with the newest nightly PnP.Core
+            version: '*-*'
+          - with: with the newest stable PnP.Core
+            version: '*'
+          - with: as dev stands
+    defaults:
+      run:
+        shell: bash
+    env:
+      VERSION_OF_PNP_CORE: ${{ matrix.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: dev
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+
+      # Fails if a package has a known vulnerability, unless another version of PnP.Core is given: see Directory.Build.props.
+      - name: Restore
+        run: dotnet restore ${VERSION_OF_PNP_CORE:+"-p:PnPCoreVersion=$VERSION_OF_PNP_CORE"}
+
+      - name: Say which version of PnP.Core each project got
+        if: always()
+        run: dotnet list package --include-transitive --no-restore | grep -E "^Project|PnP\.Core"
+
+      - name: Build and test
+        run: dotnet test --configuration Release --no-restore ${VERSION_OF_PNP_CORE:+"-p:PnPCoreVersion=$VERSION_OF_PNP_CORE"}

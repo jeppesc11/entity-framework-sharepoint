@@ -14,6 +14,26 @@ You need the .NET 10 SDK and the runtimes of .NET 8 and ASP.NET Core 8, but no S
 [The coding standards](docs/agents/coding-standards.md) say what a change has to pass. [Decisions](docs/adr) tell why the library is built this way, and
 [the glossary](GLOSSARY.md) what its words mean.
 
+## Other versions of PnP.Core
+
+The library is built and tested with the lowest version of PnP.Core that it takes, `PnPCoreVersion` in [`Directory.Build.props`](Directory.Build.props). The integration tests have a newer
+one, in their project file. An application may bring any version from the lowest on, so [a workflow](.github/workflows/nightly.yml) tries `dev` every night, without a tenant:
+
+- with the newest nightly version of PnP.Core, and with the newest stable one. Obsolete members and vulnerable packages, which are PnP.Core's own then, are only warnings.
+- as `dev` stands. This fails when a vulnerability becomes known in a package that the library brings along.
+
+This builds everything with another version, and runs the unit tests:
+
+```sh
+dotnet test "-p:PnPCoreVersion=1.19.0"
+```
+
+`*` instead of the number is the newest stable version, and `*-*` the newest of all, nightly ones included.
+
+- **`NU1605`, a package downgrade,** stops the build when that version asks for newer `Microsoft.Extensions` packages than a project names. The message names the package and both versions.
+  Raise it in [the library's project file](src/SharePoint.ListContext/SharePoint.ListContext.csproj), for that version of .NET, or in the project that the message is about.
+- GitHub runs the workflow on its schedule only as `main` has it, and stops that after 60 days without activity in the repository. The Actions page turns it on again.
+
 ## Changing the public API
 
 What is public in the last release stays as it is, since an assembly that was built against that release may run with the next one. `dotnet pack` compares
