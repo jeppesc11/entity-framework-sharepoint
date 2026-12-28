@@ -10,6 +10,7 @@ The library talks to SharePoint through PnP.Core's `PnPContext`, reusing its aut
 
 ## Consequences
 
-- Requires PnP.Core 1.18.0 or later.
+- Requires PnP.Core 1.18.0 or later. The library's package sets no upper limit: with one, an application that takes a new version of PnP.Core would get a conflict between packages until the library is released again, also where the new version works.
+- What PnP.Core brings along changes with its version, so the library's package asks for every package whose types the library uses, in the version that it is built against. Without that, an application for .NET 8 ended in `AddListContext` with PnP.Core 1.19.50-nightly, which has no build for .NET 8: the application gets the one for .NET Standard instead, and that asks for version 2.2 of the `Microsoft.Extensions` packages.
 - Projected columns come back as `IFieldLookupValue` with the value in `LookupValue`, and as `null` when a LEFT join finds no match; the library owns converting them to the Entity's property types.
 - A `PnPContext` is bound to one Site, so a query spanning Sites needs one context per Site.

@@ -47,8 +47,8 @@ internal sealed partial class HttpSharePoint : HttpMessageHandler, IAsyncDisposa
     /// <summary>The URL of every request that was sent, from the Site's, in the order they were sent. A batch is one.</summary>
     public ConcurrentQueue<string> Sent { get; } = [];
 
-    /// <summary>Whom every request was sent as, by the token it had, and what it asked for, in the order they were sent.</summary>
-    public ConcurrentQueue<(string? User, string Body)> SentAs { get; } = [];
+    /// <summary>Whom every request was sent as, by the token it had, the host that got it, and what it asked for, in the order they were sent.</summary>
+    public ConcurrentQueue<(string? User, string Host, string Body)> SentAs { get; } = [];
 
     /// <summary>Every request of every batch, in the order they were sent.</summary>
     public List<BatchedRequest> Batched { get; } = [];
@@ -105,6 +105,9 @@ internal sealed partial class HttpSharePoint : HttpMessageHandler, IAsyncDisposa
             configure?.Invoke(options);
         });
 
+    /// <summary>A context of PnP.Core's own on the Site, as an application has one for what it does without the library.</summary>
+    public Task<PnPContext> CreatePnPContextAsync() => _services.GetRequiredService<IPnPContextFactory>().CreateAsync(Site);
+
     /// <summary>SharePoint's error, as a refused request of a batch carries it.</summary>
     public static string Error(string code, string message) =>
         $$$$"""{"odata.error":{"code":"{{{{code}}}}","message":{"lang":"en-US","value":"{{{{message}}}}"}}}""";
@@ -113,7 +116,10 @@ internal sealed partial class HttpSharePoint : HttpMessageHandler, IAsyncDisposa
     {
         var path = request.RequestUri!.AbsolutePath;
         Sent.Enqueue(Uri.UnescapeDataString(path)[(Site.AbsolutePath.Length + 1)..]);
-        SentAs.Enqueue((request.Headers.Authorization?.Parameter, request.Content is { } content ? await content.ReadAsStringAsync(cancellationToken) : ""));
+        SentAs.Enqueue((
+            request.Headers.Authorization?.Parameter,
+            request.RequestUri.Host,
+            request.Content is { } content ? await content.ReadAsStringAsync(cancellationToken) : ""));
         if (path.EndsWith("/_vti_bin/client.svc/ProcessQuery", StringComparison.Ordinal))
         {
             // What it answers comes after the number of the query it answers.
