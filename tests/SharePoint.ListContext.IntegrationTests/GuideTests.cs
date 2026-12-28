@@ -118,6 +118,8 @@ public sealed class GuideTests(CrossSites sites, ITestOutputHelper log) : IDispo
             await (Task)contracts.SaveAsync(sites.Customer1, 5, "contract.txt", content);
         }
 
+        await FindsWithCamlOfItsOwnAsync(samples.Assembly.Type("Contoso.Sales.OrdersByTitle"), scope.ServiceProvider.GetRequiredService<IPnPContextFactory>(), factory);
+
         var wrong = new List<string>();
         foreach (var statements in samples.Statements)
         {
@@ -136,6 +138,32 @@ public sealed class GuideTests(CrossSites sites, ITestOutputHelper log) : IDispo
         Assert.All(shown.Single(s => s.StartsWith("Ran a query", StringComparison.Ordinal)).Split('\n'), line => Assert.Contains(recorded.Lines, l => l.EndsWith(line, StringComparison.Ordinal)));
         var plan = await samples.RunAsync(samples.StatementsWith("ToQueryPlanAsync"), factory);
         Assert.Contains(HereInsteadOfContoso(shown.Single(s => s.StartsWith("1. ", StringComparison.Ordinal))), plan);
+    }
+
+    /// <summary>The sample with CAML of its own: orders with their customers in the order of their titles, which can be saved, and none after the last. What it saves is what was there.</summary>
+    private static async Task FindsWithCamlOfItsOwnAsync(Type ordersByTitle, IPnPContextFactory sites, IListContextFactory<ListContext> factory)
+    {
+        await using var context = factory.Create();
+        dynamic sample = Activator.CreateInstance(ordersByTitle, sites, context)!;
+
+        dynamic orders = await sample.AfterAsync("Curtains", 7);
+        var found = new List<string>();
+        foreach (var order in orders)
+        {
+            found.Add($"{order.Id} {order.Title}: {order.Customer?.Title}");
+        }
+
+        Assert.Equal(
+            [
+                "4 Desks: Fabrikam", "13 From the old catalogue: ", "3 Lamps: Adventure Works", "14 Samples: ", "5 Shelves: Litware", "9 Stools: Fabrikam", "2 Tables: Northwind",
+                "12 Tables for the meeting room: Northwind",
+            ],
+            found);
+        Assert.Equal(7, (await sample.AfterAsync("Curtains", 6))[0].Id); // The same title, and a higher id.
+        Assert.Equal(0, (await sample.AfterAsync("Tables for the meeting room", 12)).Count);
+
+        ((dynamic)context).Orders.Update(orders[0]);
+        Assert.Equal(1, await context.SaveChangesAsync());
     }
 
     /// <summary>
