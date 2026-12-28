@@ -234,8 +234,8 @@ public sealed class EmptyLookupTests
         Assert.Contains("the step reads Project by id, so what it shows is fetched by ID once its items are known", plan.ToString());
         Assert.Null(plan.ExpectedRequests);
         Assert.Equal(
-            "Ran a query on List Lists/Invoices. Requests sent: 2. Fetched separately: Project (SharePoint gives only the id of a lookup that the filter asks to be empty).",
-            Assert.Single(log.Entries).Message);
+            "Ran a query on List Lists/Invoices. Requests sent: 2. Items: 2. Fetched separately: Project (SharePoint gives only the id of a lookup that the filter asks to be empty).",
+            Assert.Single(log.Queries));
     }
 
     [Fact]

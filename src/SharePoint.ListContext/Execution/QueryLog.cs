@@ -1,4 +1,6 @@
 using Microsoft.Extensions.Logging;
+using SharePoint.Lists.Gateway;
+using SharePoint.Lists.Modeling;
 using SharePoint.Lists.Planning;
 
 namespace SharePoint.Lists.Execution;
@@ -8,34 +10,113 @@ namespace SharePoint.Lists.Execution;
 /// SharePoint joined in them, and what the library fetched or filtered separately, with why (ADR 0008). At Debug level it is the Query Plan, which
 /// alone has the values that the query filters on.
 /// </summary>
-/// <param name="logger">The logger.</param>
-/// <param name="listContext">The name of the List Context.</param>
-internal sealed class QueryLog(ILogger logger, string listContext)
+/// <param name="context">The List Context that the query runs in.</param>
+/// <param name="root">The Entity that it starts from, whose List and Site the line names.</param>
+internal sealed class QueryLog(ListContext context, EntityModel root)
 {
+    /// <summary>The part of the guide to querying that says what helps a query on a large List.</summary>
+    internal const string LargeLists = "https://github.com/jeppesc11/entity-framework-sharepoint/blob/main/docs/querying.md#large-lists";
+
     private static readonly Action<ILogger, string, string, Exception?> RanQuery = LoggerMessage.Define<string, string>(
         LogLevel.Debug,
         new EventId(1, "RanQuery"),
         "Ran a query of List Context {ListContext} with Query Plan:" + Environment.NewLine + "{QueryPlan}");
 
-    private static readonly Action<ILogger, string, int, string, Exception?> SentRequests = LoggerMessage.Define<string, int, string>(
+    private static readonly Action<ILogger, string, Uri, long, int, int, string, Exception?> SentRequests = LoggerMessage.Define<string, Uri, long, int, int, string>(
         LogLevel.Information,
         new EventId(8, "SentRequests"),
-        "Ran a query on List {List}. Requests sent: {Requests}.{How}");
+        "Ran a query on List {List} on Site {Site} in {ElapsedMilliseconds} ms. Requests sent: {Requests}. Items: {Items}.{How}");
+
+    private static readonly Action<ILogger, string, Uri, long, int, int, string, Exception?> SentManyRequests = LoggerMessage.Define<string, Uri, long, int, int, string>(
+        LogLevel.Warning,
+        new EventId(10, "SentManyRequests"),
+        "Ran a query on List {List} on Site {Site} in {ElapsedMilliseconds} ms. Requests sent: {Requests}. Items: {Items}.{How} An index may be missing: " + LargeLists);
+
+    private static readonly Action<ILogger, string, Uri, long, string, int, string, Exception?> FailedQuery = LoggerMessage.Define<string, Uri, long, string, int, string>(
+        LogLevel.Error,
+        new EventId(11, "FailedQuery"),
+        "A query on List {List} on Site {Site} failed after {ElapsedMilliseconds} ms: {Error}. Requests sent: {Requests}.{Answer}");
+
+    private static readonly Action<ILogger, string, Uri, long, int, int, Exception?> CancelledQuery = LoggerMessage.Define<string, Uri, long, int, int>(
+        LogLevel.Information,
+        new EventId(12, "CancelledQuery"),
+        "A query on List {List} on Site {Site} was cancelled after {ElapsedMilliseconds} ms. Requests sent: {Requests}. Items until then: {Items}.");
+
+    private static readonly Action<ILogger, string, Uri, long, int, int, Exception?> LeftQuery = LoggerMessage.Define<string, Uri, long, int, int>(
+        LogLevel.Information,
+        new EventId(13, "LeftQuery"),
+        "A query on List {List} on Site {Site} was left half-way after {ElapsedMilliseconds} ms. Requests sent: {Requests}. Items until then: {Items}.");
+
+    private readonly ILogger _logger = context.QueryLogger;
 
     /// <summary>Writes what a query came to. The text of a message is only built when it is written.</summary>
-    /// <param name="plan">Its plan as it ran.</param>
-    public void Ran(QueryPlan plan)
+    /// <param name="end">How it has ended.</param>
+    /// <param name="waited">How long the caller has waited for it.</param>
+    /// <param name="plan">Its plan as it ran; <c>null</c> if it could not be planned.</param>
+    public void Ended(QueryEnd end, TimeSpan waited, QueryPlan? plan)
     {
-        // One that asks for no items, or fails before it asks for any, sends nothing to tell of.
-        if (plan.Requests is { } requests and > 0 && logger.IsEnabled(LogLevel.Information))
+        var requests = plan?.Requests ?? 0;
+        if (requests == 0 && end is QueryEnd.Failed { Error: var error } && IsRefusal(error))
         {
-            SentRequests(logger, plan.Root.List.ToString(), requests, How(plan), null);
+            return; // It never ran.
         }
 
-        if (logger.IsEnabled(LogLevel.Debug))
+        // One that asks for no items, with Take(0), needs no request, and there is nothing to tell of it.
+        if (plan is not { Query: null })
         {
-            RanQuery(logger, listContext, plan.ToString(), null);
+            Tell(end, waited, requests, plan);
         }
+
+        if (plan is not null && _logger.IsEnabled(LogLevel.Debug))
+        {
+            RanQuery(_logger, context.GetType().Name, plan.ToString(), null);
+        }
+    }
+
+    /// <summary>
+    /// Whether the library has refused a query, since SharePoint cannot carry it out exactly (ADR 0002). That goes by who has thrown the exception: .NET throws the same if it does not
+    /// support a proxy, and what signs in may do so too. Then the Site has not opened, and the query has failed.
+    /// </summary>
+    private static bool IsRefusal(Exception error) =>
+        error is NotSupportedException && error.Source == typeof(QueryLog).Assembly.GetName().Name;
+
+    private void Tell(QueryEnd end, TimeSpan waited, int requests, QueryPlan? plan)
+    {
+        var (list, site, milliseconds) = (root.List.ToString(), context.SiteFor(root.SiteRole), (long)waited.TotalMilliseconds);
+        switch (end)
+        {
+            case QueryEnd.Failed { Error: var error }:
+                FailedQuery(_logger, list, site, milliseconds, error.GetType().Name, requests, Answer(error), null);
+                break;
+            case QueryEnd.Cancelled { Items: var items }:
+                CancelledQuery(_logger, list, site, milliseconds, requests, items, null);
+                break;
+            case QueryEnd.Left { Items: var items }:
+                LeftQuery(_logger, list, site, milliseconds, requests, items, null);
+                break;
+            case QueryEnd.Ran { Items: var items }:
+                var ran = requests > context.MostRequests ? SentManyRequests : SentRequests;
+                ran(_logger, list, site, milliseconds, requests, items, How(plan!), null);
+                break;
+        }
+    }
+
+    /// <summary>What SharePoint has answered to a query that failed; empty if it has not, or if PnP.Core does not tell.</summary>
+    private static string Answer(Exception error)
+    {
+        var answer = PnPCoreAnswer.In(error);
+        List<string> parts = [];
+        if (answer?.Status is { } status)
+        {
+            parts.Add($"status {status}");
+        }
+
+        if (answer?.RequestId is { } id)
+        {
+            parts.Add($"request id {id}");
+        }
+
+        return parts.Count == 0 ? "" : $" SharePoint answered with {string.Join(", ", parts)}.";
     }
 
     /// <summary>What SharePoint joined, and what took requests of its own; empty for a query on one List alone.</summary>

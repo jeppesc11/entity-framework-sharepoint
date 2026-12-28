@@ -87,8 +87,8 @@ public sealed class LookedUpColumnsTests
 
         Assert.Equal([3], item.TagIds);
         Assert.Equal(
-            "Ran a query on List Lists/Items. Requests sent: 2. Fetched separately: TagIds (SharePoint looks up at most 12 columns for one query).",
-            Assert.Single(log.Entries).Message);
+            "Ran a query on List Lists/Items. Requests sent: 2. Items: 1. Fetched separately: TagIds (SharePoint looks up at most 12 columns for one query).",
+            Assert.Single(log.Queries));
     }
 
     public sealed class Tag { public int Id { get; set; } public string? Title { get; set; } }

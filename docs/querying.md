@@ -316,19 +316,51 @@ condition as above in the filter, you can order by anything.
 To have a query refused rather than slow, end it with `WithoutIncrementalResults()`. It then throws the same exception if SharePoint has to look through more than 5,000 items.
 For every query of a context, call `options.AllowIncrementalResultsByDefault(false)` where you register it. *Incremental results* is SharePoint's name for an answer in parts.
 
+**If your application has many users, do that for every query.** SharePoint counts the requests of all of them together, and when it has the application wait, they all wait: one
+search without an index, on a List of a million items, takes 200 requests. [The log](#seeing-what-is-sent) warns of a query that takes more than 20.
+
 ## Seeing what is sent
 
-Every query logs a line once it has run, at `Information` in the category `SharePoint.Lists.Query`. It says how many requests the query took, what SharePoint joined, and
-what the library fetched or filtered separately, and why. These are the lines of the orders with [their customer](#related-items), and of the shipments with
+Every query logs one line once it has ended, in the category `SharePoint.Lists.Query`. It says how long the query took, how many requests and items there were, what SharePoint
+joined, and what the library fetched or filtered separately, and why. These are the lines of the orders with [their customer](#related-items), and of the shipments with
 [their orders](#lookups-with-several-values) and each order's customer:
 
 ```text
-Ran a query on List Lists/Orders. Requests sent: 1. Joined by SharePoint: Customer.
-Ran a query on List Lists/Shipments. Requests sent: 2. Joined by SharePoint: Orders.Customer. Fetched separately: Orders (SharePoint cannot join through a lookup with several values).
+Ran a query on List Lists/Orders on Site https://contoso.sharepoint.com/sites/sales-denmark in 84 ms. Requests sent: 1. Items: 7. Joined by SharePoint: Customer.
+Ran a query on List Lists/Shipments on Site https://contoso.sharepoint.com/sites/sales-denmark in 163 ms. Requests sent: 2. Items: 4. Joined by SharePoint: Orders.Customer. Fetched separately: Orders (SharePoint cannot join through a lookup with several values).
 ```
 
-A query that finds many items takes more: a request for each page of 5,000, and for each page one for every 500 items that are fetched separately. So does one on
-[a large List](#large-lists) that no index helps. The line never has the values that you filter on. To do without it, set the category to `Warning`.
+A query that finds many items takes more requests: one for each page of 5,000, and for each page one for every 500 items that are fetched separately. So does one on
+[a large List](#large-lists) that no index helps.
+
+The level says how the query went:
+
+| The query | Level | What its line has |
+|---|---|---|
+| Ran | `Information` | All of that |
+| Ran, and took more than 20 requests | `Warning` | All of that, and a link to [what helps on a large List](#large-lists), since an index may be missing |
+| Failed, also because its Site did not open | `Error` | The type of the exception, and SharePoint's status and the id of the request, by which Microsoft's support can find it, if SharePoint gave any |
+| Was cancelled, or left half-way | `Information` | That it was, and how many items you had got by then |
+
+```text
+Ran a query on List Lists/Orders on Site https://contoso.sharepoint.com/sites/sales-denmark in 5210 ms. Requests sent: 21. Items: 3. An index may be missing: https://github.com/jeppesc11/entity-framework-sharepoint/blob/main/docs/querying.md#large-lists
+A query on List Lists/Orders on Site https://contoso.sharepoint.com/sites/sales-denmark failed after 412 ms: SharePointRestServiceException. Requests sent: 1. SharePoint answered with status 500, request id 5f3a81a1-40a5-9000-c5f2-2bd0a3a7f1c4.
+A query on List Lists/Orders on Site https://contoso.sharepoint.com/sites/sales-denmark was cancelled after 1310 ms. Requests sent: 1. Items until then: 1.
+A query on List Lists/Orders on Site https://contoso.sharepoint.com/sites/sales-denmark was left half-way after 96 ms. Requests sent: 1. Items until then: 1.
+```
+
+- **The time is how long your code waited**, also for the Site to open, and [while SharePoint was busy](#when-sharepoint-is-busy). What your code does between two items of
+  `AsAsyncEnumerable` is not in it.
+- The List and the Site are those that the query starts from, also if it fails on another.
+- No line has a value that you filter on. The message of an exception may quote one, so it is not there.
+- A query that [SharePoint cannot run](#what-a-query-can-do) logs nothing, since it never ran.
+
+To see only what failed or was costly, set the category to `Warning`. If your application reads much on purpose, as an export does, let a query take more requests before the log
+warns of it:
+
+```csharp
+builder.Services.AddListContext<SalesContext>(options => options.WarnOfMoreRequestsThan(100));
+```
 
 `ToQueryPlanAsync` shows all that a query sends to SharePoint, without fetching any items:
 
@@ -357,7 +389,7 @@ To see that of every query while your application runs, and what every save send
 then have the values that a query filters on, but never those that you save. Turn `Debug` on for these two only: PnP.Core's own log has the saved values.
 
 Queries go to SharePoint through CSOM, and saves through its REST API. The first query on a Site also opens it, and reads which columns its Lists have. A context that is disposed
-hands that on to the next one on the Site, for up to two minutes. Neither the plan nor the log counts those requests.
+hands that on to the next one on the Site, for up to two minutes. Neither the plan nor the log counts those requests, but the time has them.
 
 ## When SharePoint is busy
 
