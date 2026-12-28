@@ -113,7 +113,7 @@ public sealed class SaveLoggingTests
     private static string[] Lines(string message) => message.Split(Environment.NewLine);
 
     [Fact]
-    public async Task Nothing_is_logged_when_Debug_is_disabled()
+    public async Task A_save_with_something_registered_logs_nothing_when_Debug_is_disabled()
     {
         var log = new RecordingLoggerProvider();
         using var loggerFactory = LoggerFactory.Create(logging => logging.AddProvider(log).SetMinimumLevel(LogLevel.Information));

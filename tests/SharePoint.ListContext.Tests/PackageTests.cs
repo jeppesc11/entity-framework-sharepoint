@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Text.Json;
 
 namespace SharePoint.Lists.Tests;
@@ -42,6 +43,11 @@ public sealed class PackageTests
             },
             exported);
     }
+
+    /// <summary>It names Entity Framework, which does track changes, and whoever finds the package reads it before anything else.</summary>
+    [Fact]
+    public void The_description_on_NuGet_says_that_changes_are_not_tracked() =>
+        Assert.Contains("Changes are not tracked", typeof(ListContext).Assembly.GetCustomAttribute<AssemblyDescriptionAttribute>()!.Description);
 
     /// <summary>
     /// PnP.Core brings them along, but another version of it can bring older ones, or none (ADR 0001). An application would then end where the library first uses one.

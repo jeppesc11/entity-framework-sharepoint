@@ -4,8 +4,8 @@ using SharePoint.Lists.Gateway;
 namespace SharePoint.Lists.Writing;
 
 /// <summary>
-/// What saving one Site's changes writes to the log, at Debug level: each batch, and each change with its outcome, sent or not.
-/// Never a column's value, nor SharePoint's error message, which may quote one.
+/// What a save writes to the log: at Debug level, for one Site, each batch, and each change with its outcome, sent or not; at Information level, that it has
+/// nothing to save. Never a column's value, nor SharePoint's error message, which may quote one.
 /// </summary>
 /// <param name="logger">The logger.</param>
 /// <param name="site">The Site.</param>
@@ -43,8 +43,23 @@ internal sealed class SaveLog(ILogger logger, Uri site, IReadOnlyList<IReadOnlyL
             new EventId(6, "SkippedWriteBatch"),
             "Write batch {Batch} of {Batches} to Site {Site} was not sent, since {Reason}:" + Environment.NewLine + "{Outcomes}");
 
+    private static readonly Action<ILogger, string, Exception?> NothingRegistered =
+        LoggerMessage.Define<string>(
+            LogLevel.Information,
+            new EventId(9, "NothingToSave"),
+            "Nothing to save in List Context {ListContext}: no Add, Update or Remove is registered. Changes are not tracked, so an item that was " +
+            "changed needs an Update.");
+
     // The text of a message is only built when it is written.
     private bool IsOn => logger.IsEnabled(LogLevel.Debug);
+
+    /// <summary>
+    /// Nothing is registered. An Update may have been forgotten, and no error tells of that. But code that saves at the end of every request often has nothing to
+    /// save, so this is no warning (ADR 0008).
+    /// </summary>
+    /// <param name="logger">The logger.</param>
+    /// <param name="listContext">The name of the List Context.</param>
+    public static void NothingToSave(ILogger logger, string listContext) => NothingRegistered(logger, listContext, null);
 
     /// <summary>A batch is about to be sent.</summary>
     /// <param name="index">The batch, by its place among the Site's.</param>

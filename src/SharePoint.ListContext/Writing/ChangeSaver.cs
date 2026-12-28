@@ -30,6 +30,7 @@ internal static class ChangeSaver
         cancellationToken.ThrowIfCancellationRequested();
         if (queue.Count == 0)
         {
+            SaveLog.NothingToSave(context.SaveLogger, context.GetType().Name);
             return 0;
         }
 

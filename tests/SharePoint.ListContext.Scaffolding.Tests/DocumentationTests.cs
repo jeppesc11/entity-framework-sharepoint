@@ -90,6 +90,20 @@ public sealed partial class DocumentationTests : IDisposable
         }
     }
 
+    /// <summary>
+    /// Whoever knows Entity Framework leaves the <c>Update</c> out, and no error follows. So it is said before anybody has read, or copied, more than the first sample.
+    /// </summary>
+    [Fact]
+    public void The_README_says_no_later_than_in_its_first_sample_that_a_change_without_an_Update_is_lost()
+    {
+        var (readme, sample) = (Guides.Text(Guides.Readme), Guides.Samples(Guides.Readme, "csharp").First());
+
+        var read = readme[..(readme.IndexOf(sample, StringComparison.Ordinal) + sample.Length)];
+
+        Assert.Contains("an item that you changed is saved only if you call `Update` for it", read);
+        Assert.Contains("No error tells you if you forget", read);
+    }
+
     [Fact]
     public async Task The_Query_Plan_the_guides_show_is_the_one_its_query_gives()
     {
@@ -115,6 +129,19 @@ public sealed partial class DocumentationTests : IDisposable
 
         var shown = Assert.Single(Guides.All.SelectMany(g => Guides.Samples(g, "text")), s => s.StartsWith("Ran a query", StringComparison.Ordinal)).Split('\n');
         Assert.Empty(shown.Except(services.GetRequiredService<RecordingLoggerProvider>().Entries.Select(entry => entry.Message)));
+    }
+
+    [Fact]
+    public async Task The_line_of_the_log_that_the_guide_to_saving_shows_is_the_one_that_a_save_with_nothing_registered_writes()
+    {
+        await using var services = Services((await CompiledAsync(Guides.Scaffolding)).Assembly, out var factory, out _);
+        await using var context = factory.Create();
+
+        await context.SaveChangesAsync();
+
+        Assert.Equal(
+            Assert.Single(Guides.Samples(Guides.Saving, "text"), s => s.StartsWith("Nothing to save", StringComparison.Ordinal)),
+            Assert.Single(services.GetRequiredService<RecordingLoggerProvider>().Entries).Message);
     }
 
     [Fact]
