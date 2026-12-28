@@ -30,7 +30,8 @@ internal sealed partial record ScaffoldArguments(
           --system-columns                   Also scaffolds the columns Created, Modified, Author and Editor.
           --no-onconfiguring                 Leaves the Sites out of the List Context, whose OnConfiguring otherwise binds the
                                              ones it was scaffolded from. Your application then has to bind them all.
-          --force                            Replaces files this tool generated before. Any other file is never replaced.
+          --force                            Replaces files this tool generated before, and keeps the names in them. Any other
+                                             file is never replaced.
           --tenant-id <id>                   The tenant's id or domain. Not needed when you sign in in the browser and the Sites'
                                              addresses tell it, as contoso.sharepoint.com does.
           --client-id <id>                   Your own app registration's client id. Not needed when you sign in in the browser and

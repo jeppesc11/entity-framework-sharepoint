@@ -1,10 +1,11 @@
 using System.Globalization;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace SharePoint.Lists.Scaffolding;
 
-/// <summary>Writes the file of one Entity.</summary>
-internal static class EntityFile
+/// <summary>Writes the file of one Entity, and reads the names in one that was written earlier.</summary>
+internal static partial class EntityFile
 {
     /// <param name="entity">The Entity.</param>
     /// <param name="entities">Every Entity, among them those its navigations lead to.</param>
@@ -52,6 +53,18 @@ internal static class EntityFile
 
         return code.Append("}\n").ToString().ReplaceLineEndings("\n");
     }
+
+    /// <summary>The class in a file that <see cref="Write"/> wrote; empty for any other file.</summary>
+    public static string ClassIn(string file) => Class().Match(file).Groups["name"].Value;
+
+    /// <summary>The properties of that class, the one with the item's id among them.</summary>
+    public static IEnumerable<string> PropertiesIn(string file) => Property().Matches(file).Select(property => property.Groups["name"].Value);
+
+    [GeneratedRegex($@"^public partial class (?<name>{CSharpText.NamePattern})\s*\{{", RegexOptions.Multiline | RegexOptions.CultureInvariant)]
+    private static partial Regex Class();
+
+    [GeneratedRegex($@"^\s*public \S+ (?<name>{CSharpText.NamePattern}) \{{ get; set; \}}", RegexOptions.Multiline | RegexOptions.CultureInvariant)]
+    private static partial Regex Property();
 
     /// <summary>
     /// What a navigation holds, and what <c>Include</c> comes to there. Whether SharePoint joins the item or the library fetches it separately makes no

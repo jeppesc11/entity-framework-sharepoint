@@ -1,13 +1,15 @@
 using System.Globalization;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace SharePoint.Lists.Scaffolding;
 
 /// <summary>
 /// C# as it is written to the files. Text from SharePoint or the command line goes through <see cref="Literal"/> or
-/// <see cref="Comment"/>, or is a name <see cref="IsIdentifier"/> accepts, so it can never become code.
+/// <see cref="Comment"/>, or is a name <see cref="IsIdentifier"/> accepts, so it can never become code. Nor can a name that an earlier file has, which
+/// <see cref="NamePattern"/> matches.
 /// </summary>
-internal static class CSharpText
+internal static partial class CSharpText
 {
     /// <summary>
     /// What every generated file starts with. It marks the file as the tool's own, and turns nullable on. If it is ever
@@ -21,6 +23,14 @@ internal static class CSharpText
         //     Changes made here are lost when the Lists are scaffolded again: put your own code in a partial class.
         // </auto-generated>
         #nullable enable
+        """;
+
+    /// <summary>The names in the generated code, as a regular expression.</summary>
+    public const string NamePattern = @"[\p{L}\p{Nd}_]+";
+
+    /// <summary>What <see cref="Literal"/> writes, as a regular expression. No line ends inside it.</summary>
+    public const string LiteralPattern = """
+        "(?:[^"\\\r\n]|\\.)*"
         """;
 
     /// <summary>C#'s reserved keywords. Contextual ones, such as <c>value</c>, are valid names.</summary>
@@ -58,6 +68,15 @@ internal static class CSharpText
 
         return literal.Append('"').ToString();
     }
+
+    /// <summary>The text of a string literal that <see cref="Literal"/> wrote.</summary>
+    public static string TextOf(string literal) =>
+        Escape().Replace(literal[1..^1], escape => escape.Groups["code"] is { Success: true, Value: var code }
+            ? ((char)int.Parse(code, NumberStyles.HexNumber, CultureInfo.InvariantCulture)).ToString()
+            : escape.Value[1..]);
+
+    [GeneratedRegex(@"\\(?:u(?<code>[0-9a-f]{4})|.)", RegexOptions.CultureInvariant)]
+    private static partial Regex Escape();
 
     /// <summary>Text for an XML comment: on one line, with XML's own characters escaped.</summary>
     public static string Comment(string text)
