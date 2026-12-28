@@ -28,13 +28,6 @@ internal sealed class ListModel(IReadOnlyDictionary<Type, EntityModel> entities)
             .Select(e => e.List)
             .Distinct()
             .ToList();
-
-    /// <summary>
-    /// Whether an Entity of this List maps an Optional Column, so that the List's schema may differ between the Sites of its
-    /// Site Role.
-    /// </summary>
-    public bool VariesBySite(string siteRole, ListIdentity list) =>
-        entities.Values.Any(e => e.OptionalColumns.Count > 0 && e.List == list && string.Equals(e.SiteRole, siteRole, StringComparison.Ordinal));
 }
 
 /// <summary>An Entity, the List it maps to and the Site Role that List lives in.</summary>
@@ -166,7 +159,11 @@ internal sealed class EntityModel(
         new($"Property '{Name}.{column.Property.Name}' maps to column '{column.ColumnName}', " +
             $"but List {List} on Site {site} (Site Role {SiteRole}) has no such column. " +
             $"Map the property to the column's internal name with HasColumnName(e => e.{column.Property.Name}, \"InternalName\") " +
-            $"or leave it out with Ignore(e => e.{column.Property.Name}).");
+            $"or leave it out with Ignore(e => e.{column.Property.Name}). {OptionalColumnHint(column.Property.Name)}");
+
+    /// <summary>What to do about a column that this Site lacks and others have, for a message that says it is not there.</summary>
+    /// <param name="property">The name of the property that maps to it, or of the navigation or id property of a lookup.</param>
+    public static string OptionalColumnHint(string property) => $"If only some Sites have the column, mark it with HasOptionalColumn(e => e.{property}).";
 
     /// <summary>The Relationship behind a navigation property, or <c>null</c> if the property is not a navigation.</summary>
     public Relationship? FindRelationship(string navigationName) =>
@@ -261,7 +258,8 @@ internal sealed class SingleLookupRelationship(
                 $"Lookup Relationship '{this}' follows lookup column '{LookupColumn}', but List {Referencing.List} on Site {site} " +
                 $"(Site Role {Referencing.SiteRole}) " +
                 (column is null ? "has no such column" : $"has it as a {column.Type} column, not a lookup column") +
-                $". Name the lookup column's internal name in HasOne(e => e.{Navigation.Name}).ViaLookup(\"InternalName\").");
+                $". Name the lookup column's internal name in HasOne(e => e.{Navigation.Name}).ViaLookup(\"InternalName\")." +
+                (column is null ? $" {EntityModel.OptionalColumnHint(Navigation.Name)}" : ""));
         }
 
         if (column.AllowsMultipleValues)
@@ -346,7 +344,12 @@ internal sealed class MultiLookupRelationship(
             $"(Site Role {Referencing.SiteRole}) " +
             (column is null ? "has no such column" : $"has it as a {(column.AllowsMultipleValues ? "multi-value" : "single-value")} {column.Type} column") +
             $". Name the multi-value lookup column's internal name in HasMany(e => e.{Navigation.Name}).ViaLookup(\"InternalName\")" +
-            (column is { Type: FieldType.Lookup } ? $", or declare a single-value lookup with HasOne(e => e.{Navigation.Name})." : "."));
+            column switch
+            {
+                null => $". {EntityModel.OptionalColumnHint(Navigation.Name)}",
+                { Type: FieldType.Lookup } => $", or declare a single-value lookup with HasOne(e => e.{Navigation.Name}).",
+                _ => ".",
+            });
     }
 
     /// <summary>

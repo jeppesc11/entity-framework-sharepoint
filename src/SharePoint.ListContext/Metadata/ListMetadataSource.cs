@@ -19,16 +19,14 @@ internal sealed class ListMetadataSource(
     private readonly ListMetadataCache _cache = ListMetadataCache.For(gateway);
 
     /// <summary>
-    /// Returns the id of an Entity's List on its Site, and the List's schema in its Site Role. The schema may come from another
-    /// Site that lacks a column the Entity maps, or from before it was added, so one without it is read again from the
-    /// Entity's own Site before that Site is said to lack it.
+    /// Returns the id of an Entity's List on its Site, and the List's schema there. The schema may be from before a column that the
+    /// Entity maps was added, so one without it is read again before the Site is said to lack it.
     /// </summary>
     public async Task<ListMetadata> GetAsync(EntityModel entity, CancellationToken cancellationToken)
     {
         var site = siteFor(entity.SiteRole);
         var list = await _cache.ResolveAsync(gateway, model, entity, site, cancellationToken).ConfigureAwait(false);
-        var schema = await _cache.GetSchemaAsync(gateway, model, entity, site, list, lifetime, clock.GetUtcNow(), cancellationToken)
-            .ConfigureAwait(false);
+        var schema = await _cache.GetSchemaAsync(gateway, site, list, lifetime, clock.GetUtcNow(), cancellationToken).ConfigureAwait(false);
         if (!entity.IsCompleteIn(schema))
         {
             schema = await ReloadSchemaAsync(entity, cancellationToken).ConfigureAwait(false);
@@ -39,13 +37,13 @@ internal sealed class ListMetadataSource(
 
     /// <summary>
     /// Returns the schema of an Entity's List as it is on its Site now, read from SharePoint: what the cached one says may have
-    /// changed since, or differ on this Site.
+    /// changed since.
     /// </summary>
     public async Task<ListSchema> ReloadSchemaAsync(EntityModel entity, CancellationToken cancellationToken)
     {
         var site = siteFor(entity.SiteRole);
         var now = clock.GetUtcNow();
         var list = await _cache.ResolveAsync(gateway, model, entity, site, cancellationToken).ConfigureAwait(false);
-        return await _cache.ReloadSchemaAsync(gateway, model, entity, site, list, now, cancellationToken).ConfigureAwait(false);
+        return await _cache.ReloadSchemaAsync(gateway, site, list, now, cancellationToken).ConfigureAwait(false);
     }
 }

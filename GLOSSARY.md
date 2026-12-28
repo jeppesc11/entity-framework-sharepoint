@@ -77,7 +77,7 @@ The strategy chosen for one query: which Relationships become Server Joins, whic
 _Avoid_: Execution plan, query strategy
 
 **Optional Column**:
-A mapped column that some of the Sites filling a Site Role may lack, usually because it was added to the Lists after they were provisioned. Marked in the model; every other mapped column must exist on every Site. A query reads it as empty where it is lacking, and `HasColumnAsync` tells the two apart.
+A mapped column that some of the Sites filling a Site Role may lack, usually because it was added to the Lists after they were provisioned. Marked in the model; every other mapped column must exist on every Site, and a query is refused where it does not. A query reads an Optional Column as empty where it is lacking, and `HasColumnAsync` tells the two apart.
 _Avoid_: Nullable column (whether an item has a value is another matter), missing column
 
 **Read-Only Column**:

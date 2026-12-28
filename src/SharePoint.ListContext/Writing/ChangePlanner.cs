@@ -138,9 +138,8 @@ internal static class ChangePlanner
     }
 
     /// <summary>
-    /// What an Add or Update writes, its values checked against its List's schema. The schema may be older than the List,
-    /// or come from another Site of the Site Role, so a change it refuses is refused only if the schema read again from the
-    /// change's own Site refuses it too. A change that is fine costs no request.
+    /// What an Add or Update writes, its values checked against its List's schema. The schema may be older than the List, so a
+    /// change it refuses is refused only if the schema read again refuses it too. A change that is fine costs no request.
     /// </summary>
     /// <exception cref="InvalidOperationException">The change cannot be written.</exception>
     private static async Task<Payload.Written> PayloadAsync(
