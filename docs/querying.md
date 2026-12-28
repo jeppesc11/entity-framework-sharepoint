@@ -577,8 +577,8 @@ hands that on to the next one on the Site, for up to two minutes. Neither the pl
 
 ## When SharePoint is busy
 
-If SharePoint throttles your application, it answers 429 or 503, and says how long to wait. All requests of the application then wait that long, not only the one that got the
-answer, and are sent again. So a query that takes long need not hang: each wait is logged as a warning in the category `SharePoint.Lists.Throttling`.
+If SharePoint throttles your application, it answers 429 or 503, and says how long to wait. All requests of the application to that
+tenant then wait that long, not only the one that got the answer, and are sent again. So a query that takes long need not hang: each wait is logged as a warning in the category `SharePoint.Lists.Throttling`.
 
 **A request gets 100 seconds, for all its tries and the waits between them**, and is tried at most 10 times more. A query can take several requests. When one is given up, the error
 says why:

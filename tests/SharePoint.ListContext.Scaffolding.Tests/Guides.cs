@@ -46,6 +46,9 @@ internal static partial class Guides
     public static IEnumerable<string> Samples(string document, string language) =>
         Sample().Matches(Text(document)).Where(m => m.Groups[1].Value == language).Select(m => m.Groups[2].Value);
 
+    /// <summary>The class of the guide to signing in that serves several tenants, as a file of its own.</summary>
+    public static string SignInByHost => Samples(SigningIn, "csharp").Single(sample => sample.Contains("class SignInByHost", StringComparison.Ordinal));
+
     /// <summary>A document without its samples.</summary>
     public static string Prose(string document) => Sample().Replace(Text(document), "");
 

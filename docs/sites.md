@@ -25,6 +25,8 @@ await using var swedish = factory.Create(sites => sites.BindSiteRole("Sales", sw
 
 A context is one unit of work, and keeps its Sites. For another Site, create another context.
 
+The Sites can be in different tenants too, such as one for each customer: your application then [signs in to each of them](sign-in.md#several-tenants).
+
 **Do not save an order that you read on one Site through a context for another.** There, its id is another order's, and `Remove` would take that one. An update is refused,
 since the context did not read the order, but not if the class has [a property for the version](saving.md#an-edit-form): if both orders have the same version, as new ones
 do, the other one is overwritten.
@@ -117,7 +119,7 @@ on the hub that way. `Include`, `Select` and `Where` then follow it like any oth
 
 **The library sends the access token to whatever host a Site Role is bound to.** It does not know which hosts are your tenant's, so whoever may change an address decides
 where your application sends its token. Before you bind an address from a user, or from a List that others may edit, compare its `Host` with your tenant's, such as
-`contoso.sharepoint.com`.
+`contoso.sharepoint.com`. An application for [several tenants](sign-in.md#several-tenants) has a sign-in for each host, and refuses any other.
 
 How the text begins is not enough: `https://contoso.sharepoint.com@example.com/sites/sales` is an address on `example.com`.
 
