@@ -69,29 +69,9 @@ internal sealed class SelectorPaths(EntityModel root, ParameterExpression parame
             ? followed
             : null;
 
-    /// <summary>Notes what the parameters of the lambdas in a call stand for. It has to be done before what is in them is asked for.</summary>
-    public void Enter(MethodCallExpression call)
-    {
-        var sources = SourcesOf(call).ToList();
-        var known = sources.Select(To).OfType<IReadOnlyList<Relationship>>().ToList();
-        var isOfQuery = known.Count > 0 || sources.Exists(IsOfQuery);
-        var isNeverRun = sources is [var only] && HoldsNone(only);
-        foreach (var one in LambdasOf(call).SelectMany(lambda => lambda.Parameters))
-        {
-            if (isNeverRun)
-            {
-                _items[one] = To(sources[0]);
-            }
-            else if (known is [var path] && Holds(one.Type, EntityAt(path).ClrType))
-            {
-                _items[one] = path;
-            }
-            else if (isOfQuery)
-            {
-                _items[one] = null;
-            }
-        }
-    }
+    /// <summary>Notes what the parameters of all lambdas in the selector stand for, once. It has to be done before what is in them is asked for.</summary>
+    /// <param name="body">What the selector gives.</param>
+    public void NoteAll(Expression body) => new Noting(this).Visit(body);
 
     /// <summary>Whether a parameter stands for something of the query: its own item, or what a lambda on something that the selector reads is given.</summary>
     public bool IsOfQuery(ParameterExpression one) => one == parameter || _items.ContainsKey(one);
@@ -100,7 +80,7 @@ internal sealed class SelectorPaths(EntityModel root, ParameterExpression parame
     public bool MayHoldEntities(Type type) => _reachable.Keys.Any(entity => Holds(type, entity));
 
     /// <summary>
-    /// Whether the lambdas in a call of an operator tell all that it reads of the Entities it is given, once the call is entered. If not, it may read
+    /// Whether the lambdas in a call of an operator tell all that it reads of the Entities it is given, once its parameters are noted. If not, it may read
     /// anything of them: by a delegate or a comparer of the application's, in a lambda that gets Entities of which the path is not known, as those
     /// of two collections in a <c>Zip</c>, or by comparing the Entities themselves. An item is one instance only among those read whole, and its
     /// class may compare by any value it holds.
@@ -158,7 +138,6 @@ internal sealed class SelectorPaths(EntityModel root, ParameterExpression parame
     {
         if (Projects(call))
         {
-            Enter(call);
             return call.Arguments is [_, var selector] && LambdaIn(selector) is { } lambda ? To(lambda.Body) : null;
         }
 
@@ -197,6 +176,84 @@ internal sealed class SelectorPaths(EntityModel root, ParameterExpression parame
         }
 
         return reached;
+    }
+
+    /// <summary>What an operator gives a parameter of a lambda, or a sequence of it; <c>null</c> where that is not one expression.</summary>
+    /// <param name="call">The call of the operator.</param>
+    /// <param name="lambda">The lambda, which it is called with.</param>
+    /// <param name="at">Which of the parameters.</param>
+    private static Expression? GivenTo(MethodCallExpression call, LambdaExpression lambda, int at)
+    {
+        var (source, arguments) = (call.Object ?? call.Arguments[0], call.Arguments);
+        return call.Method.Name switch
+        {
+            nameof(Enumerable.SelectMany) when lambda == LambdaAt(2) => at == 0 ? source : LambdaAt(1)?.Body,
+
+            // The key, and the items or what a lambda before it makes of them.
+            nameof(Enumerable.GroupBy) when lambda.Parameters.Count == 2 => at == 0 ? LambdaAt(1)?.Body : lambda == LambdaAt(2) ? source : LambdaAt(2)?.Body,
+            nameof(Enumerable.Zip) => arguments[at],
+
+            // The key of the one, the key of the other, and what is made of both. The last two are not in every .NET.
+            nameof(Enumerable.Join) or nameof(Enumerable.GroupJoin) or "LeftJoin" or "RightJoin" =>
+                lambda == LambdaAt(2) || (lambda != LambdaAt(3) && at == 0) ? source : arguments[1],
+            nameof(Enumerable.Aggregate) or "AggregateBy" when lambda.Parameters.Count == 2 => at == 1 ? source : null,
+
+            // What has been added up so far, a key, or an item of either of two.
+            nameof(Enumerable.Aggregate) or nameof(Enumerable.UnionBy) => null,
+            "AggregateBy" when lambda != LambdaAt(1) => null,
+            _ => at == 0 ? source : null,
+        };
+
+        LambdaExpression? LambdaAt(int argument) => argument < arguments.Count ? LambdaIn(arguments[argument]) : null;
+    }
+
+    /// <summary>
+    /// Goes through a selector from the outside in, and notes what the parameters of a lambda stand for before it goes on into that. To tell it later, for each
+    /// expression that asks, would go through all before it again every time.
+    /// </summary>
+    private sealed class Noting(SelectorPaths paths) : ExpressionVisitor
+    {
+        protected override Expression VisitMethodCall(MethodCallExpression node)
+        {
+            var sources = SourcesOf(node).ToList();
+            sources.ForEach(source => Visit(source));
+            var comesFromQuery = sources.Exists(paths.IsOfQuery);
+
+            // A method of the application's can give no Entities but those that it gets, which may all be of one source.
+            var theOnly = sources.Where(source => paths.To(source) is not null).ToList() is [var only] ? only : null;
+            foreach (var lambda in LambdasOf(node))
+            {
+                for (var at = 0; at < lambda.Parameters.Count; at++)
+                {
+                    if (comesFromQuery)
+                    {
+                        Note(lambda.Parameters[at], IsOperator(node.Method) ? GivenTo(node, lambda, at) : theOnly);
+                    }
+                }
+
+                Visit(lambda.Body);
+            }
+
+            return node;
+        }
+
+        /// <summary>Notes what a parameter stands for, unless that is not of the query, as an item of a list of the application's.</summary>
+        /// <param name="one">The parameter.</param>
+        /// <param name="given">What holds what the parameter gets; <c>null</c> if that cannot be told.</param>
+        private void Note(ParameterExpression one, Expression? given)
+        {
+            if (given is null)
+            {
+                paths._items[one] = null;
+            }
+            else if (paths.IsOfQuery(given))
+            {
+                var path = paths.To(given);
+
+                // The lambda is never run where the one source holds none that fits it.
+                paths._items[one] = path is not null && (Holds(one.Type, paths.EntityAt(path).ClrType) || paths.HoldsNone(given)) ? path : null;
+            }
+        }
     }
 
     /// <summary>

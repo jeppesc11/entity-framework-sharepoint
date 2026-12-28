@@ -117,8 +117,14 @@ internal sealed class NamedReads : ExpressionVisitor
 
     protected override Expression VisitMethodCall(MethodCallExpression node)
     {
+        if (node is { Method.Name: nameof(Enumerable.SelectMany) or nameof(Enumerable.GroupBy), Arguments: [var sources, LambdaExpression goOn, LambdaExpression ofTwo] })
+        {
+            VisitTwo(PathOf(sources)!, sources, goOn, ofTwo, isKeyFirst: node.Method.Name == nameof(Enumerable.GroupBy));
+            return node;
+        }
+
         // Only a lambda tells what is read of each item, and Count reads nothing of them itself.
-        if (node.Method.Name is not (nameof(Enumerable.Count) or nameof(Enumerable.Select) or nameof(Enumerable.Any)) ||
+        if (node.Method.Name is not (nameof(Enumerable.Count) or nameof(Enumerable.Select) or nameof(Enumerable.Any) or nameof(Enumerable.Where)) ||
             node.Arguments is [_, not LambdaExpression] || PathOf(node.Arguments[0]) is not { } source)
         {
             // It gives a text of each of them, or whether one is among others.
@@ -137,6 +143,23 @@ internal sealed class NamedReads : ExpressionVisitor
         }
 
         return node;
+    }
+
+    /// <summary>What the first lambda goes on to is given to the last one whole.</summary>
+    private void VisitTwo(string source, Expression sources, LambdaExpression goOn, LambdaExpression ofTwo, bool isKeyFirst)
+    {
+        Add(source);
+        if (sources is MethodCallExpression filtered)
+        {
+            VisitMethodCall(filtered);
+        }
+
+        _items[goOn.Parameters[0]] = source;
+        var next = PathOf(goOn.Body)!;
+        Add(next);
+        _whole.Add(next);
+        (_items[ofTwo.Parameters[0]], _items[ofTwo.Parameters[1]]) = isKeyFirst ? (next, source) : (source, next);
+        Visit(ofTwo.Body);
     }
 
     private static string Name(string path, string member) => path.Length == 0 ? member : $"{path}.{member}";
@@ -167,7 +190,7 @@ internal sealed class NamedReads : ExpressionVisitor
                 return PathOf(converted.Operand);
             case MemberExpression { Expression: { } from } member:
                 return PathOf(from) is { } path ? Name(path, member.Member.Name) : null;
-            case MethodCallExpression { Method.Name: nameof(Enumerable.FirstOrDefault) or nameof(Enumerable.Distinct) } call:
+            case MethodCallExpression { Method.Name: nameof(Enumerable.FirstOrDefault) or nameof(Enumerable.Distinct) or nameof(Enumerable.Where) } call:
                 return PathOf(call.Arguments[0]);
             case MethodCallExpression { Method.Name: nameof(Enumerable.Select), Arguments: [var items, LambdaExpression selector] } when PathOf(items) is { } source:
                 _items[selector.Parameters[0]] = source;

@@ -39,6 +39,7 @@ internal static partial class ProjectionTranslator
     {
         selector = HeldLambdas.WrittenOut(selector);
         var paths = new SelectorPaths(source.Root, selector.Parameters[0]);
+        paths.NoteAll(selector.Body);
         var usage = new Usage(source.Root, paths);
         usage.Visit(selector.Body);
         usage.Own.Keep(source.Includes);
@@ -261,8 +262,6 @@ internal static partial class ProjectionTranslator
 
         protected override Expression VisitMethodCall(MethodCallExpression node)
         {
-            paths.Enter(node);
-
             // What gives something else than Entities, such as Count, has read what its lambda does. A method of the application's may read anything of them,
             // and so may whoever is given a result that holds them.
             VisitSources(node, areUsedWhole: !SelectorPaths.IsOperator(node.Method) || paths.MayHoldEntities(node.Type) || !paths.TellsWhatIsRead(node));
@@ -277,7 +276,6 @@ internal static partial class ProjectionTranslator
         /// <summary>An operator that passes on Entities of its source, or yields those that its lambda goes on to, such as <c>Where</c> and <c>Select</c>.</summary>
         private void VisitOperator(MethodCallExpression call)
         {
-            paths.Enter(call);
             VisitSources(call, areUsedWhole: !paths.TellsWhatIsRead(call));
             foreach (var lambda in SelectorPaths.LambdasOf(call))
             {

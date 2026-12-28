@@ -440,12 +440,12 @@ internal sealed class RandomQuery(ListModel model, RandomItems items, Random ran
 
     /// <summary>
     /// What a selector reads of several items: something of each, or of the first, how many of them lack a value, how many different ones they lead
-    /// to, or what a method of the application's makes of each, which a query cannot see.
+    /// to, what a method of the application's makes of each, which a query cannot see, or something of one of the two that an operator puts together.
     /// </summary>
     private Expression ReadOfSeveral(Expression several, EntityModel entity)
     {
         var (item, type) = (Expression.Parameter(entity.ClrType, "i"), entity.ClrType);
-        switch (random.Next(9))
+        switch (random.Next(11))
         {
             case 0 or 1:
                 return Read(Expression.Call(typeof(Enumerable), nameof(Enumerable.FirstOrDefault), [type], several), entity);
@@ -464,10 +464,34 @@ internal sealed class RandomQuery(ListModel model, RandomItems items, Random ran
                 var unseen = describe.Method.CreateDelegate(typeof(Func<,>).MakeGenericType(type, typeof(string)), describe.Target);
                 return Expression.Call(typeof(Enumerable), nameof(Enumerable.Select), [type, typeof(string)], several, Expression.Constant(unseen));
 
+            // The two have the same class, so that does not tell which of them something is read of.
+            case 6 when _singles[entity].Count > 0 && SeveralOf(entity) is { } more:
+                var gone = Expression.Parameter(more.Referenced.ClrType, "n");
+                var goOn = Expression.Lambda(typeof(Func<,>).MakeGenericType(type, typeof(IEnumerable<>).MakeGenericType(gone.Type)), Expression.Property(item, more.Navigation), item);
+                return ReadOfTwo(nameof(Enumerable.SelectMany), gone.Type, several, goOn, (Expression.Parameter(type, "i"), entity), (gone, more.Referenced));
+
+            // Nothing is read of a key that is not there: C# would throw.
+            case 7 when _singles[entity] is { Count: > 0 } singles && random.Pick(singles) is var by && _singles[by.Referenced].Count > 0:
+                var (navigation, one) = (Expression.Property(item, by.Navigation), Expression.Parameter(type, "i"));
+                var isThere = Expression.Lambda(Expression.NotEqual(Expression.Property(one, by.Navigation), Expression.Constant(null, by.Referenced.ClrType)), one);
+                var there = Expression.Call(typeof(Enumerable), nameof(Enumerable.Where), [type], several, isThere);
+                var (key, items) = (Expression.Parameter(by.Referenced.ClrType, "k"), Expression.Parameter(typeof(IEnumerable<>).MakeGenericType(type), "s"));
+                return ReadOfTwo(nameof(Enumerable.GroupBy), key.Type, there, Expression.Lambda(navigation, item), (key, by.Referenced), (items, null));
+
             default:
                 var read = Read(item, entity);
                 return Expression.Call(typeof(Enumerable), nameof(Enumerable.Select), [type, read.Type], several, Expression.Lambda(read, item));
         }
+    }
+
+    /// <summary>What a last lambda of an operator reads by a navigation of one of the two that it gets, of which the second may be a group.</summary>
+    private MethodCallExpression ReadOfTwo(
+        string method, Type between, Expression several, LambdaExpression goOn, (ParameterExpression Item, EntityModel Entity) first, (ParameterExpression Item, EntityModel? Entity) second)
+    {
+        var (from, entity) = random.Next(2) == 0 && second.Entity is { } other && _singles[other].Count > 0 ? (second.Item, other) : first;
+        var next = random.Pick(_singles[entity]);
+        var read = Value(Expression.Property(from, next.Navigation), random.Pick(ValuesOf(next.Referenced)));
+        return Expression.Call(typeof(Enumerable), method, [goOn.Parameters[0].Type, between, read.Type], several, goOn, Expression.Lambda(read, first.Item, second.Item));
     }
 
     /// <summary>A property as one reads it: made nullable where it is read through a navigation, which may lead nowhere.</summary>
