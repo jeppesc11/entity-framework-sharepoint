@@ -6,15 +6,22 @@ So a List Context that is disposed hands on the connections it has opened, with 
 
 - One is handed on for two minutes from when it was opened, like the template it was cloned from. When the library reads a List's schema again, nobody gets a connection that was opened before that. So a changed column is followed as soon as without this.
 - At most 64 are kept, of all Sites together, since an application may go through thousands. One takes some 0.2 MB for each List loaded over it. PnP.Core would also keep the last answer it has read, so it is made to let go of that.
-- Only connections of PnP.Core's own `PnPContextFactory` are handed on, which signs in to all of them alike. A factory of the application's may open each for one user.
+- One is handed on only to a List Context that signs in with the very same authentication provider, since it goes on signing in with the one that opened it. Mostly there is one for the whole application, which may ask for each request whose it is. With another provider, as in an application that has one for each user or for each web request, the Site is opened as if nobody had been there. What is kept goes when the application lets go of the provider. Up to version 0.1.1 the library took it for granted that there is only one, and one user could read and save as another.
+- Which provider signs in is known of PnP.Core's own `PnPContextFactory` only. A factory of the application's may open each connection for one user, so nobody else gets what that opens.
+
+A List Context signs in as the scope that it is created in, such as a web request. If the application registers how it signs in for each scope, the root service provider would give everybody what it made for the first user. So the library creates no List Context from the root then, in any environment. .NET refuses that too, but by default only in Development. `IListContextFactory<T>` is a singleton, which gets what the root has, so it can be given another lifetime, as Entity Framework's can.
 
 ## Considered Options
 
 - **One connection for every List Context on a Site**: a `PnPContext` is not thread-safe, so the requests of all would have to wait for each other.
 - **To read SharePoint's answers without PnP.Core**: nothing would have to be loaded, but how each type of column comes back would be the library's to know, for which it builds on PnP.Core (ADR 0001).
 - **To advise applications to keep a List Context**: it remembers what it has read and has changes waiting to be saved, so it belongs to one unit of work, as a `DbContext` does.
+- **To make `IListContextFactory<T>` scoped for everybody**: a console application gets it from the root service provider, and .NET would refuse that in Development.
+- **To have a factory that is a singleton create a scope for each List Context**: such a scope knows nothing of the web request. A provider that goes by a service of that request would find nobody there, and might sign in as the application instead, without a word.
 
 ## Consequences
 
 - A List Context that is not disposed hands on nothing. A scoped service is disposed by its scope.
 - A connection is not handed on before the last request on it is answered: a List Context that was cancelled may leave one behind.
+- What List Contexts share, such as the ids of the Lists of a Site, is asked for once, by the one that needed it first and as its user, whoever else waits for it.
+- Whether what signs in belongs to a scope is read from how it is registered. A delegate does not show what it asks for: if an `IPnPContextFactory` is registered as transient with one that asks for something scoped, only .NET's own check finds it.

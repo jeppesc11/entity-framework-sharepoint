@@ -92,6 +92,16 @@ nothing is installed for the user, and the user's package cache is not used. The
 on them, in the order they come in. Each that finds or saves something has to give what the test says. The sample for JSON takes columns that those Lists do not have, so
 it has a List of its own.
 
+`TwoUsersTests` need two people, so they are skipped unless you name them. Each signs in in the browser, to a web application that then reads and saves on their behalf:
+
+```sh
+LISTCONTEXT_TENANT_TESTS=1 LISTCONTEXT_TWO_USERS=ann@contoso.onmicrosoft.com,bo@contoso.onmicrosoft.com \
+  dotnet test tests/SharePoint.ListContext.IntegrationTests --filter TwoUsersTests
+```
+
+Beside its certificate, the app registration in `SignIn` needs the platform **Mobile and desktop applications** with the redirect URI `http://localhost`, a scope of its own under
+**Expose an API**, and SharePoint's delegated permission `AllSites.Write`, to which an administrator has consented. The run makes the two members of the hub that it has made.
+
 `TimeZoneTests` hold the rules that the library has for SharePoint's time zones against what SharePoint answers, and only read. When they fail,
 SharePoint has changed a time zone or got another, and `TimeZones.txt` has to follow ([ADR 0012](../../docs/adr/0012-the-library-has-sharepoints-time-zones.md)).
 

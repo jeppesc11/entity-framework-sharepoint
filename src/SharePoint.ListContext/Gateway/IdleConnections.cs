@@ -1,3 +1,6 @@
+using System.Runtime.CompilerServices;
+using PnP.Core.Services;
+
 namespace SharePoint.Lists.Gateway;
 
 /// <summary>
@@ -6,8 +9,11 @@ namespace SharePoint.Lists.Gateway;
 /// </summary>
 /// <remarks>
 /// <list type="bullet">
-/// <item>One has a single user, from when it is taken until it is given back. The one given back last is taken first, so that no more of them are kept busy
-/// than are needed at a time.</item>
+/// <item>One is used by a single caller, from when it is taken until it is given back. The one given back last is taken first, so that no more of them are kept
+/// busy than are needed at a time.</item>
+/// <item>One is given only to a caller with the very same authentication provider, since it goes on signing in with the one that opened it. If that is not known,
+/// it is given to nobody.</item>
+/// <item>One is kept no longer than the application holds on to its provider. If that was made for a single web request, nobody can ask for it afterwards.</item>
 /// <item>One is given out for <c>lifetime</c> from when it was opened, and not at all if its Site has been forgotten since: it knows the Site as it was.</item>
 /// <item><c>most</c> are kept in all, whatever Sites they are to, since an application may go through thousands. The one given back first goes first.</item>
 /// </list>
@@ -19,45 +25,61 @@ internal sealed class IdleConnections<T>(TimeSpan lifetime, int most, TimeProvid
     private readonly object _sync = new();
 
     /// <summary>In the order they were given back.</summary>
-    private readonly List<Opened<T>> _idle = [];
+    private readonly List<WeakReference<Opened<T>>> _idle = [];
+
+    /// <summary>
+    /// What keeps each of them: its provider, for as long as the application holds on to that. A connection holds on to its provider, so if it were kept here, one that
+    /// was made for a single web request would stay as well, with all that it knows of the request.
+    /// </summary>
+    private readonly ConditionalWeakTable<IAuthenticationProvider, List<Opened<T>>> _keptBy = new();
 
     /// <summary>When each Site was last forgotten.</summary>
     private readonly Dictionary<Uri, DateTimeOffset> _forgotten = [];
 
     /// <summary>Takes a connection to a Site that is idle, or opens one. It is the caller's until they give it back.</summary>
-    public async Task<Opened<T>> TakeAsync(Uri site, Func<Task<T>> open)
+    /// <param name="site">The Site.</param>
+    /// <param name="provider">Who signs in for the caller, or <c>null</c> if that is not known.</param>
+    /// <param name="open">Opens one that this provider signs in.</param>
+    public async Task<Opened<T>> TakeAsync(Uri site, IAuthenticationProvider? provider, Func<Task<T>> open)
     {
         lock (_sync)
         {
             DropOld();
-            if (_idle.FindLastIndex(idle => idle.Site == site) is >= 0 and var last)
+            if (Idle().FindLast(idle => idle.Site == site && ReferenceEquals(idle.Provider, provider)) is { } last)
             {
-                var taken = _idle[last];
-                _idle.RemoveAt(last);
-                return taken;
+                Remove(last);
+                return last;
             }
         }
 
-        return await OpenAsync(site, open).ConfigureAwait(false);
+        return await OpenAsync(site, provider, open).ConfigureAwait(false);
     }
 
     /// <summary>Opens a connection to a Site, whether one is idle or not. It is the caller's until they give it back.</summary>
-    public async Task<Opened<T>> OpenAsync(Uri site, Func<Task<T>> open)
+    public async Task<Opened<T>> OpenAsync(Uri site, IAuthenticationProvider? provider, Func<Task<T>> open)
     {
         var now = clock.GetUtcNow();
-        return new Opened<T>(site, await open().ConfigureAwait(false), now);
+        return new Opened<T>(site, provider, await open().ConfigureAwait(false), now);
     }
 
     /// <summary>Gives a connection back for others to use, or has it disposed if none may. The caller must not use it any more.</summary>
     public void GiveBack(Opened<T> connection)
     {
+        if (connection.Provider is not { } provider)
+        {
+            connection.Connection.Dispose();
+            return;
+        }
+
         lock (_sync)
         {
-            _idle.Add(connection);
+            _keptBy.GetOrCreateValue(provider).Add(connection);
+            _idle.Add(new WeakReference<Opened<T>>(connection));
             DropOld();
-            if (_idle.Count > most)
+            var idle = Idle();
+            if (idle.Count > most)
             {
-                Drop(_idle[0]);
+                Drop(idle[0]);
             }
         }
     }
@@ -72,10 +94,14 @@ internal sealed class IdleConnections<T>(TimeSpan lifetime, int most, TimeProvid
         }
     }
 
+    /// <summary>Those that have not been collected with their providers.</summary>
+    private List<Opened<T>> Idle() => _idle.Select(idle => idle.TryGetTarget(out var left) ? left : null).OfType<Opened<T>>().ToList();
+
     private void DropOld()
     {
+        _idle.RemoveAll(idle => !idle.TryGetTarget(out _));
         var oldest = clock.GetUtcNow() - lifetime;
-        foreach (var old in _idle.Where(idle => idle.OpenedAt <= oldest || (_forgotten.TryGetValue(idle.Site, out var at) && idle.OpenedAt <= at)).ToList())
+        foreach (var old in Idle().Where(idle => idle.OpenedAt <= oldest || (_forgotten.TryGetValue(idle.Site, out var at) && idle.OpenedAt <= at)))
         {
             Drop(old);
         }
@@ -89,13 +115,23 @@ internal sealed class IdleConnections<T>(TimeSpan lifetime, int most, TimeProvid
 
     private void Drop(Opened<T> connection)
     {
-        _idle.Remove(connection);
+        Remove(connection);
         connection.Connection.Dispose();
+    }
+
+    private void Remove(Opened<T> connection)
+    {
+        _idle.RemoveAll(idle => idle.TryGetTarget(out var left) && ReferenceEquals(left, connection));
+        if (connection.Provider is { } provider && _keptBy.TryGetValue(provider, out var kept))
+        {
+            kept.Remove(connection);
+        }
     }
 }
 
 /// <summary>A connection to a Site.</summary>
 /// <param name="Site">The Site.</param>
+/// <param name="Provider">Who signs in over it, for as long as it lasts, or <c>null</c> if that is not known.</param>
 /// <param name="Connection">The connection.</param>
 /// <param name="OpenedAt">When it was opened.</param>
-internal sealed record Opened<T>(Uri Site, T Connection, DateTimeOffset OpenedAt);
+internal sealed record Opened<T>(Uri Site, IAuthenticationProvider? Provider, T Connection, DateTimeOffset OpenedAt);
