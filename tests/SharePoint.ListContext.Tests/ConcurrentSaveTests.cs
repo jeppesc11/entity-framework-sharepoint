@@ -10,12 +10,14 @@ public sealed class ConcurrentSaveTests
     public async Task A_second_save_while_one_is_running_is_refused_and_each_change_is_sent_once()
     {
         var (gateway, list) = Notes.Fake();
-        gateway.Latency = TimeSpan.FromMilliseconds(50);
+        var answer = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        gateway.ResolvesListsAfter = answer.Task;
         await using var context = Notes.Context(gateway);
         context.Notes.Add(new Note { Title = "Once" });
 
         var first = context.SaveChangesAsync();
         var second = await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+        answer.SetResult();
 
         Assert.Contains("SaveChangesAsync", second.Message);
         Assert.Contains("running", second.Message);

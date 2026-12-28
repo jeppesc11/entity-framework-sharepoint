@@ -31,6 +31,7 @@ public sealed class MultiSiteSaveTests
     {
         var (gateway, customerNotes, hubNotes) = Fake();
         gateway.Latency = TimeSpan.FromMilliseconds(30);
+        gateway.AnswersInCompany = request => request is FakeSharePointGateway.WriteBatchRequest;
         await using var context = Context(gateway);
         var notes = Enumerable.Range(1, 150).Select(i => new Note { Title = $"Customer {i}" }).ToList();
         var announcements = Enumerable.Range(1, 150).Select(i => new HubNote { Title = $"Hub {i}" }).ToList();
@@ -145,7 +146,7 @@ public sealed class MultiSiteSaveTests
     public async Task Cancelling_while_one_Site_is_saving_reports_what_every_Site_sent_and_leaves_the_rest_NotSent_and_queued()
     {
         var (gateway, customerNotes, hubNotes) = Fake();
-        gateway.Latency = TimeSpan.FromMilliseconds(30);
+        gateway.AnswersInCompany = request => request is FakeSharePointGateway.WriteBatchRequest;
         using var cancellation = new CancellationTokenSource();
 
         // Cancelled while the customer Site's first batch and the hub's only batch are in flight.
@@ -179,7 +180,7 @@ public sealed class MultiSiteSaveTests
     public async Task A_Site_whose_gateway_sees_the_cancellation_before_sending_has_its_changes_NotSent_and_the_other_Sites_are_reported()
     {
         var (gateway, customerNotes, hubNotes) = Fake();
-        gateway.Latency = TimeSpan.FromMilliseconds(30);
+        gateway.AnswersInCompany = request => request is FakeSharePointGateway.WriteBatchRequest;
         using var cancellation = new CancellationTokenSource();
         gateway.OnWriteBatch = batch =>
         {
@@ -212,7 +213,7 @@ public sealed class MultiSiteSaveTests
     {
         // A timeout surfaces as a TaskCanceledException, after the batch may have been carried out: never NotSent.
         var (gateway, customerNotes, _) = Fake();
-        gateway.Latency = TimeSpan.FromMilliseconds(10);
+        gateway.AnswersInCompany = request => request is FakeSharePointGateway.WriteBatchRequest;
         using var cancellation = new CancellationTokenSource();
         var timeout = new TaskCanceledException("The request timed out.");
         gateway.OnWriteBatch = batch =>
