@@ -22,6 +22,9 @@ internal sealed class SimulatedSharePoint : ISharePointGateway
     /// <summary>SharePoint's id of the time zone of its Sites: UTC, unless a test says otherwise.</summary>
     public int TimeZone { get; init; } = 93;
 
+    /// <summary>How its Sites compare text: as English ones do, unless a test says otherwise.</summary>
+    public SharePointText Language { get; init; } = SharePointText.English;
+
     /// <summary>How many requests for items it has had.</summary>
     public int Requests { get; private set; }
 
@@ -36,7 +39,7 @@ internal sealed class SimulatedSharePoint : ISharePointGateway
     /// </summary>
     public void Hold(ListModel model, Func<string, Uri> siteFor, Func<EntityModel, IEnumerable<SimulatedItem>> itemsOf)
     {
-        var lists = model.Entities.ToDictionary(entity => entity, entity => new SimulatedList(siteFor(entity.SiteRole), entity.List));
+        var lists = model.Entities.ToDictionary(entity => entity, entity => new SimulatedList(siteFor(entity.SiteRole), entity.List, Language));
         foreach (var (entity, list) in lists)
         {
             foreach (var column in RandomItems.OwnColumnsOf(entity))
@@ -124,7 +127,7 @@ internal sealed class SimulatedSharePoint : ISharePointGateway
     private static InvalidOperationException OnlyReads() => new("The simulated SharePoint only answers queries.");
 }
 
-internal sealed class SimulatedList(Uri site, ListIdentity identity)
+internal sealed class SimulatedList(Uri site, ListIdentity identity, SharePointText language)
 {
     private readonly List<ColumnSchema> _columns = [];
 
@@ -133,6 +136,9 @@ internal sealed class SimulatedList(Uri site, ListIdentity identity)
     public Uri Site { get; } = site;
 
     public ListIdentity Identity { get; } = identity;
+
+    /// <summary>How its Site compares text.</summary>
+    public SharePointText Language { get; } = language;
 
     public IReadOnlyList<ColumnSchema> Columns => _columns;
 

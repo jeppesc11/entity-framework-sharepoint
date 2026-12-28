@@ -161,8 +161,9 @@ Call `AsListQueryable()` on the query first, or declare it as an `IListQueryable
   the property of that name in the class.
 - A value whose type has an `==` of its own is refused, such as the `StringValues` that `Request.Query["city"]` gives. Put it in a `string?` first, which is `null` where the
   parameter is missing.
-- Text is compared as SharePoint does it, without regard to upper and lower case or to spaces at the end: `o.Title == "chairs"` finds `Chairs` too. Nor does it tell `æ` from
-  `ae`, or `ß` from `ss`. In memory they differ, so group by a text with `StringComparer.OrdinalIgnoreCase`.
+- Text is compared as SharePoint does it, without regard to upper and lower case or to spaces at the end: `o.Title == "chairs"` finds `Chairs` too. Nor does it tell `ß` from
+  `ss`, or `œ` from `oe`. The rest depends on the language of the Site: an English one finds `Kærby` by `Kaerby`, and a Danish one does not. In memory they all differ, so group
+  by a text with `StringComparer.OrdinalIgnoreCase`.
 - Every text contains the empty one, as in C#: `o.Title!.Contains("")` finds the orders that have a title.
 - `string.IsNullOrEmpty(o.Title)` works, and `!` before it. `string.IsNullOrWhiteSpace` is refused, since CAML has nothing for a text of spaces alone.
 - A text that was cut after 20 characters may end in half an emoji. The error names the property and the character, such as
