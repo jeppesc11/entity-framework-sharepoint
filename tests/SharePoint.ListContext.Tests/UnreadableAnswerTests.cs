@@ -46,8 +46,8 @@ public sealed class UnreadableAnswerTests
     [InlineData("""{"odata.etag":"\"1\"","Id":12.5}""", WithoutAnId)]
     [InlineData("""{"odata.etag":"\"1\"","Id":12""", WithoutAnId)]
     [InlineData("""{"odata.error":{"code":"-1","message":{"lang":"en-US","value":"Something went wrong."}}}""", WithoutAnId)]
-    [InlineData("", "3 requests to Site https://contoso.sharepoint.com/sites/a with 2 responses")]
-    [InlineData("<html><body>Something went wrong.</body></html>", "3 requests to Site https://contoso.sharepoint.com/sites/a with 2 responses")]
+    [InlineData("", WithoutAnId)]
+    [InlineData("<html><body>Something went wrong.</body></html>", WithoutAnId)]
     public async Task An_Add_answered_without_an_id_is_the_only_one_that_is_Unknown(string answer, string said)
     {
         await using var sharePoint = AnsweringTheSecondWith(answer);
@@ -119,6 +119,46 @@ public sealed class UnreadableAnswerTests
 
         Assert.Equal([firstId > 0 ? ChangeOutcome.Succeeded : ChangeOutcome.Unknown, ChangeOutcome.Unknown, ChangeOutcome.Unknown], error.Changes.Select(change => change.Outcome));
         Assert.Equal([firstId, 0, 0], notes.Select(note => note.Id));
+        Assert.StartsWith($"The response to a batch of 3 changes broke off after {answers} answers (request id {HttpSharePoint.RequestId}).", error.InnerException!.Message);
+    }
+
+    /// <summary>The numbers are those of the batch that was sent, and not of the changes of the save.</summary>
+    [Fact]
+    public async Task When_the_response_to_the_changes_that_are_sent_once_more_is_cut_off_the_reason_tells_of_that_batch()
+    {
+        await using var sharePoint = ReusedConnectionTests.Serving(HttpSharePoint.ForListContexts());
+        await using var context = await AnswersInDoubtTests.WithOneChangeOfEachKindAsync(sharePoint);
+        sharePoint.Answer = request =>
+            request.Method == "POST" ? (HttpStatusCode.Created, """{"odata.etag":"\"1\"","Id":11}""")
+            : sharePoint.AnswersAtMost is not null ? (HttpStatusCode.NoContent, "")
+            : (HttpStatusCode.InternalServerError, HttpSharePoint.Error("-2147467259, System.Runtime.InteropServices.COMException", "Try again."));
+        sharePoint.LosesResponse = () =>
+        {
+            sharePoint.AnswersAtMost = 1; // Of the next batch.
+            return null;
+        };
+
+        var error = await Assert.ThrowsAsync<SaveChangesException>(() => context.SaveChangesAsync());
+
+        Assert.Equal(
+            [ChangeOutcome.Succeeded, ChangeOutcome.Succeeded, ChangeOutcome.Unknown, ChangeOutcome.Succeeded, ChangeOutcome.Unknown],
+            error.Changes.Select(change => change.Outcome));
+        Assert.StartsWith("The response to a batch of 3 changes broke off after 1 answers", error.InnerException!.Message);
+    }
+
+    /// <summary>As from a proxy that wants the user to sign in.</summary>
+    [Fact]
+    public async Task When_a_page_comes_instead_of_the_response_the_reason_says_that_it_has_no_answer()
+    {
+        await using var sharePoint = AnsweringTheSecondWith(Second);
+        await using var context = await TimeLimitTests.OpenAsync(sharePoint);
+        sharePoint.Page = "<html><body>Sign in to the network.</body></html>";
+        AddThree(context);
+
+        var error = await Assert.ThrowsAsync<SaveChangesException>(() => context.SaveChangesAsync());
+
+        Assert.All(error.Changes, change => Assert.Equal(ChangeOutcome.Unknown, change.Outcome));
+        Assert.StartsWith("The response to a batch of 3 changes has no answer of SharePoint's.", error.InnerException!.Message);
     }
 
     /// <summary>A List with every note, of which the second to be added is answered with this, under the status 200.</summary>

@@ -669,7 +669,8 @@ tenant then wait that long, and are sent again. So a query that takes long need 
 **The 100 seconds are for a request with all its tries and waits**, and a query can take several. When one is given up, the error says why:
 
 - **SharePoint throttles your application**: a query throws a `ThrottledException`. Its `RetryAfter` is how long SharePoint still asks to wait, or `null` if it did not say. A save
-  throws a `SaveChangesException` that has it as its `InnerException`, and the next save sends what was not saved.
+  throws a `SaveChangesException` that has it as its `InnerException`, and the next save sends what was not saved. Its batches have 100 seconds each, but once these are up for one,
+  the save sends no more to that Site.
 - **SharePoint is slow to answer**, or the connection has gone silent, as when a firewall drops it: a query throws a `TimeoutException`, and the next one asks again. A save has
   [an Unknown Outcome](saving.md#when-no-answer-arrives), or has sent nothing if it was still opening the Site.
 

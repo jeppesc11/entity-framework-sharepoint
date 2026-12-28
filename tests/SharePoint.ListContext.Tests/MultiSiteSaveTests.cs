@@ -142,6 +142,53 @@ public sealed class MultiSiteSaveTests
         Assert.Same(lost, error.InnerException);
     }
 
+    /// <summary>An application may ignore a cancellation, since it knows that the user has left. What became of the lost change has to be looked up all the same.</summary>
+    [Fact]
+    public async Task When_a_save_is_cancelled_and_one_Sites_batch_gets_no_response_the_reason_is_why_it_got_none()
+    {
+        var (gateway, _, _) = Fake();
+        gateway.AnswersInCompany = request => request is FakeSharePointGateway.WriteBatchRequest;
+        using var cancellation = new CancellationTokenSource();
+        var lost = new HttpRequestException("The connection was reset.");
+        gateway.OnWriteBatch = batch =>
+        {
+            if (batch.Site == new Uri(HubUrl))
+            {
+                throw lost;
+            }
+
+            cancellation.Cancel();
+        };
+        await using var context = Context(gateway);
+        context.Notes.AddRange(Enumerable.Range(1, 101).Select(i => new Note { Title = $"Customer {i}" }));
+        context.HubNotes.Add(new HubNote { Title = "Lost" });
+
+        var error = await Assert.ThrowsAsync<SaveChangesException>(() => context.SaveChangesAsync(cancellation.Token));
+
+        Assert.Equal(
+            [.. Enumerable.Repeat(ChangeOutcome.Succeeded, 100), ChangeOutcome.NotSent, ChangeOutcome.Unknown],
+            error.Changes.Select(c => c.Outcome));
+        Assert.Same(lost, error.InnerException);
+    }
+
+    /// <summary>Those that never left can just be sent again, whichever Site was registered first.</summary>
+    [Fact]
+    public async Task When_one_Sites_batch_never_leaves_and_the_others_gets_no_response_the_reason_is_why_it_got_none()
+    {
+        var (gateway, _, _) = Fake();
+        gateway.AnswersInCompany = request => request is FakeSharePointGateway.WriteBatchRequest;
+        var lost = new HttpRequestException("The connection was reset.");
+        gateway.OnWriteBatch = batch => throw (batch.Site == new Uri(HubUrl) ? lost : new WriteBatchNotSentException(new InvalidOperationException("No token.")));
+        await using var context = Context(gateway);
+        context.Notes.Add(new Note { Title = "Never left" });
+        context.HubNotes.Add(new HubNote { Title = "Lost" });
+
+        var error = await Assert.ThrowsAsync<SaveChangesException>(() => context.SaveChangesAsync());
+
+        Assert.Equal([ChangeOutcome.NotSent, ChangeOutcome.Unknown], error.Changes.Select(c => c.Outcome));
+        Assert.Same(lost, error.InnerException);
+    }
+
     [Fact]
     public async Task Cancelling_while_one_Site_is_saving_reports_what_every_Site_sent_and_leaves_the_rest_NotSent_and_queued()
     {
