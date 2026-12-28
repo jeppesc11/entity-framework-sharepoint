@@ -246,7 +246,7 @@ internal sealed partial record ScaffoldArguments(
     {
         var parts = value.Split('=', 2);
         return parts.Length == 2 && !string.IsNullOrWhiteSpace(parts[0]) && !parts[0].Contains(':') &&
-            Uri.TryCreate(parts[1], UriKind.Absolute, out var url) && url.Scheme == Uri.UriSchemeHttps
+            Uri.TryCreate(parts[1], UriKind.Absolute, out var url) && Scaffolder.IsHttps(url)
                 ? new RequestedSite(parts[0], url, [])
                 : throw new ScaffoldingException(
                     $"--site {value} is not a Site Role and a Site's https URL, e.g. CustomerSite=https://contoso.sharepoint.com/sites/customer-1.");
