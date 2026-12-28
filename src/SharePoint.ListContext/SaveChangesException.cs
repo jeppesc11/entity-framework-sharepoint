@@ -12,7 +12,10 @@ namespace SharePoint.Lists;
 /// </summary>
 public sealed class SaveChangesException : Exception
 {
-    internal SaveChangesException(IReadOnlyList<ChangeResult> changes, Exception? innerException = null)
+    /// <summary>Makes what a save throws, for an application's own tests. The message is made of the changes.</summary>
+    /// <param name="changes">Every change of the save, in the order they were registered.</param>
+    /// <param name="innerException">Why some of them have no answer of SharePoint's, if there is a reason.</param>
+    public SaveChangesException(IReadOnlyList<ChangeResult> changes, Exception? innerException = null)
         : base(MessageFor(changes), innerException)
     {
         Changes = changes;
@@ -23,6 +26,7 @@ public sealed class SaveChangesException : Exception
 
     private static string MessageFor(IReadOnlyList<ChangeResult> changes)
     {
+        ArgumentNullException.ThrowIfNull(changes);
         var message = new StringBuilder(
             $"{changes.Count(c => c.Outcome != ChangeOutcome.Succeeded)} of {changes.Count} changes were not saved. " +
             "Those that succeeded left the queue; the others are still pending.");
@@ -47,8 +51,35 @@ public sealed class SaveChangesException : Exception
 /// <summary>What happened to one change of a save.</summary>
 public sealed class ChangeResult
 {
-    internal ChangeResult(object entity, ChangeKind kind, string list, Uri site, ChangeOutcome outcome, SharePointError? error = null)
+    // The constructors here are for tests of applications, which are to compile with a later release too. So what is known of a change or an error one day, and is not a
+    // parameter now, becomes a property to set.
+
+    /// <summary>
+    /// Makes the result of a change, for an application's own tests. It is a Version Conflict if it <see cref="ChangeOutcome.Failed"/> with the status <c>412</c>:
+    /// <c>new ChangeResult(order, ChangeKind.Update, "Lists/Orders", site, ChangeOutcome.Failed, new SharePointError(412, null, "Changed."))</c>.
+    /// </summary>
+    /// <param name="entity">The Entity the change was registered for.</param>
+    /// <param name="kind">What the change does.</param>
+    /// <param name="list">The List it writes to, e.g. <c>Lists/Orders</c>.</param>
+    /// <param name="site">The Site of the List.</param>
+    /// <param name="outcome">What happened to the change.</param>
+    /// <param name="error">SharePoint's error, if the change <see cref="ChangeOutcome.Failed"/>; otherwise <c>null</c>.</param>
+    /// <exception cref="ArgumentException">The change failed and has no error, or has one and did not fail.</exception>
+    public ChangeResult(object entity, ChangeKind kind, string list, Uri site, ChangeOutcome outcome, SharePointError? error = null)
     {
+        ArgumentNullException.ThrowIfNull(entity);
+        ArgumentNullException.ThrowIfNull(list);
+        ArgumentNullException.ThrowIfNull(site);
+        if (outcome == ChangeOutcome.Failed && error is null)
+        {
+            throw new ArgumentException("A change that Failed has an error: give SharePoint's, e.g. new SharePointError(412, null, \"Changed.\") for a Version Conflict.", nameof(error));
+        }
+
+        if (outcome != ChangeOutcome.Failed && error is not null)
+        {
+            throw new ArgumentException($"Only a change that Failed has an error, and the outcome of this one is {outcome}: leave the error out.", nameof(error));
+        }
+
         Entity = entity;
         Kind = kind;
         List = list;
@@ -82,6 +113,10 @@ public sealed class ChangeResult
     /// Whether the change <see cref="ChangeOutcome.Failed"/> as a Version Conflict: SharePoint refused it because the item changed
     /// after it was read, or because somebody else saved it at the very same moment. Nothing was overwritten; read the item again to update it.
     /// </summary>
+    /// <remarks>
+    /// The status of its <see cref="Error"/> is <c>412</c> then. Of two saves at the very same moment, it may also be <c>409</c> with a <see cref="SharePointError.Code"/> that starts
+    /// with <c>-2130575305</c> or <c>-2130246326</c>, SharePoint's "Save Conflict".
+    /// </remarks>
     public bool IsVersionConflict => Outcome == ChangeOutcome.Failed && Error is { IsVersionConflict: true };
 
     /// <inheritdoc />
@@ -160,8 +195,13 @@ public sealed class SharePointError
     /// </summary>
     private const string NoNumberOfItsOwn = "-2147467259";
 
-    internal SharePointError(int statusCode, string? code, string message)
+    /// <summary>Makes an error of SharePoint's, for an application's own tests.</summary>
+    /// <param name="statusCode">The HTTP status code, e.g. 412 for a Version Conflict.</param>
+    /// <param name="code">SharePoint's own code, or <c>null</c> if it gave none.</param>
+    /// <param name="message">SharePoint's message.</param>
+    public SharePointError(int statusCode, string? code, string message)
     {
+        ArgumentNullException.ThrowIfNull(message);
         StatusCode = statusCode;
         Code = code;
         Message = message;
