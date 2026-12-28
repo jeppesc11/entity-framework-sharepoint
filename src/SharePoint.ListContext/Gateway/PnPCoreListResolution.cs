@@ -1,5 +1,6 @@
 using System.Linq.Expressions;
 using System.Net;
+using System.Text.Json;
 using PnP.Core;
 using PnP.Core.Model.SharePoint;
 using PnP.Core.Services;
@@ -42,7 +43,7 @@ internal static class PnPCoreListResolution
         PnPContext site, IReadOnlyList<ListIdentity> lists, Expression<Func<IList, object>>[] properties)
     {
         var batch = site.NewBatch();
-        var requested = new List<(ListIdentity Identity, IList List)>(lists.Count);
+        var requested = new List<(ListIdentity Identity, IList List, Guid Request)>(lists.Count);
         foreach (var identity in lists)
         {
             var list = identity.Kind switch
@@ -53,11 +54,12 @@ internal static class PnPCoreListResolution
                     batch, Encoded(identity.Name), properties).ConfigureAwait(false),
                 _ => throw new ArgumentOutOfRangeException(nameof(lists), identity.Kind, "Unknown kind of List identity."),
             };
-            requested.Add((identity, list));
+            requested.Add((identity, list, batch.Requests.Values[^1].Id));
         }
 
         // A List that is missing from the Site, or refused, fails only its own request and is left out of the result; the other Lists
         // still resolve. Any other failure fails the whole resolution, so it is never mistaken for a missing List.
+        HashSet<Guid> refused;
         try
         {
             var results = await site.ExecuteAsync(batch, throwOnError: false).ConfigureAwait(false);
@@ -66,17 +68,35 @@ internal static class PnPCoreListResolution
                 throw new InvalidOperationException(
                     $"Resolving the Lists of Site {site.Uri} failed with HTTP {SharePointAnswer.Of(failure)}.");
             }
+
+            refused = results.Where(r => r.Error is not null).Select(r => r.BatchRequestId).ToHashSet();
         }
-        catch (SharePointRestServiceException error) when (lists.Count == 1 && error.Error is SharePointRestError refused && IsOfOneList((HttpStatusCode)refused.HttpResponseCode))
+        catch (SharePointRestServiceException error) when (lists.Count == 1 && error.Error is SharePointRestError refusal && IsOfOneList((HttpStatusCode)refusal.HttpResponseCode))
         {
             // PnP.Core sends the request of a batch with only one by itself, and then throws what SharePoint says, whatever it was told.
             return [];
         }
+        catch (JsonException notSharePoints)
+        {
+            throw Unanswered(lists.Count, notSharePoints);
+        }
+
+        // PnP.Core passes over an answer that is empty, and over none at all. The answers come in the order of the requests, and say nothing else of whose they are. If one is left out,
+        // PnP.Core gives a List the answer about the next, and the last List has none, so then no answer counts.
+        if (requested.Count(r => !IsFound(r.List) && !refused.Contains(r.Request)) is > 0 and var unanswered)
+        {
+            throw Unanswered(unanswered);
+        }
 
         return requested
-            .Where(r => r.List.Requested && r.List.IsPropertyAvailable(l => l.Id))
+            .Where(r => IsFound(r.List))
             .Select(r => (new ResolvedList(r.List.Id, r.Identity), r.List))
             .ToList();
+
+        static bool IsFound(IList list) => list.Requested && list.IsPropertyAvailable(l => l.Id);
+
+        InvalidOperationException Unanswered(int count, Exception? readingError = null) =>
+            new($"Resolving the Lists of Site {site.Uri} failed: SharePoint's answer about {count} of {lists.Count} Lists is missing: {SharePointAnswerMissingException.Explanation}", readingError);
     }
 
     /// <summary>

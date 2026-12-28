@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Linq.Expressions;
+using System.Text.Json;
 using PnP.Core.Model.SharePoint;
 using PnP.Core.QueryModel;
 using PnP.Core.Services;
@@ -51,6 +52,7 @@ internal sealed class PnPCoreSite(PnPContext context) : IDisposable
     public bool Has(Guid id) => _lists.ContainsKey(id);
 
     /// <summary>The list, which is loaded first if it is not yet; <c>null</c> if the Site gives none with this id.</summary>
+    /// <exception cref="SharePointAnswerMissingException">The answer does not tell whether it does.</exception>
     public async Task<IList?> FindListAsync(Guid id, CancellationToken cancellationToken)
     {
         if (_lists.TryGetValue(id, out var loaded))
@@ -65,15 +67,22 @@ internal sealed class PnPCoreSite(PnPContext context) : IDisposable
     /// <summary>Loads a list; <c>null</c> if the Site has none with this id.</summary>
     private async Task<IList?> LoadAsync(Guid id)
     {
+        using var answer = ListAnswerScope.Begin();
         try
         {
-            return await Context.Web.Lists.GetByIdAsync(id, ListProperties).ConfigureAwait(false);
+            var list = await Context.Web.Lists.GetByIdAsync(id, ListProperties).ConfigureAwait(false);
+            return list is null && answer.LacksResult ? throw new SharePointAnswerMissingException() : list;
         }
-        catch
+        catch (Exception error)
         {
             // PnP.Core (1.18 and 1.19) keeps a request that has failed, or was given up, in the context's current batch. It would send it again
             // along with the next one, and then find no list for that either.
             Context.CurrentBatch.Requests.Clear();
+            if (error is JsonException)
+            {
+                throw new SharePointAnswerMissingException(error);
+            }
+
             throw;
         }
     }
