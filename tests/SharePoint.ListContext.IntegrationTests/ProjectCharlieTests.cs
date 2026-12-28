@@ -321,6 +321,47 @@ public sealed class ProjectCharlieTests(ITestOutputHelper output) : IAsyncLifeti
         Assert.Equal(ids.OrderDescending(), ordered.Select(o => o.Id));
     }
 
+    /// <summary>An ordered query that names more than 500 related items itself, which the error for one that does not sends the developer to.</summary>
+    [TenantTheory]
+    [InlineData(501)]
+    [InlineData(1000)]
+    [InlineData(6000)]
+    public async Task Many_related_items_named_by_the_filter_give_all_their_items_in_order_below_and_past_the_threshold(int many)
+    {
+        await AssertInOrderAsync<Small>();
+        await AssertInOrderAsync<Large>();
+
+        async Task AssertInOrderAsync<TSet>() where TSet : IBenchmarkSet
+        {
+            await using var charlie = _tenant.Charlie<TSet>();
+            var tasks = await charlie.OrderTasks.ToListAsync();
+            var byTitle = await charlie.Orders.OrderBy(o => o.Title).ToListAsync(); // In SharePoint's own order of texts.
+            var existing = byTitle.Select(o => o.Id).ToHashSet();
+
+            // By a lookup, with the items that lead to none too. The small Lists have 1,000 items, so most of 6,000 ids are of none there.
+            var held = tasks.Select(t => t.OrderId).OfType<int>().Distinct().ToList();
+            var ids = held.Concat(Enumerable.Range(1, existing.Max() + many).Except(held)).Take(many).ToList();
+            var due = tasks.Where(t => t.OrderId is { } id && ids.Contains(id)).Select(t => t.Id).OrderDescending().ToList();
+            var dueOrNone = tasks.Where(t => t.OrderId is not { } id || ids.Contains(id) || !existing.Contains(id)).Select(t => t.Id).OrderDescending().ToList();
+            var byLookup = charlie.OrderTasks.Where(t => ids.Contains(t.OrderId!.Value)).OrderByDescending(t => t.Id);
+            var orNone = charlie.OrderTasks.Where(t => ids.Contains(t.OrderId!.Value) || t.Order == null).OrderByDescending(t => t.Id);
+            Assert.NotEmpty(due);
+            Assert.Equal(due, (await byLookup.ToListAsync()).Select(t => t.Id));
+            Assert.Equal(due.Take(100), (await byLookup.Take(100).ToListAsync()).Select(t => t.Id));
+            Assert.Equal(dueOrNone, (await orNone.ToListAsync()).Select(t => t.Id));
+            Assert.Equal(dueOrNone.Take(100), (await orNone.Take(100).ToListAsync()).Select(t => t.Id));
+
+            // By a text, as across a relationship of one's own. Which of two orders with one title comes first is not said.
+            var titles = byTitle.Select(o => o.Title).OfType<string>().Distinct().Concat(Enumerable.Range(1, many).Select(n => $"No order {n}")).Take(many).ToList();
+            var named = byTitle.Where(o => o.Title is { } title && titles.Contains(title)).ToList();
+            var byText = charlie.Orders.Where(o => titles.Contains(o.Title!)).OrderBy(o => o.Title);
+            var found = await byText.ToListAsync();
+            Assert.Equal(named.Select(o => o.Title), found.Select(o => o.Title));
+            Assert.Equal(named.Select(o => o.Id).Order(), found.Select(o => o.Id).Order());
+            Assert.Equal(named.Take(100).Select(o => o.Title), (await byText.Take(100).ToListAsync()).Select(o => o.Title));
+        }
+    }
+
     [TenantFact]
     public async Task Queries_started_at_the_same_time_on_one_List_each_get_their_own_items()
     {

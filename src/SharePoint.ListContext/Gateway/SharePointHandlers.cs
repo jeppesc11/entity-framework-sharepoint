@@ -16,8 +16,8 @@ namespace SharePoint.Lists.Gateway;
 /// inside them, a write batch refused with a 429 whose text never comes would have an Unknown Outcome. Then comes the
 /// <see cref="ThrottleGateHandler"/>, and then the <see cref="WriteGuardHandler"/>, inside the gate, so it sees each
 /// attempt that actually leaves: outside it, a write batch given up while it waits at the gate would count as sent, and its
-/// changes would have an Unknown Outcome. Last comes the <see cref="TermCollectionHandler"/>, which makes a multi-value managed
-/// metadata column readable to PnP.Core.
+/// changes would have an Unknown Outcome. Last comes the <see cref="QueryAnswerHandler"/>, which changes what PnP.Core
+/// would read wrong in the answer to a query.
 /// </summary>
 /// <remarks>
 /// Before that, it takes off every resilience handler that the application has put on this client, or on all its clients, as the service defaults of .NET Aspire do.
@@ -45,7 +45,7 @@ internal sealed class SharePointHandlers(ThrottleGate gate) : IPostConfigureOpti
                 builder.AdditionalHandlers.Add(new WholeAnswerHandler());
                 builder.AdditionalHandlers.Add(new ThrottleGateHandler(gate, logger));
                 builder.AdditionalHandlers.Add(new WriteGuardHandler(limit));
-                builder.AdditionalHandlers.Add(new TermCollectionHandler());
+                builder.AdditionalHandlers.Add(new QueryAnswerHandler());
             });
         }
     }

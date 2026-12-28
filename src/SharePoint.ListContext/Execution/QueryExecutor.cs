@@ -26,7 +26,7 @@ internal static class QueryExecutor
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         var plan = await QueryPlanner.PlanAsync(query, context, cancellationToken).ConfigureAwait(false);
-        var run = new QueryRun(plan, context.Metadata, context.Gateway, context.ItemVersions, cancellationToken);
+        var run = new QueryRun(plan, context.Metadata, context.Gateway, context.ItemVersions, new UnsendableKeys(context), cancellationToken);
         try
         {
             await foreach (var page in run.PagesAsync().ConfigureAwait(false))

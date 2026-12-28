@@ -211,8 +211,8 @@ customer that you find on an order is always whole.
   library's limit, not SharePoint's. Find the customers' ids first then, and use `ids.Contains(o.CustomerId!.Value)`. The error says how.
 - A filter on a related text column is part of the join, and so is `==` on a calculated one that gives text. For any other type, a choice among them, and across a relationship
   of your own, the library finds the related items first, and then asks for the items that point at them. Such a condition can be combined with others by `&&`, but by `||` only
-  with one on the same related item, or on the id that the lookup holds. A query can have it across one relationship only, and throws if it is ordered while more than 500
-  related items match.
+  with one on the same related item, or on the id that the lookup holds. A query can have it across one relationship only. Such a query cannot be ordered
+  [once more than 500 related items match](#in-order-with-more-than-500-related-items).
 - Across a relationship of your own, `o.Product == null` is refused, and so are `!=` and `== null` on the columns of `Product`: they would find the orders without a product, which
   SharePoint cannot be asked for. `Include` the product, and look for `null` in memory.
 - A filter on `o.CustomerId`, or on `o.Customer!.Id`, goes by the id the lookup holds. `o.Customer == null` goes by the customer, as `Include` does: it finds the orders
@@ -221,6 +221,32 @@ customer that you find on an order is always whole.
 **SharePoint looks up at most 12 columns for one query.** These are the lookup that each `Include` follows (up to two for a `ThenInclude`), each lookup, person and managed
 metadata column that is read as a field value, and each that holds several values. The library fetches what is read past that in further requests, but a query with too
 many `Include`s is refused. Ids do not count: neither those that lookups hold, such as `o.CustomerId`, nor a person read as an `int?`.
+
+### In order, with more than 500 related items
+
+Where the library finds the related items first, it asks for the items of 500 of them in each request. SharePoint orders each answer by itself, so several have no common order.
+**A query with an `OrderBy` therefore throws a `NotSupportedException` from the day that more than 500 related items match**, though it worked until then. If there may come to be so many,
+find them yourself. What you name yourself goes in one request, which SharePoint orders. In place of `Where(o => o.Product!.Price > 1000)`, with the
+[relationship of your own](scaffolding.md#your-own-code) to the products:
+
+```csharp
+var numbers = await context.Products
+    .Where(p => p.Price > 1000 && p.ProductNumber != null)
+    .Select(p => p.ProductNumber)
+    .ToListAsync();
+
+var dearest = await context.Orders
+    .Where(o => numbers.Contains(o.ProductNumber))
+    .OrderBy(o => o.DueDate)
+    .Take(10)
+    .ToListAsync();
+```
+
+- Leave out the `null`s, as here: they would find the orders without a product number.
+- Across a lookup, select the `Id` of the related items, and use `ids.Contains(o.CustomerId!.Value)`. If the condition is also met without a customer, as one with `!=` is, add
+  `|| o.Customer == null`.
+- That does not help with [a lookup with several values](#lookups-with-several-values). Leave `OrderBy` out, and order the items in memory.
+- `ToQueryPlanAsync` says of an ordered query whether it has this limit.
 
 ### Empty values in a `Select`
 
@@ -309,7 +335,7 @@ var withNothing = await context.Shipments.Where(s => !s.Orders!.Any()).ToListAsy
 - The planned orders are found first, and then the shipments that hold one of them. A query can have one such `Any`, joined to its other conditions by `&&`, and it cannot be
   negated. For anything else, find the orders' ids yourself, and use `ids.Contains(id)`.
 - You cannot filter on how many there are, nor order by them.
-- More than 500 ids, or planned orders, take a request for each 500, so such a query cannot be ordered.
+- More than 500 ids, or planned orders, take a request for each 500, so such a query cannot be ordered. Order the items in memory.
 - SharePoint answers for many ids as fast as for one, but not in "none of these", nor inside `||`: it takes some 50 ms for each there.
 - [On a large List](#large-lists), these are fast without an index, except for "none of these".
 - **The lookup can hide some.** SharePoint leaves an order out of it while that is in the recycle bin, and while the column that the lookup shows, mostly `Title`, is empty on it.
@@ -424,6 +450,7 @@ A query on List Lists/Orders on Site https://contoso.sharepoint.com/sites/sales-
 - **The time is how long your code waited**, also for the Site to open, and [while SharePoint was busy](#when-sharepoint-is-busy). What your code does between two items of
   `AsAsyncEnumerable` is not in it.
 - The List and the Site are those that the query starts from, also if it fails on another.
+- A line of its own, also a `Warning`, names each item whose [key](scaffolding.md#your-own-code) has a character that no request can carry. It leaves out the text.
 - No line has a value that you filter on. The message of an exception of PnP.Core may quote one, so it is not there.
 - A query that [SharePoint cannot run](#what-a-query-can-do) logs nothing, since it never ran.
 

@@ -144,6 +144,73 @@ public sealed class PnPCoreGatewayReadingTests
         Assert.Equal("A", values["Title"]);
     }
 
+    /// <summary>
+    /// CSOM writes a date and a GUID as texts too, and PnP.Core goes by the text alone. JSON has several ways to write a slash, and nothing says which one SharePoint uses where.
+    /// </summary>
+    [Theory]
+    [InlineData("Date(tbd)", """\u002f""")]
+    [InlineData("Date(tbd)", """\/""")]
+    [InlineData("Date(tbd)", "/")]
+    [InlineData("Date(0)", """\u002f""")]
+    [InlineData("Date(0)", """\/""")]
+    [InlineData("Date(0)", "/")]
+    [InlineData("Date(2026,11,28,10,30,0,0)", """\/""")]
+    [InlineData("Guid(d3ae298e-4ef5-489e-a572-26fa66dbc454)", """\u002f""")]
+    [InlineData("Guid(d3ae298e-4ef5-489e-a572-26fa66dbc454)", """\/""")]
+    [InlineData("Guid(d3ae298e-4ef5-489e-a572-26fa66dbc454)", "/")]
+    public async Task A_text_that_looks_like_a_date_or_a_GUID_is_read_as_it_is_beside_the_other_items(string text, string slash)
+    {
+        await using var sharePoint = await ServingAsync(
+            new("Title", FieldType.Text), new("Notes", FieldType.Note), new("Stage", FieldType.Choice), new("Label", FieldType.Calculated) { OutputType = FieldType.Text });
+        var sent = $"\"{slash}{text}{slash}\"";
+        sharePoint.Items =
+            """{"_ObjectType_":"SP.ListItem","Id":1,"Title":"Chairs","Notes":"By \u002fDate(0)\u002f","Stage":"Open","Label":""},""" +
+            $$"""{"_ObjectType_":"SP.ListItem","Id":2,"Title":{{sent}},"Notes":{{sent}},"Stage":{{sent}},"Label":{{sent}}},""" +
+            """{"_ObjectType_":"SP.ListItem","Id":3,"Title":null,"Notes":null,"Stage":null,"Label":null}""";
+
+        var rows = (await QueryAsync(sharePoint)).Rows;
+
+        Assert.Equal(["Chairs", $"/{text}/", null], rows.Select(row => row.Values["Title"]));
+        Assert.Equal(["By /Date(0)/", $"/{text}/", null], rows.Select(row => row.Values["Notes"]));
+        Assert.Equal(["Open", $"/{text}/", null], rows.Select(row => row.Values["Stage"]));
+        Assert.Equal(["", $"/{text}/", null], rows.Select(row => row.Values["Label"]));
+        Assert.Single(sharePoint.Sent, url => url.EndsWith("ProcessQuery", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Beside_a_text_that_looks_like_a_date_every_other_value_is_read_as_before()
+    {
+        await using var sharePoint = await ServingAsync(
+            new("Title", FieldType.Text),
+            new("Description", FieldType.Text),
+            new("Due", FieldType.DateTime),
+            new("Next", FieldType.Calculated) { OutputType = FieldType.DateTime },
+            new("GUID", FieldType.Guid),
+            new("Tags", FieldType.MultiChoice),
+            new("Link", FieldType.URL),
+            new("Topics", FieldType.Invalid, "TaxonomyFieldTypeMulti"));
+        sharePoint.Items =
+            """
+            {"_ObjectType_":"SP.ListItem","Id":1,"Title":"\u002fDate(tbd)\u002f","Description":"\u002fDate(0)\u002f",
+             "Due":"\/Date(2026,11,28,10,30,0,0)\/","Next":"\/Date(1767225600000)\/","GUID":"\/Guid(d3ae298e-4ef5-489e-a572-26fa66dbc454)\/","Tags":["\u002fDate(0)\u002f"],
+             "Link":{"_ObjectType_":"SP.FieldUrlValue","Description":"\u002fDate(0)\u002f","Url":"https://contoso.com"},
+             "Customer_City":{"_ObjectType_":"SP.FieldLookupValue","LookupId":7,"LookupValue":"\u002fDate(tbd)\u002f"},
+             "Topics":{"_ObjectType_":"SP.Taxonomy.TaxonomyFieldValueCollection","_Child_Items_":[{"_ObjectType_":"SP.Taxonomy.TaxonomyFieldValue","Label":"Cloud","TermGuid":"d3ae298e-4ef5-489e-a572-26fa66dbc454","WssId":1}]}}
+            """;
+
+        var values = Assert.Single((await QueryAsync(sharePoint)).Rows).Values;
+
+        Assert.Equal("/Date(tbd)/", values["Title"]);
+        Assert.Equal("/Date(0)/", values["Description"]);
+        Assert.Equal(new DateTime(2026, 12, 28, 10, 30, 0), values["Due"]);
+        Assert.Equal(new DateTime(2026, 1, 1), values["Next"]);
+        Assert.Equal(new Guid("d3ae298e-4ef5-489e-a572-26fa66dbc454"), values["GUID"]);
+        Assert.Equal(["/Date(0)/"], Assert.IsAssignableFrom<IEnumerable<string>>(values["Tags"]));
+        Assert.Equal("/Date(0)/", Assert.IsAssignableFrom<IFieldUrlValue>(values["Link"]).Description);
+        Assert.Equal("/Date(tbd)/", Assert.IsAssignableFrom<IFieldLookupValue>(values["Customer_City"]).LookupValue);
+        Assert.Equal("Cloud", Assert.IsAssignableFrom<IFieldTaxonomyValue>(Assert.Single(Assert.IsAssignableFrom<IFieldValueCollection>(values["Topics"]).Values)).Label);
+    }
+
     private static CamlQueryRequest Everything(bool allowsParts) => new(HttpSharePoint.Site, List.Id, "<View />", PagingInfo: null, allowsParts);
 
     private static Task<CamlQueryPage> QueryAsync(HttpSharePoint sharePoint, bool allowsParts = true) =>
