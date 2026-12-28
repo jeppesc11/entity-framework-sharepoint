@@ -244,7 +244,7 @@ public sealed class SeveralLookupsFilterTests
     }
 
     private const string ByCustomer =
-        "query Customer with that condition first, select the Id of what it finds, and use ids.Contains(i.Customer!.Id), with || i.Customer == null where the condition is also met without one";
+        "query Customer with that condition first, select the Id of what it finds, and use ids.Contains(i.CustomerId!.Value), with || i.Customer == null where the condition is also met without one";
 
     private const string ByPayer = "query Customer with that condition first, select the Number of what it finds, without any null, and use keys.Contains(i.PayerNumber)";
 
@@ -319,11 +319,11 @@ public sealed class SeveralLookupsFilterTests
 
         // o.Customer!.Country == null, which is met without a customer too.
         var ids = await context.Customers.Where(c => c.Country == null).Select(c => c.Id).ToListAsync();
-        Assert.Equal([3, 4, 5, 6], (await context.Orders.Where(i => ids.Contains(i.Customer!.Id) || i.Customer == null).ToListAsync()).Select(o => o.Id));
+        Assert.Equal([3, 4, 5, 6], (await context.Orders.Where(i => ids.Contains(i.CustomerId!.Value) || i.Customer == null).ToListAsync()).Select(o => o.Id));
 
         // o.Customer!.Country!.Area > 400, which is not.
         ids = await context.Customers.Where(c => c.Country!.Area > 400).Select(c => c.Id).ToListAsync();
-        Assert.Equal([2], (await context.Orders.Where(i => ids.Contains(i.Customer!.Id)).ToListAsync()).Select(o => o.Id));
+        Assert.Equal([2], (await context.Orders.Where(i => ids.Contains(i.CustomerId!.Value)).ToListAsync()).Select(o => o.Id));
 
         // o.Payer!.Country!.Title == "Denmark"
         var keys = await context.Customers.Where(c => c.Country!.Title == "Denmark").Select(c => c.Number).ToListAsync();

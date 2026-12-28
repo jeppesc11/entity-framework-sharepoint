@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations.Schema;
 using PnP.Core.Model.SharePoint;
 
 namespace SharePoint.Lists.Tests;
@@ -108,6 +109,41 @@ public sealed class ColumnMappingTests
         Assert.Contains("HasColumnName", error.Message);
         Assert.Contains("Ignore", error.Message);
         Assert.Empty(gateway.CamlRequests);
+    }
+
+    /// <summary>As it is without them: the property is looked for as a column of its own name, and the error names what to use.</summary>
+    [Theory]
+    [InlineData("Room_Title", "Name")]
+    [InlineData("Name", "Scratch")]
+    public async Task The_attributes_that_Entity_Framework_maps_by_are_not_read(string column, string missing)
+    {
+        var gateway = new FakeSharePointGateway();
+        gateway.AddList(Projects.CustomerSiteUrl, "Lists/Rooms").Column(column, FieldType.Text);
+        await using var context = new RoomsContext(Options(gateway));
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.Rooms.ToListAsync());
+
+        Assert.Contains($"'{missing}'", error.Message);
+        Assert.Contains("HasColumnName", error.Message);
+        Assert.Contains("Ignore", error.Message);
+    }
+
+    public sealed class Room
+    {
+        public int Id { get; set; }
+
+        [Column("Room_Title")]
+        public string? Name { get; set; }
+
+        [NotMapped]
+        public string? Scratch { get; set; }
+    }
+
+    private sealed class RoomsContext(ListContextOptions options) : ListContext(options)
+    {
+        public ListSet<Room> Rooms { get; set; } = null!;
+
+        protected override void OnModelCreating(ListModelBuilder model) => model.Entity<Room>().ToList("Lists/Rooms").InSiteRole("CustomerSite");
     }
 
     private static ListContextOptions Options(FakeSharePointGateway gateway) =>

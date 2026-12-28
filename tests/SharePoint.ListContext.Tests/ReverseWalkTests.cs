@@ -394,13 +394,13 @@ public sealed class ReverseWalkTests
             () => context.Orders.Where(o => o.Account!.Notes != "VIP").OrderBy(o => o.Title).Take(10).ToListAsync());
 
         Assert.Contains(
-            "query Account with that condition first, select the Id of what it finds, and use ids.Contains(i.Account!.Id), " +
+            "query Account with that condition first, select the Id of what it finds, and use ids.Contains(i.AccountId!.Value), " +
             "with || i.Account == null where the condition is also met without one",
             error.Message);
         Assert.DoesNotContain(gateway.CamlRequests, r => r.ListId == orders.Id);
 
         var ids = await context.Accounts.Where(a => a.Notes != "VIP").Select(a => a.Id).ToListAsync();
-        var found = await context.Orders.Where(i => ids.Contains(i.Account!.Id) || i.Account == null).OrderBy(i => i.Title).Take(10).ToListAsync();
+        var found = await context.Orders.Where(i => ids.Contains(i.AccountId!.Value) || i.Account == null).OrderBy(i => i.Title).Take(10).ToListAsync();
 
         Assert.Equal(["O1"], found.Select(o => o.Title));
         AssertOneOrderedRequest(gateway, orders, "Title", 500, 1);

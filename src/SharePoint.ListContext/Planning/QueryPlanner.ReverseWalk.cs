@@ -91,7 +91,7 @@ internal sealed partial class QueryPlanner
                 $"The filter on Entity '{_query.Root.Name}' combines a condition on {Describe(related)}, which needs a Reverse Walk, " +
                 "with conditions on other columns or Relationships in one Or or negation. A Reverse Walk filters the " +
                 "Referenced List on its own, so its condition must stand alone, but for the id that a lookup to that List holds: " +
-                $"join it to the rest of the filter with &&{(far is null ? "" : $", or {SeveralRelationships.Instead(far.Followed.First())}")}.");
+                $"join it to the rest of the filter with &&, or {SeveralRelationships.Instead(far?.Followed.First() ?? relationships[0])}.");
         }
 
         var crossed = relationships[0];
@@ -100,7 +100,7 @@ internal sealed partial class QueryPlanner
             throw new NotSupportedException(
                 $"The filter on Entity '{_query.Root.Name}' needs Reverse Walks across both '{before}' and '{crossed}', " +
                 "but a query runs at most one Reverse Walk. Filter across one of them on a Text column of a Lookup " +
-                "Relationship, or run two queries.");
+                $"Relationship, or {SeveralRelationships.Instead(crossed)}.");
         }
 
         return crossed is MultiLookupRelationship several && (before is not null || condition is not AnyItemFilter)

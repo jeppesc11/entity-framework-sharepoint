@@ -15,7 +15,10 @@ Most of it is as you know it. This is what is not:
 | `OnDelete` | [A setting of the lookup column](saving.md#when-a-customer-is-removed), which the library neither reads nor changes. Without it, the orders stay when their customer is removed, and keep its id |
 | `Join` | `Include`, `ThenInclude`, or a related column in a `Where` or `Select`: those are joins |
 | Many-to-many, as `shipment.Orders` | [A lookup with several values](querying.md#lookups-with-several-values). From the other side: `context.Shipments.Where(s => s.OrdersIds!.Contains(order.Id))` |
+| `Include(s => s.Orders!.Where(...))` | `Include` them all, or filter them in a `Select`, as in `new { s.Title, Planned = s.Orders!.Where(o => o.Stage == "Planned").ToList() }` |
 | `AsSplitQuery` | Nothing to choose: SharePoint joins what it can, the rest is fetched separately, and [the log says](querying.md#seeing-what-is-sent) which it was |
+| `StringComparison`, `ToLower` | Leave them out of a filter: SharePoint [ignores case](querying.md#filters) |
+| More than one `Select` | One, which makes everything that you need: it runs in memory, so it can call any method |
 | `OrderBy` on a related column | Order in memory, after `ToListAsync` |
 | `GroupBy`, `Count`, `Sum`, `Max`, `Distinct` | The compiler stops you, and says what to write instead. Read the columns you need, and [do it in memory](querying.md#instead-of-the-linq-methods-join-groupby-count-and-skip) |
 | `Skip` | `Take`, and [a filter that goes on](querying.md#instead-of-the-linq-methods-join-groupby-count-and-skip) from the last item you have |
@@ -25,6 +28,7 @@ Most of it is as you know it. This is what is not:
 | `ExecuteDeleteAsync` | Read the items, and call `RemoveRange` and `SaveChangesAsync` |
 | A property that cannot be `null`, for a required column | [Every property but the id is nullable](scaffolding.md#what-you-get), as in `bool? Done`: a required column can be empty too |
 | `null` for an empty value in a `Select`, as in `o.Customer!.City!.ToUpper()` | [The same](querying.md#empty-values-in-a-select), and for a value that cannot be `null` the same exception. Only a static method such as `Math.Round` needs a check for `null` first |
+| `[Column]`, `[NotMapped]` | Not read. Use `HasColumnName` and `Ignore` in `OnModelCreating`, as in `model.Entity<Order>().HasColumnName(o => o.DueDate, "Due_x0020_Date").Ignore(o => o.Note)` |
 | Lazy loading | `Include`, or the columns you need in a `Select` |
 | `FromSql` | None. For CAML of your own, use [PnP.Core](files.md) next to the library |
 | Migrations | None: the library never creates or changes a List |
