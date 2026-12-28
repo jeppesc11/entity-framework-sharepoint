@@ -84,11 +84,14 @@ public sealed class ResilienceHandlerTests
     public void The_standard_handler_ends_each_try_after_10_seconds_unless_the_application_sets_another_limit() =>
         Assert.Equal(TimeSpan.FromSeconds(10), new HttpStandardResilienceOptions().AttemptTimeout.Timeout);
 
-    /// <summary>The handler would send it again. That is all that the application loses, as the guide to querying says.</summary>
+    /// <summary>
+    /// The handler would send it again. That is all that the application loses, as the guide to querying says. A 500 may be SharePoint's own refusal, so the library looks whether the Lists are
+    /// still those that it knows.
+    /// </summary>
     [Theory]
-    [InlineData(HttpStatusCode.InternalServerError)]
-    [InlineData(HttpStatusCode.BadGateway)]
-    public async Task A_query_that_is_answered_with_500_or_502_is_not_sent_again(HttpStatusCode status)
+    [InlineData(HttpStatusCode.InternalServerError, new[] { Query, Batch })]
+    [InlineData(HttpStatusCode.BadGateway, new[] { Query })]
+    public async Task A_query_that_is_answered_with_500_or_502_is_not_sent_again(HttpStatusCode status, string[] sent)
     {
         await using var sharePoint = ReusedConnectionTests.Serving(HttpSharePoint.ForListContexts());
         await using var context = sharePoint.CreateListContext();
@@ -98,7 +101,7 @@ public sealed class ResilienceHandlerTests
 
         await Assert.ThrowsAsync<SharePointRestServiceException>(() => context.Notes.ToListAsync());
 
-        Assert.Equal([Query], sharePoint.Sent);
+        Assert.Equal(sent, sharePoint.Sent);
     }
 
     /// <summary>The package switches off the time limit of a client that gets one, since the handler has its own. PnP.Core sets the limit of its client after that.</summary>

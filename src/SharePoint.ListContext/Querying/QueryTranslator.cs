@@ -37,6 +37,13 @@ internal sealed record LogicalQuery(EntityModel Root)
     /// </summary>
     public LambdaExpression? Projection { get; init; }
 
+    /// <summary>The Entities whose Lists it may read: its own, and those that its includes, its <c>Select</c> and its filter lead to.</summary>
+    public IEnumerable<EntityModel> Entities =>
+        Includes.SelectMany(include => include.Entities)
+            .Concat((Filter?.Columns ?? []).SelectMany(column => column.Followed).Select(relationship => relationship.Referenced))
+            .Prepend(Root)
+            .Distinct();
+
     /// <summary>The query that finds the same items, and reads nothing of them but the id, nor of what they lead to.</summary>
     public LogicalQuery ReadingNothing() => this with { Selection = Selection.Nothing(Root), Includes = [], Projection = null };
 }
@@ -54,6 +61,9 @@ internal sealed record IncludeNode(Relationship Relationship)
     public bool IsFilled { get; init; } = true;
 
     public IReadOnlyList<IncludeNode> Children { get; init; } = [];
+
+    /// <summary>The Entity it leads to, and those that are included from there.</summary>
+    public IEnumerable<EntityModel> Entities => Children.SelectMany(child => child.Entities).Prepend(Relationship.Referenced);
 }
 
 /// <summary>One sort key: a column, by internal name, and its direction.</summary>

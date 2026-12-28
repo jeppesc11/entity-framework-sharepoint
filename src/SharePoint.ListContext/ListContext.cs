@@ -125,13 +125,19 @@ public abstract class ListContext : IDisposable, IAsyncDisposable
     }
 
     /// <summary>Configures the model: the Entities, the List each maps to and the Site Role it lives in.</summary>
+    /// <remarks>
+    /// It runs once for each class, when the first List Context of that class is created, and all later ones share the model. So do not
+    /// let the model depend on what your constructor is given, such as a customer: every customer would get the model of the first, without
+    /// an error. Where the Lists of some Sites are called something else, derive a class for those Sites: it has a model of its own.
+    /// </remarks>
+    /// <param name="model">What to configure it on.</param>
     protected abstract void OnModelCreating(ListModelBuilder model);
 
     /// <summary>
     /// Validates the model against the Sites bound to this List Context, e.g. in CI or right after provisioning a Site:
     /// every mapped List must exist on the Site bound to its Site Role, and every mapped column must exist in it with a
     /// type compatible with its property. Each List's schema is read from SharePoint, never the one that is kept, so a change
-    /// just made to the List is seen. A List that whoever is signed in may not see is reported as one that does not exist, with the others.
+    /// just made to the List is seen. The Lists and schemas it finds are the kept ones from then on. A List that whoever is signed in may not see is reported as one that does not exist, with the others.
     /// </summary>
     /// <remarks>
     /// It says nothing of what only a save goes by, though that may differ between the Sites of a Site Role too: a column's
@@ -142,7 +148,7 @@ public abstract class ListContext : IDisposable, IAsyncDisposable
     /// The Sites deviate from the model. The message lists every deviation found, each naming the Site, List and column.
     /// </exception>
     public Task ValidateModelAsync(CancellationToken cancellationToken = default) =>
-        ModelValidator.ValidateAsync(this, Model, Gateway, cancellationToken);
+        ModelValidator.ValidateAsync(this, Model, cancellationToken);
 
     /// <summary>
     /// Sends the Pending Changes registered with <see cref="ListSet{TEntity}.Add(TEntity)"/>,
@@ -228,6 +234,10 @@ public abstract class ListContext : IDisposable, IAsyncDisposable
     /// <see cref="ListContextOptions.KeepListSchemasFor"/> says. Before a change is refused because of it, it is read again, so a
     /// choice just added, or a column just made optional, is never refused; a choice just removed, or a column just made required,
     /// is enforced once the kept schema is read again.
+    /// </para>
+    /// <para>
+    /// If a List was deleted and made again since the library found it, its changes are <see cref="ChangeOutcome.Failed"/>, and the next save goes to the new List. An Update or a Remove names
+    /// its item by the id that it had in the old List, and in the new one that may be another item: discard it with <see cref="DiscardPendingChange"/>, and read the item again.
     /// </para>
     /// </summary>
     /// <param name="cancellationToken">

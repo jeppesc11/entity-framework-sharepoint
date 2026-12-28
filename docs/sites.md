@@ -21,9 +21,20 @@ var sweden = new Uri("https://contoso.sharepoint.com/sites/sales-sweden");
 await using var swedish = factory.Create(sites => sites.BindSiteRole("Sales", sweden));
 ```
 
-**If you forget to bind it, the Site you scaffolded from is read, and written to.** To get an error instead, leave [the Sites out of the code](#without-sites-in-the-code).
+**The Lists must be alike in three things**, as those made from one template are:
+
+- **The address of each List**, such as `Lists/Orders`. For the library that a Site comes with, that depends on [the language of the Site](files.md#the-columns-of-files).
+- **The internal names of its columns**, such as `Due_x0020_Date`.
+- **The choices that your code names.** Where `Planned` is called `Planlagt`, a filter on `"Planned"` finds nothing, without an error.
+
+[`ValidateModelAsync`](#sites-that-are-not-quite-alike) finds a difference in the first two, but not in the choices: compare those yourself. Lists that were made by hand often
+differ. If yours do, see [Lists that are called something else](#lists-that-are-called-something-else).
+
+**If you forget to bind `Sales`, the Site you scaffolded from is read, and written to.** To get an error instead, leave [the Sites out of the code](#without-sites-in-the-code).
 
 A context is one unit of work, and keeps its Sites. For another Site, create another context.
+
+The Sites can be in different tenants too, such as one for each customer: your application then [signs in to each of them](sign-in.md#several-tenants).
 
 **Do not save an order that you read on one Site through a context for another.** There, its id is another order's, and `Remove` would take that one. An update is refused,
 since the context did not read the order, but not if the class has [a property for the version](saving.md#an-edit-form): if both orders have the same version, as new ones
@@ -107,6 +118,58 @@ Mark a column that only some Sites have in [`OnModelCreatingPartial`](scaffoldin
 value in it, is refused before anything is sent: where it matters, ask `context.Customers.HasColumnAsync(c => c.Segment)` first. Every column that is not marked must be on every
 Site.
 
+## Lists that are called something else
+
+If the Lists of some Sites have other addresses, or their columns other internal names, write a class for those Sites that derives from the scaffolded one, and says only what
+differs:
+
+```csharp
+using SharePoint.Lists;
+
+namespace Contoso.Sales;
+
+public sealed class ImportedSalesContext(ListContextOptions options) : SalesContext(options)
+{
+    protected override void OnModelCreating(ListModelBuilder model)
+    {
+        base.OnModelCreating(model);
+        model.Entity<Customer>().ToList("Lists/Kunder");
+        model.Entity<Order>()
+            .ToList("Lists/Ordrer")
+            .HasColumnName(o => o.DueDate, "field_7")
+            .HasOne(o => o.Customer).ViaLookup("Kunde", o => o.CustomerId);
+    }
+}
+```
+
+Register it beside the other one. If you give that one a section or code, give this one the same:
+
+```csharp
+builder.Services.AddListContext<SalesContext>();
+builder.Services.AddListContext<ImportedSalesContext>();
+```
+
+Its factory is an `IListContextFactory<SalesContext>` too, so only the code that chooses between them has to know of it:
+
+```csharp
+using SharePoint.Lists;
+
+namespace Contoso.Sales;
+
+public sealed class SalesSites(IListContextFactory<SalesContext> scaffolded, IListContextFactory<ImportedSalesContext> imported)
+{
+    public SalesContext Create(Uri site, bool isImported)
+    {
+        IListContextFactory<SalesContext> factory = isImported ? imported : scaffolded;
+        return factory.Create(sites => sites.BindSiteRole("Sales", site));
+    }
+}
+```
+
+- **Do not map by something that the constructor is given, such as the customer.** `OnModelCreating` runs once for each class, and not for each context. All customers would get
+  the model of the first, without an error. Each way that the Lists can differ needs a class of its own.
+- A class cannot make up for other choices. Give the Lists the same ones, or have your code compare with what that Site calls them.
+
 ## Relating Lists on different Sites
 
 No lookup column can do it, but the model can match a column of one List with a column of the other. [Your own code](scaffolding.md#your-own-code) relates an order to its product
@@ -117,7 +180,7 @@ on the hub that way. `Include`, `Select` and `Where` then follow it like any oth
 
 **The library sends the access token to whatever host a Site Role is bound to.** It does not know which hosts are your tenant's, so whoever may change an address decides
 where your application sends its token. Before you bind an address from a user, or from a List that others may edit, compare its `Host` with your tenant's, such as
-`contoso.sharepoint.com`.
+`contoso.sharepoint.com`. An application for [several tenants](sign-in.md#several-tenants) has a sign-in for each host, and refuses any other.
 
 How the text begins is not enough: `https://contoso.sharepoint.com@example.com/sites/sales` is an address on `example.com`.
 

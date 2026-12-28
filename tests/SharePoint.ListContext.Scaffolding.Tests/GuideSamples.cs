@@ -11,6 +11,22 @@ internal sealed class GuideSamples
     /// <summary>The query that the README begins with, up to what runs it. The guide to alternatives has it too, and what to do for it without the library.</summary>
     public static string FirstQueryOfTheReadme { get; } = Guides.Samples(Guides.Readme, "csharp").First().Split(".ToListAsync();")[0].TrimEnd();
 
+    /// <summary>
+    /// What is done with orders in Lists that are called something else, for which the guide to several Sites has a class: the first order of a customer is put off until 2027, and the customer gets another.
+    /// No other order may be due as late.
+    /// </summary>
+    public const string ReadsAndSavesOrders = """
+        var newYear = new DateTime(2027, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        var order = await context.Orders.Include(o => o.Customer).Where(o => o.DueDate < newYear && o.Customer!.Title == "Fabrikam").OrderBy(o => o.Id).FirstAsync();
+        Console.WriteLine($"{order.Title} for {order.Customer!.Title}, due {order.DueDate:yyyy-MM-dd}");
+        order.DueDate = new DateTime(2027, 3, 1, 9, 0, 0, DateTimeKind.Utc);
+        context.Orders.Update(order, o => o.DueDate);
+        context.Orders.Add(new Order { Title = "Lamps", DueDate = new DateTime(2027, 4, 1, 9, 0, 0, DateTimeKind.Utc), CustomerId = order.CustomerId });
+        await context.SaveChangesAsync();
+        var late = await context.Orders.Where(o => o.DueDate >= newYear && o.CustomerId == order.CustomerId).OrderBy(o => o.DueDate).ToListAsync();
+        late.ForEach(o => Console.WriteLine($"{o.Title}, due {o.DueDate:yyyy-MM-dd}"));
+        """;
+
     private const string Context = "global::Contoso.Sales.SalesContext context";
 
     /// <summary>The line of a sample that is a file of a test project, which <c>dotnet new xunit</c> gives the packages of xUnit.</summary>

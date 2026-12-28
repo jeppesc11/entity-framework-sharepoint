@@ -36,6 +36,12 @@ internal static class PnPCoreQueryRefusals
     public static bool IsOfTheQuery(PnPException error) =>
         error.Error is CsomError or SharePointRestError { HttpResponseCode: (int)HttpStatusCode.BadRequest or (int)HttpStatusCode.InternalServerError };
 
+    /// <summary>
+    /// Whether SharePoint refused a query, whether for what it asks or for where it asks it, as for a List that is gone. A status such as 502 or 504 says that something on the way has failed.
+    /// </summary>
+    public static bool IsRefusal(PnPException error) =>
+        IsOfTheQuery(error) || error.Error is SharePointRestError { HttpResponseCode: >= (int)HttpStatusCode.BadRequest and < (int)HttpStatusCode.InternalServerError };
+
     private static bool ExceedsLookupColumnThreshold(PnPException exception) =>
         exception.Error switch
         {

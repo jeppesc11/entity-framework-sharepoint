@@ -50,7 +50,7 @@ public sealed class PnPCoreQueryRefusalsTests
     }
 
     /// <summary>The error of a CSOM response, as its first object carries it.</summary>
-    private static CsomServiceException Csom(long code, string type)
+    internal static CsomServiceException Csom(long code, string type)
     {
         using var error = JsonDocument.Parse(
             $$$"""
