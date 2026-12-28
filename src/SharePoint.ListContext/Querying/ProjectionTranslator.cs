@@ -350,8 +350,8 @@ internal static partial class ProjectionTranslator
                 throw new NotSupportedException(reason);
             }
 
-            // r.Customer == null only needs to know whether there is one.
-            if (ComparedWithNull(node) is { } other && paths.ToOne(other) is not null)
+            // r.Customer == null only needs to know whether there is one, and p.Topics == null whether there are any.
+            if (ComparedWithNull(node) is { } other && paths.To(other) is not null)
             {
                 VisitPartly(other);
                 return node;
