@@ -225,6 +225,30 @@ public sealed class MissingAnswerTests
 
     private static bool IsAboutTheNotes(string url) => url.Contains("/Lists/Notes')", StringComparison.Ordinal);
 
+    /// <summary>The first two requests to a Site open it.</summary>
+    [Theory]
+    [InlineData("_api/Web", "")]
+    [InlineData("_api/Web", "{}")]
+    [InlineData("_api/Web", "<html><body>Please sign in</body></html>")]
+    [InlineData("_api/Site", "")]
+    [InlineData("_api/Site", "{}")]
+    [InlineData("_api/Site", "<html><body>Please sign in</body></html>")]
+    public async Task A_query_and_a_save_say_so_when_the_answer_that_opens_the_Site_is_missing_and_the_next_query_works(string url, string body)
+    {
+        await using var sharePoint = ReusedConnectionTests.Serving(HttpSharePoint.ForListContexts());
+        sharePoint.ComesInstead = asked => asked == url ? body : null;
+        await using var context = sharePoint.CreateListContext();
+
+        var query = await Assert.ThrowsAsync<InvalidOperationException>(() => context.Notes.ToListAsync());
+        context.Notes.Add(new Note { Title = "B" });
+        var save = await Assert.ThrowsAsync<SaveChangesException>(() => context.SaveChangesAsync());
+
+        Assert.All([query, save.InnerException!], error => Assert.StartsWith("Opening Site https://contoso.sharepoint.com/sites/a failed: SharePoint's answer is missing", error.Message));
+        Assert.Equal(ChangeOutcome.NotSent, Assert.Single(save.Changes).Outcome);
+        sharePoint.ComesInstead = _ => null;
+        Assert.Equal("A", Assert.Single(await context.Notes.ToListAsync()).Title);
+    }
+
     private static string ListsAreUnanswered(int count, int of) =>
         $"Resolving the Lists of Site https://contoso.sharepoint.com/sites/a failed: SharePoint's answer about {count} of {of} Lists is missing";
 
