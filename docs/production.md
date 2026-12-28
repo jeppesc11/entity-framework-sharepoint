@@ -89,6 +89,7 @@ Update of Order item 1 to List Lists/Orders: Unknown, HttpRequestException
 
 - If SharePoint answered, its status, its code and the id of the request are there. The changes of one batch are sent in one request, so they have the same id.
 - A save that [the library refuses](saving.md#what-is-refused) logs nothing. The exception says why.
+- If a logger of your own throws at one of these lines, that line is lost, and the save goes on and tells you what was saved.
 - [A trace](#in-a-trace) can have an activity for each save, with the same figures and how long it waited.
 
 ## In a trace

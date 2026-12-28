@@ -169,6 +169,39 @@ public sealed class SaveLoggingTests
         Assert.Equal((LogLevel.Information, "EndedSave"), Assert.Single(log.Entries.Select(e => (e.Level, e.EventId.Name))));
     }
 
+    /// <summary>Whoever saves has to know what was saved: it has left the queue, and nothing else tells. .NET's own loggers do not throw, but one of an application's may, as when a disk is full.</summary>
+    [Theory]
+    [InlineData("SendingWriteBatch")]
+    [InlineData("SentWriteBatch")]
+    [InlineData("LostWriteBatch")]
+    [InlineData("UnknownOutcomes")]
+    [InlineData("SkippedWriteBatch")]
+    [InlineData("UnsentChanges")]
+    [InlineData("EndedSave")]
+    public async Task A_logger_that_throws_does_not_hide_what_was_saved(string at)
+    {
+        using var loggerFactory = LoggerFactory.Create(logging => logging.AddProvider(new ThrowsAt(at)).SetMinimumLevel(LogLevel.Debug));
+        var (gateway, list) = Notes.Fake();
+        var batches = 0;
+        gateway.OnWriteBatch = _ =>
+        {
+            if (++batches == 2)
+            {
+                throw new HttpRequestException("The connection was reset.");
+            }
+        };
+        await using var context = Notes.Context(gateway, loggerFactory);
+        context.Notes.AddRange(Enumerable.Range(1, 201).Select(i => new Note { Title = $"Note {i}" }));
+
+        var error = await Assert.ThrowsAsync<SaveChangesException>(() => context.SaveChangesAsync());
+
+        Assert.Equal(
+            [.. Enumerable.Repeat(ChangeOutcome.Succeeded, 100), .. Enumerable.Repeat(ChangeOutcome.Unknown, 100), ChangeOutcome.NotSent],
+            error.Changes.Select(change => change.Outcome));
+        Assert.IsType<HttpRequestException>(error.InnerException);
+        Assert.Equal(100, list.Rows.Count);
+    }
+
     [Fact]
     public async Task A_removed_items_outcome_is_logged_without_an_Item_Version()
     {
@@ -188,5 +221,27 @@ public sealed class SaveLoggingTests
         Assert.Contains("Recycle of Note item 7 to List Lists/Notes: Succeeded, item 7" + Environment.NewLine, entries[1].Message);
         Assert.EndsWith("Delete of Note item 8 to List Lists/Notes: Succeeded, item 8", entries[1].Message);
         Assert.All(log.Entries, e => Assert.DoesNotContain("Secret", e.Message));
+    }
+
+    private sealed class ThrowsAt(string line) : ILoggerProvider, ILogger
+    {
+        public ILogger CreateLogger(string categoryName) => this;
+
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            if (eventId.Name == line)
+            {
+                throw new IOException("The disk is full.");
+            }
+        }
+
+        public void Dispose()
+        {
+        }
     }
 }

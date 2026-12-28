@@ -56,7 +56,7 @@ public abstract class ListContext : IDisposable, IAsyncDisposable
         _sites = new Dictionary<string, Uri>(options.SiteBindings, StringComparer.Ordinal);
         ValidateSiteBindings();
         QueryLogger = options.LoggerFactory?.CreateLogger(QueryLogCategory) ?? NullLogger.Instance;
-        SaveLogger = options.LoggerFactory?.CreateLogger(SaveLogCategory) ?? NullLogger.Instance;
+        SaveLogger = options.LoggerFactory is { } loggers ? new SaveLogger(loggers.CreateLogger(SaveLogCategory)) : NullLogger.Instance;
         Provider = new ListQueryProvider(this);
 
         foreach (var property in SetProperties(GetType()).Where(p => p.CanWrite))
