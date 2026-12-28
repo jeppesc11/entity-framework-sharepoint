@@ -417,13 +417,16 @@ What becomes of the items that point at the one you remove [depends on their loo
 
 ## When no answer arrives
 
-If the connection breaks or goes silent while SharePoint works, nobody knows whether it made the changes of that batch. They get the outcome `Unknown`, are never sent again by
-themselves, and no save sends anything until you have dealt with them:
+If the connection breaks or goes silent while SharePoint works, nobody knows whether it made the changes of that batch. They get the outcome `Unknown`, and are never sent
+again by themselves. Any other context saves as before. The one that made them saves nothing more until you have dealt with them:
 
 1. Read the item again: `ItemId` of the change has its id. One that you added has no id yet: look for it by something that only it has, such as
    [a key of its own](#changes-that-belong-together).
 2. Drop the change with `context.DiscardPendingChange(entity)`. Nothing else does: `Remove` does not take back an `Add` that SharePoint may have made.
 3. If it was not made, make it again, for an update on the object that you just read.
+
+In a web application the context is gone once its request has ended, and nothing is registered any more. Only the first step is left then: look the item up, by the id that
+[the log](#what-the-log-says) has or by its key, and make the change again if it was not made.
 
 If no connection could be made at all, as when the network is down, nothing has left. The changes are `NotSent` then, and the next save sends them.
 
@@ -441,8 +444,6 @@ Some answers do not tell either, and the `InnerException` says what came:
 - **An answer that is not as expected**, which SharePoint is not known to give. An `Add` that is answered without the id of its item is `Unknown`, and the other changes keep their
   outcomes. If it has the id but no version, it is `Succeeded`, and you have to read the item again before you update it. If a response has fewer answers than the batch has changes,
   nobody can tell which are missing, so all of them are `Unknown`. If it broke off on its way, the answers that came whole count, and the other changes are `Unknown`.
-
-[The log](#what-the-log-says) has them too, each with the id of its item, in case your application did not note the exception.
 
 ## What the log says
 
