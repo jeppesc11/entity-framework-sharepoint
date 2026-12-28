@@ -178,6 +178,24 @@ public sealed class WrittenIdTests
         Assert.Empty(gateway.WriteBatches);
     }
 
+    /// <summary>The value of an empty column stands for nobody by itself, but beside others for somebody who has no id, and leaving them out would lose them without a word.</summary>
+    [Theory]
+    [InlineData(4, -1)]
+    [InlineData(-1, 4)]
+    [InlineData(-1, -1)]
+    public async Task A_person_value_with_the_id_of_an_empty_column_is_refused_beside_others(int first, int second)
+    {
+        var (gateway, _) = Fake();
+        await using var context = Context(gateway);
+        context.PersonValueOrders.Add(new PersonValueOrder { Helpers = People.Persons(first, second) });
+
+        var error = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
+
+        Assert.Equal("Helpers", error.PropertyName);
+        Assert.Contains("'PersonValueOrder.Helpers', written to column 'Helpers', holds a person without a user id", error.Message);
+        Assert.Empty(gateway.WriteBatches);
+    }
+
     [Fact]
     public async Task Something_else_than_a_person_beside_good_ones_is_refused_rather_than_left_out()
     {

@@ -19,6 +19,9 @@ The library is built for .NET 8 and .NET 10, and tested on both. It keeps a vers
 - .NET 10 until November 2028.
 - .NET 8 until any new minor version, such as 0.2, since Microsoft's support for it ended on 10 November 2026.
 
+On a newer .NET, your application gets the build for the newest of these, as with any package. That is not tested, and one thing is known to differ: a `decimal` property reads
+1234.56 as 1234.5599999999999454303178936, since .NET no longer rounds a `double` that becomes a `decimal`.
+
 ## What may break before 1.0
 
 What is public in the library changes, or goes away, only in a new minor version: in 0.2 after 0.1.1, and never in 0.1.2. The notes of that version name it.

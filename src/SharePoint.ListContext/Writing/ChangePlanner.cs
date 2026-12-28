@@ -29,6 +29,9 @@ internal static class ChangePlanner
     /// <exception cref="WriteBatchNotSentException">Something kept the save from reaching a Site, so it sends nothing to any.</exception>
     public static async Task<IReadOnlyList<PlannedChange>> PlanAsync(ListContext context, IReadOnlyList<PendingChange> queue, CancellationToken cancellationToken)
     {
+        // First, since what an error says to do about one of two changes leaves the other registered.
+        InvalidChanges.ThrowIfTwoForOneItem(queue.Select(change => (change, context.SiteFor(change.Model.SiteRole), change.Model.List)));
+        await ThrowIfOfAnotherListAsync(context, queue, cancellationToken).ConfigureAwait(false);
         InvalidChanges.ThrowIfAny(context, queue);
         var drafts = queue.Select(change => (Change: change, RequestFor: RequestOf(context, change))).ToList();
 
@@ -59,6 +62,39 @@ internal static class ChangePlanner
         await AskAsync(() => Task.WhenAll(planned.Select(c => c.Site).Distinct().Select(site => context.Gateway.ConnectAsync(site, cancellationToken))), cancellationToken)
             .ConfigureAwait(false);
         return planned;
+    }
+
+    /// <summary>
+    /// An object that is registered as an Entity which its class is derived from, but is another Entity itself, with another List. Its id is that of another item there, which the change
+    /// would be made to, without an error. This comes before the checks of a single change, whose advice is about the List that the change is registered for.
+    /// </summary>
+    /// <exception cref="InvalidChangeException">There is one; the message says where it belongs.</exception>
+    private static async Task ThrowIfOfAnotherListAsync(ListContext context, IReadOnlyList<PendingChange> queue, CancellationToken cancellationToken)
+    {
+        foreach (var change in queue)
+        {
+            if (context.Model.EntityOf(change.Entity) is { } own && own != change.Model && !await IsOneListAsync(own, change.Model).ConfigureAwait(false))
+            {
+                throw InvalidChanges.OfAnotherList(change, own, context.SiteFor(change.Model.SiteRole), context.SiteFor(own.SiteRole));
+            }
+        }
+
+        // Two names can be of one List, which only the Site tells. So a request is made for this at most if an object is registered as another Entity.
+        async Task<bool> IsOneListAsync(EntityModel own, EntityModel registered)
+        {
+            if (context.SiteFor(own.SiteRole) != context.SiteFor(registered.SiteRole))
+            {
+                return false;
+            }
+
+            if (own.List == registered.List)
+            {
+                return true;
+            }
+
+            var list = await AskAsync(() => context.Metadata.FindIdAsync(registered, cancellationToken), cancellationToken).ConfigureAwait(false) ?? throw context.Metadata.Missing(registered);
+            return list == await AskAsync(() => context.Metadata.FindIdAsync(own, cancellationToken), cancellationToken).ConfigureAwait(false);
+        }
     }
 
     /// <summary>Asks a Site for what the save needs before it sends anything.</summary>

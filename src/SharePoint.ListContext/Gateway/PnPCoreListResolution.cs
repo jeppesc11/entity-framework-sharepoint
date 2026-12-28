@@ -76,9 +76,10 @@ internal static class PnPCoreListResolution
             // PnP.Core sends the request of a batch with only one by itself, and then throws what SharePoint says, whatever it was told.
             return [];
         }
-        catch (JsonException notSharePoints)
+        catch (Exception error) when (error is JsonException or KeyNotFoundException)
         {
-            throw Unanswered(lists.Count, notSharePoints);
+            // Such as a proxy's page. PnP.Core throws the other one for a response that comes to its end without any answer.
+            throw Unanswered(lists.Count, error);
         }
 
         // PnP.Core passes over an answer that is empty, and over none at all. The answers come in the order of the requests, and say nothing else of whose they are. If one is left out,

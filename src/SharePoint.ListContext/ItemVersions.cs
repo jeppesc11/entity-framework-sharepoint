@@ -63,6 +63,9 @@ internal sealed class ItemVersions
         _readPartly.AddOrUpdate(instance, instance);
     }
 
+    /// <summary>Remembers that this List Context knows all of an instance, since an Add wrote every column from it, whatever it was read from before.</summary>
+    public void RecordWhole(object instance) => _readPartly.Remove(instance);
+
     /// <summary>
     /// Remembers an instance that a <c>Select</c> made itself: read only partly, and as the item whose id the selector gave it, if
     /// it gave it one. Its version is what the selector put into its mapped version property.
