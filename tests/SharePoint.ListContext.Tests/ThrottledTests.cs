@@ -34,8 +34,8 @@ public sealed class ThrottledTests
         foreach (var query in new[] { isRefused, waits })
         {
             var error = await Assert.ThrowsAsync<ThrottledException>(() => query);
+            Assert.StartsWith("SharePoint throttles the application. A request to contoso.sharepoint.com had to wait, and was given up", error.Message);
             Assert.InRange(error.RetryAfter!.Value, TimeSpan.FromSeconds(seconds - 10), TimeSpan.FromSeconds(seconds - 0.5));
-            Assert.Contains("contoso.sharepoint.com", error.Message);
             Assert.Contains("PnP.Core's own limit is 1 seconds, set with options.HttpRequests.Timeout in AddPnPCore.", error.Message);
             TimeLimitTests.AssertSaysOfNoCancellation(error);
         }

@@ -86,6 +86,24 @@ public sealed class UnreadableAnswerTests
         Assert.Equal(["_api/$batch"], sharePoint.Sent);
     }
 
+    /// <summary>PnP.Core then throws a <see cref="KeyNotFoundException"/> from inside, which says nothing of a save.</summary>
+    [Theory]
+    [InlineData(1)]
+    [InlineData(3)]
+    public async Task When_a_complete_response_has_no_answer_at_all_the_changes_are_Unknown_and_the_reason_has_the_id_of_the_request(int changes)
+    {
+        await using var sharePoint = AnsweringTheSecondWith(Second);
+        await using var context = await TimeLimitTests.OpenAsync(sharePoint);
+        sharePoint.LeavesOut = _ => true;
+        context.Notes.AddRange(Enumerable.Range(0, changes).Select(_ => new Note { Title = "A" }));
+
+        var error = await Assert.ThrowsAsync<SaveChangesException>(() => context.SaveChangesAsync());
+
+        Assert.Equal(Enumerable.Repeat(ChangeOutcome.Unknown, changes), error.Changes.Select(change => change.Outcome));
+        Assert.StartsWith($"SharePoint answered a batch of {changes} changes with 0 answers (request id {HttpSharePoint.RequestId}).", error.InnerException!.Message);
+        Assert.Equal(["_api/$batch"], sharePoint.Sent);
+    }
+
     /// <summary>What is cut off is the end, so the answers before that are those of the first changes. The last of them is not whole.</summary>
     [Theory]
     [InlineData(1, 0)]

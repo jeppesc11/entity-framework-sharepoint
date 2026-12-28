@@ -64,16 +64,22 @@ internal sealed class SentRequest : IDisposable
     /// <summary>How long ago it was begun.</summary>
     public TimeSpan Elapsed => Stopwatch.GetElapsedTime(_begun);
 
+    /// <summary>Whether throttling has taken any of its time.</summary>
+    public bool WasThrottled => _hadToWait || WasHeldBack;
+
     /// <summary>
-    /// Whether throttling has taken any of its time: SharePoint had it wait, or it has never left. PnP.Core holds a request back by itself once SharePoint has said that little is
-    /// left of what it allows the application.
+    /// Whether it has never left, and has not come to the Throttle Gate either. PnP.Core holds a request back by itself once SharePoint has said that little is left of what it allows the
+    /// application, and goes by the last answer from any host.
     /// </summary>
-    public bool WasThrottled => _hadToWait || !_hasLeft;
+    public bool WasHeldBack => !_hadToWait && !_hasLeft;
 
     /// <summary>Marks the rest of the calling async flow as sending the request.</summary>
     /// <param name="caller">The token of the only one who wants the answer.</param>
     /// <param name="limit">Cancelled when the time of the request is up.</param>
     public static SentRequest Begin(CancellationToken caller, CancellationToken limit) => Latest.Value = new SentRequest(caller, limit);
+
+    /// <summary>Marks the rest of the calling async flow as sending something else, which the application has begun while a request of the library's own is on its way.</summary>
+    public static void SendsAnother() => Latest.Value = null;
 
     /// <summary>SharePoint has it wait, at the Throttle Gate or after a refusal.</summary>
     public void Waits()
@@ -135,8 +141,10 @@ internal sealed class GivingUpHandler(ThrottleGate gate, TimeLimit limit) : Dele
 {
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
-        if (OwnRequestScope.Current is not { } own || request.RequestUri is not { } address)
+        if (OwnRequestScope.Current is not { } own || request.RequestUri is not { } address ||
+            (WriteScope.Current is { } write && !await write.IsForAsync(request, cancellationToken).ConfigureAwait(false)))
         {
+            SentRequest.SendsAnother();
             return await base.SendAsync(request, cancellationToken).ConfigureAwait(false);
         }
 
@@ -149,8 +157,13 @@ internal sealed class GivingUpHandler(ThrottleGate gate, TimeLimit limit) : Dele
         {
             // Some applications look for a cancellation among the inner exceptions too, and would ignore this error for one that nobody has asked for.
             var replaced = error is OperationCanceledException ? null : error;
+            if (sent.WasHeldBack)
+            {
+                throw ThrottledException.HeldBack(address.Authority, reason, replaced);
+            }
+
             throw sent.WasThrottled
-                ? new ThrottledException(address.Authority, reason, gate.StillAsked(address.Authority), replaced)
+                ? ThrottledException.Refused(address.Authority, reason, gate.StillAsked(address.Authority), replaced)
                 : new TimeoutException($"SharePoint did not answer a request to {address.GetLeftPart(UriPartial.Path)} in time: {reason}", replaced);
         }
     }

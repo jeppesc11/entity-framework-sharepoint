@@ -11,6 +11,10 @@ namespace SharePoint.Lists;
 /// the waits between them, and a query may take several.
 /// </para>
 /// <para>
+/// PnP.Core also holds requests back by itself, once SharePoint has said that little is left of what it allows the application, whichever tenant has said so. The message tells which of
+/// the two it was.
+/// </para>
+/// <para>
 /// If SharePoint is only slow to answer, a query throws a <see cref="TimeoutException"/> instead. Neither is an <see cref="OperationCanceledException"/>, which says that the
 /// caller has cancelled.
 /// </para>
@@ -26,15 +30,30 @@ public sealed class ThrottledException : Exception
         RetryAfter = retryAfter;
     }
 
+    private ThrottledException(string message, TimeSpan? retryAfter, Exception? innerException)
+        : base(message, innerException)
+    {
+        RetryAfter = retryAfter;
+    }
+
+    /// <summary>The host of a request has refused it, or another one, and had it wait.</summary>
     /// <param name="host">The host that the request was for.</param>
     /// <param name="reason">Why it was given up, and which setting decides that.</param>
     /// <param name="retryAfter">How long SharePoint still asks to wait, if it does.</param>
     /// <param name="innerException">What PnP.Core threw, if it says anything of what happened.</param>
-    internal ThrottledException(string host, string reason, TimeSpan? retryAfter, Exception? innerException)
-        : base(MessageFor($"A request to {host} had to wait, and was given up: {reason}", retryAfter), innerException)
-    {
-        RetryAfter = retryAfter;
-    }
+    internal static ThrottledException Refused(string host, string reason, TimeSpan? retryAfter, Exception? innerException) =>
+        new(MessageFor($"A request to {host} had to wait, and was given up: {reason}", retryAfter), retryAfter, innerException);
+
+    /// <summary>PnP.Core has held a request back by itself, so nothing is known of its host.</summary>
+    /// <param name="host">The host that the request was for.</param>
+    /// <param name="reason">Why it was given up, and which setting decides that.</param>
+    /// <param name="innerException">What PnP.Core threw, if it says anything of what happened.</param>
+    internal static ThrottledException HeldBack(string host, string reason, Exception? innerException) =>
+        new(
+            $"A request to {host} was given up before it was sent: {reason} PnP.Core holds requests back once SharePoint has said that little is left of what it allows the application. It " +
+            "does so for all hosts together, so another tenant may have said it. options.HttpRequests.RateLimiterMinimumCapacityLeft in AddPnPCore sets how little that is.",
+            retryAfter: null,
+            innerException);
 
     /// <summary>How long SharePoint still asked to wait when the request was given up; <c>null</c> if it did not say, or asked for no more.</summary>
     public TimeSpan? RetryAfter { get; }
