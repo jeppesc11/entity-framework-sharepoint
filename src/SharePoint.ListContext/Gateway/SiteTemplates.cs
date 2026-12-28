@@ -57,6 +57,18 @@ internal sealed class SiteTemplates<T>(TimeSpan lifetime, TimeSpan longestWait, 
         }
     }
 
+    /// <summary>Has every provider open a new template of the Site for the next copy.</summary>
+    public void Forget(Uri site)
+    {
+        lock (_sync)
+        {
+            foreach (var (_, templates) in _keptBy)
+            {
+                templates.Remove(site);
+            }
+        }
+    }
+
     private (SharedTask<Gated> Work, bool IsOwn) FindOrKeep(Uri site, IAuthenticationProvider provider, Func<CancellationToken, Task<T>> open)
     {
         lock (_sync)

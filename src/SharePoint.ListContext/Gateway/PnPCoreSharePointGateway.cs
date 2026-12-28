@@ -55,8 +55,9 @@ internal sealed class PnPCoreSharePointGateway(Func<IPnPContextFactory> contextF
         var factory = contextFactory();
         var provider = PnPContextTemplates.ProviderOf(factory);
         var idle = IdleSites.GetValue(metadataScope, scope => new(PnPContextTemplates.Lifetime, MostIdle, scope.Clock));
+        var forgotten = metadataScope.TimesForgotten(site); // Before it is opened: if it is forgotten meanwhile, this may be what is to be forgotten.
         var opened = await idle.TakeAsync(site, provider, () => OpenAsync(cancellationToken)).ConfigureAwait(false);
-        var connection = new SiteConnection(this, idle, OpenAsync, opened);
+        var connection = new SiteConnection(this, idle, OpenAsync, opened, forgotten);
         if (!_sites.TryAdd(site, connection))
         {
             idle.GiveBack(opened);
@@ -126,7 +127,20 @@ internal sealed class PnPCoreSharePointGateway(Func<IPnPContextFactory> contextF
         }
     }
 
-    public ListSchema? FindSchemaAtHand(Uri site, ResolvedList list) => Connected(site).Site is var open && !open.HasOutdated(list.Id) ? open.SchemaOf(list.Id) : null;
+    public ListSchema? FindSchemaAtHand(Uri site, ResolvedList list) =>
+        Connected(site) is { IsForgotten: false, Site: var open } && !open.HasOutdated(list.Id) ? open.SchemaOf(list.Id) : null;
+
+    public void Forget(Uri site)
+    {
+        // In this order: what is opened from now on is new.
+        PnPContextTemplates.Forget(site, metadataScope);
+        if (IdleSites.TryGetValue(metadataScope, out var idle))
+        {
+            idle.Forget(site);
+        }
+
+        metadataScope.Forget(site);
+    }
 
     /// <summary>The schema of a list that PnP.Core has loaded. Nobody else may use the list meanwhile.</summary>
     internal static ListSchema SchemaOf(IList list) =>
@@ -168,8 +182,8 @@ internal sealed class PnPCoreSharePointGateway(Func<IPnPContextFactory> contextF
     public Task<IReadOnlyList<int?>> EnsureUsersAsync(Uri site, IReadOnlyList<string> names, CancellationToken cancellationToken) =>
         Connected(site).AskAsync(open => PnPCoreUsers.EnsureAsync(open.Context, names, cancellationToken), cancellationToken);
 
-    public Task<SiteTimeZone> GetTimeZoneAsync(Uri site, CancellationToken cancellationToken) =>
-        Task.FromResult(new SiteTimeZone(site, Connected(site).Site.TimeZone));
+    public async Task<SiteTimeZone> GetTimeZoneAsync(Uri site, CancellationToken cancellationToken) =>
+        new(site, await Connected(site).FindTimeZoneAsync(cancellationToken).ConfigureAwait(false));
 
     public Task<CamlQueryPage> ExecuteCamlQueryAsync(CamlQueryRequest request, CancellationToken cancellationToken) =>
         Connected(request.Site).AskAsync(open => ExecuteCamlQueryAsync(open, request, cancellationToken), cancellationToken);
@@ -271,6 +285,8 @@ internal sealed class PnPCoreSharePointGateway(Func<IPnPContextFactory> contextF
             ? id?.ToString()
             : null;
 
+    private int TimesForgotten(Uri site) => metadataScope.TimesForgotten(site);
+
     private SiteConnection Connected(Uri site) =>
         _sites.TryGetValue(site, out var connection)
             ? connection
@@ -278,14 +294,21 @@ internal sealed class PnPCoreSharePointGateway(Func<IPnPContextFactory> contextF
 
     /// <summary>A Site for as long as the List Context has it open. Then it is idle.</summary>
     private sealed class SiteConnection(
-        PnPCoreSharePointGateway gateway, IdleConnections<PnPCoreSite> idle, Func<CancellationToken, Task<PnPCoreSite>> open, Opened<PnPCoreSite> opened) : IDisposable
+        PnPCoreSharePointGateway gateway, IdleConnections<PnPCoreSite> idle, Func<CancellationToken, Task<PnPCoreSite>> open, Opened<PnPCoreSite> opened, int timesForgotten)
+        : IDisposable
     {
         private Opened<PnPCoreSite> _opened = opened;
+
+        /// <summary>How many times the Site had been forgotten when it was opened.</summary>
+        private int _timesForgotten = timesForgotten;
 
         /// <summary>Whether PnP.Core was left while it had somebody sign in. It may go on with that at any time, so nobody else may use its context.</summary>
         private bool _isLeftBehind;
 
         public PnPCoreSite Site => _opened.Connection;
+
+        /// <summary>Whether the Site may have been set up again since it was opened.</summary>
+        public bool IsForgotten => gateway.TimesForgotten(_opened.Site) != _timesForgotten;
 
         /// <summary>Has PnP.Core send something to the Site, unless nobody wants it any more before it is sent.</summary>
         public async Task<T> AskAsync<T>(Func<PnPCoreSite, Task<T>> ask, CancellationToken cancellationToken)
@@ -305,15 +328,28 @@ internal sealed class PnPCoreSharePointGateway(Func<IPnPContextFactory> contextF
         /// <summary>The Site, open for the next request.</summary>
         public async Task<PnPCoreSite> ReadyAsync(CancellationToken cancellationToken)
         {
-            if (_isLeftBehind)
+            if (_isLeftBehind || IsForgotten)
             {
-                var old = _opened;
-                _opened = await idle.TakeAsync(old.Site, old.Provider, () => open(cancellationToken)).ConfigureAwait(false);
-                LetGoOf(old);
-                _isLeftBehind = false;
+                await ReplaceAsync(idle.TakeAsync, cancellationToken).ConfigureAwait(false);
             }
 
             return Site;
+        }
+
+        /// <summary>
+        /// SharePoint's id of the Site's time zone. It may be asked for while a request is under way, so if the Site has been forgotten, it is another connection that tells, and not a new one in
+        /// place of this.
+        /// </summary>
+        public async Task<int> FindTimeZoneAsync(CancellationToken cancellationToken)
+        {
+            if (!IsForgotten)
+            {
+                return Site.TimeZone;
+            }
+
+            var other = await idle.TakeAsync(_opened.Site, _opened.Provider, () => open(cancellationToken)).ConfigureAwait(false);
+            idle.GiveBack(other);
+            return other.Connection.TimeZone;
         }
 
         /// <summary>
@@ -325,11 +361,22 @@ internal sealed class PnPCoreSharePointGateway(Func<IPnPContextFactory> contextF
             idle.Forget(_opened.Site);
             if (Site.Has(list))
             {
-                var old = _opened;
-                _opened = await idle.OpenAsync(old.Site, old.Provider, () => open(cancellationToken)).ConfigureAwait(false);
-                LetGoOf(old);
-                _isLeftBehind = false;
+                await ReplaceAsync(idle.OpenAsync, cancellationToken).ConfigureAwait(false);
             }
+        }
+
+        /// <summary>Goes on over another connection.</summary>
+        /// <param name="take">Whether that may be one that is idle.</param>
+        /// <param name="cancellationToken">Cancelled when nobody wants it any more.</param>
+        private async Task ReplaceAsync(
+            Func<Uri, IAuthenticationProvider?, Func<Task<PnPCoreSite>>, Task<Opened<PnPCoreSite>>> take, CancellationToken cancellationToken)
+        {
+            var old = _opened;
+            var timesForgotten = gateway.TimesForgotten(old.Site);
+            _opened = await take(old.Site, old.Provider, () => open(cancellationToken)).ConfigureAwait(false);
+            _timesForgotten = timesForgotten;
+            LetGoOf(old);
+            _isLeftBehind = false;
         }
 
         public void Dispose()

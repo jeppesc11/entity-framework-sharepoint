@@ -34,6 +34,12 @@ internal interface ISharePointGateway
     Task<IDisposable> ConnectAsync(Uri site, CancellationToken cancellationToken);
 
     /// <summary>
+    /// Has a Site opened anew before anything else is asked of it, by this gateway and by all that share its <see cref="MetadataScope"/>. A List of it has another id than it had, so the Site
+    /// may have been set up again as a whole, and a connection goes on asking for items by the ids that the Site had when it was opened.
+    /// </summary>
+    void Forget(Uri site);
+
+    /// <summary>
     /// Resolves Lists on a Site to their ids in one batched request, or in two if some are named by URL and some by title. Lists that do not exist on the Site, or that whoever is signed in may not see,
     /// are left out of the result rather than failing the batch.
     /// </summary>

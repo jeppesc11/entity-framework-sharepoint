@@ -78,6 +78,7 @@ internal sealed class ListMetadataCache
                 async resolving =>
                 {
                     var found = await gateway.ResolveListsAsync(site, lists, resolving.NobodyWaits).ConfigureAwait(false);
+                    ForgetIfMadeAgain(gateway, site, found);
 
                     // Lists absent from the Site, or refused, are not cached, so they are found once provisioned, or once the user has access.
                     EvictResolutions(resolving, l => !found.Any(f => f.Identity == l));
@@ -103,6 +104,7 @@ internal sealed class ListMetadataCache
         }
 
         var found = await gateway.ResolveListsAsync(site, lists, cancellationToken).ConfigureAwait(false);
+        ForgetIfMadeAgain(gateway, site, found);
         lock (_sync)
         {
             Keep(site, found.Select(l => l.Identity).Where(l => !IsFound(l)).ToList(), new SharedTask<IReadOnlyList<ResolvedList>>(found), lifetime, now);
@@ -121,12 +123,32 @@ internal sealed class ListMetadataCache
         ISharePointGateway gateway, Uri site, IReadOnlyList<ListIdentity> lists, TimeSpan lifetime, DateTimeOffset now, CancellationToken cancellationToken)
     {
         var found = await gateway.ResolveListsAsync(site, lists, cancellationToken).ConfigureAwait(false);
+        ForgetIfMadeAgain(gateway, site, found);
         lock (_sync)
         {
             Keep(site, found.Select(l => l.Identity).ToList(), new SharedTask<IReadOnlyList<ResolvedList>>(found), lifetime, now);
         }
 
         return found;
+    }
+
+    /// <summary>
+    /// Has the Site opened anew if a List of it has another id than it was known by. Mostly the Site was set up again then, as in development and in tests, and has another id itself. It is
+    /// done before the ids are kept: whoever goes by them must not ask for them over a connection from before.
+    /// </summary>
+    private void ForgetIfMadeAgain(ISharePointGateway gateway, Uri site, IReadOnlyList<ResolvedList> found)
+    {
+        bool isAnyMadeAgain;
+        lock (_sync)
+        {
+            isAnyMadeAgain = found.Any(list =>
+                _resolutions.TryGetValue(new ListOnSite(site, list.Identity), out var kept) && (kept.IdOf(list.Identity) ?? kept.Before) is { } known && known != list.Id);
+        }
+
+        if (isAnyMadeAgain)
+        {
+            gateway.Forget(site);
+        }
     }
 
     /// <summary>The id that a List is known by, without a request; <c>null</c> if it is not known, or has to be looked up again.</summary>

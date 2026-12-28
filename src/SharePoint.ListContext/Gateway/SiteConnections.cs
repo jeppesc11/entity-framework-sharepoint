@@ -45,6 +45,8 @@ internal sealed class SiteConnections(Func<ISharePointGateway> create) : IShareP
 
     public ListSchema? FindSchemaAtHand(Uri site, ResolvedList list) => _gateway.FindSchemaAtHand(site, list);
 
+    public void Forget(Uri site) => _gateway.Forget(site);
+
     public Task<IReadOnlyList<int?>> EnsureUsersAsync(Uri site, IReadOnlyList<string> names, CancellationToken cancellationToken) =>
         RequestAsync(site, () => _gateway.EnsureUsersAsync(site, names, cancellationToken), cancellationToken);
 

@@ -68,6 +68,8 @@ internal sealed class SimulatedSharePoint : ISharePointGateway
 
     public ListSchema? FindSchemaAtHand(Uri site, ResolvedList list) => null;
 
+    public void Forget(Uri site) => throw new NotSupportedException("Its Lists are never made again.");
+
     public Task<SiteTimeZone> GetTimeZoneAsync(Uri site, CancellationToken cancellationToken) =>
         Task.FromResult(new SiteTimeZone(site, TimeZone));
 

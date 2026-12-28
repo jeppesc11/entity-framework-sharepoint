@@ -26,10 +26,12 @@ namespace SharePoint.Lists.Gateway;
 /// A clone also sends its requests through the template's HTTP clients, from the <see cref="IHttpClientFactory"/>. A
 /// template is kept for <see cref="Lifetime"/>, the default lifetime of that factory's handlers, so a clone's handler is
 /// at most about twice that old when the clone is made, where a new context's is at most that old. A clone is handed on
-/// for as long again (<see cref="IdleConnections{T}"/>). The values a
-/// template copies (Web and Site ids, the Site's URL casing, regional settings) change only when the Site is recreated,
-/// which also invalidates the list ids in the metadata cache; PnP.Core reads regional settings only to write items. A
+/// for as long again (<see cref="IdleConnections{T}"/>). A
 /// template that is replaced or dropped is left to the garbage collector: <see cref="PnPContext.Dispose()"/> frees nothing.
+/// </para>
+/// <para>
+/// What a template copies (Web and Site ids, the Site's URL casing, regional settings) changes only when the Site is set up again, and PnP.Core asks for items by those ids. Nothing says so
+/// but the Lists, which have other ids then too, so a List that has another id has its Site forgotten (<see cref="Forget"/>).
 /// </para>
 /// </remarks>
 internal static class PnPContextTemplates
@@ -51,6 +53,15 @@ internal static class PnPContextTemplates
     /// </summary>
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_ContextOptions")]
     private static extern PnPContextFactoryOptions? OptionsOf(PnPContextFactory factory);
+
+    /// <summary>Has the next context on a Site opened anew, whoever asks for it.</summary>
+    public static void Forget(Uri site, PnPCoreMetadataScope scope)
+    {
+        if (Templates.TryGetValue(scope, out var templates))
+        {
+            templates.Forget(site);
+        }
+    }
 
     /// <summary>Opens a context on <paramref name="site"/> as <c>factory.CreateAsync(site)</c> would.</summary>
     /// <param name="factory">The factory of the service provider <paramref name="scope"/> belongs to.</param>

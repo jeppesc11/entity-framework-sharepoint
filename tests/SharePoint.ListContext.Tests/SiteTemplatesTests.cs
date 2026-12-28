@@ -129,6 +129,19 @@ public sealed class SiteTemplatesTests
     }
 
     [Fact]
+    public async Task A_template_that_was_forgotten_is_opened_again_for_whoever_comes_next()
+    {
+        var templates = new SiteTemplates<Template>(Lifetime, LongestWait, new Clock());
+        var opens = new List<Uri>();
+        await templates.CopyAsync(Site, App, _ => Open(opens, Site), Copy, CancellationToken.None);
+
+        templates.Forget(Site);
+        await templates.CopyAsync(Site, App, _ => Open(opens, Site), Copy, CancellationToken.None);
+
+        Assert.Equal([Site, Site], opens);
+    }
+
+    [Fact]
     public async Task A_caller_cancelled_before_it_starts_opens_nothing_and_leaves_the_next_to_open_its_own()
     {
         var templates = new SiteTemplates<Template>(Lifetime, LongestWait, new Clock());
