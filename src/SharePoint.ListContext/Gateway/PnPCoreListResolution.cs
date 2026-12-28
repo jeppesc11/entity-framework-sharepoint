@@ -48,9 +48,9 @@ internal static class PnPCoreListResolution
             var list = identity.Kind switch
             {
                 ListIdentityKind.Url => await site.Web.Lists.GetByServerRelativeUrlBatchAsync(
-                    batch, ServerRelativeUrl(site.Uri, identity.Value), properties).ConfigureAwait(false),
+                    batch, ServerRelativeUrl(site.Uri, identity.Name), properties).ConfigureAwait(false),
                 ListIdentityKind.Title => await site.Web.Lists.GetByTitleBatchAsync(
-                    batch, identity.Value, properties).ConfigureAwait(false),
+                    batch, Encoded(identity.Name), properties).ConfigureAwait(false),
                 _ => throw new ArgumentOutOfRangeException(nameof(lists), identity.Kind, "Unknown kind of List identity."),
             };
             requested.Add((identity, list));
@@ -85,7 +85,13 @@ internal static class PnPCoreListResolution
     /// </summary>
     private static bool IsOfOneList(HttpStatusCode status) => status is HttpStatusCode.NotFound or HttpStatusCode.Forbidden;
 
-    /// <summary>The server-relative URL of a List, from the Site's URL and the List's web-relative URL.</summary>
-    internal static string ServerRelativeUrl(Uri site, string webRelativeUrl) =>
-        $"{site.AbsolutePath.TrimEnd('/')}/{webRelativeUrl.Trim('/')}";
+    /// <summary>
+    /// A name for between the quotes of a REST request, where a quote of its own is doubled and every other character that means something in a URL is percent-encoded. PnP.Core (1.18) sends what it
+    /// is given as it is, alone and in a batch.
+    /// </summary>
+    private static string Encoded(string name) => Uri.EscapeDataString(name.Replace("'", "''", StringComparison.Ordinal));
+
+    /// <summary>The server-relative URL of a List, encoded for the request, from the Site's URL and the List's web-relative URL with nothing encoded.</summary>
+    private static string ServerRelativeUrl(Uri site, string webRelativeUrl) =>
+        string.Join('/', $"{Uri.UnescapeDataString(site.AbsolutePath).TrimEnd('/')}/{webRelativeUrl.Trim('/')}".Split('/').Select(Encoded));
 }

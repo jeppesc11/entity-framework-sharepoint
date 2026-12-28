@@ -7,7 +7,14 @@ namespace SharePoint.Lists.Scaffolding;
 /// </param>
 /// <param name="Url">The List's web-relative URL as SharePoint spells it, e.g. <c>Lists/Orders</c>.</param>
 /// <param name="Columns">The List's columns, hidden ones included.</param>
-internal sealed record ListSchema(Guid Id, string Url, IReadOnlyList<ColumnSchema> Columns);
+internal sealed record ListSchema(Guid Id, string Url, IReadOnlyList<ColumnSchema> Columns)
+{
+    /// <summary>
+    /// Whether the List requires that somebody approves its items. The status of each is in <see cref="ColumnSchema.ApprovalStatus"/>, a column that a List has
+    /// also if it does not.
+    /// </summary>
+    public bool RequiresApproval { get; init; }
+}
 
 /// <summary>A column of a <see cref="ListSchema"/>.</summary>
 /// <param name="InternalName">The column's internal name.</param>
@@ -37,6 +44,12 @@ internal sealed record ColumnSchema(string InternalName, string DisplayName, str
 
     /// <summary>A Choice or MultiChoice column's choices, in SharePoint's order; empty for any other column.</summary>
     public IReadOnlyList<string> Choices { get; init; } = [];
+
+    /// <summary>The internal name of the column that says whether an item is approved.</summary>
+    public const string ApprovalStatus = "_ModerationStatus";
+
+    /// <summary>Whether it is that column, which every List has.</summary>
+    public bool IsApprovalStatus => InternalName == ApprovalStatus;
 
     /// <summary>Whether it is a lookup column, for one item or several.</summary>
     public bool IsLookup => Type is "Lookup" or "LookupMulti";
