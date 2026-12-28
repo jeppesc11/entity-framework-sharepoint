@@ -50,7 +50,8 @@ var contracts = await context.Contracts
 - **If you remove a document set or a folder, all the files in it go with it.** To delete one for good, you have to
   [say that you mean it](saving.md#a-folder-or-a-document-set).
 - `Add` is refused, since a file needs content.
-- **What an `Update` does to a file that somebody has checked out has not been tried yet.** If people check files out in your library, try it there first.
+- A file that your application has checked out itself is updated as any other. **What an `Update` does to one that somebody else has checked out has not been tried yet.** If
+  people check files out in your library, try it there first.
 
 ## The content of files
 
@@ -78,12 +79,12 @@ public sealed class ContractFiles(IPnPContextFactory sites)
 Register the class as you do any other, with `builder.Services.AddTransient<ContractFiles>()`.
 
 - The two do not share a transaction. If the upload fails, remove the order yourself: `context.Orders.Remove(order, permanently: true)`, then `SaveChangesAsync`.
-- What you change on an item through PnP.Core, an attachment included, gives the item a new version. Read it again before you update it through the library.
-  [A system update](#what-the-library-does-not-do) may not.
+- What you change on an item through PnP.Core, an attachment included, counts as a change by somebody else. Read the item again before you update it through the library, or
+  the update [is refused](saving.md#when-somebody-else-was-faster).
 
 ## What the library does not do
 
-PnP.Core does, for one item at a time, by the item's id. This changes the stage of many orders without a new version of each, and without the application as the one who
+PnP.Core does it, one item at a time, by the item's id. This sample changes the stage of many orders. None gets a new version, and your application is not shown as the one who
 changed them last:
 
 ```csharp
@@ -116,19 +117,16 @@ This is the rest, with the `list` and an `order` of the sample, and `using PnP.C
 | What the library does not do | With PnP.Core |
 |---|---|
 | Save without a new version, and leave `Modified` and `Editor` alone | `order["Stage"] = "Closed"; await order.SystemUpdateAsync();` |
-| Set `Created` and `Author`, as for old data that you move. It takes full control. | `order["Created"] = created; order["Author"] = new FieldUserValue(ann); await order.UpdateOverwriteVersionAsync();` |
+| Set `Created` and `Author`, as for old data that you move. It [takes full control](https://pnp.github.io/pnpcore/using-the-sdk/listitems-intro.html). | `order["Created"] = created; order["Author"] = new FieldUserValue(ann); await order.UpdateOverwriteVersionAsync();` |
 | Add an item in a folder. `Add` puts it outside of them all. | `await list.Items.AddAsync(new() { ["Title"] = "Chairs" }, "2026");` |
 | Write a managed metadata column with several terms | `order["Topics"] = new FieldValueCollection([new FieldTaxonomyValue(termId, "Office")]); await order.UpdateAsync();` |
 | Add an attachment | `await order.AttachmentFiles.AddAsync("drawing.txt", content);` |
 | Give an item permissions of its own | `await order.BreakRoleInheritanceAsync(copyRoleAssignments: false, clearSubscopes: true); await order.AddRoleDefinitionsAsync(ann, "Read");` |
 
 - **PnP.Core checks no version.** If somebody else saved the same columns in the meantime, what they saved is overwritten, without an error.
-- **Read an order again before you update it through the library**, if you read it before any of these. Whether an order gets a new version for the library's check from a
-  `SystemUpdateAsync` has not been tried yet. If it does not, the update is not refused, and an `Update(order)` without columns writes the old values back.
+- `SystemUpdateAsync` adds no version to those that the List keeps, but the library notices it as any other change: an order that you read before it has to be read again.
 - **Do not count on `SystemUpdateAsync` to start no flow.** Of SharePoint 2010, Microsoft writes that
   [it sends no alerts, but does trigger events](https://learn.microsoft.com/en-us/previous-versions/office/developer/sharepoint-2010/ms461526%28v=office.14%29).
-- **Neither the sample nor the table has been tried on a Site yet**, only what they send. What the first two rows do to `Modified`, `Editor` and the versions, and that the second
-  takes full control, is what PnP.Core writes of [updating items](https://pnp.github.io/pnpcore/using-the-sdk/listitems-intro.html).
 - What the library leaves out of a save, such as the status of an approval, is in the [guide to saving](saving.md#which-columns-are-written).
 
 ## Only what has changed

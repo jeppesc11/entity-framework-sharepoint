@@ -65,8 +65,31 @@ public sealed partial class FieldValuesAsJsonTests
         }
         """;
 
-    /// <summary>The file that the guide has you add to read a person's name.</summary>
-    private static readonly ScaffoldedFile SellerByName = new("Product.Own.cs", """
+    /// <summary>The file that the guide has you add to read a person's name, and the names of several.</summary>
+    private static readonly ScaffoldedFile SellersShown = new("Product.Own.cs", """
+        using System.Collections.Generic;
+        using SharePoint.Lists;
+
+        namespace Contoso.Sales;
+
+        public partial class Product
+        {
+            /// <summary>The seller, by name. Save them through Seller.</summary>
+            public LookupItemValue? SellerShown { get; set; }
+
+            /// <summary>The sellers, by name. Save them through Sellers.</summary>
+            public IReadOnlyList<LookupItemValue>? SellersShown { get; set; }
+        }
+
+        public partial class SalesContext
+        {
+            partial void OnModelCreatingPartial(ListModelBuilder model) =>
+                model.Entity<Product>().HasColumnName(p => p.SellerShown, "Seller").HasColumnName(p => p.SellersShown, "Sellers");
+        }
+        """);
+
+    /// <summary>The file that the guide has you add to read a person's e-mail.</summary>
+    private static readonly ScaffoldedFile SellerWithEmail = new("Product.Own.cs", """
         using PnP.Core.Model.SharePoint;
         using SharePoint.Lists;
 
@@ -74,7 +97,7 @@ public sealed partial class FieldValuesAsJsonTests
 
         public partial class Product
         {
-            /// <summary>The seller, by name.</summary>
+            /// <summary>The seller, with the e-mail.</summary>
             public IFieldUserValue? SellerUser { get; set; }
         }
 
@@ -119,11 +142,22 @@ public sealed partial class FieldValuesAsJsonTests
         });
     }
 
+    [Fact]
+    public async Task A_person_is_written_as_JSON_with_the_user_id_and_the_name_by_the_property_that_the_guide_has_you_add()
+    {
+        var products = await RunAsync<object>([.. Files, SellersShown], "return await context.Products.ToListAsync();");
+
+        var written = products.Select(product => JsonNode.Parse(Written(product))!).ToList();
+        Assert.Equal(["""{"lookupId":11,"lookupValue":"Ann"}""", null], written.Select(product => product["sellerShown"]?.ToJsonString()));
+        Assert.Equal(["""[{"lookupId":11,"lookupValue":"Ann"}]""", "[]"], written.Select(product => product["sellersShown"]?.ToJsonString()));
+        Assert.Equal([11, null], written.Select(product => (int?)product["seller"]));
+    }
+
     /// <summary>What writing each property gives where the column has a value, and what where it has none.</summary>
     [Fact]
     public async Task A_value_of_PnP_Core_s_cannot_be_written_as_JSON_not_even_an_empty_one_but_a_collection_can_while_it_holds_none()
     {
-        var products = await RunAsync<object>([.. FilesOf011, SellerByName], "return await context.Products.ToListAsync();");
+        var products = await RunAsync<object>([.. FilesOf011, SellerWithEmail], "return await context.Products.ToListAsync();");
 
         Assert.Equal(
             [
@@ -140,7 +174,7 @@ public sealed partial class FieldValuesAsJsonTests
     [Fact]
     public void An_Entity_cannot_be_read_from_JSON_that_has_a_value_of_PnP_Core_s()
     {
-        var product = GeneratedAssembly.Compile([.. FilesOf011, SellerByName]).Type("Contoso.Sales.Product");
+        var product = GeneratedAssembly.Compile([.. FilesOf011, SellerWithEmail]).Type("Contoso.Sales.Product");
 
         Assert.All(ValuesOfPnPCore(product), property =>
         {
@@ -152,17 +186,17 @@ public sealed partial class FieldValuesAsJsonTests
     [Fact]
     public void The_guide_names_every_type_of_PnP_Core_s_that_is_tried_here_and_no_other() =>
         Assert.Equal(
-            ValuesOfPnPCore(GeneratedAssembly.Compile([.. FilesOf011, SellerByName]).Type("Contoso.Sales.Product")).Select(property => property.PropertyType.Name).Distinct().Order(StringComparer.Ordinal),
+            ValuesOfPnPCore(GeneratedAssembly.Compile([.. FilesOf011, SellerWithEmail]).Type("Contoso.Sales.Product")).Select(property => property.PropertyType.Name).Distinct().Order(StringComparer.Ordinal),
             TypeInText().Matches(Guides.Prose(Guides.Scaffolding)).Select(type => type.Groups[1].Value).Distinct().Order(StringComparer.Ordinal));
 
     [Fact]
-    public async Task The_Select_in_the_text_of_the_guide_gives_a_person_s_name_and_null_where_there_is_nobody()
+    public async Task The_Select_in_the_text_of_the_guide_gives_a_person_s_e_mail_and_null_where_there_is_nobody()
     {
         var select = Assert.Single(SelectInText().Matches(Guides.Prose(Guides.Scaffolding))).Groups[1].Value;
 
-        var products = await RunAsync<object>([.. Files, SellerByName], $"return await context.Products.Select({select}).ToListAsync();");
+        var products = await RunAsync<object>([.. Files, SellerWithEmail], $"return await context.Products.Select({select}).ToListAsync();");
 
-        Assert.Equal(["""{"title":"Chairs","seller":"Ann"}""", """{"title":"Samples","seller":null}"""], products.Select(Written));
+        Assert.Equal(["""{"title":"Chairs","seller":"ann@contoso.com"}""", """{"title":"Samples","seller":null}"""], products.Select(Written));
     }
 
     /// <summary>Why the guide's <c>Select</c> looks at the id of a person, and what it says of one.</summary>
@@ -171,7 +205,7 @@ public sealed partial class FieldValuesAsJsonTests
     [InlineData("Email", "ann@contoso.com")]
     public async Task What_an_empty_person_shows_ends_the_query_unless_the_id_is_looked_at_first(string part, string value)
     {
-        IReadOnlyList<ScaffoldedFile> files = [.. Files, SellerByName];
+        IReadOnlyList<ScaffoldedFile> files = [.. Files, SellerWithEmail];
 
         await Assert.ThrowsAsync<ClientException>(() => RunAsync<string>(files, $"return await context.Products.Select(p => p.SellerUser!.{part}).ToListAsync();"));
 

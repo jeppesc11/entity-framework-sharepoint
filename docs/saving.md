@@ -1,54 +1,25 @@
 # Saving
 
-**Changes are not tracked: an item that you changed is saved only if you call `Update` for it.** No error tells you [if you forget](#if-you-forget-an-update),
-at most a warning when you build.
-
-`Add`, `Update` and `Remove` register a change. Nothing is sent until `SaveChangesAsync`, which sends the changes in batches of up to 100, and below the 2 MB SharePoint
-takes in one request. What is saved is what your objects hold at that moment. The examples use [the model from Scaffolding](scaffolding.md).
+**Changes are not tracked: an item that you changed is saved only if you call `Update` for it.** No error tells you [if you forget](#if-you-forget-an-update), at most a
+warning when you build.
 
 ```csharp
 var order = new Order { Title = "Chairs", Stage = "Planned", CustomerId = 1 };
 context.Orders.Add(order);
 await context.SaveChangesAsync(); // order.Id is now the new item's id.
+
+order.Stage = "In progress";
+context.Orders.Update(order, o => o.Stage); // Without this line, the change is lost.
+await context.SaveChangesAsync();
 ```
 
-Afterwards an object has its new id, but not what SharePoint filled in or rounded: read the item again for that.
-
-## If you forget an `Update`
-
-The change is lost, without an error. When you build, the compiler warns of it, if it can see that the item was read, changed and not registered before the save:
-
-```text
-warning SPLC001: What is set in 'Order.Stage' is not saved: no Update is registered for the item. Changes are not tracked, so an item that was changed needs an Update.
-```
-
-The warning comes with the package. It is silent when in doubt, so not every change that is lost gets one:
-
-- **Found**: an item, or the items of a list, that one method reads and changes, and does not register before it saves, whatever else it saves.
-- **Missed**: an item that is changed or saved in another method, or changed by a mapper. Any method of yours that gets the item may register it, so nothing is said of it then. The
-  same goes if you put it in a field or in a list, or use it in a lambda. Of several items that were read together, all pass if one is registered.
-- **Missed as well**: an item whose change you also put on another object, as in `now.Stage = order.Stage` or `new Order { Stage = order.Stage }`. That one may be registered in its place. If
-  you put it on an object that is only shown, as one for a page, you still get the warning.
-- **Missed too**: a related item, as in `order.Customer.City = "Odense"`, and a value that you add to a list that a property holds.
-- **Not lost at all**: if you change an item only to show it, and save something else, you get the warning as well. Turn it off there with `#pragma warning disable SPLC001`.
-- **Not lost either**: a property that the model leaves out, with `Ignore`, `HasReadOnlyColumn` or `HasVersion`, gets no warning in the project that has
-  the model. In other projects it does, since the compiler does not see that code there. Turn it off in the same way where you set the property.
-
-What the compiler misses, the number that `SaveChangesAsync` returns can tell you. It is how many changes were saved, one for each item, and it is 0 if nothing was registered.
-What you forgot is not counted: if you change two orders, and call `Update` for one of them, it is 1.
-
-A save with nothing registered also writes a line to the log, at `Information` in the category `SharePoint.Lists.Save`:
-
-```text
-Nothing to save in List Context SalesContext: no Add, Update or Remove is registered. Changes are not tracked, so an item that was changed needs an Update.
-```
-
-It is no warning, since code that saves at the end of every request often has nothing to save. To do without it, set the category to `Warning`. If anything else is registered,
-[another line](#what-the-log-says) comes in its place, which counts only what is registered.
+`Add`, `Update` and `Remove` register a change. Nothing is sent until `SaveChangesAsync`, which sends the changes in batches of up to 100, and below the 2 MB SharePoint takes
+in one request. What is saved is what your objects hold at that moment. Afterwards a new object has its id, but not what SharePoint filled in or rounded: read the item again
+for that. The examples use [the model from Scaffolding](scaffolding.md).
 
 ## Which columns are written
 
-- Changes are not tracked, so `Update` takes the columns to write: one, as in `o => o.Stage`, or several, as in `o => new { o.Stage, o.DueDate }`.
+- `Update` takes the columns to write: one, as in `o => o.Stage`, or several, as in `o => new { o.Stage, o.DueDate }`.
 - **`Update(order)` writes every column, and empties those that you did not read or fill in.** Use it only for an order that you read whole. For one from a form, name the
   columns.
 - `Add(order)` writes every column too, and sends an empty property as empty. `Add` with columns, as in `Add(order, o => new { o.Title, o.CustomerId })`, has SharePoint give
@@ -56,11 +27,11 @@ It is no warning, since code that saves at the end of every request often has no
 - Some are never written, whatever you set them to: those SharePoint fills in itself (`Created`, `Modified`, `Author`, `Editor`), those it calculates, and those that you mark in
   [`OnModelCreatingPartial`](scaffolding.md#your-own-code), with `model.Entity<Order>().HasReadOnlyColumn(o => o.ProductNumber)`. That goes for the column, whichever property you
   set.
+- The status of an item in a [List that requires approval](querying.md#lists-that-require-approval) is not written either, so neither `Add` nor `Update` approves anything. A
+  new item is pending, and **an approved one is pending again once you update it**, also if you write one column only.
 - **SharePoint sets `Modified` and `Editor` itself with every change.** If the application signs in as itself, it is the application that changed the item last, whoever asked for it.
   PnP.Core can [leave them alone](files.md#what-the-library-does-not-do).
 - If [two properties are on one column](scaffolding.md#two-properties-on-one-column), `Add` and `Update` without columns are refused. Name the columns, with one of the two.
-- Nor is the status of an item in a [List that requires approval](querying.md#lists-that-require-approval): `Add` and `Update` leave it out, and neither approves anything.
-  **What SharePoint makes of the status when you change an approved item has not been tried yet.** The item may have to be approved again, so try it on your List first.
 - A lookup with several values may have [items that SharePoint does not tell of](querying.md#lookups-with-several-values). So `Update(shipment)` leaves such a lookup out if its ids
   are as the context read them. They are written, and those items are removed from the lookup, in three cases: you changed the ids, you named them in the `Update`, or this
   context did not read the shipment.
@@ -97,16 +68,46 @@ What becomes of its orders depends on a setting of their lookup column, `Custome
 | The setting | You remove a customer that has orders | You save an order whose `CustomerId` no customer has |
 |---|---|---|
 | None, as in a new column | The orders stay as they are. They keep the id, and `Include` gives `null` for it. | It is saved with that id, without an error. |
-| *Restrict delete* | SharePoint [refuses it](#what-is-refused), and nothing is lost. | SharePoint refuses it. |
-| *Cascade delete* | **SharePoint removes the orders too.** `SaveChangesAsync` does not say so: it counts the customer only. | SharePoint refuses it. |
+| *Restrict delete* | SharePoint [refuses it](#what-sharepoint-refuses), and nothing is lost. | SharePoint refuses it, also if the customer is in the recycle bin. |
+| *Cascade delete* | **SharePoint removes the orders too.** `SaveChangesAsync` does not say so: it counts the customer only. | As with *Restrict delete* |
 
 - You find the setting in SharePoint: open the settings of the List that has the lookup, here `Orders`, click the column, and look under *Relationship*. It has none if
   *Enforce relationship behavior* is not ticked, and a lookup with several values never has one. The library neither reads the setting nor changes it.
 - If you want SharePoint to look after the relationship, choose *Restrict delete*: it loses nothing.
-- **The last two rows have not been tried yet.** They are what Microsoft writes of
-  [lookup columns](https://support.microsoft.com/en-us/office/create-list-relationships-by-using-lookup-columns-80a3e0a6-8016-41fb-ad09-8bf16d490632), and, for SharePoint 2010, of
-  [the check of the id](https://learn.microsoft.com/en-us/previous-versions/office/developer/sharepoint-2010/ff623048%28v=office.14%29). Nor has it been tried whether the orders that
-  *Cascade delete* removes are in the recycle bin, and come back when you restore the customer.
+- The orders that *Cascade delete* removes have no entry of their own in the recycle bin. They come back when you restore the customer, and are gone if you deleted it for
+  good.
+
+## If you forget an `Update`
+
+The change is lost, without an error. When you build, the compiler warns of it, if it can see that the item was read, changed and not registered before the save:
+
+```text
+warning SPLC001: What is set in 'Order.Stage' is not saved: no Update is registered for the item. Changes are not tracked, so an item that was changed needs an Update.
+```
+
+The warning comes with the package. It is silent when in doubt, so not every change that is lost gets one:
+
+- **Found**: an item, or the items of a list, that one method reads and changes, and does not register before it saves, whatever else it saves.
+- **Missed**: an item that is changed or saved in another method, or changed by a mapper. Any method of yours that gets the item may register it, so nothing is said of it then. The
+  same goes if you put it in a field or in a list, or use it in a lambda. Of several items that were read together, all pass if one is registered.
+- **Missed as well**: an item whose change you also put on another object, as in `now.Stage = order.Stage` or `new Order { Stage = order.Stage }`. That one may be registered in its place. If
+  you put it on an object that is only shown, as one for a page, you still get the warning.
+- **Missed too**: a related item, as in `order.Customer.City = "Odense"`, and a value that you add to a list that a property holds.
+- **Not lost at all**: if you change an item only to show it, and save something else, you get the warning as well. Turn it off there with `#pragma warning disable SPLC001`.
+- **Not lost either**: a property that the model leaves out, with `Ignore`, `HasReadOnlyColumn` or `HasVersion`, gets no warning in the project that has
+  the model. In other projects it does, since the compiler does not see that code there. Turn it off in the same way where you set the property.
+
+What the compiler misses, the number that `SaveChangesAsync` returns can tell you. It is how many changes were saved, one for each item, and it is 0 if nothing was registered.
+What you forgot is not counted: if you change two orders, and call `Update` for one of them, it is 1.
+
+A save with nothing registered also writes a line to the log, at `Information` in the category `SharePoint.Lists.Save`:
+
+```text
+Nothing to save in List Context SalesContext: no Add, Update or Remove is registered. Changes are not tracked, so an item that was changed needs an Update.
+```
+
+It is no warning, since code that saves at the end of every request often has nothing to save. To do without it, set the category to `Warning`. If anything else is registered,
+[another line](#what-the-log-says) comes in its place, which counts only what is registered.
 
 ## Many at once
 
@@ -135,49 +136,49 @@ await context.SaveChangesAsync();
   when an item changes. Alerts did too: Microsoft
   [retires them](https://support.microsoft.com/en-us/sharepoint/documents-and-library/manage-view-or-delete-sharepoint-alerts) from July 2026.
 
-**None of this has been tried yet.** The first two are what PnP.Core writes of
-[updating an item](https://pnp.github.io/pnpcore/using-the-sdk/listitems-intro.html), and the others what Microsoft writes. PnP.Core can also
-[save without a new version](files.md#what-the-library-does-not-do).
+The last two are what Microsoft writes, and have not been tried. PnP.Core can also [save without a new version](files.md#what-the-library-does-not-do).
 
 ## What is refused
 
-There are [no transactions](#changes-that-belong-together), and a change can be refused in two places.
+There are [no transactions](#changes-that-belong-together), and a change can be refused in two places: by the library before anything is sent, or
+[by SharePoint](#what-sharepoint-refuses). Either way, what was not saved stays registered, and the next save tries it again. Correct it, drop it with
+`context.DiscardPendingChange(entity)`, or go on with a new context. If you update the object again, that is one change with the update that is still registered, unless
+[somebody else was faster](#when-somebody-else-was-faster). `DiscardPendingChange` drops all that is registered for the object: to keep one of two changes, register that one
+again.
 
-**The library refuses what it can see is wrong, before anything is sent.** `SaveChangesAsync` then throws an `InvalidChangeException`, and *nothing* is
-saved, the good changes neither. Its `Entity` is the object that you registered, its `PropertyName` the property that is wrong, such as `Stage`, and its message says what to
-do. That goes for:
+**The library refuses what it can see is wrong.** `SaveChangesAsync` then throws an `InvalidChangeException`, and *nothing* is saved, the good changes neither. Its `Entity` is
+the object that you registered, its `PropertyName` the property that is wrong, such as `Stage`, and its message says what to do. That goes for:
 
 - a required column that is left empty
 - a choice that the column does not have, in exactly those letters. If an order got its choice before that was taken off the column, name the columns to update, without that one
 - a `DateTime` that does not say whether it is UTC or local
 - a whole number of more than 15 digits, which SharePoint [does not keep](scaffolding.md#column-types), and `NaN` and infinity
 - a text with half an emoji in it, as one may have that was cut after 255 characters. That goes for a choice and a hyperlink too
-- an item whose [version is not known](#items-that-this-context-did-not-read)
+- an item whose [version is not known](#items-that-this-context-did-not-read). `PropertyName` is the [property that you have for it](#an-edit-form), or `null` if you have none
 - an `Add` of an object that has an `Id`, and an update or a remove of one that has none
 - an update of an object whose `Id` you [changed after it was read](#items-that-this-context-did-not-read)
 - a `Customer` that is not the one `CustomerId` names
 - an id of 0 or less for a customer or a person: a new customer's `Id` is 0 until [it is saved](#related-items), and an `int` of your own is 0 until you set it
 - a content type that the List does not have
-- a folder or a document set that you delete for good, unless you [say that you mean it](#a-folder-or-a-document-set)
-- an object that belongs to another List: with `class SpecialOrder : Order` and a List for each, C# takes a special order in `context.Orders.Update` too, where its id is that of
-  another item. Register it in the `ListSet` of its own class
-- an update or a remove of an object from a List that has been [replaced since](#items-that-this-context-did-not-read)
-- two changes to one item that are not [one change](#many-at-once): an update and a remove, for example, changes of two objects with the same `Id`, or two updates of which only
-  one has `overwrite: true`
-- an `Update(order)` without columns, if a `Select` read only some of the order's
+- a folder or a document set that you delete for good, unless you [say that you mean it](#a-folder-or-a-document-set) (without a `PropertyName`)
+- an object that belongs to another List (without a `PropertyName`): with `class SpecialOrder : Order` and a List for each, C# takes a special order in `context.Orders.Update`
+  too, where its id is that of another item. Register it in the `ListSet` of its own class
+- an update or a remove of an object from a List that has been [replaced since](#items-that-this-context-did-not-read) (without a `PropertyName`)
+- two changes to one item, unless they count as [one](#many-at-once) (without a `PropertyName`). That goes for an update and a remove, for changes of two objects with the same
+  `Id`, and for two updates of which only one has `overwrite: true`
+- an `Update(order)` without columns, if a `Select` read only some of the order's (without a `PropertyName`)
 
-`PropertyName` is `null` for the last four and for the folder, where no property is wrong. If the version is not known, it is the [property that you have for it](#an-edit-form), or
-`null` if you have none.
-
-**No message of the library quotes what an item holds**, since your application may log it: a key can be somebody's e-mail address. It names the property, the column and the id of the
-item, and you find the value there.
+**No message of the library, and no line of its log, quotes what an item holds**, since a key can be somebody's e-mail address. They have the property, the column and the id
+of the item.
 
 **What no value can correct is an `InvalidOperationException` of another kind**: a context that is not set up, since `AddListContext`, `AddPnPCore` or the sign-in
 is missing, a save that is running already, a change whose [outcome is unknown](#when-no-answer-arrives), and a column that the List lacks, that the library does not write, or that the
 List requires and your class does not have. An `InvalidChangeException` is an `InvalidOperationException` too, so a `catch` of that gets both.
 
-**SharePoint refuses the rest**, such as a text that is too long, a value that has to be unique, or an item that somebody else changed or removed. The other changes are saved
-all the same, and a `SaveChangesException` says what happened to each:
+## What SharePoint refuses
+
+SharePoint refuses the rest, such as a text that is too long, a value that has to be unique, or an item that somebody else changed or removed. The other changes are saved all
+the same, and a `SaveChangesException` says what happened to each:
 
 ```csharp
 try
@@ -203,10 +204,6 @@ catch (SaveChangesException failure)
 
 **`Error.Message` has SharePoint's own words, which may quote the values that you save.** So the message of the `SaveChangesException` does not have them, nor does the text of a
 change, as `change.ToString()` gives it: they have the id of the item, and SharePoint's status and code. Print `Error.Message` on its own, as above, where such values may go.
-
-Either way, what was not saved stays registered, and the next save tries it again. Correct it, drop it with `context.DiscardPendingChange(entity)`, or go on with a new context.
-If you update the object again, that is one change with the update that is still registered, unless [somebody else was faster](#when-somebody-else-was-faster). `DiscardPendingChange` drops all that is registered for the object: to keep one of
-two changes, register that one again.
 
 **If a Site cannot be opened, nothing is sent, also not to the other Sites of the save.** The first save on a Site opens it, unless a query has, and that fails when nobody can
 sign in, for example, or when SharePoint refuses. The `InnerException` says why. If a Site that is open already refuses, the changes on the other Sites are saved.
@@ -242,7 +239,7 @@ the order says that it is complete.
 **Give each new item a key of its own**, such as a `Guid`, in a text column that is set to *Enforce unique values*. Make the key before you first try to save, and use the same one
 when you try again. If [no answer arrives](#when-no-answer-arrives), you can find the item by its key, and SharePoint refuses a second one that has it.
 
-**When it stops half-way**, the `SaveChangesException` says [what was refused](#what-is-refused). Then do one of these, with the same context:
+**When it stops half-way**, the `SaveChangesException` says [what was refused](#what-sharepoint-refuses). Then do one of these, with the same context:
 
 - **Correct it and save again.** It is still registered, and what was saved is not sent again. Go on from the save that failed: if you start over, you add the first orders once more.
 - **Remove what was saved**, also by the saves before. First drop what was not, with `context.DiscardPendingChange(entity)`, or the next save tries it again.
@@ -356,23 +353,16 @@ answers a client expects:
 |---|---|
 | A change with `IsVersionConflict` | `412 Precondition Failed` |
 | A change whose `Error.StatusCode` is `404`, or `400` for a `Remove` | `404 Not Found`: the item is not there |
+| A `Remove` whose `Error.Code` starts with `-2130575166` | `409 Conflict`: other items point at this one, by a lookup with [*Restrict delete*](#when-a-customer-is-removed) |
 | An `InvalidChangeException` whose `PropertyName` is one that the client is to send, also if it left it out, as it may the `Version` | `400 Bad Request` |
 | Any other `InvalidOperationException`, also an `InvalidChangeException` | `500 Internal Server Error`: the client can do nothing about it |
 
 The messages of these exceptions are for you, and not for the client: they name the List and its Site.
 
-A `400` for a `Remove` is no proof that the item is gone if a lookup with [*Restrict delete*](#when-a-customer-is-removed) may point at it. SharePoint refuses that too, and nobody has
-tried with which status. Read the item then, and answer `409 Conflict` if it is there.
-
-Every asynchronous method takes a `CancellationToken`. [A query ends at once](querying.md#cancelling-a-query) when it is cancelled. A save waits for the batch that is under way, since
-nobody would know otherwise what came of it, and stops before the next: what was sent by then is saved, and a `SaveChangesException` says which. If nothing was sent yet, it
-throws an `OperationCanceledException`, and nothing is saved. A batch that waits since
-[SharePoint throttles your application](querying.md#when-sharepoint-is-busy), or for your user to sign in, is not under way: SharePoint has done nothing of it, so it is not sent any more.
 Give each request a context of its own, as a scoped service is: a second save on one context while the first runs is refused.
 
 What an Entity holds of its columns can be returned as JSON, and received, also a hyperlink, a term and what a lookup shows: [Scaffolding](scaffolding.md#as-json) shows how that
 looks. A hyperlink that arrives without its `url`, or a term without its `termId`, is refused in the save, and not taken for an empty column.
-**PnP.Core's types can neither be returned nor received**, such as the `IFieldUserValue?` that you add for a person, and those in files that 0.1.1 or an earlier version wrote.
 
 ### Items that this context did not read
 
@@ -405,25 +395,25 @@ What becomes of the items that point at the one you remove [depends on their loo
 **All the files in it go with it**, to the recycle bin or for good. You may have one without knowing: a query on a document library
 [returns its document sets like files](files.md#the-columns-of-files).
 
-- `Remove(contract)` moves it to the recycle bin with its files, from where you can restore them all.
+- `Remove(contract)` moves it to the recycle bin as one entry. Restore that, and all its files come back.
 - `Remove(contract, permanently: true)` is refused, since all its files would be lost. The version does not protect them: it is that of the folder alone. If you mean it, pass
   `recursive: true` as well, as you do for .NET's `Directory.Delete`.
 - The context knows what an item is if a query returned it. It does not know it of an object [from a form](#an-edit-form), and not always of one that came along with an
   `Include`. Give the class a `string? ContentTypeId`, and have it travel with the form as the version does: it starts with `0x0120` for both. **Without it, the folder is deleted,
   and all its files.**
-- **That the files go with it, and come back with it, has not been tried yet.** It is what Microsoft writes of
-  [deleting a folder](https://support.microsoft.com/en-US/sharepoint/documents-and-library/delete-a-file-folder-or-link-from-a-sharepoint-document-library) and of
-  [restoring one](https://support.microsoft.com/en-us/office/restore-deleted-items-from-the-site-collection-recycle-bin-5fa924ee-16d7-487b-9a0a-021b9062d14b).
 
 ## When no answer arrives
 
-If the connection breaks or goes silent while SharePoint works, nobody knows whether it made the changes of that batch. They get the outcome `Unknown`, are never sent again by
-themselves, and no save sends anything until you have dealt with them:
+If the connection breaks or goes silent while SharePoint works, nobody knows whether it made the changes of that batch. They get the outcome `Unknown`, and are never sent
+again by themselves. Any other context saves as before. The one that made them saves nothing more until you have dealt with them:
 
 1. Read the item again: `ItemId` of the change has its id. One that you added has no id yet: look for it by something that only it has, such as
    [a key of its own](#changes-that-belong-together).
 2. Drop the change with `context.DiscardPendingChange(entity)`. Nothing else does: `Remove` does not take back an `Add` that SharePoint may have made.
 3. If it was not made, make it again, for an update on the object that you just read.
+
+In a web application the context is gone once its request has ended, and nothing is registered any more. Only the first step is left then: look the item up, by the id that
+[the log](#what-the-log-says) has or by its key, and make the change again if it was not made.
 
 If no connection could be made at all, as when the network is down, nothing has left. The changes are `NotSent` then, and the next save sends them.
 
@@ -442,7 +432,14 @@ Some answers do not tell either, and the `InnerException` says what came:
   outcomes. If it has the id but no version, it is `Succeeded`, and you have to read the item again before you update it. If a response has fewer answers than the batch has changes,
   nobody can tell which are missing, so all of them are `Unknown`. If it broke off on its way, the answers that came whole count, and the other changes are `Unknown`.
 
-[The log](#what-the-log-says) has them too, each with the id of its item, in case your application did not note the exception.
+## Cancelling a save
+
+`SaveChangesAsync` takes a `CancellationToken`. [A query ends at once](querying.md#cancelling-a-query) when it is cancelled. A save waits for the batch that is under way,
+since nobody would know otherwise what came of it, and stops before the next: what was sent by then is saved, and a `SaveChangesException` says which. If nothing was sent yet,
+it throws an `OperationCanceledException`, and nothing is saved.
+
+A batch that waits since [SharePoint throttles your application](querying.md#when-sharepoint-is-busy), or for your user to sign in, is not under way: SharePoint has done
+nothing of it, so it is not sent any more.
 
 ## What the log says
 
@@ -470,7 +467,7 @@ Update of Order item 1 to List Lists/Orders: Unknown, HttpRequestException
 | `Debug` | Every batch, and every change with its outcome |
 
 - If SharePoint answered, its status, its code and the id of the request are there. The changes of one batch are sent in one request, so they have the same id.
-- **No line has a value that you save**, at any level. SharePoint's message and that of an exception of PnP.Core may quote one, so they are not there: of an exception, the log has the type.
+- SharePoint's message is not there, nor that of an exception of PnP.Core, since either may quote a value that you save. Of an exception, the log has the type.
 - A save that [the library refuses](#what-is-refused) logs nothing. The exception says why.
 - [A trace](querying.md#in-a-trace) can have an activity for each save, with the same figures and how long it waited.
 

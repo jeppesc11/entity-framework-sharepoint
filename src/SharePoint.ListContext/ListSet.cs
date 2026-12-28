@@ -244,7 +244,7 @@ public sealed class ListSet<TEntity> : IListQueryable<TEntity>
     /// The items that point at it through a lookup stay (verified on a tenant), unless the lookup column is set to enforce the relationship,
     /// a setting that the library neither reads nor changes. SharePoint then refuses to remove the item while
     /// others point at it (Restrict delete), or <b>removes those too</b> (Cascade delete), of which
-    /// <see cref="ListContext.SaveChangesAsync"/> does not tell.
+    /// <see cref="ListContext.SaveChangesAsync"/> does not tell (verified on a tenant).
     /// </para>
     /// <para>
     /// Once removed, the Entity keeps its <c>Id</c>, which names the removed item (a recycled one keeps it in the recycle

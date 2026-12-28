@@ -203,8 +203,8 @@ public abstract class ListContext : IDisposable, IAsyncDisposable
     /// saved again.</description></item>
     /// </list>
     /// <para>
-    /// After an <see cref="ChangeOutcome.Unknown"/> outcome, that Site's later batches are not sent, and no save sends anything until those changes are resolved with
-    /// <see cref="DiscardPendingChange"/>.
+    /// After an <see cref="ChangeOutcome.Unknown"/> outcome, that Site's later batches are not sent, and no later save of this List Context sends anything until those changes are resolved with
+    /// <see cref="DiscardPendingChange"/>. Any other List Context saves as before.
     /// </para>
     /// <para>
     /// A save makes one change for each item. Two Updates of one object are one, made where the first was registered, which
