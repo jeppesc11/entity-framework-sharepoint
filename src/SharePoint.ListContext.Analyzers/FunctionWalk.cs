@@ -214,7 +214,15 @@ internal sealed class FunctionWalk
             Take(values);
         }
 
-        _known = _known.Except(_known.OfType<Fact.Holds>().Where(fact => IsSame(fact.Variable, variable))).Union(values.Select(value => new Fact.Holds(variable, value)));
+        // If it held a List Context, that is another one now, and a save of it is none of what was read with the one before.
+        _known = _known
+            .Except(_known.Where(fact => fact switch
+            {
+                Fact.Holds holds => IsSame(holds.Variable, variable),
+                Fact.IsChanged { Change.Items: var items } => IsSame(items.Context, variable),
+                _ => false,
+            }))
+            .Union(values.Select(value => new Fact.Holds(variable, value)));
     }
 
     private IReadOnlyList<Value> HeldBy(ISymbol variable) =>
@@ -242,6 +250,11 @@ internal sealed class FunctionWalk
         var on = call.Instance ?? call.Arguments.FirstOrDefault(argument => argument.Parameter is { Ordinal: 0 });
         var others = call.Arguments.Where(argument => argument != on).ToList();
         Take(others);
+        foreach (var variable in others.Where(argument => argument.Parameter is { RefKind: RefKind.Out }).Select(argument => VariableIn(argument.Value)).OfType<ILocalSymbol>())
+        {
+            Hold(variable);
+        }
+
         return On(on, value => value switch
         {
             Value.Query when _library.IsQuery(call.TargetMethod.ReturnType) => value,

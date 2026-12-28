@@ -116,6 +116,36 @@ public sealed class ForgottenUpdateTests
             """));
     }
 
+    /// <summary>What is changed in the last lines goes round the loop to the save, but that is the save of the next List Context.</summary>
+    [Theory]
+    [InlineData("await using var context = contexts.Create();", 0)]
+    [InlineData("if (!all.TryDequeue(out var context)) { return; }", 0)]
+    [InlineData("if (all.Peek() is not { } context) { return; }", 0)]
+    [InlineData("", 1)]
+    public async Task Nothing_is_reported_if_the_save_is_one_of_the_next_List_Context(string next, int warnings) =>
+        Assert.Equal(warnings, (await Application.WarningsOfAsync($$"""
+            internal class OrderService(IListContextFactory<SalesContext> contexts, Queue<SalesContext> all, SalesContext {{(next.Length == 0 ? "context" : "other")}})
+            {
+                public async Task RunAsync(int[] ids)
+                {
+                    foreach (var id in ids)
+                    {
+                        {{next}}
+                        var order = await context.Orders.FindAsync(id);
+                        if (order is null)
+                        {
+                            context.Orders.Add(new Order { Title = "Lamps" });
+                            await context.SaveChangesAsync();
+                            continue;
+                        }
+
+                        order.Title = order.Title!.Trim();
+                        Console.WriteLine(order.Title);
+                    }
+                }
+            }
+            """)).Count);
+
     /// <summary>Entity Framework saves both. Here the first import saves everything, and the next ones only what is new.</summary>
     [Theory]
     [InlineData("if (order is null) { order = new Order { Title = title }; context.Orders.Add(order); }")]
