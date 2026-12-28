@@ -1,3 +1,4 @@
+#if !ANOTHER_PNP_CORE // From 1.20 on PnP.Core sends none, and does not bring along what this reads it with.
 using System.Net;
 using System.Reflection;
 using System.Text;
@@ -112,3 +113,4 @@ public sealed class UsageDataTests
         }
     }
 }
+#endif

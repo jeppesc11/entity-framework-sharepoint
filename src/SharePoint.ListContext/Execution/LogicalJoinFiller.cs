@@ -8,11 +8,11 @@ namespace SharePoint.Lists.Execution;
 /// Fills a Logical Relationship's navigation on the referencing items a page reached: the query's items, an
 /// In-Memory Join's, or the navigation Entities of a Server Join from either. The referencing keys no earlier page
 /// looked up are fetched from the Referenced List in chunks, and each item gets the referenced item holding its key,
-/// or <c>null</c> if none does. Keys are compared as values of the key property, so a Number column's double matches
+/// or <c>null</c> if none does or no request can carry the key. Keys are compared as values of the key property, so a Number column's double matches
 /// an int key, and text as SharePoint compares it (<see cref="KeyComparer.AsSharePoint"/>). Two items holding one key fail the query
 /// rather than letting an arbitrary one win, and so does one holding none of the keys asked for, rather than be lost.
 /// </summary>
-internal sealed class LogicalJoinFiller(KeyedStep step, LogicalJoin join, StepReader reader, Materializer materializer)
+internal sealed class LogicalJoinFiller(KeyedStep step, LogicalJoin join, StepReader reader, Materializer materializer, UnsendableKeys unsendable)
     : NavigationFiller(step, reader)
 {
     /// <summary>
@@ -25,7 +25,8 @@ internal sealed class LogicalJoinFiller(KeyedStep step, LogicalJoin join, StepRe
     {
         var relationship = join.Relationship;
         var referencing = page.ReachedBy(join.Referencing).Distinct()
-            .Select(item => (Item: item, Key: relationship.ReferencingKey.ValueOf(item.Instance)))
+            .Select(item => (Item: item, Key: unsendable.LeaveOut(
+                relationship.ReferencingKey.ValueOf(item.Instance), relationship.Referencing, item.Id, relationship.ReferencingKey.ColumnName)))
             .ToList();
         var pending = referencing
             .Select(reference => reference.Key)

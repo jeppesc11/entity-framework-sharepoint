@@ -43,7 +43,7 @@ public sealed class ModelBuildingTests
     {
         var error = Assert.Throws<InvalidOperationException>(() => new GetOnlyNavigationContext(Options()));
 
-        Assert.Contains("Navigation 'Memo.About' (List Lists/Memos, Site Role CustomerSite) needs a public setter", error.Message);
+        Assert.Contains("Navigation 'Memo.About' (List Lists/Memos, Site Role CustomerSite) needs a setter", error.Message);
     }
 
     [Fact]

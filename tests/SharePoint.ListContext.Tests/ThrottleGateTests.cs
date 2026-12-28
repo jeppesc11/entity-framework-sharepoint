@@ -29,7 +29,7 @@ public sealed class ThrottleGateTests
 
         var waiting = invoker.SendAsync(Get(Site), CancellationToken.None);
         clock.Advance(TimeSpan.FromSeconds(4));
-        Assert.False(waiting.IsCompleted);
+        await AssertStillWaitsAsync(waiting);
         Assert.Equal(1, sharePoint.Sent);
 
         clock.Advance(TimeSpan.FromSeconds(1));
@@ -89,7 +89,7 @@ public sealed class ThrottleGateTests
 
         var waiting = gate.WaitAsync(Site.Authority, CancellationToken.None);
         clock.Advance(TimeSpan.FromSeconds(1));
-        Assert.False(waiting.IsCompleted);
+        await AssertStillWaitsAsync(waiting);
 
         clock.Advance(TimeSpan.FromSeconds(9));
         await waiting;
@@ -106,7 +106,7 @@ public sealed class ThrottleGateTests
         clock.Advance(TimeSpan.FromSeconds(4));
         gate.Hold(Site.Authority, TimeSpan.FromSeconds(10));
         clock.Advance(TimeSpan.FromSeconds(1));
-        Assert.False(waiting.IsCompleted);
+        await AssertStillWaitsAsync(waiting);
 
         clock.Advance(TimeSpan.FromSeconds(9));
         await waiting;
@@ -124,7 +124,7 @@ public sealed class ThrottleGateTests
 
         var waiting = gate.WaitAsync(Site.Authority, CancellationToken.None);
         clock.Advance(ThrottleGate.LongestHold - TimeSpan.FromSeconds(1));
-        Assert.False(waiting.IsCompleted);
+        await AssertStillWaitsAsync(waiting);
 
         clock.Advance(TimeSpan.FromSeconds(1));
         await waiting;
@@ -153,7 +153,7 @@ public sealed class ThrottleGateTests
 
         var waiting = invoker.SendAsync(Get(Site), CancellationToken.None);
         clock.Advance(TimeSpan.FromSeconds(29));
-        Assert.False(waiting.IsCompleted);
+        await AssertStillWaitsAsync(waiting);
 
         clock.Advance(TimeSpan.FromSeconds(1));
         await waiting;
@@ -277,6 +277,12 @@ public sealed class ThrottleGateTests
         // The List Context sends only SharePoint requests; the application's own Graph requests are left as they are.
         Assert.DoesNotContain(Chain(handlers.CreateHandler(nameof(MicrosoftGraphClient))), h => h is ThrottleGateHandler);
     }
+
+    /// <summary>
+    /// Fails if a request goes on after the clock was moved. It does so in another thread, so for a moment one that no longer waits looks as if it did: it gets the time to go on first.
+    /// </summary>
+    private static Task AssertStillWaitsAsync(Task waiting) =>
+        Assert.ThrowsAsync<TimeoutException>(() => waiting.WaitAsync(TimeSpan.FromMilliseconds(250)));
 
     internal static IEnumerable<HttpMessageHandler> Chain(HttpMessageHandler handler)
     {

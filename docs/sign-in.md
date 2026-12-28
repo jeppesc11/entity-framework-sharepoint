@@ -245,6 +245,7 @@ These go in `AddPnPCore`, next to the default authentication provider:
   are for each app registration, so applications that share one slow each other down.
 - `options.DisableTelemetry = true` stops PnP.Core from sending usage data to its makers, which it does otherwise. That is the tenant's id, the computer's name, the operating system,
   PnP.Core's version and the kind of each call, such as that it reads a List, but nothing from a List. This library sends nothing to anybody, and the tool has PnP.Core's turned off.
+  From PnP.Core 1.20 on it does nothing, since that sends no usage data, and the compiler warns that it is obsolete: leave it out then.
 - `options.HttpRequests.Timeout = 600` gives each request 600 seconds instead of 100, for a job that is to wait longer [when SharePoint is busy](querying.md#when-sharepoint-is-busy).
   Do not set it to `-1`, which is no limit at all: a request that hangs would never end.
 
