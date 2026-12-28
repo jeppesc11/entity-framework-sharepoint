@@ -71,7 +71,7 @@ public sealed class WhereTests
         Assert.DoesNotContain("Where", await CamlOf(r => r.Id != 5.5));
         Assert.DoesNotContain("Where", await CamlOf(r => !doubles.Contains(r.Id)));
 
-        static string Id(string comparison, int id) => $"""<{comparison}><FieldRef Name="ID" /><Value Type="Counter">{id}</Value></{comparison}>""";
+        static string Id(string comparison, int id) => FormattableString.Invariant($"""<{comparison}><FieldRef Name="ID" /><Value Type="Counter">{id}</Value></{comparison}>""");
     }
 
     [Fact]
