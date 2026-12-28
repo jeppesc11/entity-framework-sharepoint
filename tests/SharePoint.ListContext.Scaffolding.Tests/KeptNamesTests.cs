@@ -1252,6 +1252,11 @@ public sealed class KeptNamesTests : IDisposable
     [Fact]
     public async Task Nothing_is_replaced_if_a_new_file_cannot_be_written()
     {
+        if (Machine.MayWriteAnything)
+        {
+            return;
+        }
+
         var orders = _sites.Add(Sales, "Lists/Orders");
         await ScaffoldAsync("--site", SalesSite);
         var before = Files();
