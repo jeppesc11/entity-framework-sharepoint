@@ -350,6 +350,7 @@ themselves, and no save sends anything until you have dealt with them:
 3. If it was not made, make it again, for an update on the object that you just read.
 
 The `InnerException` of the `SaveChangesException` says why there was no answer, and after how many seconds if [a time limit](querying.md#when-sharepoint-is-busy) ended the request.
+Before you set a shorter one, read [what to do with little time](querying.md#with-little-time).
 
 Some answers do not tell either, and the `InnerException` says what came:
 
