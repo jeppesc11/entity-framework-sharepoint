@@ -71,6 +71,24 @@ public sealed class EmptyValueTests
         AssertSays(await OrdersErrorAsync(o => o.Stage!.Length + o.Count!.Value), 2, "'o.Stage' or 'o.Count' is null", "(int?)(o.Stage.Length + o.Count.Value)");
     }
 
+    /// <summary>What the compiler makes of a cast is no C#, and a cast to <c>decimal</c> is a call of a method to it.</summary>
+    [Fact]
+    public async Task The_error_shows_a_cast_as_the_selector_has_it()
+    {
+        AssertSays(await OrdersErrorAsync(o => (decimal)o.Customer!.Id), 2, "'o.Customer.Id' of type int", "(int?)o.Customer.Id,", "'o.Customer' for null");
+        AssertSays(await OrdersErrorAsync(o => (decimal)o.Count!), 2, "'o.Count' of type int", "(int?)o.Count,");
+        AssertSays(await OrdersErrorAsync(o => (Pieces)o.Customer!.Id), 2, "'o.Customer.Id' of type int", "(int?)o.Customer.Id,");
+        AssertSays(
+            await OrdersErrorAsync(o => (decimal)o.Stage!.Length * 2),
+            2,
+            "'((decimal)o.Stage.Length * 2)' of type decimal", "(decimal?)((decimal)o.Stage.Length * 2),");
+        AssertSays(await OrdersErrorAsync(o => ((IFormattable)o.Count!.Value).GetHashCode()), 2, "'((IFormattable)o.Count.Value).GetHashCode()' of type int");
+        AssertSays(
+            await OrdersErrorAsync(o => (decimal?)Math.Round((decimal)o.Count!.Value)),
+            2,
+            "'Math.Round((decimal)o.Count.Value)' cannot take null", "o.Count == null ? null : (decimal?)Math.Round((decimal)o.Count.Value)");
+    }
+
     /// <summary>C# makes two casts of <c>(long?)</c>, one to <c>long</c> before it, and writes them itself for a property of type <c>long?</c>.</summary>
     [Fact]
     public async Task What_is_missing_is_null_as_a_wider_number_too()
@@ -381,6 +399,11 @@ public sealed class EmptyValueTests
     {
         public int? Length { get; set; }
         public string? City { get; set; }
+    }
+
+    public readonly record struct Pieces(int Count)
+    {
+        public static explicit operator Pieces(int count) => new(count);
     }
 
     public sealed class Totals

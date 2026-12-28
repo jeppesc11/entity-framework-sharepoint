@@ -291,32 +291,32 @@ internal static partial class ProjectionTranslator
 
         /// <summary>A value of the type it has in the selector.</summary>
         /// <param name="node">The expression, as the selector has it.</param>
-        /// <param name="value">The expression, as rewritten.</param>
+        /// <param name="rewritten">The expression, as rewritten.</param>
         /// <param name="takenBy">The method that takes it as an argument; <c>null</c> for any other use, for which it can be made nullable.</param>
-        private Expression Found(Expression node, Expression value, MethodCallExpression? takenBy)
+        private Expression Found(Expression node, Expression rewritten, MethodCallExpression? takenBy)
         {
-            if (!IsMissable(node, value))
+            if (!IsMissable(node, rewritten))
             {
-                return value;
+                return rewritten;
             }
 
-            // What a message shows is C#, in which a conversion looks otherwise, and is mostly not even written.
-            var read = node;
-            while (read is UnaryExpression { NodeType: ExpressionType.Convert, Method: null } converted)
+            // A conversion around it is mostly not even written, and what is missing is what it converts.
+            var value = node;
+            while (value is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked } converted)
             {
-                read = converted.Operand;
+                value = converted.Operand;
             }
 
-            var type = PropertyTypes.CodeOf(PropertyTypes.WithoutNull(read.Type));
+            var (read, type) = (CastsInCode.Of(value), PropertyTypes.CodeOf(PropertyTypes.WithoutNull(value.Type)));
             var empty = EmptyIn(node).ToList();
-            var names = empty.Select(one => one.ToString()).Distinct().ToList();
+            var names = empty.Select(CastsInCode.Of).Distinct().ToList();
             var isNull = string.Join(" || ", names.Select(name => $"{name} == null"));
             var instead = takenBy is null
                 ? $"Project it as a value that can be null, as in ({type}?){read}, or check '{names[0]}' for null."
                 : $"'{InCode(takenBy)}' cannot take null for it. Say what to project then, as in {isNull} ? null : {NullableInCode(takenBy)}.";
 
             var items = ItemsNamedFor(empty[0]).ToList();
-            return Expression.Coalesce(value, Expression.Throw(
+            return Expression.Coalesce(rewritten, Expression.Throw(
                 Expression.Call(
                     ErrorMethod,
                     sites,
@@ -329,10 +329,36 @@ internal static partial class ProjectionTranslator
 
         /// <summary>A call as C# has it, where an expression does not say of which class a static method is.</summary>
         private static string InCode(MethodCallExpression call) =>
-            call.Object is null && !call.Method.IsDefined(typeof(ExtensionAttribute)) ? $"{call.Method.DeclaringType?.Name}.{call}" : call.ToString();
+            call.Object is null && !call.Method.IsDefined(typeof(ExtensionAttribute)) ? $"{call.Method.DeclaringType?.Name}.{CastsInCode.Of(call)}" : CastsInCode.Of(call);
 
         private static string NullableInCode(MethodCallExpression call) =>
             PropertyTypes.CanBeNull(call.Type) ? InCode(call) : $"({PropertyTypes.CodeOf(call.Type)}?){InCode(call)}";
+
+        /// <summary>Shows casts as C# has them. An expression shows one as <c>Convert(o.Count.Value, Decimal)</c>, which no developer wrote.</summary>
+        private sealed class CastsInCode : ExpressionVisitor
+        {
+            public static string Of(Expression node) => new CastsInCode().Visit(node).ToString();
+
+            /// <summary>An expression shows a parameter by its name, which may be anything.</summary>
+            protected override Expression VisitUnary(UnaryExpression node)
+            {
+                if (node.NodeType is not (ExpressionType.Convert or ExpressionType.ConvertChecked))
+                {
+                    return base.VisitUnary(node);
+                }
+
+                var isNullable = Nullable.GetUnderlyingType(node.Type) is not null;
+                return Expression.Parameter(node.Type, $"({PropertyTypes.CodeOf(PropertyTypes.WithoutNull(node.Type))}{(isNullable ? "?" : "")}){Visit(node.Operand)}");
+            }
+
+            protected override Expression VisitMember(MemberExpression node) => node.Update(Enclosed(node.Expression));
+
+            protected override Expression VisitMethodCall(MethodCallExpression node) => node.Update(Enclosed(node.Object), Visit(node.Arguments));
+
+            /// <summary>What a <c>.</c> comes after.</summary>
+            private Expression? Enclosed(Expression? node) =>
+                node is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked } ? Expression.Parameter(node.Type, $"({Visit(node)})") : Visit(node);
+        }
 
         /// <summary>What may be <c>null</c> where the value of an expression is missing.</summary>
         private IEnumerable<Expression> EmptyIn(Expression node)
