@@ -201,6 +201,7 @@ SharePoint has answered a query with 150 times `!=` on a text, and refused one w
 If SharePoint refuses a query of more than 100, the error says how many there are, and has SharePoint's own as its inner exception.
 
 So for "one of these", use `Contains`. For "none of these" with many values, read the columns that you need with a `Select`, and leave the items out in memory.
+For many days that do not follow each other, ask for all from the first to the last, and pick them in memory.
 
 ## Related items
 
