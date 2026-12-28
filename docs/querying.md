@@ -26,7 +26,7 @@ be lifted one day.
 | Of a hyperlink, a term or a lookup that is a value, a filter asks only whether it is `null` | Library | Refused | [Compare in memory](#filters) |
 | More than one relationship away, a filter asks only about text, by lookups of one item | Library | Refused | [Find the ids first](#related-items) |
 | A filter has the library [find related items first](#related-items) across one relationship | Library | Refused | [Find the others' ids yourself](#in-order-with-more-than-500-related-items) |
-| Such a condition is joined by `\|\|` only to one on the same related item, or on the id that the lookup holds | Library | Refused | [`&&`, or the ids](#related-items) |
+| Such a condition is joined by `\|\|` only to one on the same related item, or on which id the lookup holds. Whether there is one, ask with `o.Customer == null` | Library | Refused | [`&&`, or the ids](#related-items) |
 | One `Any` with a condition on the items of a lookup with several values, without `!` | Library | Refused | [Find the ids first](#lookups-with-several-values) |
 | 500 related items found first, if the query is ordered | Library | Refused once there are more | [Find the ids first](#in-order-with-more-than-500-related-items) |
 | A relationship goes one way, and there is no lazy loading | Library | A customer has no `Orders`, and `Customer` is `null` | [Query the orders, or `Include`](#related-items) |
