@@ -1,4 +1,5 @@
 using SharePoint.Lists.Modeling;
+using SharePoint.Lists.Planning;
 using SharePoint.Lists.Querying;
 
 namespace SharePoint.Lists.Execution;
@@ -7,7 +8,7 @@ namespace SharePoint.Lists.Execution;
 /// <param name="versions">The List Context's Item Versions.</param>
 internal sealed class QueryItems(ItemVersions versions)
 {
-    /// <summary>Paths that share instances have the same object as their Selection (<see cref="Planning.SharedItems"/>).</summary>
+    /// <summary>Paths that share instances have the same object as their Selection (<see cref="SharedItems"/>).</summary>
     private readonly Dictionary<Selection, SelectedItems> _selected = new(ReferenceEqualityComparer.Instance);
 
     /// <summary>Where the navigations of the items lead that the <c>Select</c> alone goes by.</summary>
@@ -42,15 +43,17 @@ internal sealed class SelectedItems(Selection selection, ItemVersions versions, 
     public QueryItem? Find(int id) => _items.GetValueOrDefault(id);
 
     /// <summary>An item the run has not met before, which every later reference to it shares.</summary>
-    public QueryItem Meet(int id)
+    /// <param name="id">The item's id.</param>
+    /// <param name="foundBy">The Server Join that found it; <c>null</c> for a row of its own List.</param>
+    public QueryItem Meet(int id, ServerJoin? foundBy = null)
     {
-        var item = New(id);
+        var item = New(id, foundBy);
         _items.Add(id, item);
         return item;
     }
 
     /// <summary>An item nothing else in the query reaches: it is not kept, so a streamed page is not kept alive for the rest of the run.</summary>
-    public QueryItem New(int id) => new(id, _entity.NewInstance(id), _areReadPartly, unfilled);
+    public QueryItem New(int id, ServerJoin? foundBy = null) => new(id, _entity.NewInstance(id), _areReadPartly, unfilled) { FoundBy = foundBy };
 
     /// <summary>Remembers which item of which List an instance is, the Item Version of the row it is filled from, if the row carries one, and the Optional Columns that the row was read without.</summary>
     public void Remember(QueryItem item, Guid list, ItemVersion? version, IReadOnlyCollection<string> unread) =>

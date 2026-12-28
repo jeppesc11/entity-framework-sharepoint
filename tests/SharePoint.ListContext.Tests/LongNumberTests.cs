@@ -1,3 +1,4 @@
+using System.Globalization;
 using PnP.Core.Model.SharePoint;
 using SharePoint.Lists.Gateway;
 
@@ -117,6 +118,44 @@ public sealed class LongNumberTests
 
         Assert.Equal((370734000012346000L, 370734000012346000UL, 370734000012346000m), (pallet.Code, pallet.Serial, pallet.Price));
         Assert.Equal(370734000012346000, Assert.Single(await context.Deliveries.Select(d => d.Pallet!.Code).ToListAsync()));
+    }
+
+    /// <summary>
+    /// PnP.Core gives a <c>double</c>, and .NET before 11 rounds that to 15 digits when it becomes a <c>decimal</c>, but .NET 11 gives all that it holds: 1234.5599999999999454303178936.
+    /// The library therefore rounds it itself. The number with more digits tells the two apart on every version, as .NET 10 rounds it to 868.327764267254.
+    /// </summary>
+    [Theory]
+    [InlineData(1234.56, "1234.56")]
+    [InlineData(-0.1, "-0.1")]
+    [InlineData(1000, "1000")]
+    [InlineData(999999999999.999, "999999999999.999")]
+    [InlineData(0.0000001, "0.0000001")]
+    [InlineData(868.3277642672546, "868.327764267255")]
+    [InlineData(-0.0, "0")]
+    [InlineData(1E-30, "0")]
+    public async Task A_decimal_is_read_with_the_15_digits_that_SharePoint_keeps_whatever_NET_makes_of_a_double(double held, string price)
+    {
+        var gateway = Fake();
+        gateway.ListAt("Lists/Pallets").Row(2, ("ItsPrice", held), ("owshiddenversion", 1));
+        gateway.AddList(Notes.CustomerSiteUrl, "Lists/Deliveries").Column("Pallet", FieldType.Lookup).Row(
+            1, ("Pallet", Relations.Lookup(2)), ("Pallet_ItsPrice", new Projected(2, held.ToString("R", CultureInfo.InvariantCulture))));
+        await using var context = Context(gateway);
+
+        var pallet = (await context.Pallets.ToListAsync()).Single(p => p.Id == 2);
+        decimal?[] read =
+        [
+            pallet.Price,
+            (await context.Pallets.Select(p => p.Price).ToListAsync())[1],
+            Assert.Single(await context.Deliveries.Include(d => d.Pallet).ToListAsync()).Pallet!.Price,
+            Assert.Single(await context.Deliveries.Select(d => d.Pallet!.Price).ToListAsync()),
+        ];
+        context.Pallets.Update(pallet, p => p.Price);
+        await context.SaveChangesAsync();
+        var filter = await context.Pallets.Where(p => p.Price == pallet.Price).ToQueryPlanAsync();
+
+        Assert.All(read, one => Assert.Equal(price, one!.Value.ToString(CultureInfo.InvariantCulture)));
+        Assert.Equal($$"""{"ItsPrice":{{price}}}""", Assert.IsType<WriteRequest.Update>(Assert.Single(Assert.Single(gateway.WriteBatches).Requests)).Body);
+        Assert.Contains($"""<Eq><FieldRef Name="ItsPrice" /><Value Type="Number">{price}</Value></Eq>""", Assert.Single(filter.Steps).Caml);
     }
 
     private static FakeSharePointGateway Fake()

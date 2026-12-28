@@ -1,3 +1,5 @@
+using System.Diagnostics;
+
 namespace SharePoint.Lists.Analyzers.Tests;
 
 /// <summary>What the analyzer finds: an item that a method reads and changes, and that no Update takes before it saves.</summary>
@@ -114,6 +116,36 @@ public sealed class ForgottenUpdateTests
             """));
     }
 
+    /// <summary>What is changed in the last lines goes round the loop to the save, but that is the save of the next List Context.</summary>
+    [Theory]
+    [InlineData("await using var context = contexts.Create();", 0)]
+    [InlineData("if (!all.TryDequeue(out var context)) { return; }", 0)]
+    [InlineData("if (all.Peek() is not { } context) { return; }", 0)]
+    [InlineData("", 1)]
+    public async Task Nothing_is_reported_if_the_save_is_one_of_the_next_List_Context(string next, int warnings) =>
+        Assert.Equal(warnings, (await Application.WarningsOfAsync($$"""
+            internal class OrderService(IListContextFactory<SalesContext> contexts, Queue<SalesContext> all, SalesContext {{(next.Length == 0 ? "context" : "other")}})
+            {
+                public async Task RunAsync(int[] ids)
+                {
+                    foreach (var id in ids)
+                    {
+                        {{next}}
+                        var order = await context.Orders.FindAsync(id);
+                        if (order is null)
+                        {
+                            context.Orders.Add(new Order { Title = "Lamps" });
+                            await context.SaveChangesAsync();
+                            continue;
+                        }
+
+                        order.Title = order.Title!.Trim();
+                        Console.WriteLine(order.Title);
+                    }
+                }
+            }
+            """)).Count);
+
     /// <summary>Entity Framework saves both. Here the first import saves everything, and the next ones only what is new.</summary>
     [Theory]
     [InlineData("if (order is null) { order = new Order { Title = title }; context.Orders.Add(order); }")]
@@ -170,6 +202,10 @@ public sealed class ForgottenUpdateTests
     [InlineData("order.CustomerId = (await context.Customers.FirstAsync(c => c.City == \"Aarhus\")).Id;", "Order.CustomerId")]
     [InlineData("order.Title = order.Title!.Trim();", "Order.Title")]
     [InlineData("order.Title = order.Stage = next;", "Order.Title")]
+    [InlineData("order.Link = new HyperlinkValue(\"https://contoso.com\");", "Order.Link")]
+    [InlineData("order.Link = order.Link! with { Description = next };", "Order.Link")]
+    [InlineData("order.Category = null;", "Order.Category")]
+    [InlineData("order.Carriers = [new LookupItemValue(5)];", "Order.Carriers")]
     public async Task Every_form_of_assignment_is_a_change(string change, string property)
     {
         var warnings = await Application.WarningsInAsync($"""
@@ -315,6 +351,8 @@ public sealed class ForgottenUpdateTests
     [InlineData("System.Collections.IEnumerable any = orders; foreach (Order one in any) { context.Orders.Update(one); }")]
     [InlineData("var last = orders.Aggregate((a, b) => a.Id > b.Id ? a : b); context.Orders.Update(last);")]
     [InlineData("var last = orders.MaxBy(o => o.Id); context.Orders.Update(last!);")]
+    [InlineData("if (orders is [_, ..] some) { context.Orders.UpdateRange(some); }")]
+    [InlineData("context.Orders.UpdateRange(orders switch { [_, ..] some => some, _ => [] });")]
     public async Task Nothing_is_reported_if_the_list_that_the_item_came_in_is_registered(string registration)
     {
         Assert.Empty(await Application.WarningsInAsync($$"""
@@ -354,6 +392,10 @@ public sealed class ForgottenUpdateTests
     [InlineData("order.IsLate = true;")]
     [InlineData("order.ProductNumber = stage;")]
     [InlineData("order.Version = 3;")]
+    [InlineData("order.IsSelected = true;")]
+    [InlineData("order[\"Stage\"] = stage;")]
+    [InlineData("order.Created = order.Modified = DateTime.Today;")]
+    [InlineData("order.Author = order.Editor = null;")]
     [InlineData("var customer = await context.Customers.FirstAsync(); customer.Orders = [];")]
     [InlineData("var customer = await context.Customers.FirstAsync(); customer.Title = stage;")]
     public async Task Nothing_is_reported_for_a_property_that_no_Update_would_save(string change) =>
@@ -362,6 +404,63 @@ public sealed class ForgottenUpdateTests
             {change}
             await context.SaveChangesAsync();
             """));
+
+    [Fact]
+    public async Task Nothing_is_reported_for_a_property_that_only_a_class_for_a_page_has() =>
+        Assert.Equal("row.Title", Assert.Single(await Application.WarningsOfAsync("""
+            public class OrderRow : Order { public string? Css { get; set; } }
+
+            internal class OrdersPage(SalesContext context)
+            {
+                public async Task<List<OrderRow>> RowsAsync()
+                {
+                    var rows = await context.Orders.Select(o => new OrderRow { Id = o.Id, Title = o.Title }).ToListAsync();
+                    foreach (var row in rows) { row.Css = "late"; }
+                    foreach (var row in rows) { row.Title = "Late"; }
+                    await context.SaveChangesAsync();
+                    return rows;
+                }
+            }
+            """)).At);
+
+    /// <summary>Which Entities the helper is called for is not looked up, so the property is left out for all.</summary>
+    [Theory]
+    [InlineData("internal static class Model { public static void Leave<T>(ListModelBuilder model) where T : Order, new() => model.Entity<T>().Ignore(o => o.Stage); }")]
+    [InlineData("internal class Model<T> where T : Order, new() { public void Leave(ListModelBuilder model) => model.Entity<T>().Ignore(o => o.Stage); }")]
+    [InlineData("internal class Model { public void Leave(ListModelBuilder model) { Do<Order>(); void Do<T>() where T : Order, new() => model.Entity<T>().Ignore(o => o.Stage); } }")]
+    public async Task Nothing_is_reported_for_a_property_that_a_helper_ignores_for_any_Entity(string helper) =>
+        Assert.Empty(await Application.WarningsOfAsync($$"""
+            internal class OrderService(SalesContext context)
+            {
+                public async Task CloseAsync()
+                {
+                    var order = await context.Orders.FirstAsync();
+                    order.Stage = "Closed";
+                    await context.SaveChangesAsync();
+                }
+            }
+
+            {{helper}}
+            """));
+
+    /// <summary>What a project gets of another has no code, so an Ignore there is not seen. The guide says so.</summary>
+    [Theory]
+    [InlineData("order.Stage = \"Closed\";", 1)]
+    [InlineData("order.IsLate = true;", 1)]
+    [InlineData("\n#pragma warning disable SPLC001\norder.IsLate = true;\n#pragma warning restore SPLC001\n", 0)]
+    [InlineData("order.Stage = \"Closed\"; context.Orders.Update(order);", 0)]
+    public async Task What_the_model_in_another_project_ignores_is_reported_and_can_be_turned_off(string change, int warnings) =>
+        Assert.Equal(warnings, (await Application.WarningsOfAnotherProjectAsync($$"""
+            internal class OrderService(SalesContext context)
+            {
+                public async Task CloseAsync()
+                {
+                    var order = await context.Orders.FirstAsync();
+                    {{change}}
+                    await context.SaveChangesAsync();
+                }
+            }
+            """)).Count);
 
     [Fact]
     public async Task Each_item_is_reported_once_with_all_that_is_set_on_it()
@@ -464,6 +563,27 @@ public sealed class ForgottenUpdateTests
             }
             """)).Message);
 
+    /// <summary>Which Entity it is may turn out only when the code runs.</summary>
+    [Theory]
+    [InlineData("foreach (var item in items) { if (item is Order order) { context.Orders.Update(order); } }")]
+    [InlineData("foreach (var item in items) { if (item is TOther other) { context.Set<TOther>().Update(other); } }")]
+    [InlineData("context.Orders.UpdateRange(items.OfType<Order>());")]
+    public async Task Nothing_is_reported_if_an_item_of_any_Entity_is_registered_as_one_of_its_own(string registration) =>
+        Assert.Empty(await Application.WarningsOfAsync($$"""
+            internal interface IHasStage { string? Stage { get; set; } }
+
+            internal class Stages<T, TOther>(SalesContext context) where T : class, IHasStage, new() where TOther : class, new()
+            {
+                public async Task CloseAsync()
+                {
+                    var items = await context.Set<T>().ToListAsync();
+                    foreach (var item in items) { item.Stage = "Closed"; }
+                    {{registration}}
+                    await context.SaveChangesAsync();
+                }
+            }
+            """));
+
     /// <summary>An item that is shown after it was saved is the usual end of a web request.</summary>
     [Theory]
     [InlineData("Task<Order>", "order")]
@@ -551,6 +671,127 @@ public sealed class ForgottenUpdateTests
     public async Task Nothing_is_reported_if_another_part_of_the_code_may_register_the_item(string file) =>
         Assert.Empty(await Application.WarningsOfAsync(
             file.Replace("READ", "var order = await context.Orders.FirstAsync(); order.Stage = \"Closed\";", StringComparison.Ordinal)));
+
+    /// <summary>The time once grew with the third power of the columns, since each may throw: almost a minute for these, which now take a few seconds. An editor goes through them again and again.</summary>
+    [Theory]
+    [InlineData("employee.C# = row[\"C#\"] ?? \"\"; ", 1)]
+    [InlineData("employee.C# = row[\"C#\"] ?? \"\"; manager.C# = employee.C# ?? manager.C#; ", 0)]
+    public async Task An_import_of_many_columns_takes_no_long_build(string column, int warnings)
+    {
+        var columns = Enumerable.Range(1, 300).Select(number => $"C{number}").ToList();
+        var watch = Stopwatch.StartNew();
+        var found = await Application.WarningsOfAsync($$"""
+            public class Employee { public int Id { get; set; } {{string.Concat(columns.Select(name => $"public string? {name} {{ get; set; }} "))}} }
+
+            internal class Import(ListContext context)
+            {
+                public async Task RunAsync(IReadOnlyList<Dictionary<string, string?>> rows)
+                {
+                    foreach (var row in rows)
+                    {
+                        try
+                        {
+                            var employee = await context.Set<Employee>().FirstAsync();
+                            var manager = await context.Set<Employee>().FirstAsync(e => e.Id == 5);
+                            {{string.Concat(columns.Select(name => column.Replace("C#", name, StringComparison.Ordinal)))}}
+                            context.Set<Employee>().Update(manager);
+                        }
+                        catch (FormatException wrong)
+                        {
+                            Console.WriteLine(wrong.Message);
+                        }
+                    }
+
+                    await context.SaveChangesAsync();
+                }
+            }
+            """);
+
+        Assert.Equal(warnings, found.Count);
+        Assert.InRange(watch.Elapsed, TimeSpan.Zero, TimeSpan.FromSeconds(30));
+    }
+
+    /// <summary>The compiler can take it. The analyzer calls itself for each part, and a stack that is full ends the build without a word on where.</summary>
+    [Fact]
+    public async Task A_text_of_thousands_of_parts_is_passed_over_and_the_build_goes_on()
+    {
+        var warnings = await Application.WarningsOfAsync($$"""
+            internal class OrderService(SalesContext context)
+            {
+                public async Task WriteAsync(int id)
+                {
+                    var text = ""{{string.Concat(Enumerable.Repeat(" + id", 3000))}};
+                    context.Orders.Add(new Order { Title = text });
+                    await context.SaveChangesAsync();
+                }
+
+                public async Task CloseAsync()
+                {
+                    var order = await context.Orders.FirstAsync();
+                    order.Stage = "Closed";
+                    await context.SaveChangesAsync();
+                }
+            }
+            """);
+
+        Assert.Equal(["SPLC001 at order.Stage"], warnings.Select(warning => $"{warning.Id} at {warning.At}"));
+    }
+
+    /// <summary>As when a change goes onto the item that was read again after a conflict, or into a copy.</summary>
+    [Theory]
+    [InlineData("var now = await context.Orders.SingleAsync(o => o.Id == id); now.Stage = order.Stage; context.Orders.Update(now, o => o.Stage);")]
+    [InlineData("var now = await context.Orders.SingleAsync(o => o.Id == id); now.Stage = order.Stage ?? \"Planned\"; context.Orders.Update(now, o => o.Stage);")]
+    [InlineData("var now = await context.Orders.SingleAsync(o => o.Id == id); now.Stage = id > 5 ? order.Stage : null; context.Orders.Update(now, o => o.Stage);")]
+    [InlineData("var now = await context.Orders.SingleAsync(o => o.Id == id); now.Stage += order.Stage; context.Orders.Update(now, o => o.Stage);")]
+    [InlineData("var now = await context.Orders.SingleAsync(o => o.Id == id); if (order.Stage is { } mine) { now.Stage = mine; } context.Orders.Update(now, o => o.Stage);")]
+    [InlineData("context.Orders.Update(new Order { Id = order.Id, Stage = order.Stage }, o => o.Stage);")]
+    [InlineData("var mine = order.Stage; context.Orders.Update(new Order { Id = order.Id, Stage = mine }, o => o.Stage);")]
+    [InlineData("context.Orders.Update(Same(new Order { Id = order.Id, Stage = order.Stage }), o => o.Stage);")]
+    [InlineData("context.Orders.Add(new Order { Title = \"Copy: \" + order.Stage });")]
+    [InlineData("context.Orders.Add(new Order { Title = $\"Copy: {order.Stage.Trim()}\" });")]
+    [InlineData("context.Orders.Add(new Order { Title = string.Concat(order.Stage, \" (copy)\") });")]
+    [InlineData("context.Orders.Add(new Order { Link = new HyperlinkValue(\"https://contoso.com\", order.Stage) });")]
+    [InlineData("context.Customers.Add(new Customer { Title = order.Stage });")]
+    [InlineData("var customer = new Customer(); customer.Title = order.Stage; context.Customers.AddRange([customer]);")]
+    public async Task Nothing_is_reported_if_what_was_set_is_saved_through_another_object(string save) =>
+        Assert.Empty(await Application.WarningsInAsync($"""
+            var order = await context.Orders.SingleAsync(o => o.Id == id);
+            order.Stage = stage.Trim();
+            {save}
+            await context.SaveChangesAsync();
+            static Order Same(Order one) => one;
+            """));
+
+    [Fact]
+    public async Task Nothing_is_reported_if_what_was_set_on_the_items_of_a_list_is_saved_through_others() =>
+        Assert.Empty(await Application.WarningsInAsync("""
+            var orders = await context.Orders.ToListAsync();
+            foreach (var order in orders) { order.Stage = stage; }
+            context.Orders.UpdateRange(orders.Select(o => new Order { Id = o.Id, Stage = o.Stage }), o => o.Stage, overwrite: true);
+            await context.SaveChangesAsync();
+            """));
+
+    [Theory]
+    [InlineData("order.Stage = stage; context.Orders.Add(new Order { Title = order.Title });")] // Another property.
+    [InlineData("context.Customers.Add(new Customer { Title = order.Stage }); order.Stage = stage;")] // What it was before.
+    [InlineData("var before = order.Stage; order.Stage = stage; context.Customers.Add(new Customer { Title = before });")]
+    [InlineData("order.Stage = stage; context.Orders.Add(new Order { Id = order.Id }); Console.WriteLine(new { order.Stage });")] // Only shown.
+    [InlineData("order.Stage = stage; context.Orders.Add(new Order()); Console.WriteLine(new Row { Stage = order.Stage });")]
+    [InlineData("order.Stage = stage; order.Stage = order.Stage.Trim(); context.Orders.Add(new Order());")] // The same item.
+    public async Task An_item_is_reported_if_another_object_does_not_save_what_was_set_on_it(string change) =>
+        Assert.Contains("'Order.Stage'", Assert.Single(await Application.WarningsOfAsync($$"""
+            internal class Row { public string? Stage { get; set; } }
+
+            internal class OrderService(SalesContext context)
+            {
+                public async Task RunAsync(int id, string stage)
+                {
+                    var order = await context.Orders.SingleAsync(o => o.Id == id);
+                    {{change}}
+                    await context.SaveChangesAsync();
+                }
+            }
+            """)).Message, StringComparison.Ordinal);
 
     /// <summary>What the guide to saving says is missed. The rest of it is in the tests above.</summary>
     [Theory]

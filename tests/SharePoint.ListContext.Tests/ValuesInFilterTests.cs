@@ -1,3 +1,4 @@
+using System.Linq.Expressions;
 using System.Xml.Linq;
 
 namespace SharePoint.Lists.Tests;
@@ -22,6 +23,17 @@ public sealed class ValuesInFilterTests
     {
         Assert.Equal($"<Or>{Chairs}{Lamps}</Or>", await WhereOfAsync(c => c.Products.Where(p => Words.Any(w => p.Title!.Contains(w)))));
         Assert.Equal($"<And>{Chairs}{Lamps}</And>", await WhereOfAsync(c => c.Products.Where(p => Words.All(w => p.Title!.Contains(w)))));
+    }
+
+    /// <summary>.NET's analyzers advise a <c>char</c> for a text of one character.</summary>
+    [Fact]
+    public async Task A_char_is_looked_for_as_the_text_of_it()
+    {
+        var letter = 'a';
+
+        Assert.Equal(await WhereOfAsync(c => c.Products.Where(p => p.Title!.StartsWith("a"))), await WhereOfAsync(c => c.Products.Where(p => p.Title!.StartsWith('a'))));
+        Assert.Equal(await WhereOfAsync(c => c.Products.Where(p => p.Title!.Contains("a"))), await WhereOfAsync(c => c.Products.Where(p => p.Title!.Contains(letter))));
+        Assert.Contains("write p.Title!.Contains('a')", await RefusalOfAsync(c => c.Products.Where(p => p.Title!.Contains('a', StringComparison.Ordinal))));
     }
 
     [Fact]
@@ -157,6 +169,19 @@ public sealed class ValuesInFilterTests
             await RefusalOfAsync(c => c.Products.Where(p => some.Any(w => p.Title!.Contains(w!)))));
     }
 
+    /// <summary>After a <c>!</c>, an empty list finds every item where it found none, so whoever is told otherwise may get the whole List.</summary>
+    [Fact]
+    public async Task After_a_not_the_opposite_is_said_of_what_an_empty_list_finds()
+    {
+        const string FindsAll = "is null; give an empty list to find every item";
+        string[]? words = null;
+        List<int>? ids = null;
+
+        Assert.Contains(FindsAll, await RefusalOfAsync(c => c.Products.Where(p => !ids!.Contains(p.Id))));
+        Assert.Contains(FindsAll, await RefusalOfAsync(c => c.Products.Where(p => !words!.Any(w => p.Title == w))));
+        Assert.Contains("or give an empty list to find none", await RefusalOfAsync(c => c.Products.Where(p => !words!.All(w => p.Title == w))));
+    }
+
     /// <summary>C# makes a span of an array by itself. Of a text it does only if it is told to, and .NET cannot evaluate a span on its own.</summary>
     [Fact]
     public async Task A_text_that_is_cast_to_a_span_is_refused_as_any_other_that_is_asked_for_a_part_of_a_column()
@@ -175,6 +200,21 @@ public sealed class ValuesInFilterTests
         Assert.Contains(" 5000 conditions", await RefusalOfAsync(c => c.Products.Where(p => words.Any(w => p.Title!.Contains(w)))));
         Assert.Contains(" 5000 conditions", await RefusalOfAsync(c => c.Products.Where(p => p.Categories!.Any(i => words.All(w => i.Title!.Contains(w))))));
         Assert.Contains(" 5000 conditions", await RefusalOfAsync(c => c.Products.Where(p => words.Any(w => p.Categories!.Any(i => i.Title!.Contains(w))))));
+    }
+
+    /// <summary>Its own refusal would have the filter in it, which would be as long, and once that part is mended the filter still has too many.</summary>
+    [Fact]
+    public async Task So_is_a_filter_of_too_many_parts_one_of_which_cannot_be_translated()
+    {
+        var product = Expression.Parameter(typeof(Product), "p");
+        var title = Expression.Property(product, nameof(Product.Title));
+        var endsWith = Expression.Call(title, nameof(string.EndsWith), null, Expression.Constant("z"));
+
+        Assert.Contains(" 5001 conditions", await RefusalOfAsync(c => c.Products.Where(WithTitles(5000))));
+        Assert.Contains("CAML has no equivalent", await RefusalOfAsync(c => c.Products.Where(WithTitles(499))));
+
+        Expression<Func<Product, bool>> WithTitles(int count) => Expression.Lambda<Func<Product, bool>>(
+            Enumerable.Range(1, count).Select(number => (Expression)Expression.Equal(title, Expression.Constant($"no {number}"))).Append(endsWith).Aggregate(Expression.OrElse), product);
     }
 
     /// <summary>The message a query is refused with, before anything is sent.</summary>

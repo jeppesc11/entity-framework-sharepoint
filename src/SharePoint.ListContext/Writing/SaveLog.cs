@@ -124,8 +124,8 @@ internal sealed class SaveLog(ILogger logger, Uri site, IReadOnlyList<IReadOnlyL
             SentBatch(logger, index + 1, batches.Count, site, PerChange(batches[index], i => OutcomeOf(answers[i])), null);
         }
 
-        Tell(UnknownOutcomes, LogLevel.Error, index, answers, answer => answer is not (WriteResponse.Succeeded or WriteResponse.Failed or WriteResponse.Throttled));
-        Tell(RefusedChanges, LogLevel.Warning, index, answers, answer => answer is WriteResponse.Failed { Error.IsVersionConflict: false } or WriteResponse.Throttled);
+        Tell(UnknownOutcomes, LogLevel.Error, index, answers, (_, answer) => answer is not (WriteResponse.Succeeded or WriteResponse.Failed or WriteResponse.Throttled));
+        Tell(RefusedChanges, LogLevel.Warning, index, answers, IsToBeWarnedOf);
     }
 
     /// <summary>A batch's response never arrived.</summary>
@@ -136,7 +136,7 @@ internal sealed class SaveLog(ILogger logger, Uri site, IReadOnlyList<IReadOnlyL
             LostBatch(logger, index + 1, batches.Count, site, Why(reason), PerChange(batches[index], _ => $"{ChangeOutcome.Unknown}"), null);
         }
 
-        Tell(UnknownOutcomes, LogLevel.Error, index, [.. batches[index].Select(_ => new WriteResponse.Lost(reason))], _ => true);
+        Tell(UnknownOutcomes, LogLevel.Error, index, [.. batches[index].Select(_ => new WriteResponse.Lost(reason))], (_, _) => true);
     }
 
     /// <summary>A batch never left.</summary>
@@ -184,16 +184,20 @@ internal sealed class SaveLog(ILogger logger, Uri site, IReadOnlyList<IReadOnlyL
         }
     }
 
+    /// <summary>Whether SharePoint refused a change, but for a Version Conflict.</summary>
+    private static bool IsToBeWarnedOf(PlannedChange planned, WriteResponse answer) =>
+        answer is WriteResponse.Throttled || (answer is WriteResponse.Failed { Error: var error } && !planned.Result(ChangeOutcome.Failed, error).IsVersionConflict);
+
     /// <summary>Tells of those changes of a batch that got such an answer, if any did.</summary>
     private void Tell(
-        Action<ILogger, int, int, int, int, Uri, string, Exception?> line, LogLevel level, int index, IReadOnlyList<WriteResponse> answers, Func<WriteResponse, bool> isOne)
+        Action<ILogger, int, int, int, int, Uri, string, Exception?> line, LogLevel level, int index, IReadOnlyList<WriteResponse> answers, Func<PlannedChange, WriteResponse, bool> isOne)
     {
         if (!logger.IsEnabled(level))
         {
             return;
         }
 
-        var changes = batches[index].Zip(answers).Where(answered => isOne(answered.Second)).Select(answered => PerChange(answered.First.Change, OutcomeOf(answered.Second))).ToList();
+        var changes = batches[index].Zip(answers).Where(answered => isOne(answered.First, answered.Second)).Select(answered => PerChange(answered.First.Change, OutcomeOf(answered.Second))).ToList();
         if (changes.Count > 0)
         {
             line(logger, changes.Count, batches[index].Count, index + 1, batches.Count, site, string.Join(Environment.NewLine, changes), null);

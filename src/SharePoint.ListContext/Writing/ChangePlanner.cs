@@ -25,7 +25,7 @@ internal sealed class PlannedChange(PendingChange change, Uri site, WriteRequest
 internal static class ChangePlanner
 {
     /// <exception cref="InvalidChangeException">A change is wrong, and the application can correct it.</exception>
-    /// <exception cref="InvalidOperationException">A change cannot be written, whatever it holds; the message names it.</exception>
+    /// <exception cref="InvalidOperationException">A change cannot be written, whatever it holds; the message names it. Or the List Context is not set up.</exception>
     /// <exception cref="WriteBatchNotSentException">Something kept the save from reaching a Site, so it sends nothing to any.</exception>
     public static async Task<IReadOnlyList<PlannedChange>> PlanAsync(ListContext context, IReadOnlyList<PendingChange> queue, CancellationToken cancellationToken)
     {
@@ -105,13 +105,14 @@ internal static class ChangePlanner
 
     /// <summary>Asks a Site for what the save needs before it sends anything.</summary>
     /// <exception cref="WriteBatchNotSentException">It did not get it, whatever the reason: SharePoint refuses, throttles or is too slow, or nobody can sign in.</exception>
+    /// <exception cref="NotSetUpException">There is nothing to ask it with. To save again would not help, as a <see cref="SaveChangesException"/> would have it.</exception>
     private static async Task<T> AskAsync<T>(Func<Task<T>> ask, CancellationToken cancellationToken)
     {
         try
         {
             return await ask().ConfigureAwait(false);
         }
-        catch (Exception failure)
+        catch (Exception failure) when (failure is not NotSetUpException)
         {
             // Nothing was sent, so a caller that has cancelled is told just that, also if this failed at the same moment.
             cancellationToken.ThrowIfCancellationRequested();

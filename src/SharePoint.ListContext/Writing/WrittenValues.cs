@@ -255,7 +255,7 @@ internal static class WrittenValues
 
     /// <summary>
     /// A Choice or MultiChoice value that is not among the column's choices, unless the column takes fill-in choices:
-    /// SharePoint's REST API stores it as it is (verified on a tenant). An enum is written by its member's name.
+    /// SharePoint's REST API stores it as it is (verified on a tenant). An enum is written by its member's name (<see cref="EnumChoices"/>).
     /// </summary>
     private static string? NoChoiceOfTheColumn(PendingChange change, WrittenColumn column, ColumnSchema? found)
     {
@@ -267,7 +267,7 @@ internal static class WrittenValues
         IEnumerable<string?> values = column.Property.GetValue(change.Entity) switch
         {
             string text => [text],
-            Enum member => [member.ToString()],
+            Enum member => [EnumChoices.NameToSave(member, choices)],
             IEnumerable<string> texts => texts,
             _ => [],
         };

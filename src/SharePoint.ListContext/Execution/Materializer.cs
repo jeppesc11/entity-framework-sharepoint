@@ -1,3 +1,4 @@
+using System.Reflection;
 using SharePoint.Lists.Gateway;
 using SharePoint.Lists.Metadata;
 using SharePoint.Lists.Modeling;
@@ -193,26 +194,30 @@ internal sealed class Materializer
     /// row, so it indexes the selection's lists: a <c>foreach</c> over an <see cref="IReadOnlyList{T}"/> allocates an enumerator
     /// every time.
     /// </summary>
+    /// <remarks>
+    /// What the instance has not been given yet is set, whatever its property gives. Only what it was given before is left alone where it is the same (<see cref="HeldValues"/>): a
+    /// column that the query reads once more, and an id that a Server Join has filled the navigation of.
+    /// </remarks>
     private void FillColumns(QueryItem item, SharePointRow row)
     {
         var instance = item.Instance;
         for (var i = 0; i < _selection.MultiLookupIds.Count; i++)
         {
             var multiLookup = _selection.MultiLookupIds[i];
-            multiLookup.IdProperty!.SetUnlessHeld(instance, _lacking.Contains(multiLookup.LookupColumn) ? null : multiLookup.IdsIn(row, _site));
+            Set(multiLookup.IdProperty!, instance, _lacking.Contains(multiLookup.LookupColumn) ? null : multiLookup.IdsIn(row, _site), item.IsFilled);
         }
 
         for (var i = 0; i < _selection.Columns.Count; i++)
         {
             var column = _selection.Columns[i];
             row.Values.TryGetValue(column.ColumnName, out var value);
-            column.Property.SetUnlessHeld(instance, _reader.Read(value, column, row.Id));
+            Set(column.Property, instance, _reader.Read(value, column, row.Id), item.Has(column));
         }
 
         for (var i = 0; i < _selection.LookupIds.Count; i++)
         {
             var lookup = _selection.LookupIds[i];
-            SetLookupId(instance, lookup, lookup.IdIn(row, lookup.LookupColumn, _site), row.Id);
+            SetLookupId(item, lookup, lookup.IdIn(row, lookup.LookupColumn, _site));
         }
 
         if (_selection.Followed.Count > 0)
@@ -224,17 +229,34 @@ internal sealed class Materializer
         item.MarkFilled();
     }
 
-    private void SetLookupId(object instance, SingleLookupRelationship lookup, int? id, int itemId)
+    /// <summary>Sets a property to what was read for it.</summary>
+    /// <param name="property">The property.</param>
+    /// <param name="instance">The Entity.</param>
+    /// <param name="value">What was read.</param>
+    /// <param name="isAgain">Whether the instance may have been given that before.</param>
+    private static void Set(PropertyInfo property, object instance, object? value, bool isAgain)
+    {
+        if (isAgain)
+        {
+            property.SetUnlessHeld(instance, value);
+        }
+        else
+        {
+            property.SetValue(instance, value);
+        }
+    }
+
+    private void SetLookupId(QueryItem item, SingleLookupRelationship lookup, int? id)
     {
         var idProperty = lookup.IdProperty!;
         if (id is null && idProperty.PropertyType == typeof(int))
         {
             throw new InvalidOperationException(
-                $"Lookup column '{lookup.LookupColumn}' of item {itemId} in List {_entity.List} on Site {_site} is empty, " +
+                $"Lookup column '{lookup.LookupColumn}' of item {item.Id} in List {_entity.List} on Site {_site} is empty, " +
                 $"but property '{_entity.Name}.{idProperty.Name}' of type {idProperty.PropertyType.Name} cannot hold null. Make the property nullable.");
         }
 
-        idProperty.SetUnlessHeld(instance, id);
+        Set(idProperty, item.Instance, id, item.IsFilled || item.FoundBy is not null);
     }
 
     /// <summary>
@@ -250,7 +272,8 @@ internal sealed class Materializer
             return null;
         }
 
-        var item = _items.Find(id) ?? MeetJoined(join, row, id, version);
+        var met = _items.Find(id);
+        var item = met ?? MeetJoined(join, row, id, version);
         page.Reach(_navigation, item);
 
         // Even on an instance an earlier row or level created: it may have been reached by a path that did not
@@ -258,9 +281,9 @@ internal sealed class Materializer
         foreach (var (child, include, related) in _joins)
         {
             var referenced = related.MaterializeJoined(child, row, page);
-            if (referenced is not null && !item.IsCallers)
+            if (referenced is not null && !item.IsCallers && child.Relationship.IdProperty is { } idProperty)
             {
-                child.Relationship.IdProperty?.SetUnlessHeld(item.Instance, referenced.Id);
+                Set(idProperty, item.Instance, referenced.Id, isAgain: met is not null);
             }
 
             item.SetNavigation(include, referenced?.Instance);
@@ -272,7 +295,7 @@ internal sealed class Materializer
     /// <summary>An item a Server Join is the first to find, with the columns the join projects.</summary>
     private QueryItem MeetJoined(ServerJoin join, SharePointRow row, int id, ItemVersion version)
     {
-        var item = _items.Meet(id);
+        var item = _items.Meet(id, foundBy: join);
 
         // The version read in the same row as the projected columns: never newer than the values it guards.
         _items.Remember(item, _list, version, _notJoined);
@@ -280,7 +303,7 @@ internal sealed class Materializer
         {
             var projected = join.Columns[i];
             row.Values.TryGetValue(projected.FieldName, out var value);
-            projected.Column.Property.SetUnlessHeld(item.Instance, _reader.ReadProjected(value, projected, id));
+            projected.Column.Property.SetValue(item.Instance, _reader.ReadProjected(value, projected, id));
         }
 
         return item;
