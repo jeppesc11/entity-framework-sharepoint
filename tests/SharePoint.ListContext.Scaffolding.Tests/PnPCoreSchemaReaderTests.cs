@@ -7,6 +7,7 @@ using PnP.Core;
 using PnP.Core.Model.SharePoint;
 using PnP.Core.Services;
 using SharePoint.Lists.Tests;
+using SharePoint.Lists.Tool;
 
 namespace SharePoint.Lists.Scaffolding.Tests;
 
@@ -250,6 +251,29 @@ public sealed partial class PnPCoreSchemaReaderTests
         Assert.DoesNotContain(sharePoint.Batched, asked => asked.Url.Contains("$filter=", StringComparison.Ordinal));
     }
 
+    /// <summary>
+    /// As when a firewall drops the connection without a word. PnP.Core 1.18 and 1.19 read the answer to a <c>$batch</c>, which the names of columns come with, outside their
+    /// time limit.
+    /// </summary>
+    [Theory]
+    [InlineData("_api/web", "Site https://contoso.sharepoint.com/sites/a")]
+    [InlineData("_api/web/lists", "List Lists/Orders on Site https://contoso.sharepoint.com/sites/a")]
+    [InlineData("_api/$batch", "List Lists/Orders on Site https://contoso.sharepoint.com/sites/a")]
+    public async Task The_tool_gives_up_an_answer_that_stalls_and_says_what_it_was_reading(string stalls, string reading)
+    {
+        await using var sharePoint = Serving(new HttpSharePoint.Field("Title", FieldType.Text));
+        sharePoint.Arrives = url => url == stalls ? Arrival.Stalls : Arrival.Whole;
+        var scaffolder = SharePointSignIn.ScaffolderWith(new SignedIn(), services => services
+            .AddPnPCore(options => options.HttpRequests.Timeout = 1)
+            .Services.AddHttpClient(nameof(SharePointRestClient)).ConfigurePrimaryHttpMessageHandler(() => sharePoint));
+
+        var error = await Assert.ThrowsAsync<ScaffoldingException>(() => scaffolder
+            .ScaffoldAsync([new RequestedSite("Sales", Site, [new(Orders.Url)])], new ScaffoldOptions("SalesContext", "Contoso.Sales"))
+            .WaitAsync(TimeSpan.FromSeconds(30)));
+
+        Assert.Equal([$"{reading} could not be read: SharePoint did not answer in time. Run the tool again."], error.Problems);
+    }
+
     /// <summary>What the reader makes of the columns of <see cref="Orders"/>.</summary>
     private static async Task<IReadOnlyList<ColumnSchema>> ReadAsync(HttpSharePoint sharePoint)
     {
@@ -297,6 +321,15 @@ public sealed partial class PnPCoreSchemaReaderTests
             ["BaseType"] = isLibrary ? 1 : 0,
             ["RootFolder"] = new JsonObject { ["ServerRelativeUrl"] = folder },
         };
+
+    private sealed class SignedIn : IAuthenticationProvider
+    {
+        public Task AuthenticateRequestAsync(Uri resource, HttpRequestMessage request) => Task.CompletedTask;
+
+        public Task<string> GetAccessTokenAsync(Uri resource, string[] scopes) => Task.FromResult("");
+
+        public Task<string> GetAccessTokenAsync(Uri resource) => Task.FromResult("");
+    }
 
     public class FailingFactory : DispatchProxy
     {

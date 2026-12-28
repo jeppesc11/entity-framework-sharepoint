@@ -216,17 +216,23 @@ internal sealed class PnPCoreSchemaReader(IPnPContextFactory contexts) : ISchema
         return list ?? throw new ScaffoldingException($"{named} was not found.");
     }
 
-    /// <summary>Whether SharePoint refused a request, or could not be reached. A failed sign-in is neither.</summary>
-    private static bool IsFailedRequest(Exception error) => error is PnPException or HttpRequestException;
+    /// <summary>
+    /// Whether SharePoint refused a request, could not be reached or did not answer in time. A failed sign-in is none of these. PnP.Core is given no token to cancel with, so
+    /// what it cancels has run out of time.
+    /// </summary>
+    private static bool IsFailedRequest(Exception error) => error is PnPException or HttpRequestException or TaskCanceledException;
 
     private static string Named(SiteList list, Uri site) => $"List {list.Url} on Site {site}";
 
     /// <summary>What went wrong reading a Site or List.</summary>
     private static ScaffoldingException NotRead(string named, Exception error) =>
         new(
-            (error as PnPException)?.Error is SharePointRestError { HttpResponseCode: var status }
-                ? Refused(named, status)
-                : $"{named} could not be read: {error.Message}",
+            error switch
+            {
+                PnPException { Error: SharePointRestError { HttpResponseCode: var status } } => Refused(named, status),
+                TaskCanceledException => $"{named} could not be read: SharePoint did not answer in time. Run the tool again.",
+                _ => $"{named} could not be read: {error.Message}",
+            },
             error);
 
     /// <summary>Why SharePoint did not let it be read, by the status that it answered with: its texts are in the Site's language.</summary>
