@@ -53,9 +53,10 @@ internal static class Portal
         return gateway;
     }
 
-    public static PortalContext Context(FakeSharePointGateway gateway, int customerSite = 1) =>
+    public static PortalContext Context(FakeSharePointGateway gateway, int customerSite = 1, TimeProvider? clock = null) =>
         new(new ListContextOptions()
             .BindSiteRole("Hub", new Uri(HubUrl))
             .BindSiteRole("CustomerSite", new Uri(CustomerSiteUrl(customerSite)))
-            .UseGateway(gateway));
+            .UseGateway(gateway)
+            .UseClock(clock ?? TimeProvider.System));
 }

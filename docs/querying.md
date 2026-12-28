@@ -48,6 +48,10 @@ var either = await context.Orders
     .ToListAsync();
 ```
 
+Such a condition is read from left to right, as in C#, and what comes after a part that decides is never evaluated. So in
+`form != null && o.Stage == form.Stage && o.Customer!.City == form.City`, the first part protects both of the others: without a form, the query finds no orders. Unlike in C#,
+such a part may also stand to the right of what it protects, as in `o.Title!.Contains(text) || text == null`.
+
 ### Ordering
 
 You can order by the List's own columns that hold a line of text, a number, an amount, a date, yes/no or a choice, and by the id. Items where the column is empty come first, or
@@ -259,12 +263,15 @@ var many = await context.Orders.Where(o => ids.Contains(o.Id)).ToListAsync();
 For many items, use `Contains`, not one `FindAsync` for each, nor a batch of requests by id. It is a filter, but on the id, which is always indexed. On a List of 10,000
 items:
 
-| Items read by id | `Contains` | REST batches of 100, through PnP.Core | CSOM, 100 `GetItemById` per `ExecuteQuery` |
+| Items read by id | One query, with `Contains` | A request for each item, in REST batches of 100 | A `GetItemById` for each item, 100 in a request through CSOM |
 |---|---|---|---|
 | 10 | 0.1 s | 0.2 s | 0.2 s |
 | 100 | 0.1 s | 1 s | 1.4 s |
 | 500 | 0.2 s | 5 s | 7 s |
 | 1,000 | 0.4 s | 11 s | 15 s |
+
+The gain is that of one query, whoever sends it. The library sends `Contains` as an `In` in CAML, through PnP.Core's `LoadItemsByCamlQueryViaCsomAsync`. With PnP.Core alone, you
+can send the same `In`, written by hand with at most 500 ids in each.
 
 With more than 500 ids, the library sends a query per 500, one after another, unless the query is ordered: SharePoint takes no more in one condition, and can order only
 within one query, so an ordered one is slower (1.2 s for 1,000). Up to 6,000 ids were tested. The items do not come in the order of the ids, and an id that no item has is
@@ -349,6 +356,9 @@ hands that on to the next one on the Site, for up to two minutes. Neither the pl
 If SharePoint throttles your application, it answers 429 or 503, and says how long to wait. All requests of the application then wait that long, not only the one that got the
 answer, and are sent again. So a query that takes long need not hang: each wait is logged as a warning in the category `SharePoint.Lists.Throttling`. After 10 times in vain,
 a query throws PnP.Core's `ServiceException`, and a save a `SaveChangesException`.
+
+Nor does a query wait for ever if the connection goes silent, as when a firewall drops it. Each request ends after 100 seconds, however much of its answer has come. The query
+then fails, and the next one asks again. PnP.Core's `options.HttpRequests.Timeout`, in `AddPnPCore`, sets the limit.
 
 [Name your application](sign-in.md#two-more-settings) to be served first. [The Playground](../samples/SharePoint.ListContext.Playground/README.md#when-sharepoint-is-busy-slow-or-fails)
 lets you see it happen, with Dev Proxy.

@@ -87,8 +87,10 @@ internal static class ItemPayload
             {
                 return $"Property '{NameOf(column)}' holds the {(several ? "ids of a multi-value" : "id of a")} lookup column '{column.ColumnName}', " +
                     $"but List {_model.List} on Site {site} " +
-                    (found is null ? "has no such column" : $"has it as a {(found.AllowsMultipleValues ? "multi-value " : "")}{found.Type} column") +
-                    ". Nothing was sent.";
+                    (found is null
+                        ? $"has no such column. {EntityModel.OptionalColumnHint(column.Property.Name)}"
+                        : $"has it as a {(found.AllowsMultipleValues ? "multi-value " : "")}{found.Type} column.") +
+                    " Nothing was sent.";
             }
 
             json.WritePropertyName(NameById(column));

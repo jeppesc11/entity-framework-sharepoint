@@ -4,8 +4,8 @@ namespace SharePoint.Lists.Tests;
 
 /// <summary>
 /// Items in folders: every view names the folders it reads, since SharePoint reads only a List's root for one that
-/// does not. The fake returns the same rows whatever a view asks for, so these tests look at what it asks; the tenant tests
-/// check what comes back.
+/// does not. The fake has no folders and heeds no scope, so these tests look at what a view asks; the tenant tests check what
+/// comes back.
 /// </summary>
 public sealed class FolderTests
 {

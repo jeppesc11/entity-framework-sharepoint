@@ -5,6 +5,8 @@ namespace SharePoint.Lists.Gateway;
 /// <summary>
 /// The only place the library talks to SharePoint, and the single test seam.
 /// The production implementation wraps PnP.Core (ADR 0001).
+/// Every request ends, if only with an error, however long its answer takes: List Contexts share what some of them give, and nothing else limits how
+/// long they wait for it together (<see cref="Metadata.ListMetadataCache"/>).
 /// </summary>
 internal interface ISharePointGateway
 {

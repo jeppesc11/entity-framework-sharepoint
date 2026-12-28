@@ -25,6 +25,10 @@ await using var swedish = factory.Create(sites => sites.BindSiteRole("Sales", sw
 
 A context is one unit of work, and keeps its Sites. For another Site, create another context.
 
+**Do not save an order that you read on one Site through a context for another.** There, its id is another order's, and `Remove` would take that one. An update is refused,
+since the context did not read the order, but not if the class has [a property for the version](saving.md#an-edit-form): if both orders have the same version, as new ones
+do, the other one is overwritten.
+
 ### Reading many at once
 
 Give each Site a context of its own, and start them together:
@@ -46,7 +50,8 @@ var open = await Task.WhenAll(countries.Select(async country =>
 
 - An order does not know which Site it is from, so return the Site with it, as here.
 - If one Site fails, so does the whole. Catch the error inside, if the others should count.
-- The library does not know which Sites you have: keep the list of them yourself, such as in a List on the hub.
+- The library does not know which Sites you have: keep the list of them yourself, such as in a List on the hub. If others may edit it,
+  [look at the addresses](#addresses-that-others-can-change) before you bind them.
 
 ## Sites in configuration
 
@@ -87,9 +92,13 @@ await using var swedish = factory.Create(sites => sites.BindSiteRole("Sales", ne
 await swedish.ValidateModelAsync(); // Throws, and names every List and column that is not there, or has another type.
 ```
 
-**Nothing else does that for you.** The library reads which columns a List has once for each Site Role, from the first Site it meets, not for every Site. If that Site has a column that
-another lacks, the column reads as `null` there, without a word, and a filter on it fails with an error that does not say why. If the first Site is the one that lacks it, the query
-is refused. So check each Site when you set it up, or in the tests of your deployment.
+Do this for each Site when you set it up, or in the tests of your deployment. Otherwise your users find out how it differs, since each Site goes by the columns of its own
+Lists, whichever Site your application read before:
+
+- **Where a List lacks a column, a query on it is refused**, and so is a save that would write the column. The error names the column and the Site.
+- **Where a List lacks a choice or a content type, or requires a column that the others do not, a save that goes against it is refused.** `ValidateModelAsync` does not tell you
+  of these.
+- Where SharePoint calculates a column, or fills it in itself, `Add(order)` and `Update(order)` leave it out. On the other Sites they write it.
 
 Mark a column that only some Sites have in [`OnModelCreatingPartial`](scaffolding.md#your-own-code). If only some have a `Segment` on their customers, that is
 `model.Entity<Customer>().HasOptionalColumn(c => c.Segment)`. On a Site without it, a query then gives `null` for it, and a customer can still be added. Filtering on it, or saving a
@@ -102,7 +111,17 @@ No lookup column can do it, but the model can match a column of one List with a 
 on the hub that way. `Include`, `Select` and `Where` then follow it like any other relationship, though the library reads the two Lists in a query each, and
 [a filter across it](querying.md#related-items) has to stand by itself.
 
+## Addresses that others can change
+
+**The library sends the access token to whatever host a Site Role is bound to.** It does not know which hosts are your tenant's, so whoever may change an address decides
+where your application sends its token. Before you bind an address from a user, or from a List that others may edit, compare its `Host` with your tenant's, such as
+`contoso.sharepoint.com`.
+
+How the text begins is not enough: `https://contoso.sharepoint.com@example.com/sites/sales` is an address on `example.com`.
+
 ## If the address is wrong
+
+An address without `https` is refused when you create the context, since the access token would go out unencrypted.
 
 An address that is not a Site's, or one that the app has no access to, gives PnP.Core's `SharePointRestServiceException` with the first query. Its `Error` has the status, such as
 404, but it does not name the Site: look at what you bound.

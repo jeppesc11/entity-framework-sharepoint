@@ -184,7 +184,7 @@ internal sealed class SimulatedView
     private static int Compare(object held, XElement value) =>
         (held, Text(value, "Type")) switch
         {
-            (string text, "Text" or "Choice" or "Lookup") => StringComparer.OrdinalIgnoreCase.Compare(text, value.Value),
+            (string text, "Text" or "Choice" or "Lookup") => SharePointText.Comparer.Compare(text, value.Value),
             (double number, "Number") => number.CompareTo(double.Parse(value.Value, CultureInfo.InvariantCulture)),
             (int id, "Counter" or "Integer" or "Lookup") => id.CompareTo(int.Parse(value.Value, CultureInfo.InvariantCulture)),
             (bool flag, "Boolean") => flag.CompareTo(value.Value == "1"),
