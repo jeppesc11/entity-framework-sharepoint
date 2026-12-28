@@ -31,7 +31,7 @@ await context.SaveChangesAsync();
 - **No silent overwrites.** If somebody else changed an item since you read it, your update is refused.
 - **Throttling is handled.** When SharePoint asks your application to wait, it waits and tries again, for up to 100 seconds. After that, the error says how much longer to wait.
 - **One model, many Sites**, such as one for each customer or project.
-- **No transactions.** A change that SharePoint refuses fails by itself, and the others are saved.
+- **No transactions.** A change that SharePoint refuses fails by itself, and the others are saved: [what to do about it](docs/saving.md#changes-that-belong-together).
 - **No `GroupBy`, `Count` or `Skip`**, but [there are other ways](docs/querying.md#instead-of-the-linq-methods-join-groupby-count-and-skip).
 - **Past 5,000 items in a List**, filter by an indexed column to be fast, and order only by one, or by the id. [More on large Lists](docs/querying.md#large-lists).
 

@@ -66,6 +66,42 @@ internal sealed class GuideSamples
     public static string AsProgram(string statements) =>
         AsMethod("Program", [.. NewApplication.ConsoleUsings, .. Guides.UsingsWith(Guides.Scaffolding)], statements, "Task<object>", Context);
 
+    /// <summary>
+    /// The sample of the guide to saving that makes two orders and then their shipment, where the title of the lamps is too long for SharePoint. It corrects
+    /// what was refused and goes on with the sample from the save that failed. It prints which order it was, how many shipments more there were then, and what there is more in the end.
+    /// </summary>
+    public static string StoppedHalfway()
+    {
+        const string save = "await context.SaveChangesAsync();";
+        var sample = Guides.Samples(Guides.Saving, "csharp").Single(s => s.Contains("OrdersIds = [desks.Id, lamps.Id]", StringComparison.Ordinal));
+        var fromSave = sample.IndexOf(save, StringComparison.Ordinal);
+        return $$"""
+            var ordersBefore = (await context.Orders.ToListAsync()).Count;
+            var shipmentsBefore = (await context.Shipments.ToListAsync()).Count;
+            {{sample[..fromSave]}}
+            lamps.Title = new string('x', 300);
+            try
+            {
+                {{save}}
+            }
+            catch (SaveChangesException failure)
+            {
+                var refused = (Order)failure.Changes.Single(c => c.Outcome == ChangeOutcome.Failed).Entity;
+                Console.WriteLine($"Refused: {(refused == lamps ? "the lamps" : refused.Title)}");
+                Console.WriteLine($"Shipments: {(await context.Shipments.ToListAsync()).Count - shipmentsBefore}");
+                refused.Title = "Lamps";
+            }
+
+            {{sample[fromSave..]}}
+            var shipment = (await context.Shipments.Include(s => s.Orders).ToListAsync()).MaxBy(s => s.Id)!;
+            Console.WriteLine($"Shipments: {(await context.Shipments.ToListAsync()).Count - shipmentsBefore}, with {string.Join(" and ", shipment.Orders!.Select(o => o.Title))}");
+            Console.WriteLine($"Orders: {(await context.Orders.ToListAsync()).Count - ordersBefore}");
+            """;
+    }
+
+    /// <summary>What <see cref="StoppedHalfway"/> prints.</summary>
+    public const string PrintedByStoppedHalfway = "Refused: the lamps\nShipments: 0\nShipments: 1, with Desks and Lamps\nOrders: 2\n";
+
     /// <summary>Runs one of the statements, with a List Context of its own, and gives what it prints.</summary>
     /// <remarks>The console is the process's: no two may run at the same time, and what other tests print meanwhile is among it.</remarks>
     /// <param name="statements">The statements.</param>

@@ -63,6 +63,9 @@ public sealed class GuideTests(CrossSites sites, ITestOutputHelper log) : IDispo
             "var lamps = await context.Orders.Include(o => o.Customer).OrderByDescending(o => o.Id).FirstAsync(); Print([lamps.Title, lamps.Customer!.City]);",
             "Lamps, Odense"),
         ("var shipment = await context.Shipments.FirstAsync(", "Print((await context.Shipments.FindAsync(shipment.Id))!.OrdersIds!);", "1, 3, 8"),
+        ("OrdersIds = [desks.Id, lamps.Id]",
+            "var odense = await context.Shipments.Include(s => s.Orders).SingleAsync(s => s.Title == \"Odense\"); Print(odense.Orders!.OrderBy(o => o.Id).Select(o => o.Title));",
+            "Desks, Lamps"),
         ("late.ForEach(",
             "Print([$\"{await context.Orders.AnyAsync(o => o.Stage == \"Planned\" && o.DueDate < DateTime.UtcNow)}\", .. (await context.Orders.OrderByDescending(o => o.Id).Take(2).ToListAsync()).Select(o => o.Title)]);",
             "False, Lamps, Tables"),
@@ -130,6 +133,16 @@ public sealed class GuideTests(CrossSites sites, ITestOutputHelper log) : IDispo
         }
 
         Assert.True(wrong.Count == 0, string.Join("\n\n", wrong));
+
+        // The two orders and their shipment once more, with a title that is too long for SharePoint.
+        var halfway = GuideSamples.Compile(Guides.Scaffolding, files, [GuideSamples.StoppedHalfway()]);
+        await using (var again = new Tenant(log, services => ScaffoldTests.AddListContext(services, halfway.Assembly.Type("Contoso.Sales.SalesContext"), [])))
+        {
+            await using var scopeAgain = again.Scope();
+            var factoryAgain = (IListContextFactory<ListContext>)scopeAgain.ServiceProvider.GetRequiredService(
+                typeof(IListContextFactory<>).MakeGenericType(halfway.Assembly.Type("Contoso.Sales.SalesContext")));
+            Assert.Equal(GuideSamples.PrintedByStoppedHalfway, await halfway.RunAsync(halfway.Statements.Single(), factoryAgain));
+        }
 
         // What the guides show of the log and of a Query Plan is what they give here too.
         var shown = Guides.All.SelectMany(guide => Guides.Samples(guide, "text")).ToList();
