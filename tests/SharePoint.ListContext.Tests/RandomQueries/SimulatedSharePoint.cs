@@ -7,7 +7,7 @@ namespace SharePoint.Lists.Tests.RandomQueries;
 
 /// <summary>
 /// A SharePoint that answers the CAML it is sent from the items it holds, so that what a query returns can be held against them,
-/// however it was planned. <see cref="FakeSharePointGateway"/> returns the rows a test gives it, whatever the CAML says.
+/// however it was planned. <see cref="FakeSharePointGateway"/> returns the rows a test gives it, and heeds little of what the CAML says.
 /// </summary>
 internal sealed class SimulatedSharePoint : ISharePointGateway
 {

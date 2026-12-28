@@ -5,6 +5,8 @@ namespace SharePoint.Lists.Gateway;
 /// <summary>
 /// The only place the library talks to SharePoint, and the single test seam.
 /// The production implementation wraps PnP.Core (ADR 0001).
+/// Every request ends, if only with an error, however long its answer takes: List Contexts share what some of them give, and nothing else limits how
+/// long they wait for it together (<see cref="Metadata.ListMetadataCache"/>).
 /// </summary>
 internal interface ISharePointGateway
 {
@@ -20,7 +22,7 @@ internal interface ISharePointGateway
     /// Connects to a Site: the PnP.Core gateway creates the Site's <c>PnPContext</c> from <c>IPnPContextFactory</c>.
     /// Every other operation on a Site needs an open connection to it. The List Context connects lazily, at most once
     /// per Site, and disposes its connections when it is disposed, each once no request to its Site is under way: the PnP.Core gateway
-    /// then keeps what it opened for the next List Context.
+    /// then keeps what it opened for the next List Context that signs in with the same authentication provider.
     /// </summary>
     Task<IDisposable> ConnectAsync(Uri site, CancellationToken cancellationToken);
 

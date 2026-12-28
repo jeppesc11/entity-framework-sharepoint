@@ -5,7 +5,7 @@ Is something wrong, or missing? [Open an issue](https://github.com/jeppesc11/ent
 
 ## Building and testing
 
-You need the .NET 10 SDK and the .NET 8 runtime, but no SharePoint. `dotnet test` skips the tests that need one:
+You need the .NET 10 SDK and the runtimes of .NET 8 and ASP.NET Core 8, but no SharePoint. `dotnet test` skips the tests that need one:
 [the integration tests](tests/SharePoint.ListContext.IntegrationTests/README.md) run on a tenant that you give them, and so do
 [the benchmarks](tests/SharePoint.ListContext.Benchmarks/README.md).
 

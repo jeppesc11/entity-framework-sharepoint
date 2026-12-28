@@ -223,7 +223,8 @@ internal sealed class FakeSharePointGateway : ISharePointGateway
 
         // A list of its own for each answer, as SharePoint's is: another List Context may save while this one reads it.
         var view = System.Xml.Linq.XElement.Parse(request.ViewXml);
-        var rows = WithIdsShown(list.ServesLikeSharePoint ? list.Rows.Select(r => list.OnlyViewFields(r, request.ViewXml)) : list.Rows, view).ToList();
+        var found = list.Rows.Where(row => list.Finds(row, view));
+        var rows = WithIdsShown(list.ServesLikeSharePoint ? found.Select(r => list.OnlyViewFields(r, request.ViewXml)) : found, view).ToList();
 
         // The fake's paging info is simply the offset of the next page, which is below 0 as long as it finds nothing.
         var offset = request.PagingInfo is null ? -list.EmptyPagesFirst : int.Parse(request.PagingInfo);
@@ -752,6 +753,46 @@ internal sealed class FakeSharePointGateway : ISharePointGateway
                 }
             }
         }
+
+        /// <summary>
+        /// Whether the List takes two texts for one. That is what was seen on a tenant, unless a test says otherwise: nobody knows all that SharePoint
+        /// takes for one text, nor whether it does so everywhere.
+        /// </summary>
+        public Func<string, string, bool> AreOneText { get; set; } = SharePointText.Comparer.Equals;
+
+        /// <summary>
+        /// Whether a view finds an item, as far as its <c>In</c>s say, with which the library asks for items by key: SharePoint finds none that holds
+        /// none of the values. Any other condition counts as met, so a test gives the List only the items that meet it.
+        /// </summary>
+        internal bool Finds(SharePointRow row, XElement view) => view.Elements("Query").Elements("Where").Elements().All(condition => Meets(row, condition));
+
+        private bool Meets(SharePointRow row, XElement condition) =>
+            condition.Name.LocalName switch
+            {
+                "And" => condition.Elements().All(part => Meets(row, part)),
+                "Or" => condition.Elements().Any(part => Meets(row, part)),
+                "In" => HoldsOneOf(row, condition.Element("FieldRef")!, condition.Descendants("Value").Select(value => value.Value)),
+                _ => true,
+            };
+
+        private bool HoldsOneOf(SharePointRow row, XElement field, IEnumerable<string> values)
+        {
+            var name = (string)field.Attribute("Name")!;
+            var held = name == EntityModel.KeyColumnName ? row.Id : row.Values.GetValueOrDefault(name);
+            return values.Any(value => Holds(held, value, byId: field.Attribute("LookupId") is not null));
+        }
+
+        /// <summary>Whether what an item holds is what a view asks for: of a lookup or a person its id, or what a join projects.</summary>
+        private bool Holds(object? held, string asked, bool byId) =>
+            held switch
+            {
+                null => false,
+                string text => AreOneText(text, asked),
+                IFieldLookupValue lookup => byId ? lookup.LookupId == int.Parse(asked, CultureInfo.InvariantCulture) : Holds(lookup.LookupValue, asked, byId),
+                IFieldValueCollection several => several.Values.Any(one => Holds(one, asked, byId)),
+                int or double => Convert.ToDouble(held, CultureInfo.InvariantCulture) == double.Parse(asked, CultureInfo.InvariantCulture),
+                _ => throw new NotSupportedException($"The fake does not compare a {held.GetType().Name} with '{asked}'."),
+            };
 
         internal bool ExceedsLookupColumnThreshold(string viewXml) =>
             SharePointLookups.LookedUpFor(System.Xml.Linq.XElement.Parse(viewXml), Columns) > LookupColumnThreshold;

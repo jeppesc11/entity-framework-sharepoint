@@ -28,13 +28,6 @@ internal sealed class ListModel(IReadOnlyDictionary<Type, EntityModel> entities)
             .Select(e => e.List)
             .Distinct()
             .ToList();
-
-    /// <summary>
-    /// Whether an Entity of this List maps an Optional Column, so that the List's schema may differ between the Sites of its
-    /// Site Role.
-    /// </summary>
-    public bool VariesBySite(string siteRole, ListIdentity list) =>
-        entities.Values.Any(e => e.OptionalColumns.Count > 0 && e.List == list && string.Equals(e.SiteRole, siteRole, StringComparison.Ordinal));
 }
 
 /// <summary>An Entity, the List it maps to and the Site Role that List lives in.</summary>
@@ -166,7 +159,11 @@ internal sealed class EntityModel(
         new($"Property '{Name}.{column.Property.Name}' maps to column '{column.ColumnName}', " +
             $"but List {List} on Site {site} (Site Role {SiteRole}) has no such column. " +
             $"Map the property to the column's internal name with HasColumnName(e => e.{column.Property.Name}, \"InternalName\") " +
-            $"or leave it out with Ignore(e => e.{column.Property.Name}).");
+            $"or leave it out with Ignore(e => e.{column.Property.Name}). {OptionalColumnHint(column.Property.Name)}");
+
+    /// <summary>What to do about a column that this Site lacks and others have, for a message that says it is not there.</summary>
+    /// <param name="property">The name of the property that maps to it, or of the navigation or id property of a lookup.</param>
+    public static string OptionalColumnHint(string property) => $"If only some Sites have the column, mark it with HasOptionalColumn(e => e.{property}).";
 
     /// <summary>The Relationship behind a navigation property, or <c>null</c> if the property is not a navigation.</summary>
     public Relationship? FindRelationship(string navigationName) =>
@@ -261,7 +258,8 @@ internal sealed class SingleLookupRelationship(
                 $"Lookup Relationship '{this}' follows lookup column '{LookupColumn}', but List {Referencing.List} on Site {site} " +
                 $"(Site Role {Referencing.SiteRole}) " +
                 (column is null ? "has no such column" : $"has it as a {column.Type} column, not a lookup column") +
-                $". Name the lookup column's internal name in HasOne(e => e.{Navigation.Name}).ViaLookup(\"InternalName\").");
+                $". Name the lookup column's internal name in HasOne(e => e.{Navigation.Name}).ViaLookup(\"InternalName\")." +
+                (column is null ? $" {EntityModel.OptionalColumnHint(Navigation.Name)}" : ""));
         }
 
         if (column.AllowsMultipleValues)
@@ -346,7 +344,12 @@ internal sealed class MultiLookupRelationship(
             $"(Site Role {Referencing.SiteRole}) " +
             (column is null ? "has no such column" : $"has it as a {(column.AllowsMultipleValues ? "multi-value" : "single-value")} {column.Type} column") +
             $". Name the multi-value lookup column's internal name in HasMany(e => e.{Navigation.Name}).ViaLookup(\"InternalName\")" +
-            (column is { Type: FieldType.Lookup } ? $", or declare a single-value lookup with HasOne(e => e.{Navigation.Name})." : "."));
+            column switch
+            {
+                null => $". {EntityModel.OptionalColumnHint(Navigation.Name)}",
+                { Type: FieldType.Lookup } => $", or declare a single-value lookup with HasOne(e => e.{Navigation.Name}).",
+                _ => ".",
+            });
     }
 
     /// <summary>
@@ -410,28 +413,50 @@ internal sealed record KeyProperty(PropertyInfo Property, string ColumnName)
     public object? ValueOf(object entity) => ValueOrNone(Property.GetValue(entity));
 
     /// <summary>
-    /// A key value, or <c>null</c> for none: an empty text key references nothing. A Person column's is the user id, which an
-    /// empty one has as -1.
+    /// A key value, or <c>null</c> for none: a text key that is empty, or of only spaces, references nothing. A Person column's is
+    /// the user id, which an empty one has as -1.
     /// </summary>
     public static object? ValueOrNone(object? value) =>
         value switch
         {
-            "" => null,
+            string text when KeyComparer.AsSharePoint.Equals(text, "") => null,
             IFieldUserValue person => person.LookupId > 0 ? person.LookupId : null,
             _ => value,
         };
 }
 
-/// <summary>Compares Logical Relationship keys: text regardless of case, as SharePoint compares it; anything else by value.</summary>
+/// <summary>Compares Logical Relationship keys: text regardless of case, and of what more each of the two says; anything else by value.</summary>
 internal sealed class KeyComparer : IEqualityComparer<object>
 {
-    public static readonly KeyComparer Instance = new();
+    /// <summary>
+    /// Tells which keys are one, as SharePoint does: spaces at the end of a text do not count, nor whether it is <c>æ</c> or <c>ae</c>, <c>ß</c> or
+    /// <c>ss</c> (verified on a tenant with <c>Eq</c>). It may take more texts for one than these: nobody knows them all.
+    /// </summary>
+    public static readonly KeyComparer AsSharePoint = new(text => text
+        .TrimEnd(' ')
+        .Replace("æ", "ae", StringComparison.OrdinalIgnoreCase)
+        .Replace("ß", "ss", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// Tells which keys SharePoint need not be asked for twice: those that differ in case alone. It is asked for each other way to write one, since
+    /// nobody has tried whether it takes them for one everywhere, as in an indexed column or on a Site in another language. Where it does not, the item
+    /// with one of them would be lost without a word.
+    /// </summary>
+    public static readonly KeyComparer ButForCase = new(text => text);
+
+    /// <summary>What <see cref="AsSharePoint"/> disregards in a text, as an error says it.</summary>
+    public const string Disregarded = "case, spaces at the end, æ for ae and ß for ss";
+
+    /// <summary>Gives a text without what is disregarded of it, except its case.</summary>
+    private readonly Func<string, string> _folded;
+
+    private KeyComparer(Func<string, string> folded) => _folded = folded;
 
     public new bool Equals(object? x, object? y) =>
-        x is string left && y is string right ? StringComparer.OrdinalIgnoreCase.Equals(left, right) : object.Equals(x, y);
+        x is string left && y is string right ? StringComparer.OrdinalIgnoreCase.Equals(_folded(left), _folded(right)) : object.Equals(x, y);
 
     public int GetHashCode(object value) =>
-        value is string text ? StringComparer.OrdinalIgnoreCase.GetHashCode(text) : value.GetHashCode();
+        value is string text ? StringComparer.OrdinalIgnoreCase.GetHashCode(_folded(text)) : value.GetHashCode();
 }
 
 /// <summary>A property mapped to a column, by the column's internal name.</summary>

@@ -440,6 +440,28 @@ public sealed class RefuseInvalidChangesTests
         Assert.Equal(2, engagements.Rows.Count);
     }
 
+    [Theory]
+    [InlineData("C-001 ", "C-001")]
+    [InlineData("C-001", "C-001 ")]
+    [InlineData("Kærby", "KAERBY")]
+    [InlineData("Strasse 1", "Straße 1")]
+    public async Task An_Entity_and_the_item_that_Include_found_by_its_key_agree_though_the_two_write_it_otherwise(string referencing, string referenced)
+    {
+        var (gateway, engagements, clients, _) = Engagements.Fake();
+        engagements.Row(5, ("Title", "Audit"), ("ClientNumber", referencing), ("LedgerNumber", null), ("owshiddenversion", 1));
+        clients.Row(1, ("Title", "Contoso"), ("ClientNumber", referenced), ("Revenue", null));
+        await using var context = Engagements.Context(gateway);
+        var engagement = Assert.Single(await context.Engagements.Include(e => e.Client).ToListAsync());
+        Assert.NotNull(engagement.Client);
+
+        engagement.Title = "Audit 2027";
+        context.Engagements.Update(engagement);
+
+        Assert.Equal(1, await context.SaveChangesAsync());
+        var written = Assert.Single(engagements.Rows).Values;
+        Assert.Equal(("Audit 2027", referencing), (written["Title"], written["ClientNumber"]));
+    }
+
     [Fact]
     public async Task An_Update_naming_columns_that_leave_out_a_disagreeing_navigations_key_is_sent()
     {

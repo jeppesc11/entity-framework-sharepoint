@@ -5,6 +5,36 @@ namespace SharePoint.Lists.Tests;
 /// <summary>Work shared between callers, beyond what those that keep it test: the metadata cache, the connections and the templates.</summary>
 public sealed class SharedTaskTests
 {
+    /// <summary>
+    /// An application may tell by it whose web request it answers, as by ASP.NET Core's <c>IHttpContextAccessor</c>, and so whom it signs in. The work runs over the
+    /// connections of the one it was made for, who would otherwise read and save as somebody else from then on.
+    /// </summary>
+    [Fact]
+    public async Task Work_runs_in_the_flow_of_the_one_it_was_made_for_whoever_starts_it()
+    {
+        var user = new AsyncLocal<string>();
+        var made = MakeAs("Ann");
+
+        user.Value = "Bo";
+        var signedIn = await made.WaitAsync(CancellationToken.None);
+
+        Assert.Equal(("Ann", "Ann"), signedIn);
+        Assert.Equal("Bo", user.Value);
+
+        SharedTask<(string, string)> MakeAs(string name)
+        {
+            user.Value = name;
+            return new SharedTask<(string, string)>(
+                async _ =>
+                {
+                    var atFirst = user.Value!;
+                    await Task.Yield();
+                    return (atFirst, user.Value!);
+                },
+                _ => { });
+        }
+    }
+
     /// <summary>An application may act on <see cref="TaskScheduler.UnobservedTaskException"/>, and can do nothing about this one.</summary>
     [Fact]
     public async Task A_failure_that_every_caller_has_stopped_waiting_for_is_not_reported_as_unobserved()

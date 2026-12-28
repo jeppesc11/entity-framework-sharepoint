@@ -276,8 +276,8 @@ What becomes of the items that point at the one you remove [depends on their loo
 
 ## When no answer arrives
 
-If the connection breaks while SharePoint works, nobody knows whether it made the changes of that batch. They get the outcome `Unknown`, are never sent again by themselves, and no
-save sends anything until you have dealt with them:
+If the connection breaks or goes silent while SharePoint works, nobody knows whether it made the changes of that batch. They get the outcome `Unknown`, are never sent again by
+themselves, and no save sends anything until you have dealt with them:
 
 1. Read the item again. One that you added has no id yet: look for it by something that only it has.
 2. Drop the change with `context.DiscardPendingChange(entity)`. Nothing else does: `Remove` does not take back an `Add` that SharePoint may have made.

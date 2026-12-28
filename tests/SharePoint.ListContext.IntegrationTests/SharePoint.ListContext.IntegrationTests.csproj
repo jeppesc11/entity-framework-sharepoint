@@ -7,9 +7,13 @@
     <IsPackable>false</IsPackable>
   </PropertyGroup>
 
+  <!-- The samples of the guides are for web applications too. It has Microsoft.Extensions.Hosting. -->
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
   <ItemGroup>
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="5.0.0" />
-    <PackageReference Include="Microsoft.Extensions.Hosting" Version="10.0.0" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
     <PackageReference Include="PnP.Core.Admin" Version="1.19.0" />
     <PackageReference Include="PnP.Core.Auth" Version="1.19.0" />
@@ -42,6 +46,7 @@
   <!-- The random queries of the unit tests, without the SharePoint they simulate. -->
   <ItemGroup>
     <Compile Include="..\SharePoint.ListContext.Tests\RandomQueries\*.cs" Exclude="..\SharePoint.ListContext.Tests\RandomQueries\Simulated*.cs;..\SharePoint.ListContext.Tests\RandomQueries\LoggedRequests.cs;..\SharePoint.ListContext.Tests\RandomQueries\RandomQueryTests.cs" LinkBase="RandomQueries" />
+    <Compile Include="..\SharePoint.ListContext.Tests\SharePointText.cs" Link="SharePointText.cs" />
     <Compile Include="..\SharePoint.ListContext.Tests\StubFieldValues.cs" Link="StubFieldValues.cs" />
   </ItemGroup>
 

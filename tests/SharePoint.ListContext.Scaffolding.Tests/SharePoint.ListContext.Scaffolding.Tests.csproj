@@ -6,9 +6,13 @@
     <IsPackable>false</IsPackable>
   </PropertyGroup>
 
+  <!-- The samples of the guides are for web applications too. It has Microsoft.Extensions.Hosting. -->
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
   <ItemGroup>
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="5.0.0" />
-    <PackageReference Include="Microsoft.Extensions.Hosting" Version="8.0.1" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
     <PackageReference Include="xunit" Version="2.9.3" />
     <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
@@ -31,6 +35,7 @@
     <Compile Include="..\SharePoint.ListContext.Tests\NotesModel.cs" Link="NotesModel.cs" />
     <Compile Include="..\SharePoint.ListContext.Tests\RecordingLoggerProvider.cs" Link="RecordingLoggerProvider.cs" />
     <Compile Include="..\SharePoint.ListContext.Tests\SharePointLookups.cs" Link="SharePointLookups.cs" />
+    <Compile Include="..\SharePoint.ListContext.Tests\SharePointText.cs" Link="SharePointText.cs" />
     <Compile Include="..\SharePoint.ListContext.Tests\StubFieldValues.cs" Link="StubFieldValues.cs" />
     <Compile Include="..\SharePoint.ListContext.Tests\WriteRequests.cs" Link="WriteRequests.cs" />
   </ItemGroup>

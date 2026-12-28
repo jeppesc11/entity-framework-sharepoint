@@ -7,8 +7,8 @@ namespace SharePoint.Lists.Tests;
 
 /// <summary>
 /// Filters SharePoint cannot run inside one query on the Referencing List: across a Logical Relationship, or on a related
-/// column that is not a Projectable Column. The fake does not filter, so each test seeds only the items the filter would
-/// match and asserts the CAML sent.
+/// column that is not a Projectable Column. Of a filter the fake heeds only the keys it asks for, so each test seeds only the items
+/// the rest of it would match, and asserts the CAML sent.
 /// </summary>
 public sealed class ReverseWalkTests
 {
@@ -177,6 +177,37 @@ public sealed class ReverseWalkTests
         Assert.Empty(gateway.CamlRequests);
     }
 
+    /// <summary>SharePoint would refuse it with an error that names no column.</summary>
+    [Fact]
+    public async Task A_walk_of_a_List_that_lacks_a_column_it_filters_on_fails_before_it_is_queried_and_one_that_does_not_need_the_column_runs()
+    {
+        var (gateway, _, clients, _) = Fake();
+        clients.Columns.RemoveAll(c => c.InternalName == "Revenue");
+        await using var context = Context(gateway);
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => context.Engagements.Where(e => e.Client!.Title == "Contoso" && e.Client.Revenue > 1000).ToListAsync());
+
+        Assert.Contains($"'HubClient.Revenue' maps to column 'Revenue', but List Lists/Clients on Site {new Uri(HubUrl)}", error.Message);
+        Assert.Empty(gateway.CamlRequests);
+
+        await context.Engagements.Where(e => e.Client!.Title == "Contoso").ToListAsync();
+        Assert.Equal(clients.Id, Assert.Single(gateway.CamlRequests).ListId);
+    }
+
+    [Fact]
+    public async Task So_does_a_walk_that_filters_on_the_id_of_a_lookup_its_List_lacks()
+    {
+        var (gateway, _, accounts) = Accounts.Fake();
+        accounts.Columns.RemoveAll(c => c.InternalName == "AccountRegion");
+        await using var context = Accounts.Context(gateway);
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.Orders.Where(o => o.Account!.RegionId == 2).ToListAsync());
+
+        Assert.Contains($"'Account.Region' follows lookup column 'AccountRegion', but List Lists/Accounts on Site {new Uri(Accounts.CustomerSiteUrl)}", error.Message);
+        Assert.Empty(gateway.CamlRequests);
+    }
+
     [Fact]
     public async Task Empty_and_case_variant_keys_found_by_the_walk_are_passed_once()
     {
@@ -185,12 +216,51 @@ public sealed class ReverseWalkTests
             .Row(70, ("Title", "Contoso"), ("ClientNumber", "C-100"), ("Revenue", null))
             .Row(71, ("Title", "Contoso"), ("ClientNumber", "c-100"), ("Revenue", null))
             .Row(72, ("Title", "Contoso"), ("ClientNumber", null), ("Revenue", null))
-            .Row(73, ("Title", "Contoso"), ("ClientNumber", ""), ("Revenue", null));
+            .Row(73, ("Title", "Contoso"), ("ClientNumber", ""), ("Revenue", null))
+            .Row(74, ("Title", "Contoso"), ("ClientNumber", "  "), ("Revenue", null));
         await using var context = Context(gateway);
 
         await context.Engagements.Where(e => e.Client!.Title == "Contoso").ToListAsync();
 
         Assert.Equal(["C-100"], KeysIn(gateway.CamlRequests.Last().ViewXml, "Text"));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Each_way_a_key_is_written_that_the_walk_finds_is_passed_whether_SharePoint_tells_them_apart_or_not(bool tellsThemApart)
+    {
+        var (gateway, engagements, clients, _) = Fake();
+        clients
+            .Row(70, ("Title", "Contoso"), ("ClientNumber", "Kærby"), ("Revenue", null))
+            .Row(71, ("Title", "Contoso"), ("ClientNumber", "Kaerby"), ("Revenue", null));
+        engagements.AreOneText = tellsThemApart ? StringComparer.OrdinalIgnoreCase.Equals : engagements.AreOneText;
+        engagements
+            .Row(1, ("Title", "E1"), ("ClientNumber", "Kærby"), ("LedgerNumber", null))
+            .Row(2, ("Title", "E2"), ("ClientNumber", "Kaerby"), ("LedgerNumber", null));
+        await using var context = Context(gateway);
+
+        var result = await context.Engagements.Where(e => e.Client!.Title == "Contoso").ToListAsync();
+
+        Assert.Equal(["E1", "E2"], result.Select(e => e.Title));
+    }
+
+    [Fact]
+    public async Task An_item_that_two_chunks_ask_for_by_one_key_is_returned_once()
+    {
+        var (gateway, engagements, clients, _) = Fake();
+        for (var id = 1; id <= 500; id++)
+        {
+            clients.Row(id, ("Title", "Contoso"), ("ClientNumber", $"C-{id}"), ("Revenue", null));
+        }
+
+        clients.Row(501, ("Title", "Contoso"), ("ClientNumber", "C-1 "), ("Revenue", null));
+        engagements.Row(1, ("Title", "E1"), ("ClientNumber", "C-1"), ("LedgerNumber", null));
+        await using var context = Context(gateway);
+
+        var result = await context.Engagements.Where(e => e.Client!.Title == "Contoso").ToListAsync();
+
+        Assert.Equal("E1", Assert.Single(result).Title);
     }
 
     [Fact]
@@ -247,15 +317,17 @@ public sealed class ReverseWalkTests
             clients.Row(id, ("Title", "Contoso"), ("ClientNumber", $"C-{id}"), ("Revenue", null));
         }
 
-        // The fake does not filter: every chunk returns both engagements.
+        // Two are of clients in the first chunk, and one of a client in each of the others.
         engagements
             .Row(1, ("Title", "E1"), ("ClientNumber", "C-1"), ("LedgerNumber", null))
-            .Row(2, ("Title", "E2"), ("ClientNumber", "C-600"), ("LedgerNumber", null));
+            .Row(2, ("Title", "E2"), ("ClientNumber", "C-2"), ("LedgerNumber", null))
+            .Row(3, ("Title", "E3"), ("ClientNumber", "C-600"), ("LedgerNumber", null))
+            .Row(4, ("Title", "E4"), ("ClientNumber", "C-1200"), ("LedgerNumber", null));
         await using var context = Context(gateway);
 
         var result = await context.Engagements.Where(e => e.Client!.Title == "Contoso").Take(3).ToListAsync();
 
-        Assert.Equal(3, result.Count);
+        Assert.Equal(["E1", "E2", "E3"], result.Select(e => e.Title));
         Assert.Equal(2, gateway.CamlRequests.Count(r => r.ListId == engagements.Id));
     }
 

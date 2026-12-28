@@ -35,6 +35,33 @@ public sealed class ReusedConnectionTests
         Assert.Equal([Asks, Asks], sharePoint.Sent);
     }
 
+    /// <summary>They are kept for as long as the application signs in with the same provider, though by nothing but that.</summary>
+    [Fact]
+    public async Task A_garbage_collection_takes_no_connection_away_from_the_next_List_Context()
+    {
+        await using var sharePoint = Serving(HttpSharePoint.ForListContexts());
+        await ReadAsync(sharePoint);
+        sharePoint.Sent.Clear();
+
+        GC.Collect();
+        await ReadAsync(sharePoint);
+
+        Assert.Equal([Asks], sharePoint.Sent);
+    }
+
+    /// <summary>Each Site goes by the columns of its own Lists, and those come with the batch that finds the Lists.</summary>
+    [Fact]
+    public async Task Another_Site_of_the_Site_Role_takes_no_more_requests_to_open_than_the_first()
+    {
+        await using var sharePoint = Serving(HttpSharePoint.ForListContexts());
+
+        await ReadAsync(sharePoint);
+        await ReadAsync(sharePoint, site: new Uri("https://contoso.sharepoint.com/sites/another"));
+
+        string[] opening = ["_api/Web", "_api/Site", "_api/$batch", Asks];
+        Assert.Equal([.. opening, .. opening], sharePoint.Sent);
+    }
+
     [Fact]
     public async Task List_Contexts_open_at_the_same_time_have_a_connection_each()
     {
@@ -137,6 +164,25 @@ public sealed class ReusedConnectionTests
         Assert.InRange(sharePoint.Sent.Count, 402, 700); // Most came over a connection that another had opened.
     }
 
+    /// <summary>As in a job of an application that signs in as whoever sends it a web request. It must not go on as the last one who did.</summary>
+    [Fact]
+    public async Task Where_there_is_nobody_to_sign_in_a_query_and_a_save_fail_and_nothing_is_sent()
+    {
+        await using var sharePoint = Serving(HttpSharePoint.ForListContexts());
+        await ReadAndSaveAsync(sharePoint, "Ann");
+        sharePoint.Sent.Clear();
+        sharePoint.User = () => throw new InvalidOperationException("There is no web request.");
+
+        await using var context = sharePoint.CreateListContext();
+        var ofQuery = await Assert.ThrowsAsync<InvalidOperationException>(() => context.Notes.ToListAsync());
+        context.Notes.Add(new Note { Title = "A" });
+        var ofSave = await Assert.ThrowsAsync<SaveChangesException>(() => context.SaveChangesAsync());
+
+        Assert.Equal("There is no web request.", ofQuery.Message);
+        Assert.Equal(ChangeOutcome.NotSent, Assert.Single(ofSave.Changes).Outcome);
+        Assert.Empty(sharePoint.Sent);
+    }
+
     private static async Task ReadAndSaveAsync(HttpSharePoint sharePoint, string name)
     {
         await using var context = sharePoint.CreateListContext();
@@ -187,9 +233,9 @@ public sealed class ReusedConnectionTests
         return sharePoint;
     }
 
-    private static async Task ReadAsync(HttpSharePoint sharePoint, TimeProvider? clock = null)
+    private static async Task ReadAsync(HttpSharePoint sharePoint, TimeProvider? clock = null, Uri? site = null)
     {
-        await using var context = sharePoint.CreateListContext(options => options.UseClock(clock ?? TimeProvider.System));
+        await using var context = sharePoint.CreateListContext(options => options.UseClock(clock ?? TimeProvider.System).BindSiteRole("CustomerSite", site ?? HttpSharePoint.Site));
         var note = Assert.Single(await context.Notes.ToListAsync());
         Assert.Equal((1, "A", 2.5), (note.Id, note.Title, note.Amount));
     }

@@ -1,6 +1,8 @@
 using System.Collections.Concurrent;
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
+using System.Net.Sockets;
 using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.DependencyInjection;
@@ -19,7 +21,7 @@ internal sealed partial class HttpSharePoint : HttpMessageHandler, IAsyncDisposa
 
     private readonly ServiceProvider _services;
 
-    private HttpSharePoint(bool withListContext, Action<IServiceCollection>? register = null)
+    private HttpSharePoint(bool withListContext, Action<IServiceCollection>? register = null, bool isDevelopment = false)
     {
         var services = new ServiceCollection();
         services.AddLogging();
@@ -37,7 +39,7 @@ internal sealed partial class HttpSharePoint : HttpMessageHandler, IAsyncDisposa
 
         services.AddHttpClient(nameof(SharePointRestClient)).ConfigurePrimaryHttpMessageHandler(() => this);
         register?.Invoke(services);
-        _services = services.BuildServiceProvider();
+        _services = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = isDevelopment, ValidateOnBuild = isDevelopment });
         Gateway = new PnPCoreSharePointGateway(_services.GetRequiredService<IPnPContextFactory>, new PnPCoreMetadataScope());
     }
 
@@ -65,6 +67,9 @@ internal sealed partial class HttpSharePoint : HttpMessageHandler, IAsyncDisposa
     /// <summary>What every query finds: items in JSON, as CSOM has them, with a comma between.</summary>
     public string Items { get; set; } = "";
 
+    /// <summary>What every query finds on the pages after the first, each as <see cref="Items"/>.</summary>
+    public IReadOnlyList<string> NextPages { get; set; } = [];
+
     /// <summary>When set, SharePoint refuses every batch as a whole with this status.</summary>
     public HttpStatusCode? RefusesBatches { get; set; }
 
@@ -73,6 +78,9 @@ internal sealed partial class HttpSharePoint : HttpMessageHandler, IAsyncDisposa
 
     /// <summary>When set, a batch is answered with this page instead of by SharePoint, as by a proxy that wants the user to sign in.</summary>
     public string? Page { get; set; }
+
+    /// <summary>How much of an answer arrives, by the URL of its request, from the Site's. It is asked for each, once the request has come.</summary>
+    public Func<string, Arrival> Arrives { get; set; } = _ => Arrival.Whole;
 
     /// <summary>Whether signing in fails from now on, as when a certificate has expired.</summary>
     public bool RefusesSignIn { get; set; }
@@ -95,7 +103,12 @@ internal sealed partial class HttpSharePoint : HttpMessageHandler, IAsyncDisposa
 
     /// <summary>One that no gateway has opened the Site of yet, for List Contexts of the application's.</summary>
     /// <param name="register">Registers what the application has besides PnP.Core and the List Contexts.</param>
-    public static HttpSharePoint ForListContexts(Action<IServiceCollection>? register = null) => new(withListContext: true, register);
+    /// <param name="isDevelopment">Whether .NET finds services with the wrong lifetime, as it does in Development, and by default nowhere else.</param>
+    public static HttpSharePoint ForListContexts(Action<IServiceCollection>? register = null, bool isDevelopment = false) =>
+        new(withListContext: true, register, isDevelopment);
+
+    /// <summary>The application's root service provider.</summary>
+    public IServiceProvider Services => _services;
 
     /// <summary>A List Context as the application gets one, whose Site Role is this Site.</summary>
     public NotesContext CreateListContext(Action<ListContextOptions>? configure = null) =>
@@ -124,16 +137,29 @@ internal sealed partial class HttpSharePoint : HttpMessageHandler, IAsyncDisposa
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
         var path = request.RequestUri!.AbsolutePath;
-        Sent.Enqueue(Uri.UnescapeDataString(path)[(Site.AbsolutePath.Length + 1)..]);
+        var site = new Uri(request.RequestUri, path[..path.IndexOf("/_", StringComparison.Ordinal)]); // Site, unless a test binds another.
+        var url = Uri.UnescapeDataString(path)[(site.AbsolutePath.Length + 1)..];
+        Sent.Enqueue(url);
+        var arrival = Arrives(url);
+        var response = await AnswerAsync(request, site, cancellationToken);
+        if (arrival != Arrival.Whole)
+        {
+            response.Content = new StreamContent(new HalfAnAnswer(await response.Content.ReadAsByteArrayAsync(cancellationToken), arrival));
+        }
+
+        return response;
+    }
+
+    private async Task<HttpResponseMessage> AnswerAsync(HttpRequestMessage request, Uri site, CancellationToken cancellationToken)
+    {
+        var path = request.RequestUri!.AbsolutePath;
         SentAs.Enqueue((
             request.Headers.Authorization?.Parameter,
             request.RequestUri.Host,
             request.Content is { } content ? await content.ReadAsStringAsync(cancellationToken) : ""));
         if (path.EndsWith("/_vti_bin/client.svc/ProcessQuery", StringComparison.Ordinal))
         {
-            // What it answers comes after the number of the query it answers.
-            var number = QueryNumber().Match(await request.Content!.ReadAsStringAsync(cancellationToken)).Groups["number"].Value;
-            return Json($$"""[{"ErrorInfo":null},{{number}},{"_ObjectType_":"SP.ListItemCollection","ListItemCollectionPosition":null,"_Child_Items_":[{{Items}}]}]""");
+            return Json(FoundBy(await request.Content!.ReadAsStringAsync(cancellationToken)));
         }
 
         if (!path.EndsWith("/_api/$batch", StringComparison.Ordinal))
@@ -144,7 +170,7 @@ internal sealed partial class HttpSharePoint : HttpMessageHandler, IAsyncDisposa
             }
 
             return Json(path.EndsWith("/_api/Web", StringComparison.Ordinal)
-                ? $$$$"""{"Id":"22222222-2222-2222-2222-222222222222","Url":"{{{{Site}}}}","RegionalSettings":{"AM":"AM","TimeZone":{"Id":93}}}"""
+                ? $$$$"""{"Id":"22222222-2222-2222-2222-222222222222","Url":"{{{{site}}}}","RegionalSettings":{"AM":"AM","TimeZone":{"Id":93}}}"""
                 : """{"Id":"33333333-3333-3333-3333-333333333333","GroupId":"00000000-0000-0000-0000-000000000000"}""");
         }
 
@@ -185,6 +211,16 @@ internal sealed partial class HttpSharePoint : HttpMessageHandler, IAsyncDisposa
         return response;
     }
 
+    /// <summary>What a query finds on the page it asks for, after the number of the query, as CSOM has it.</summary>
+    private string FoundBy(string query)
+    {
+        var number = QueryNumber().Match(query).Groups["number"].Value;
+        var page = NextPage().Match(query) is { Success: true } next ? int.Parse(next.Groups["page"].ValueSpan, CultureInfo.InvariantCulture) : 0;
+        var items = page == 0 ? Items : NextPages[page - 1];
+        var position = page < NextPages.Count ? $$"""{"_ObjectType_":"SP.ListItemCollectionPosition","PagingInfo":"Paged=TRUE&p_ID={{page + 1}}"}""" : "null";
+        return $$"""[{"ErrorInfo":null},{{number}},{"_ObjectType_":"SP.ListItemCollection","ListItemCollectionPosition":{{position}},"_Child_Items_":[{{items}}]}]""";
+    }
+
     private static HttpResponseMessage Json(string json) =>
         new(HttpStatusCode.OK) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
 
@@ -208,6 +244,10 @@ internal sealed partial class HttpSharePoint : HttpMessageHandler, IAsyncDisposa
     [GeneratedRegex("<Query Id=\"(?<number>[0-9]+)\"")]
     private static partial Regex QueryNumber();
 
+    /// <summary>The place that a query goes on from, as an earlier page has given it.</summary>
+    [GeneratedRegex("Paged=TRUE&amp;p_ID=(?<page>[0-9]+)")]
+    private static partial Regex NextPage();
+
     public async ValueTask DisposeAsync() => await _services.DisposeAsync();
 
     protected override void Dispose(bool disposing)
@@ -222,6 +262,26 @@ internal sealed partial class HttpSharePoint : HttpMessageHandler, IAsyncDisposa
     /// <param name="Body">Its body.</param>
     public sealed record BatchedRequest(string Method, string Url, IReadOnlyList<string> IfMatch, string Body);
 
+    /// <summary>The first half of an answer, and then what happens to the rest. Like a connection, it waits no longer than the token that it is read with.</summary>
+    private sealed class HalfAnAnswer(byte[] whole, Arrival arrival) : MemoryStream(whole, 0, whole.Length / 2, writable: false)
+    {
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            if (Position < Length)
+            {
+                return await base.ReadAsync(buffer, cancellationToken);
+            }
+
+            if (arrival == Arrival.BreaksOff)
+            {
+                throw new IOException("The connection was reset.", new SocketException((int)SocketError.ConnectionReset));
+            }
+
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+            return 0;
+        }
+    }
+
     private sealed class SignedIn(HttpSharePoint sharePoint) : IAuthenticationProvider
     {
         public async Task AuthenticateRequestAsync(Uri resource, HttpRequestMessage request) =>
@@ -232,4 +292,16 @@ internal sealed partial class HttpSharePoint : HttpMessageHandler, IAsyncDisposa
         public Task<string> GetAccessTokenAsync(Uri resource) =>
             sharePoint.RefusesSignIn ? throw new InvalidOperationException("The certificate has expired.") : Task.FromResult(sharePoint.User());
     }
+}
+
+/// <summary>How much of an answer arrives.</summary>
+public enum Arrival
+{
+    Whole,
+
+    /// <summary>Half of it, and then nothing more, though the connection stays open: as when a firewall drops it without a word.</summary>
+    Stalls,
+
+    /// <summary>Half of it, and then the connection is reset.</summary>
+    BreaksOff,
 }

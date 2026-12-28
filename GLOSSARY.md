@@ -39,7 +39,7 @@ A Relationship backed by a SharePoint lookup column. Both Lists are on the same 
 _Avoid_: Lookup join
 
 **Logical Relationship**:
-A Relationship declared only in the model, by matching a column value on one List to a unique column value on another. It needs no lookup column and may span Sites.
+A Relationship declared only in the model, by matching a column value on one List to a unique column value on another. It needs no lookup column and may span Sites. Two texts match if SharePoint takes them for one: it disregards case and spaces at the end, and does not tell `æ` from `ae`, or `ß` from `ss`.
 _Avoid_: Virtual relationship, soft key, cross-site lookup
 
 **Referencing List**:
@@ -81,7 +81,7 @@ The strategy chosen for one query: which Relationships become Server Joins, whic
 _Avoid_: Execution plan, query strategy
 
 **Optional Column**:
-A mapped column that some of the Sites filling a Site Role may lack, usually because it was added to the Lists after they were provisioned. Marked in the model; every other mapped column must exist on every Site. A query reads it as empty where it is lacking, and `HasColumnAsync` tells the two apart.
+A mapped column that some of the Sites filling a Site Role may lack, usually because it was added to the Lists after they were provisioned. Marked in the model; every other mapped column must exist on every Site, and a query is refused where it does not. A query reads an Optional Column as empty where it is lacking, and `HasColumnAsync` tells the two apart.
 _Avoid_: Nullable column (whether an item has a value is another matter), missing column
 
 **Read-Only Column**:
@@ -129,5 +129,5 @@ _Avoid_: Soft delete
 ## Scaffolding
 
 **Scaffold**:
-To generate the Entities and the List Context as C# from Lists that already exist, with `dotnet listcontext scaffold`. It only reads from SharePoint. What it leaves out, or what the generated model cannot do, it reports as a warning; it never guesses silently.
+To generate the Entities and the List Context as C# from Lists that already exist, with `dotnet listcontext scaffold`. It only reads from SharePoint. What it leaves out, or what the generated model cannot do, it reports as a warning; it never guesses silently. Done again, it keeps the names that the files it replaces have for a List or a column.
 _Avoid_: Reverse engineer, import, generate (when the whole step is meant)

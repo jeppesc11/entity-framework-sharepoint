@@ -5,7 +5,9 @@ namespace SharePoint.Lists;
 /// <summary>
 /// Work several callers need and that is done once. It starts when the first of them waits for it and belongs to none of them,
 /// so a caller that is cancelled only stops waiting. Work that fails takes itself out of where it is kept before anyone sees it
-/// fail, so a failure is never kept: the next caller starts the work again.
+/// fail, so a failure is never kept: the next caller starts the work again. It runs in the flow of the one it was made for, though
+/// another may be quicker to start it: the application may tell by an <see cref="AsyncLocal{T}"/> whom it signs in, as by ASP.NET
+/// Core's <c>IHttpContextAccessor</c>.
 /// </summary>
 /// <remarks>
 /// Whoever keeps one waits for it at once, and looks before that whether it is cancelled already. None is then kept that nobody has
@@ -18,8 +20,11 @@ internal sealed class SharedTask<T>
 
     /// <param name="start">Does the work. It is given this instance, to tell what is kept for it from what has replaced it.</param>
     /// <param name="forget">Takes this instance out of where it is kept, unless something else has replaced it there.</param>
-    public SharedTask(Func<SharedTask<T>, Task<T>> start, Action<SharedTask<T>> forget) =>
-        _work = new Lazy<Task<T>>(() => Observed(RunAsync(start, forget)));
+    public SharedTask(Func<SharedTask<T>, Task<T>> start, Action<SharedTask<T>> forget)
+    {
+        var flow = ExecutionContext.Capture();
+        _work = new Lazy<Task<T>>(() => Observed(RunAsync(flow, start, forget)));
+    }
 
     /// <summary>Work that is done already.</summary>
     /// <param name="result">What it gave.</param>
@@ -60,8 +65,13 @@ internal sealed class SharedTask<T>
             TaskScheduler.Default);
     }
 
-    private async Task<T> RunAsync(Func<SharedTask<T>, Task<T>> start, Action<SharedTask<T>> forget)
+    private async Task<T> RunAsync(ExecutionContext? flow, Func<SharedTask<T>, Task<T>> start, Action<SharedTask<T>> forget)
     {
+        if (flow is not null)
+        {
+            ExecutionContext.Restore(flow); // In here only: whoever calls an async method has their own back when it returns.
+        }
+
         try
         {
             return await start(this).ConfigureAwait(false);

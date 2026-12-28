@@ -1,10 +1,14 @@
 using System.Globalization;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace SharePoint.Lists.Scaffolding;
 
-/// <summary>Writes the file of the List Context: a <c>ListSet</c> and the mapping of every Entity, and the Sites their Lists are on.</summary>
-internal static class ListContextFile
+/// <summary>
+/// Writes the file of the List Context: a <c>ListSet</c> and the mapping of every Entity, and the Sites their Lists are on. Reads what the names stand for in one that
+/// was written earlier.
+/// </summary>
+internal static partial class ListContextFile
 {
     public static string Write(IReadOnlyList<ScaffoldedEntity> entities, ScaffoldOptions options)
     {
@@ -66,6 +70,51 @@ internal static class ListContextFile
             """);
         return code.ToString().ReplaceLineEndings("\n");
     }
+
+    /// <summary>
+    /// The Entities in a file that <see cref="Write"/> wrote, in this version or an earlier one; none in any other file. If the form of the file is ever changed, this
+    /// must go on reading the old one, or names change without a word when Lists are scaffolded again.
+    /// </summary>
+    public static IReadOnlyList<EarlierEntity> Read(string file)
+    {
+        var context = Class().Match(file).Groups["name"].Value;
+        var sets = Set().Matches(file).ToLookup(set => set.Groups["entity"].Value, set => set.Groups["name"].Value);
+        return Mapping().Matches(file)
+            .Where(mapping => sets.Contains(mapping.Groups["entity"].Value))
+            .Select(mapping => EntityOf(mapping, context, sets[mapping.Groups["entity"].Value].First()))
+            .ToList();
+    }
+
+    private static EarlierEntity EntityOf(Match mapping, string context, string set)
+    {
+        return new EarlierEntity(context, mapping.Groups["entity"].Value, set, TextsOf("siteRole").Single(), TextsOf("list").Single(),
+        [
+            .. NamesOf("property").Zip(TextsOf("column"), (name, column) => new EarlierProperty(name, column, HoldsIds: false)),
+            .. NamesOf("navigation").Zip(TextsOf("lookup"), (name, column) => new EarlierProperty(name, column, HoldsIds: false)),
+            .. NamesOf("ids").Zip(TextsOf("lookup"), (name, column) => new EarlierProperty(name, column, HoldsIds: true)),
+        ]);
+
+        IEnumerable<string> NamesOf(string group) => mapping.Groups[group].Captures.Select(capture => capture.Value);
+
+        IEnumerable<string> TextsOf(string group) => NamesOf(group).Select(CSharpText.TextOf);
+    }
+
+    [GeneratedRegex($@"^public partial class (?<name>{CSharpText.NamePattern})\(ListContextOptions ", RegexOptions.Multiline | RegexOptions.CultureInvariant)]
+    private static partial Regex Class();
+
+    [GeneratedRegex($@"^\s*public ListSet<(?<entity>{CSharpText.NamePattern})> (?<name>{CSharpText.NamePattern}) ", RegexOptions.Multiline | RegexOptions.CultureInvariant)]
+    private static partial Regex Set();
+
+    /// <summary>What <see cref="AppendMapping"/> writes. A line that says anything else is passed over, since another version may have written it.</summary>
+    [GeneratedRegex(
+        $@"^\s*model\.Entity<(?<entity>{CSharpText.NamePattern})>\(\)" +
+        $@"\s*\.ToList\((?<list>{CSharpText.LiteralPattern})\)" +
+        $@"\s*\.InSiteRole\((?<siteRole>{CSharpText.LiteralPattern})\)" +
+        $@"(\s*\.(HasColumnName\(e => e\.(?<property>{CSharpText.NamePattern}), (?<column>{CSharpText.LiteralPattern})\)" +
+        $@"|Has(One|Many)\(e => e\.(?<navigation>{CSharpText.NamePattern})\)\.ViaLookup\((?<lookup>{CSharpText.LiteralPattern}), e => e\.(?<ids>{CSharpText.NamePattern})\)" +
+        @"|[^\r\n]+))*",
+        RegexOptions.Multiline | RegexOptions.CultureInvariant | RegexOptions.ExplicitCapture)]
+    private static partial Regex Mapping();
 
     /// <summary>
     /// Appends the method that binds each Site Role to the Site its Lists were read from, so that the List Context works as it is, as

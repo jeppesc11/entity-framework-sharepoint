@@ -2,7 +2,8 @@ namespace SharePoint.Lists;
 
 /// <summary>
 /// Creates List Contexts registered with <c>AddListContext</c>: fixed Site Roles (e.g. Hub) come from the registration
-/// and its configuration, varying ones (e.g. CustomerSite) are bound per List Context.
+/// and its configuration, varying ones (e.g. CustomerSite) are bound per List Context. It is a singleton, unless it is registered
+/// with another lifetime.
 /// </summary>
 /// <typeparam name="TContext">The List Context.</typeparam>
 public interface IListContextFactory<out TContext>
