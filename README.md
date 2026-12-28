@@ -50,30 +50,32 @@ dotnet tool install --global SharePoint.ListContext.Tool
 The tool has you sign in in the browser, through [an app registration](docs/sign-in.md#in-the-browser) of your own, which an administrator may have to consent to. One that you
 have for PnP PowerShell will do. Put its client id in the environment variable `ENTRAID_APP_ID`.
 
-Then let it write a class for each List on a Site, and a context. `Sales` is what the model calls the Site, so the context is `SalesContext`:
+Then let it write a class for each List on a Site, and a context. `Sales` is what the model calls the Site, so the context is `SalesContext`.
+To take only the Lists you need, and name their classes, add `--list Lists/Orders=Order` for each.
 
 ```sh
 dotnet listcontext scaffold --site Sales=https://contoso.sharepoint.com/sites/sales-denmark --namespace Contoso.Sales --output Model
 ```
 
-To take only the Lists you need, and name their classes, add `--list Lists/Orders=Order` for each.
-
 Register the context, and say how to sign in. On a server, that is [with a certificate](docs/sign-in.md#with-a-certificate). This opens the browser, and is for your own machine:
 
 ```csharp
+using Contoso.Sales;
+using PnP.Core.Auth;
+using SharePoint.Lists;
+
 builder.Services.AddPnPCore(options =>
 {
     options.DefaultAuthenticationProvider = new InteractiveAuthenticationProvider(
         clientId: Environment.GetEnvironmentVariable("ENTRAID_APP_ID"),
-        tenantId: "contoso.onmicrosoft.com",
-        redirectUri: new Uri("http://localhost"));
+        tenantId: "contoso.onmicrosoft.com", redirectUri: new Uri("http://localhost"));
     options.HttpRequests.UserAgent = "NONISV|Contoso|Sales/1.0"; // Tells SharePoint which application this is.
     options.DisableTelemetry = true; // Otherwise PnP.Core, up to 1.19, sends usage data with your tenant's id to its makers.
 });
 builder.Services.AddListContext<SalesContext>();
 ```
 
-Then inject `SalesContext`, and use it as above. [The Playground](samples/SharePoint.ListContext.Playground/README.md) makes Lists on your tenant to try it on, and has examples.
+With the same `using` lines, inject `SalesContext` and use it as above. [The Playground](samples/SharePoint.ListContext.Playground/README.md) has examples and Lists to try them on.
 
 ## Documentation
 

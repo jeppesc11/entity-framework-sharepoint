@@ -149,22 +149,8 @@ public sealed class GuideTests(CrossSites sites, ITestOutputHelper log) : IDispo
 
         var (files, _) = await ScaffoldAsync(
             $"dotnet listcontext scaffold --site Sales={sites.Customer1} --list Lists/Products=Product --context SalesContext --namespace Contoso.Sales --output Model");
-        var assembly = GeneratedAssembly.Compile(files, $$"""
-            using System.Linq;
-            using System.Threading.Tasks;
-            using Contoso.Sales;
-            using PnP.Core.Model.SharePoint;
-            using SharePoint.Lists;
-
-            internal static class Program
-            {
-                public static async Task<object> RunAsync(SalesContext context)
-                {
-                    {{Guides.FieldValues}}
-                    return new object[] { products, await context.Products.ToListAsync() };
-                }
-            }
-            """);
+        var assembly = GeneratedAssembly.Compile(
+            files, GuideSamples.AsProgram($"{Guides.FieldValues}\nreturn new object[] {{ products, await context.Products.ToListAsync() }};"));
         var contextType = assembly.Type("Contoso.Sales.SalesContext");
         await using var sales = new Tenant(log, services => ScaffoldTests.AddListContext(services, contextType, []));
         await using var scope = sales.Scope();
