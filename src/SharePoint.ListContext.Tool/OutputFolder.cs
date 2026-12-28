@@ -9,6 +9,9 @@ namespace SharePoint.Lists.Tool;
 /// </summary>
 internal static class OutputFolder
 {
+    /// <summary>The size of the buffer of a file that is written. With one, a full disk would be noticed only when the file is closed, and once more every time that is tried.</summary>
+    private const int Unbuffered = 0;
+
     /// <summary>The C# files in the folder, whoever wrote them; none if there is no such folder.</summary>
     /// <param name="folder">The folder.</param>
     /// <exception cref="ScaffoldingException">One cannot be read, so it is not known which names it has.</exception>
@@ -152,7 +155,7 @@ internal static class OutputFolder
         {
             try
             {
-                target.Existing = new FileStream(target.Path, FileMode.Open, FileAccess.ReadWrite, FileShare.Read);
+                target.Existing = new FileStream(target.Path, FileMode.Open, FileAccess.ReadWrite, FileShare.Read, Unbuffered);
                 if (!IsGenerated(target.Existing))
                 {
                     refused.Add(target.Path);
@@ -177,21 +180,22 @@ internal static class OutputFolder
     }
 
     /// <summary>
-    /// Writes the files, new ones first: creating one fails if a file has turned up in its place, and then nothing is
-    /// replaced yet.
+    /// Writes the files, new ones first, and those all or none: creating one fails if its name is too long, or a file has turned up in its place, and then nothing is replaced yet, and
+    /// no class is left behind that no List Context has.
     /// </summary>
     private static void WriteAll(string folder, IReadOnlyList<(Target Target, byte[] Content)> files)
     {
-        var written = new List<string>();
-        foreach (var (target, content) in files.OrderBy(f => f.Target.Existing is not null))
+        Create(folder, [.. files.Where(f => f.Target.Existing is null).Select(f => (f.Target.Path, f.Content))]);
+        var written = files.Where(f => f.Target.Existing is null).Select(f => f.Target.Path).ToList();
+        foreach (var (target, content) in files)
         {
-            var opened = false;
+            if (target.Existing is not { } file)
+            {
+                continue;
+            }
+
             try
             {
-                Directory.CreateDirectory(folder);
-                using var file = target.Existing ?? new FileStream(target.Path, FileMode.CreateNew, FileAccess.Write, FileShare.Read);
-                opened = true;
-
                 // Written over what is there and cut off last, so a file only partly replaced still starts with the header.
                 file.Position = 0;
                 file.Write(content);
@@ -199,27 +203,48 @@ internal static class OutputFolder
             }
             catch (Exception failure)
             {
-                throw WriteFailed(target.Path, opened, written, failure);
+                var others = written.Count == 0 ? "No other file was written." : $"Before that, these files were written: {string.Join(", ", written)}.";
+                throw new ScaffoldingException($"Writing {target.Path} failed, so it may be incomplete: {failure.Message} {others}", failure);
             }
 
             written.Add(target.Path);
         }
     }
 
-    /// <summary>The error for a file that could not be written, saying what the folder is left with.</summary>
-    /// <param name="path">The file.</param>
-    /// <param name="opened">Whether it was opened, so that it may be written in part.</param>
-    /// <param name="written">The files written before it.</param>
-    /// <param name="failure">What went wrong.</param>
-    private static ScaffoldingException WriteFailed(string path, bool opened, IReadOnlyList<string> written, Exception failure)
+    /// <summary>Creates files, each only if there is none of its name. All are open until the last is written, so what is deleted if that fails is what was created here.</summary>
+    private static void Create(string folder, IReadOnlyList<(string Path, byte[] Content)> files)
     {
-        var problem = (opened ? $"Writing {path} failed, so it may be incomplete" : $"{path} could not be created") + $": {failure.Message}";
-        if (written.Count > 0)
+        var created = new List<FileStream>();
+        var path = folder;
+        try
         {
-            return new ScaffoldingException($"{problem} Before that, these files were written: {string.Join(", ", written)}.", failure);
-        }
+            Directory.CreateDirectory(folder);
+            foreach (var file in files)
+            {
+                path = file.Path;
+                created.Add(new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.Read, Unbuffered));
+            }
 
-        return new ScaffoldingException(opened ? $"{problem} No other file was written." : $"Nothing was written: {problem}", failure);
+            foreach (var (file, (_, content)) in created.Zip(files))
+            {
+                path = file.Name;
+                file.Write(content);
+            }
+        }
+        catch (Exception failure)
+        {
+            foreach (var file in created)
+            {
+                file.Dispose();
+                File.Delete(file.Name);
+            }
+
+            throw new ScaffoldingException($"Nothing was written: {path} could not be created: {failure.Message}", failure);
+        }
+        finally
+        {
+            created.ForEach(file => file.Dispose());
+        }
     }
 
     /// <summary>The files in the folder that the tool generated before, and not now.</summary>

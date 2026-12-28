@@ -1,3 +1,6 @@
+using System.Diagnostics;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text.RegularExpressions;
 using PnP.Core.Model.SharePoint;
 using SharePoint.Lists.Gateway;
@@ -1163,6 +1166,110 @@ public sealed class KeptNamesTests : IDisposable
 
         Assert.Equal(1, await RunAsync(["--site", SalesSite], force: true, error));
         Assert.StartsWith("error: Nothing was written, since git left a conflict in Orders.cs, ", Assert.Single(Lines(error)));
+    }
+
+    /// <summary>Half of the old files and half of the new ones would not build, so the new files are written first.</summary>
+    [Fact]
+    public async Task Nothing_is_replaced_if_a_new_file_cannot_be_written()
+    {
+        var orders = _sites.Add(Sales, "Lists/Orders");
+        await ScaffoldAsync("--site", SalesSite);
+        var before = Files();
+        orders.Add(new ColumnSchema("Stage", "Stage", "Text"));
+        _sites.Add(Sales, "Lists/Customers");
+        var error = new StringWriter();
+
+        AllowNewFiles(false);
+        try
+        {
+            Assert.Equal(1, await RunAsync(["--site", SalesSite], force: true, error));
+        }
+        finally
+        {
+            AllowNewFiles(true);
+        }
+
+        Assert.StartsWith($"error: Nothing was written: {PathOf("Customers.cs")} could not be created: ", Assert.Single(Lines(error)));
+        Assert.Equal(before, Files());
+    }
+
+    /// <summary>Says whether anybody can make a file in the folder. Those that are there can be written either way.</summary>
+    private void AllowNewFiles(bool allowed)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            File.SetUnixFileMode(_folder, UnixFileMode.UserRead | UnixFileMode.UserExecute | (allowed ? UnixFileMode.UserWrite : UnixFileMode.None));
+            return;
+        }
+
+        var folder = new DirectoryInfo(_folder);
+        var access = folder.GetAccessControl();
+        var rule = new FileSystemAccessRule(WindowsIdentity.GetCurrent().User!, FileSystemRights.CreateFiles, AccessControlType.Deny);
+        if (allowed)
+        {
+            access.RemoveAccessRule(rule);
+        }
+        else
+        {
+            access.AddAccessRule(rule);
+        }
+
+        folder.SetAccessControl(access);
+    }
+
+    /// <summary>
+    /// An editor may write into the file that is there, at an unlucky moment. As long as the tool has the file open nobody can, so what was checked is what is replaced. The first file
+    /// is open while a hundred others are checked, so some of the many tries come in between. Only Windows keeps others out of an open file.
+    /// </summary>
+    [Fact]
+    public async Task What_the_developer_writes_into_a_generated_file_while_the_tool_runs_is_never_overwritten()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        foreach (var number in Enumerable.Range(1, 100))
+        {
+            _sites.Add(Sales, $"Lists/Orders{number}");
+        }
+
+        for (var i = 0; i < 40; i++)
+        {
+            File.Delete(PathOf("Orders1.cs"));
+            _sites.Reading = () => { };
+            await ScaffoldAsync("--site", SalesSite);
+            var developer = Task.FromResult(false);
+            _sites.Reading = () => developer = Task.Run(() => Written(after: TimeSpan.FromMilliseconds(i)));
+
+            await RunAsync(["--site", SalesSite], force: true, new StringWriter());
+
+            if (await developer)
+            {
+                Assert.Equal("mine", await File.ReadAllTextAsync(PathOf("Orders1.cs")));
+            }
+        }
+
+        bool Written(TimeSpan after)
+        {
+            for (var clock = Stopwatch.StartNew(); clock.Elapsed < after;)
+            {
+                Thread.SpinWait(10);
+            }
+
+            try
+            {
+                // Open to others, as many editors have it: it is the tool that has to keep them out.
+                using var file = new FileStream(PathOf("Orders1.cs"), FileMode.Open, FileAccess.Write, FileShare.ReadWrite);
+                file.SetLength(0);
+                file.Write("mine"u8);
+                return true;
+            }
+            catch (IOException)
+            {
+                return false;
+            }
+        }
     }
 
     /// <summary>Signing in and reading the Lists can take minutes, in which git may bring the files of a colleague.</summary>
