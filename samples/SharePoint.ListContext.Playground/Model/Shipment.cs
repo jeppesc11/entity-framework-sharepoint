@@ -21,6 +21,6 @@ public partial class Shipment
     /// <summary>Orders: the items' ids, which are what is saved.</summary>
     public IReadOnlyList<int>? OrdersIds { get; set; }
 
-    /// <summary>Orders: the items themselves, which <c>Include</c> fills. They are fetched separately, since SharePoint cannot join through a lookup with several values.</summary>
+    /// <summary>Orders: the items themselves, which <c>Include</c> fills. They are fetched separately, since SharePoint cannot join through a lookup with several values. Filtering on any column of theirs but the id takes one more request.</summary>
     public IReadOnlyList<Order>? Orders { get; set; }
 }

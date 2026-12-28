@@ -202,7 +202,7 @@ public sealed class LookupTests
                 /// <summary>Buyers: the items' ids, which are what is saved.</summary>
                 public IReadOnlyList<int>? BuyersIds { get; set; }
 
-                /// <summary>Buyers: the items themselves, which <c>Include</c> fills. They are fetched separately, since SharePoint cannot join through a lookup with several values.</summary>
+                /// <summary>Buyers: the items themselves, which <c>Include</c> fills. They are fetched separately, since SharePoint cannot join through a lookup with several values. Filtering on any column of theirs but the id takes one more request.</summary>
                 public IReadOnlyList<Customer>? Buyers { get; set; }
             }
 
@@ -278,6 +278,103 @@ public sealed class LookupTests
         }
     }
 
+    /// <summary>As with what a join brings: the comments are held against the requests that the library plans, for every type of column that is scaffolded.</summary>
+    [Theory]
+    [InlineData("Text", "Value == \"New\"", false)]
+    [InlineData("Text", "Value!.Contains(\"New\")", false)]
+    [InlineData("Note", "Value!.Contains(\"New\")", true)]
+    [InlineData("Choice", "Value == \"New\"", true)]
+    [InlineData("MultiChoice", "Value!.Contains(\"New\")", true)]
+    [InlineData("Number", "Value == 1", true)]
+    [InlineData("Currency", "Value == 1", true)]
+    [InlineData("Integer", "Value == 1", true)]
+    [InlineData("Boolean", "Value == true", true)]
+    [InlineData("ModStat", "ModerationStatus == 0", true)]
+    [InlineData("DateTime", "Value == null", true)]
+    [InlineData("User", "Value == 1", true)]
+    [InlineData("UserMulti", "Value!.Contains(1)", true)]
+    [InlineData("URL", "Value == null", true)]
+    [InlineData("TaxonomyFieldType", "Value == null", true)]
+    [InlineData("TaxonomyFieldTypeMulti", "Value!.Any()", true)]
+    [InlineData("Lookup", "Value == null", true)]
+    [InlineData("LookupMulti", "Value!.Any()", true)]
+    [InlineData("Calculated", "Value == 1", true, "Number")]
+    public async Task A_property_s_comment_tells_of_the_request_that_a_filter_on_it_takes_through_a_lookup(
+        string columnType, string condition, bool takesOneMore, string? resultType = null)
+    {
+        var column = new ColumnSchema(columnType == "ModStat" ? ColumnSchema.ApprovalStatus : "Value", "Value", columnType) { ResultType = resultType };
+
+        var (steps, customer) = await FilteredThroughLookupAsync(column, condition);
+
+        Assert.Equal(takesOneMore ? "ReverseWalk, Query" : "Query", steps);
+        Assert.Equal(takesOneMore ? "Value: through a lookup, filtering on this takes one more request." : "Value", SummaryOf(customer, condition.Split(' ', '!')[0]));
+    }
+
+    [Theory]
+    [InlineData("Value == \"New\"", false)]
+    [InlineData("Value != null", false)]
+    [InlineData("Value!.Contains(\"New\")", true)]
+    [InlineData("Value!.StartsWith(\"New\")", true)]
+    public async Task The_comment_of_a_calculated_text_tells_that_only_a_filter_on_a_part_of_it_takes_one_more_request(string condition, bool takesOneMore)
+    {
+        var (steps, customer) = await FilteredThroughLookupAsync(new ColumnSchema("Value", "Value", "Calculated") { ResultType = "Text" }, condition);
+
+        Assert.Equal(takesOneMore ? "ReverseWalk, Query" : "Query", steps);
+        Assert.Equal(
+            "Value: through a lookup, filtering on a part of this, with <c>Contains</c> or <c>StartsWith</c>, takes one more request.", SummaryOf(customer, "Value"));
+    }
+
+    [Theory]
+    [InlineData("Lookup", "RegionId == 1", "Region: the item's id, which is what is saved; through a lookup, filtering on this takes one more request.")]
+    [InlineData("LookupMulti", "RegionIds!.Contains(1)", "Region: the items' ids, which are what is saved; through a lookup, filtering on this takes one more request.")]
+    public async Task The_ids_of_a_lookup_that_is_followed_itself_have_the_comment_too(string columnType, string condition, string summary)
+    {
+        // It leads to the List itself, so that the class that has it is one that a lookup leads to.
+        var (steps, customer) = await FilteredThroughLookupAsync(new ColumnSchema("Region", "Region", columnType) { LookupList = Customers.Schema.Id }, condition);
+
+        Assert.Equal("ReverseWalk, Query", steps);
+        Assert.Equal(summary, SummaryOf(customer, condition.Split(' ', '!')[0]));
+        Assert.DoesNotContain("through a lookup, ", SummaryOf(customer, "Region"));
+    }
+
+    [Theory]
+    [InlineData("Any()", false)]
+    [InlineData("Any(c => c.Id == 1)", false)]
+    [InlineData("Any(c => c.Title == \"New\")", true)]
+    [InlineData("Any(c => c.Stage == \"New\")", true)]
+    public async Task The_comment_of_a_lookup_with_several_values_tells_it_of_every_column_and_those_of_the_class_that_it_leads_to_do_not(string condition, bool takesOneMore)
+    {
+        var customers = Customers with { Schema = Customers.Schema with { Columns = [new("Title", "Title", "Text"), new("Stage", "Stage", "Choice")] } };
+        var orders = Orders(new("Stage", "Stage", "Choice"), new("Buyers", "Buyers", "LookupMulti") { LookupList = customers.Schema.Id });
+        var files = CodeGenerator.Generate([orders, customers], Options).Files;
+
+        Assert.Equal(takesOneMore ? "ReverseWalk, Query" : "Query", await StepsOfAsync([orders, customers], files, $"o => o.Buyers!.{condition}"));
+        Assert.EndsWith(" Filtering on any column of theirs but the id takes one more request.", SummaryOf(files[0], "Buyers"));
+        Assert.Equal(["Stage", "Stage"], [SummaryOf(files[0], "Stage"), SummaryOf(files[1], "Stage")]);
+    }
+
+    /// <summary>What docs/scaffolding.md says of a line of text that somebody makes a choice after the Lists were scaffolded.</summary>
+    [Fact]
+    public async Task ValidateModelAsync_passes_where_a_text_became_a_choice_though_a_filter_through_a_lookup_takes_one_more_request_or_is_refused()
+    {
+        const string joined = "o => o.Customer!.City == \"Aarhus\" && o.Title == \"Chairs\"", either = "o => o.Customer!.City == \"Aarhus\" || o.Title == \"Chairs\"";
+        var asText = Customers with { Schema = Customers.Schema with { Columns = [new("City", "City", "Text")] } };
+        var asChoice = asText with { Schema = asText.Schema with { Columns = [new("City", "City", "Choice")] } };
+        var orders = Orders(new("Title", "Title", "Text"), new("Customer", "Customer", "Lookup") { LookupList = asText.Schema.Id });
+        var files = CodeGenerator.Generate([orders, asText], Options).Files;
+        var gateway = new FakeSharePointGateway();
+        gateway.AddList(Site, orders.Schema);
+        gateway.AddList(Site, asChoice.Schema);
+        await using var context = ContextOn(gateway, GeneratedAssembly.Compile(files));
+
+        await context.ValidateModelAsync();
+
+        Assert.Equal("Query", await StepsOfAsync([orders, asText], files, joined));
+        Assert.Equal("Query", await StepsOfAsync([orders, asText], files, either));
+        Assert.Equal("ReverseWalk, Query", await StepsOfAsync([orders, asChoice], files, joined));
+        await Assert.ThrowsAsync<NotSupportedException>(() => StepsOfAsync([orders, asChoice], files, either));
+    }
+
     [Fact]
     public void A_lookup_to_a_List_that_is_not_scaffolded_is_a_field_value_and_the_warning_names_the_List_to_add()
     {
@@ -310,6 +407,50 @@ public sealed class LookupTests
                 $"Order.Elsewhere is a field value and no navigation, since its List was not found on the Site in Site Role CustomerSite: it is on another Site, was deleted, or you have no access to it. All that is known of it is its id, {elsewhere}.",
             ],
             code.Warnings);
+    }
+
+    /// <summary>The steps of a query for the orders whose customer meets a condition, and the customer's file.</summary>
+    /// <param name="column">A column of the customers, beside their title.</param>
+    /// <param name="condition">The condition, as it goes on from the customer.</param>
+    private static async Task<(string Steps, ScaffoldedFile Customer)> FilteredThroughLookupAsync(ColumnSchema column, string condition)
+    {
+        var customers = Customers with { Schema = Customers.Schema with { Columns = [new("Title", "Title", "Text"), column], RequiresApproval = column.IsApprovalStatus } };
+        var orders = Orders(new ColumnSchema("Customer", "Customer", "Lookup") { LookupList = customers.Schema.Id });
+        var files = CodeGenerator.Generate([orders, customers], Options).Files;
+        return (await StepsOfAsync([orders, customers], files, $"o => o.Customer!.{condition}"), files[1]);
+    }
+
+    /// <summary>The steps of a query for orders that meet a condition.</summary>
+    private static async Task<string> StepsOfAsync(IReadOnlyList<SelectedList> lists, IReadOnlyList<ScaffoldedFile> files, string condition)
+    {
+        var gateway = new FakeSharePointGateway();
+        foreach (var list in lists)
+        {
+            gateway.AddList(Site, list.Schema);
+        }
+
+        var assembly = GeneratedAssembly.Compile(files, $$"""
+            using System.Linq;
+            using System.Threading.Tasks;
+            using Contoso.Portal;
+            using SharePoint.Lists;
+
+            internal static class Program
+            {
+                public static async Task<object> RunAsync(PortalContext context) =>
+                    string.Join(", ", (await context.Orders.Where({{condition}}).ToQueryPlanAsync()).Steps.Select(step => step.Kind));
+            }
+            """);
+        await using var context = ContextOn(gateway, assembly);
+        return (string)await assembly.RunAsync(context);
+    }
+
+    /// <summary>The summary that a property has in a file.</summary>
+    private static string SummaryOf(ScaffoldedFile file, string property)
+    {
+        var lines = file.Content.Split('\n');
+        var summary = lines.Take(Array.FindIndex(lines, line => line.EndsWith($" {property} {{ get; set; }}", StringComparison.Ordinal))).Last(line => line.Contains("<summary>"));
+        return summary.Trim().Replace("/// <summary>", "").Replace("</summary>", "");
     }
 
     private static SelectedList Orders(params ColumnSchema[] columns) =>

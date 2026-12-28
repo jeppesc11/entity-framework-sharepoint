@@ -27,17 +27,19 @@ internal static partial class EntityFile
                 public int Id { get; set; }
 
             """);
+        var isLookedUp = entities.Any(e => e.Properties.Any(p => p.Ids is not null && !ColumnTypes.IsMultiValueLookup(p.Column) && e.List.PointsAt(entity.List, p.Column)));
         foreach (var property in entity.Properties)
         {
+            var filtered = isLookedUp ? FilteredThroughLookup(property.Column) : null;
             var column = CSharpText.Comment(property.Column.DisplayName);
             if (property.Ids is not { } ids)
             {
-                Append(column, property.Type, property.Name);
+                Append(filtered is null ? column : $"{column}: {filtered}.", property.Type, property.Name);
                 continue;
             }
 
             var saved = ColumnTypes.IsMultiValueLookup(property.Column) ? "the items' ids, which are what is saved" : "the item's id, which is what is saved";
-            Append($"{column}: {saved}.", ids.Type, ids.Name);
+            Append($"{column}: {saved}{(filtered is null ? "" : $"; {filtered}")}.", ids.Type, ids.Name);
             Append($"{column}: {Included(property.Column, entities.First(e => entity.List.PointsAt(e.List, property.Column)))}", property.Type, property.Name);
 
             void Append(string summary, PropertyType type, string name) =>
@@ -67,7 +69,7 @@ internal static partial class EntityFile
     private static partial Regex Property();
 
     /// <summary>
-    /// What a navigation holds, and what <c>Include</c> comes to there. Whether SharePoint joins the item or the library fetches it separately makes no
+    /// What a navigation holds, and what <c>Include</c> comes to there, and a filter if it holds several items. Whether SharePoint joins the item or the library fetches it separately makes no
     /// difference to the code that includes it, so this is where a developer sees it while writing that (ADR 0008).
     /// </summary>
     /// <param name="lookup">The lookup column it follows.</param>
@@ -76,12 +78,26 @@ internal static partial class EntityFile
     {
         if (ColumnTypes.IsMultiValueLookup(lookup))
         {
-            return "the items themselves, which <c>Include</c> fills. They are fetched separately, since SharePoint cannot join through a lookup with several values.";
+            return "the items themselves, which <c>Include</c> fills. They are fetched separately, since SharePoint cannot join through a lookup with several values." +
+                " Filtering on any column of theirs but the id takes one more request.";
         }
 
         return "the item itself, which <c>Include</c> fills. SharePoint joins it" +
             (referenced.Properties.All(p => ColumnTypes.ComesWithJoin(p.Column)) ? "." : ", but columns such as choices, people and lookups are fetched separately.");
     }
+
+    /// <summary>
+    /// What a filter on a column takes where it goes through a lookup, for a developer to see while writing one: the library finds the items first, in a request of its own, unless
+    /// the condition is part of the join. <c>null</c> where it always is.
+    /// </summary>
+    private static string? FilteredThroughLookup(ColumnSchema column) =>
+        column switch
+        {
+            { Type: "Text" } => null,
+            { Type: "Calculated", ResultType: "Text" } =>
+                "through a lookup, filtering on a part of this, with <c>Contains</c> or <c>StartsWith</c>, takes one more request",
+            _ => "through a lookup, filtering on this takes one more request",
+        };
 
     /// <summary>What a column takes: whether a value is required, its choices, that it takes none, or what its numbers mean. Empty if there is nothing to say.</summary>
     private static string Remarks(ColumnSchema column)
