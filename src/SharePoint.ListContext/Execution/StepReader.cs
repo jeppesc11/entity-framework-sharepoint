@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
+using PnP.Core;
 using SharePoint.Lists.Gateway;
 using SharePoint.Lists.Modeling;
 using SharePoint.Lists.Planning;
@@ -120,7 +121,8 @@ internal sealed class StepReader(ISharePointGateway gateway, QueryPlanStep step,
     }
 
     /// <summary>
-    /// Fetches one page of a step's CAML query, surfacing a list view threshold failure as the one public exception.
+    /// Fetches one page of a step's CAML query, surfacing a list view threshold failure as the one public exception, and saying of a query
+    /// with many conditions that SharePoint may have refused it for them.
     /// Every CAML request goes through here.
     /// </summary>
     private async Task<CamlQueryPage> FetchPageAsync(string caml, string? pagingInfo, CancellationToken cancellationToken)
@@ -145,6 +147,10 @@ internal sealed class StepReader(ISharePointGateway gateway, QueryPlanStep step,
                     : "The library counted no more than that: the List has a column SharePoint looks up that the library does not count. Read fewer " +
                       "lookup, person or managed metadata columns in this query, and please report this with the List's column types."),
                 lookups.InnerException ?? lookups);
+        }
+        catch (PnPException error) when (ConditionLimit.MayBeWhy(error, step, caml) is { } manyConditions)
+        {
+            throw manyConditions;
         }
     }
 }

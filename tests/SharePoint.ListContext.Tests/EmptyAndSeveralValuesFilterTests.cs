@@ -203,6 +203,19 @@ public sealed class EmptyAndSeveralValuesFilterTests
         Assert.DoesNotContain("<Where>", Assert.Single(every.Steps).Caml);
     }
 
+    /// <summary>One of some choices is a condition for each, also where a Reverse Walk asks it on the List of a related item.</summary>
+    [Fact]
+    public async Task More_than_500_of_them_are_refused()
+    {
+        await using var context = Context();
+        var colors = Enumerable.Range(1, 501).Select(number => $"No {number}").ToList();
+
+        var own = await Assert.ThrowsAsync<NotSupportedException>(() => context.Pages.Where(p => p.Colors!.Any(c => colors.Contains(c))).ToListAsync());
+        var related = await Assert.ThrowsAsync<NotSupportedException>(() => context.Pages.Where(p => p.Parent!.Colors!.Any(c => colors.Contains(c))).ToListAsync());
+
+        Assert.All([own, related], error => Assert.Contains("has 501 conditions", error.Message));
+    }
+
     [Fact]
     public async Task On_a_related_item_they_run_on_its_own_List()
     {

@@ -4,6 +4,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Sockets;
 using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.DependencyInjection;
 using PnP.Core.Services;
@@ -72,6 +73,9 @@ internal sealed partial class HttpSharePoint : HttpMessageHandler, IAsyncDisposa
 
     /// <summary>What every query finds on the pages after the first, each as <see cref="Items"/>.</summary>
     public IReadOnlyList<string> NextPages { get; set; } = [];
+
+    /// <summary>When set, SharePoint refuses every query with this message, in an answer whose status is 200, as CSOM does.</summary>
+    public string? RefusesQueries { get; set; }
 
     /// <summary>When set, SharePoint refuses every batch as a whole with this status.</summary>
     public HttpStatusCode? RefusesBatches { get; set; }
@@ -254,6 +258,15 @@ internal sealed partial class HttpSharePoint : HttpMessageHandler, IAsyncDisposa
     /// <summary>What a query finds on the page it asks for, after the number of the query, as CSOM has it.</summary>
     private string FoundBy(string query)
     {
+        if (RefusesQueries is { } message)
+        {
+            return $$$"""
+                [{"SchemaVersion":"15.0.0.0","LibraryVersion":"16.0.26700.12000","TraceCorrelationId":"44444444-4444-4444-4444-444444444444",
+                "ErrorInfo":{"ErrorMessage":{{{JsonSerializer.Serialize(message)}}},"ErrorValue":null,"TraceCorrelationId":"44444444-4444-4444-4444-444444444444",
+                "ErrorCode":-2147467259,"ErrorTypeName":"Microsoft.SharePoint.SPException"}}]
+                """;
+        }
+
         var number = QueryNumber().Match(query).Groups["number"].Value;
         var page = NextPage().Match(query) is { Success: true } next ? int.Parse(next.Groups["page"].ValueSpan, CultureInfo.InvariantCulture) : 0;
         var items = page == 0 ? Items : NextPages[page - 1];
