@@ -431,7 +431,7 @@ public sealed class ColumnTypeWriteTests
         var error = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
 
         Assert.Contains("TypedItem.Stage", error.Message);
-        Assert.Contains("99", error.Message);
+        Assert.Contains("names no member of Stage", error.Message);
         Assert.Empty(gateway.WriteBatches);
     }
 

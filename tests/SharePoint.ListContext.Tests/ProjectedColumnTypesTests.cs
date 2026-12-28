@@ -127,7 +127,8 @@ public sealed class ProjectedColumnTypesTests
         var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.Orders.Include(o => o.Account).ToListAsync());
 
         Assert.Contains($"projected through a Server Join as '{field}'", error.Message);
-        Assert.Contains($"holds the text '{text}'", error.Message);
+        Assert.Contains("holds a text that is not a ", error.Message);
+        Assert.DoesNotContain(text, error.Message);
         Assert.Contains("List Lists/Accounts", error.Message);
     }
 }

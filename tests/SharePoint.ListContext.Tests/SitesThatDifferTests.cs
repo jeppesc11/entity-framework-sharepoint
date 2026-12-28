@@ -54,7 +54,7 @@ public sealed class SitesThatDifferTests
         ["a choice is not there"] = (
             orders => Replace(orders, new("Stage", FieldType.Choice) { Choices = ["Planned", "Closed"] }),
             () => new Order { Title = "Chairs", Stage = "In progress" },
-            "holds 'In progress', which is not among the choices of Choice column 'Stage': Planned, Closed",
+            "holds a value that is not among the choices of Choice column 'Stage': Planned, Closed",
             nameof(Order.Stage)),
         ["a content type is not there"] = (
             orders => orders.ContentTypes.RemoveAll(type => type.Id == Rush),

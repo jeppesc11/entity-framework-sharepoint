@@ -169,8 +169,10 @@ internal sealed class EntityModel(
     public InvalidOperationException NoSuchColumn(ColumnMapping column, Uri site) =>
         new($"Property '{Name}.{column.Property.Name}' maps to column '{column.ColumnName}', " +
             $"but List {List} on Site {site} (Site Role {SiteRole}) has no such column. " +
-            $"Map the property to the column's internal name with HasColumnName(e => e.{column.Property.Name}, \"InternalName\") " +
-            $"or leave it out with Ignore(e => e.{column.Property.Name}). {OptionalColumnHint(column.Property.Name)}");
+            $"Map the property to the column's internal name with HasColumnName(e => e.{column.Property.Name}, \"InternalName\")" +
+            (KeyOf.FirstOrDefault(relationship => relationship.ReferencedKey.ColumnName == column.ColumnName) is { } relationship
+                ? $". Every Site has to have the column, since Logical Relationship '{relationship}' finds its items by it."
+                : $" or leave it out with Ignore(e => e.{column.Property.Name}). {OptionalColumnHint(column.Property.Name)}"));
 
     /// <summary>What to do about a column that this Site lacks and others have, for a message that says it is not there.</summary>
     /// <param name="property">The name of the property that maps to it, or of the navigation or id property of a lookup.</param>
@@ -180,8 +182,16 @@ internal sealed class EntityModel(
     public Relationship? FindRelationship(string navigationName) =>
         Relationships.FirstOrDefault(r => r.Navigation.Name == navigationName);
 
+    /// <summary>The Logical Relationships that find this Entity's items by a key. Neither may a Site lack the column of that key, nor the model leave it out.</summary>
+    private IReadOnlyList<LogicalRelationship> KeyOf { get; set; } = [];
+
     /// <summary>Attaches the Relationships once every Entity of the model is built, so they can point at each other.</summary>
-    internal void SetRelationships(IReadOnlyList<Relationship> relationships) => Relationships = relationships;
+    /// <param name="relationships">Those of every Entity in the model.</param>
+    internal void SetRelationships(IReadOnlyList<Relationship> relationships)
+    {
+        Relationships = relationships.Where(relationship => relationship.Referencing == this).ToList();
+        KeyOf = relationships.OfType<LogicalRelationship>().Where(relationship => relationship.Referenced == this).ToList();
+    }
 }
 
 /// <summary>
