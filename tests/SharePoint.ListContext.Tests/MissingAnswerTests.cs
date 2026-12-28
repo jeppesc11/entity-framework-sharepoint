@@ -142,6 +142,19 @@ public sealed class MissingAnswerTests
         Assert.Equal("A", Assert.Single(await context.Notes.ToListAsync()).Title);
     }
 
+    /// <summary>PnP.Core throws a <see cref="KeyNotFoundException"/> from inside when a response comes to its end without an answer.</summary>
+    [Fact]
+    public async Task A_query_says_so_too_when_the_response_about_all_Lists_has_no_answer_in_it()
+    {
+        await using var sharePoint = ReusedConnectionTests.Serving(HttpSharePoint.ForListContexts());
+        sharePoint.LeavesOut = _ => true;
+        await using var context = sharePoint.CreateListContext();
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.Notes.ToListAsync());
+
+        Assert.StartsWith(ListsAreUnanswered(2, 2), error.Message);
+    }
+
     /// <summary>PnP.Core reads the answers of a batch in the order of the requests. With one left out, it has the answer about the comments as that about the notes.</summary>
     [Theory]
     [InlineData(false)]

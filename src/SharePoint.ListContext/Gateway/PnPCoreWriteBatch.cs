@@ -75,6 +75,11 @@ internal static class PnPCoreWriteBatch
             // Refused every time before SharePoint did anything, until PnP.Core gave up retrying.
             return Each(requests, new WriteResponse.Throttled(new SharePointError((int)refusal, null, "SharePoint throttles the application.") { RequestId = write.RequestId }, error));
         }
+        catch (KeyNotFoundException) when (write is { IsComplete: true, Answers: [] })
+        {
+            // PnP.Core (1.18 and 1.19) takes the end of a response for the end of an answer too, and looks for the request that it is to.
+            throw TooFewAnswers(write, requests.Count);
+        }
         catch (SharePointRestServiceException error) when (error.Error is SharePointRestError refused && DidNothing(refused.HttpResponseCode, requests.Count))
         {
             // The batch as a whole was refused, and none of it was carried out. Any other error leaves it unknown whether
@@ -92,15 +97,22 @@ internal static class PnPCoreWriteBatch
 
         if (write.IsComplete && write.Answers.Count != requests.Count)
         {
-            // They come in the order of the writes, and say nothing else of whose they are. Of a response that was cut short, it is the end that is missing.
-            throw new WriteOutcomeUnknownException(
-                $"SharePoint answered a batch of {requests.Count} changes with {write.Answers.Count} answers. Nothing tells which answer is to which change, so whether SharePoint " +
-                "carried them out is unknown, and they are not sent again.",
-                answer: new SharePointAnswer((int)HttpStatusCode.OK, null, write.RequestId));
+            throw TooFewAnswers(write, requests.Count);
         }
 
         return requests.Select((request, i) => ResponseTo(request, answers[i], i < write.Answers.Count ? write.Answers[i] : null, write.RequestId)).ToList();
     }
+
+    /// <summary>
+    /// Why no answer in a complete response counts. They come in the order of the writes, and say nothing else of whose they are. Of a response that was cut short, it is the end that is
+    /// missing.
+    /// </summary>
+    private static WriteOutcomeUnknownException TooFewAnswers(WriteScope write, int changes) =>
+        new(
+            $"SharePoint answered a batch of {changes} changes with {write.Answers.Count} answers{(write.RequestId is { } id ? $" (request id {id})" : "")}. " +
+            (write.Answers.Count == 0 ? "So whether" : "Nothing tells which answer is to which change, so whether") +
+            " SharePoint carried them out is unknown, and they are not sent again.",
+            answer: new SharePointAnswer((int)HttpStatusCode.OK, null, write.RequestId));
 
     /// <summary>
     /// What came of a write, by what PnP.Core noted of the answer and by the status the answer had. The status alone tells a
