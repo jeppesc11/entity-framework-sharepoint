@@ -269,7 +269,7 @@ internal static class WrittenValues
     /// </summary>
     private static Refusal? RequiredColumnLeftEmpty(PendingChange change, IReadOnlyList<WrittenColumn> columns, ListSchema schema)
     {
-        foreach (var required in schema.Columns.Where(c => c is { Required: true, Hidden: false, IsWritable: true }))
+        foreach (var required in RequiredColumns(schema))
         {
             var column = columns.FirstOrDefault(c => string.Equals(c.ColumnName, required.InternalName, StringComparison.Ordinal));
             if (column is null && change.Kind == ChangeKind.Add && required.DefaultValue is null)
@@ -290,6 +290,18 @@ internal static class WrittenValues
         return null;
     }
 
+    /// <summary>The columns for which <see cref="RequiredColumnLeftEmpty"/> refuses every Add of an Entity, whatever it holds and names.</summary>
+    public static IEnumerable<ColumnSchema> LeftEmptyByEveryAdd(EntityModel model, ListSchema schema) =>
+        RequiredColumns(schema).Where(required => required.DefaultValue is null && WrittenColumns.Writable(model).All(c => c.ColumnName != required.InternalName));
+
+    /// <summary>Why no Add of an Entity writes a column, as a part of a sentence. The Entity has no property that is written to it.</summary>
+    public static string WhyNeverWritten(EntityModel model, ColumnSchema column) =>
+        model.ReadOnlyColumns.Contains(column.InternalName) ? "the model marks it read-only with HasReadOnlyColumn" : $"{model.Name} maps no property to it";
+
+    /// <summary>The columns that the application, and not SharePoint, has to fill in.</summary>
+    private static IEnumerable<ColumnSchema> RequiredColumns(ListSchema schema) =>
+        schema.Columns.Where(c => c is { Required: true, Hidden: false, IsWritable: true });
+
     /// <summary>The refusal of an Add that does not write a required column: it can name the column, but only if the model has a property that is written to it.</summary>
     private static Refusal NotWritten(PendingChange change, ColumnSchema required)
     {
@@ -300,7 +312,7 @@ internal static class WrittenValues
         }
 
         return new Refusal.OfModel(
-            Because(model.ReadOnlyColumns.Contains(required.InternalName) ? "the model marks it read-only with HasReadOnlyColumn" : $"{model.Name} maps no property to it") +
+            Because(WhyNeverWritten(model, required)) +
             "Map a property to the column that can be written, and give it a value.");
 
         string Because(string reason) =>

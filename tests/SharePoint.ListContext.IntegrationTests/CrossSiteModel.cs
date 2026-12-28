@@ -133,6 +133,15 @@ public sealed class ItTicketsContext(ListContextOptions options) : ListContext(o
         model.Entity<ItTicket>().ToList("Lists/ItTickets").InSiteRole("Hub");
 }
 
+/// <summary>The tickets as a class that was scaffolded before they had their required Reference has them.</summary>
+public sealed class ItTicketsBeforeReferenceContext(ListContextOptions options) : ListContext(options)
+{
+    public ListSet<ItTicket> Tickets { get; set; } = null!;
+
+    protected override void OnModelCreating(ListModelBuilder model) =>
+        model.Entity<ItTicket>().ToList("Lists/ItTickets").InSiteRole("Hub").Ignore(t => t.Reference);
+}
+
 public enum ItStage
 {
     Planned,

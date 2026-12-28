@@ -702,6 +702,26 @@ public sealed partial class DocumentationTests : IDisposable
     }
 
     [Fact]
+    public async Task The_overview_of_many_Sites_shows_each_difference_with_its_Site_and_whether_it_stops_only_Adds()
+    {
+        var samples = await CompiledAsync(Guides.Scaffolding);
+        await using var services = Services(samples.Assembly, out var factory, out var orders);
+        var overview = samples.StatementsWith("overview.AddRange(");
+        Assert.Equal("", await samples.RunAsync(overview, factory));
+
+        // Only the Danish orders are changed, and only the column that is required and unknown stops anything.
+        orders.Column("Region", FieldType.Text).Column("Approver", FieldType.Text, required: true);
+        orders.Columns.RemoveAll(column => column.InternalName == "Due_x0020_Date");
+
+        const string denmark = "https://contoso.sharepoint.com/sites/sales-denmark";
+        Assert.Equal(
+            $"Does not fit: List Lists/Orders on Site {denmark} has no column 'Due_x0020_Date' for property 'Order.DueDate'.\n" +
+            $"Nothing can be added: Column 'Approver' of List Lists/Orders on Site {denmark} is required and has no default value, but Order maps no property to it, so every Add of 'Order' " +
+            "is refused. Map a property to it that can be written, and give it a value, or give the column a default value in SharePoint.\n",
+            await samples.RunAsync(overview, factory));
+    }
+
+    [Fact]
     public async Task The_class_for_Sites_whose_Lists_are_called_something_else_is_registered_beside_the_scaffolded_one()
     {
         var samples = await ImportedSamplesAsync();

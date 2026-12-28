@@ -36,6 +36,7 @@ public sealed class PackageTests
                 "SharePoint.Lists.ListSet`1",
                 "SharePoint.Lists.ListViewThresholdException",
                 "SharePoint.Lists.LookupItemValue",
+                "SharePoint.Lists.ModelDeviation",
                 "SharePoint.Lists.QueryPlan",
                 "SharePoint.Lists.QueryPlanStep",
                 "SharePoint.Lists.QueryPlanStepKind",
