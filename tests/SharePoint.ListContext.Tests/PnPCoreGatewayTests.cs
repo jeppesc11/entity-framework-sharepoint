@@ -268,12 +268,12 @@ public sealed class PnPCoreGatewayTests
     public async Task Any_other_failure_to_find_a_List_is_not_taken_for_a_List_that_is_missing()
     {
         await using var sharePoint = await HttpSharePoint.ConnectAsync();
-        sharePoint.AnswerAlone = _ => (HttpStatusCode.Forbidden, HttpSharePoint.Error("-2147024891, System.UnauthorizedAccessException", "Access denied."));
+        sharePoint.AnswerAlone = _ => (HttpStatusCode.InternalServerError, HttpSharePoint.Error("-1, System.Exception", "Something went wrong."));
 
         var error = await Assert.ThrowsAsync<SharePointRestServiceException>(
             () => sharePoint.Gateway.ResolveListsAsync(HttpSharePoint.Site, [ListIdentity.Url("Lists/Notes")], CancellationToken.None));
 
-        Assert.Contains("Access denied.", error.ToString());
+        Assert.Contains("Something went wrong.", error.ToString());
     }
 
     [Fact]

@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using PnP.Core.Model.SharePoint;
 using SharePoint.Lists.Gateway;
 using SharePoint.Lists.Tests;
@@ -247,6 +248,28 @@ public sealed class KeptNamesTests : IDisposable
                 ("Previous", "the item of Previous"), ("PreviousId", "the id of Previous"),
             ],
             PropertiesOf("SupportCases", names));
+    }
+
+    /// <summary>The tool made names with these capitals until the compiler on .NET Framework was found to refuse them. Code on .NET uses them.</summary>
+    [Fact]
+    public async Task A_Georgian_name_keeps_the_capital_that_an_earlier_version_gave_it()
+    {
+        _sites.Add(Sales, "Lists/სია", new ColumnSchema("_x10d5__x10d0__x10d3__x10d0_", "Due", "DateTime"));
+        await ScaffoldAsync("--site", SalesSite);
+        foreach (var file in Files())
+        {
+            File.Delete(Path.Combine(_folder, file.Name));
+            await File.WriteAllTextAsync(Path.Combine(_folder, WithCapitals(file.Name)), WithCapitals(file.Content));
+        }
+
+        await ScaffoldAsync("--site", SalesSite);
+
+        Assert.Equal(["SalesContext.cs", "\u1CA1ია.cs"], Files().Select(f => f.Name));
+        var names = NamesIn("SalesContext");
+        Assert.Equal("Sales:Lists/სია", names["context.\u1CA1ია"]);
+        Assert.Equal([("Title", "Title"), ("\u1C95ადა", "_x10d5__x10d0__x10d3__x10d0_")], PropertiesOf("\u1CA1ია", names));
+
+        static string WithCapitals(string text) => Regex.Replace(text, "(?<!Lists/)სია", "\u1CA1ია").Replace("ვადა", "\u1C95ადა", StringComparison.Ordinal);
     }
 
     /// <summary>Names with quotes, backslashes and characters that cannot stand in a file are written to it in a way of their own, and have to be read back.</summary>

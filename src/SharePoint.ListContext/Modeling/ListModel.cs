@@ -115,6 +115,10 @@ internal sealed class EntityModel(
     /// <summary>Whether a property holds a day of a date-only column, for which the Site's time zone is needed.</summary>
     public bool HasDays { get; } = columns.Any(c => PropertyTypes.IsDay(c.Property.PropertyType));
 
+    /// <summary>What is wrong when SharePoint gives no List for this Entity. It may say the same of one that is not there and of one that the user may not see.</summary>
+    public string NoList(Uri site) =>
+        $"List {List} of Entity '{Name}' (Site Role {SiteRole}) does not exist on Site {site}, or whoever is signed in may have no access to it.";
+
     /// <summary>Checks that every property holding a day maps to a date-only column.</summary>
     /// <exception cref="InvalidOperationException">One maps to a column that holds something else, or a time too.</exception>
     public void CheckDays(ListSchema schema, Uri site)

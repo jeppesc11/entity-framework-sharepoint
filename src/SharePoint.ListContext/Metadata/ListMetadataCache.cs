@@ -23,8 +23,8 @@ internal sealed record ListMetadata(Uri Site, ResolvedList List, ListSchema Sche
 /// <remarks>
 /// There is one cache per <see cref="ISharePointGateway.MetadataScope"/>, shared by every gateway instance over the same
 /// SharePoint, so the cache outlives the List Contexts and their gateways. Concurrent first use shares one fetch.
-/// Failed or cancelled fetches are not cached, and neither is a List missing from a Site, so a List provisioned after a
-/// query found it missing is found by the next query.
+/// Failed or cancelled fetches are not cached, and neither is a List missing from a Site, or refused, so a List provisioned after a
+/// query found it missing is found by the next query, as is one that the user has been given access to.
 /// </remarks>
 internal sealed class ListMetadataCache
 {
@@ -53,8 +53,7 @@ internal sealed class ListMetadataCache
             found => found.Any(l => l.Identity == entity.List),
             cancellationToken).ConfigureAwait(false);
         return resolved.FirstOrDefault(l => l.Identity == entity.List)
-            ?? throw new InvalidOperationException(
-                $"List {entity.List} of Entity '{entity.Name}' (Site Role {entity.SiteRole}) does not exist on Site {site}.");
+            ?? throw new InvalidOperationException(entity.NoList(site));
     }
 
     /// <summary>Finds the resolution an Entity's List on a Site is part of, or keeps one of every List of its Site Role: one batch, not one request each.</summary>
@@ -74,7 +73,7 @@ internal sealed class ListMetadataCache
                 {
                     var found = await gateway.ResolveListsAsync(site, lists, CancellationToken.None).ConfigureAwait(false);
 
-                    // Lists absent from the Site are not cached, so they are found once provisioned.
+                    // Lists absent from the Site, or refused, are not cached, so they are found once provisioned, or once the user has access.
                     EvictResolutions(resolving, l => !found.Any(f => f.Identity == l));
                     return found;
                 },

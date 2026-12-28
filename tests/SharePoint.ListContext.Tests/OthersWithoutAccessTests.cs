@@ -155,7 +155,9 @@ public sealed class OthersWithoutAccessTests
         if (refused == Refused.TheList)
         {
             Assert.IsType<InvalidOperationException>(error);
-            Assert.Equal($"List Lists/Notes of Entity 'Note' (Site Role CustomerSite) does not exist on Site {HttpSharePoint.Site}.", error.Message);
+            Assert.Equal(
+                $"List Lists/Notes of Entity 'Note' (Site Role CustomerSite) does not exist on Site {HttpSharePoint.Site}, or whoever is signed in may have no access to it.",
+                error.Message);
             return;
         }
 
