@@ -34,6 +34,9 @@ internal abstract record Value
 
     /// <summary>Items that were read, or what holds them, such as the task that reads them.</summary>
     public sealed record Items(ItemsRead Read) : Value;
+
+    /// <summary>What was set on a property of an item, or something made of it, such as a text that has it.</summary>
+    public sealed record Changed(Change Change) : Value;
 }
 
 /// <summary>What one call reads: an item, or several.</summary>

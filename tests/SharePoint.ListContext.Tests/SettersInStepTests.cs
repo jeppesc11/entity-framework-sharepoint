@@ -61,6 +61,28 @@ public sealed class SettersInStepTests
         Assert.Contains("\"ItemNumber\":200", Assert.Single(Assert.Single(gateway.WriteBatches).Requests).Body);
     }
 
+    /// <summary>SharePoint takes texts that differ in case, or by a space at the end, for one key, but a save would write the product's into the order.</summary>
+    [Fact]
+    public async Task A_navigation_that_writes_the_key_leaves_it_as_the_order_has_it_where_the_product_spells_it_in_another_way()
+    {
+        var (gateway, _) = Setters.Fake();
+        gateway.AddList(Projects.CustomerSiteUrl, "Lists/Products").Column("Number", FieldType.Text).Row(1, ("Number", "C-100"));
+        gateway.AddList(Projects.CustomerSiteUrl, "Lists/ProductOrders").Column("Title", FieldType.Text).Column("ProductNumber", FieldType.Text)
+            .Row(5, ("Title", "Chairs"), ("ProductNumber", "c-100 "), ("owshiddenversion", 2));
+        await using var context = new ProductOrderContext(Setters.Options(gateway));
+
+        var order = await context.Orders.Include(o => o.Product).FirstAsync();
+        var strict = await context.StrictOrders.Include(o => o.Product).FirstAsync();
+
+        Assert.Equal(("c-100 ", "C-100"), (order.ProductNumber, order.Product?.Number));
+        Assert.Equal("C-100", strict.Product?.Number);
+
+        order.Title = "Two chairs";
+        context.Orders.Update(order);
+        await context.SaveChangesAsync();
+        Assert.Contains("\"ProductNumber\":\"c-100 \"", Assert.Single(Assert.Single(gateway.WriteBatches).Requests).Body);
+    }
+
     [Fact]
     public async Task A_Select_reads_the_id_and_the_key_beside_the_related_items_that_are_not_there()
     {
@@ -162,6 +184,78 @@ public sealed class SettersInStepTests
 
         Assert.Equal("Odense", orders[0].Customer.City);
         Assert.Throws<InvalidOperationException>(() => orders[1].Customer);
+    }
+
+    [Fact]
+    public async Task A_Select_reads_through_a_navigation_whose_getter_throws_while_it_is_empty()
+    {
+        var (gateway, lists) = Setters.Fake();
+        lists.Orders
+            .Row(1, ("OrderCustomer", Lookup(5)), ("Customer_City", new Projected(5, "Odense")), ("Due", ThrowingOrder.FirstDue))
+            .Row(2, ("OrderCustomer", NoLookup()), ("Due", ThrowingOrder.FirstDue));
+        lists.Customers.Row(5, ("City", "Odense"), ("CustomerParent", NoLookup()));
+        await using var context = new ThrowingContext(Setters.Options(gateway));
+
+        Assert.Equal(["Odense", null], await context.Orders.Select(o => o.Customer.City).ToListAsync());
+        Assert.Equal(["Odense", null], (await context.Orders.Select(o => o.Customer).ToListAsync()).Select(customer => customer?.City));
+        Assert.Equal([true, false], await context.Orders.Select(o => o.Customer != null).ToListAsync());
+        Assert.Equal(["Odense", null], await context.Orders.Include(o => o.Customer).Select(o => o.Customer.City).ToListAsync());
+
+        var beside = await context.Orders.Select(o => new { Order = o, o.Customer.City }).ToListAsync();
+        Assert.Equal(["Odense", null], beside.Select(one => one.City));
+        Assert.Throws<InvalidOperationException>(() => beside[0].Order.Customer);
+
+        var included = await context.Orders.Include(o => o.Customer).Select(o => new { Order = o, o.Customer.City }).ToListAsync();
+        Assert.Equal(["Odense", null], included.Select(one => one.City));
+        Assert.Equal("Odense", included[0].Order.Customer.City);
+    }
+
+    [Fact]
+    public async Task A_Select_leaves_nothing_on_an_order_whose_getter_makes_an_item_where_there_is_none()
+    {
+        var (gateway, lists) = Setters.Fake();
+        lists.Orders.Row(1, ("ItemNumber", 100d)).Row(2, ("ItemNumber", 200d));
+        lists.Stock.Row(7, ("Name", "Chair"), ("Number", 100d));
+        await using var context = new ThrowingContext(Setters.Options(gateway));
+
+        var orders = await context.Made.Select(o => new { Order = o, o.Item.Name }).ToListAsync();
+
+        Assert.Equal([("Chair", false), (null, false)], orders.Select(one => (one.Name, one.Order.HasItem())));
+    }
+
+    [Fact]
+    public async Task A_customer_whose_navigation_throws_while_it_is_empty_may_come_on_a_later_page_again()
+    {
+        var (gateway, lists) = Setters.Fake();
+        lists.Orders.PageSize = 1;
+        lists.Orders
+            .Row(1, ("OrderCustomer", Lookup(5)), ("Customer_City", new Projected(5, "Odense")), ("Customer_Parent_ID", null), ("Due", ThrowingOrder.FirstDue))
+            .Row(2, ("OrderCustomer", Lookup(5)), ("Customer_City", new Projected(5, "Odense")), ("Customer_Parent_ID", null), ("Due", ThrowingOrder.FirstDue));
+        lists.Customers.Row(5, ("City", "Odense"), ("CustomerParent", NoLookup()));
+        await using var context = new ThrowingContext(Setters.Options(gateway));
+
+        var orders = await context.Orders.Include(o => o.Customer).ThenInclude(c => c.Parent).ToListAsync();
+
+        Assert.Same(orders[0].Customer, orders[1].Customer);
+        Assert.Throws<InvalidOperationException>(() => orders[1].Customer.Parent);
+    }
+
+    [Fact]
+    public async Task An_order_whose_navigation_throws_while_it_is_empty_is_saved()
+    {
+        var (gateway, lists) = Setters.Fake();
+        lists.Orders.Row(1, ("owshiddenversion", 3), ("OrderCustomer", Lookup(5)), ("Due", DateTime.SpecifyKind(ThrowingOrder.FirstDue, DateTimeKind.Utc)));
+        await using var context = new ThrowingContext(Setters.Options(gateway));
+        var order = await context.Orders.FirstAsync();
+        order.CustomerId = 6;
+
+        context.Orders.Update(order);
+        context.Orders.Add(new ThrowingOrder { CustomerId = 7, Due = order.Due });
+        await context.SaveChangesAsync();
+
+        var bodies = Assert.Single(gateway.WriteBatches).Requests.Select(request => request.Body).ToList();
+        Assert.Contains("\"OrderCustomerId\":6", bodies[0]);
+        Assert.Contains("\"OrderCustomerId\":7", bodies[1]);
     }
 
     [Fact]

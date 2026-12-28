@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Runtime.CompilerServices;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.FlowAnalysis;
 using Microsoft.CodeAnalysis.Operations;
@@ -15,12 +16,19 @@ internal sealed class FunctionWalk
 
     private readonly LibraryTypes _library;
     private readonly Compilation _compilation;
+    private readonly CancellationToken _cancellationToken;
 
     /// <summary>The changes that a save has come after.</summary>
     private readonly HashSet<Change> _saved = [];
 
     /// <summary>The items that something else has got, which may register them.</summary>
     private readonly HashSet<ItemsRead> _taken = [];
+
+    /// <summary>The changes whose value was put on another object too, by the type of that. It may be registered in place of the item.</summary>
+    private readonly HashSet<(Change Change, ITypeSymbol On)> _putOnOthers = [];
+
+    /// <summary>The Entities that an Add, an Update or a Remove was called for.</summary>
+    private readonly HashSet<ITypeSymbol> _registered = new(SymbolEqualityComparer.Default);
 
     /// <summary>The parts of expressions that the compiler keeps while it goes on with the others.</summary>
     private readonly Dictionary<CaptureId, IOperation> _parts = [];
@@ -40,12 +48,13 @@ internal sealed class FunctionWalk
     /// <summary>What may be so at the place that the walk has come to.</summary>
     private ImmutableHashSet<Fact> _known = ImmutableHashSet<Fact>.Empty;
 
-    private FunctionWalk(ControlFlowGraph function, ISet<ISymbol> shared, LibraryTypes library, Compilation compilation)
+    private FunctionWalk(ControlFlowGraph function, ISet<ISymbol> shared, LibraryTypes library, Compilation compilation, CancellationToken cancellationToken)
     {
         _function = function;
         _shared = shared;
         _library = library;
         _compilation = compilation;
+        _cancellationToken = cancellationToken;
     }
 
     /// <summary>The changes that are not saved in a function.</summary>
@@ -53,12 +62,18 @@ internal sealed class FunctionWalk
     /// <param name="shared">The variables that more than one function uses.</param>
     /// <param name="library">The library's types.</param>
     /// <param name="compilation">The application.</param>
-    public static IReadOnlyList<Change> LostIn(ControlFlowGraph function, ISet<ISymbol> shared, LibraryTypes library, Compilation compilation)
+    /// <param name="cancellationToken">Stops the walk.</param>
+    public static IReadOnlyList<Change> LostIn(
+        ControlFlowGraph function, ISet<ISymbol> shared, LibraryTypes library, Compilation compilation, CancellationToken cancellationToken)
     {
-        var walk = new FunctionWalk(function, shared, library, compilation);
-        ControlFlow.Follow(function, ImmutableHashSet<Fact>.Empty, walk.After);
-        return walk._saved.Where(change => !walk._taken.Contains(change.Items)).ToList();
+        var walk = new FunctionWalk(function, shared, library, compilation, cancellationToken);
+        ControlFlow.Follow(function, ImmutableHashSet<Fact>.Empty, walk.After, cancellationToken);
+        return walk._saved.Where(change => !walk._taken.Contains(change.Items) && !walk.IsSavedByAnother(change)).ToList();
     }
+
+    /// <summary>Whether another object with the same value may be registered: one that can be the item's Entity, or another that something is registered of. One that is only shown is neither.</summary>
+    private bool IsSavedByAnother(Change change) =>
+        _putOnOthers.Any(put => put.Change == change && (CanHold(put.On, change.Items.Entity) || _registered.Any(entity => CanHold(put.On, entity))));
 
     private ImmutableHashSet<Fact> After(ImmutableHashSet<Fact> known, IOperation operation)
     {
@@ -75,8 +90,11 @@ internal sealed class FunctionWalk
     }
 
     /// <summary>What the value of an expression may be, with what the expression does noted.</summary>
-    private IReadOnlyList<Value> ValueOf(IOperation operation) =>
-        operation switch
+    /// <exception cref="InsufficientExecutionStackException">The expression has a thousand parts, or more.</exception>
+    private IReadOnlyList<Value> ValueOf(IOperation operation)
+    {
+        RuntimeHelpers.EnsureSufficientExecutionStack();
+        return operation switch
         {
             IExpressionStatementOperation statement => ValueOf(statement.Operation),
             ILocalReferenceOperation reference => HeldBy(reference.Local),
@@ -100,6 +118,7 @@ internal sealed class FunctionWalk
             IIsPatternOperation match => Match(match),
             _ => Take(operation.ChildOperations),
         };
+    }
 
     private IReadOnlyList<Value> Keep(IFlowCaptureOperation capture)
     {
@@ -109,16 +128,8 @@ internal sealed class FunctionWalk
         return Nothing;
     }
 
-    /// <summary>Looks at values without doing anything to them.</summary>
-    private IReadOnlyList<Value> LookAt(IEnumerable<IOperation> operations)
-    {
-        foreach (var operation in operations)
-        {
-            ValueOf(operation);
-        }
-
-        return Nothing;
-    }
+    /// <summary>Looks at values without doing anything to them, and gives what was set of what they are made of.</summary>
+    private IReadOnlyList<Value> LookAt(IEnumerable<IOperation> operations) => operations.SelectMany(ValueOf).OfType<Value.Changed>().ToList();
 
     /// <summary>Compares a value with a pattern, whose variables have it from then on.</summary>
     private IReadOnlyList<Value> Match(IIsPatternOperation match)
@@ -126,7 +137,7 @@ internal sealed class FunctionWalk
         var values = ValueOf(match.Value);
         foreach (var variable in match.Pattern.DescendantsAndSelf().Select(VariableOf).OfType<ILocalSymbol>())
         {
-            Hold(variable, values.Where(value => value is Value.Items items && CanHold(variable.Type, items.Read.Entity)).ToList());
+            Hold(variable, values.Where(value => value is Value.Changed || (value is Value.Items items && CanHold(variable.Type, items.Read.Entity))).ToList());
         }
 
         return Nothing;
@@ -137,6 +148,7 @@ internal sealed class FunctionWalk
         {
             IDeclarationPatternOperation declaration => declaration.DeclaredSymbol,
             IRecursivePatternOperation properties => properties.DeclaredSymbol,
+            IListPatternOperation list => list.DeclaredSymbol,
             _ => null,
         };
 
@@ -148,8 +160,17 @@ internal sealed class FunctionWalk
         }
 
         // A property of .NET's is one of what holds the items, such as a list. Any other is one of an item.
-        var values = Element(reference, reference.Instance, reference.Arguments);
-        return HoldingTypes.IsDotNet(reference.Property) ? values : Nothing;
+        if (HoldingTypes.IsDotNet(reference.Property))
+        {
+            return Element(reference, reference.Instance, reference.Arguments);
+        }
+
+        Take(reference.Arguments);
+        var of = reference.Instance is { } instance ? ValueOf(instance) : Nothing;
+        var changes = _known.OfType<Fact.IsChanged>().Select(fact => fact.Change).Where(change => change.Property == reference.Property.Name).ToList();
+        return of.OfType<Value.Changed>()
+            .Concat(of.OfType<Value.Items>().SelectMany(items => changes.Where(change => change.Items == items.Read)).Select(change => new Value.Changed(change)))
+            .ToList();
     }
 
     /// <summary>What an indexer, or another property, gives of something that holds items.</summary>
@@ -183,9 +204,18 @@ internal sealed class FunctionWalk
 
         LookAt(reference.Arguments);
         var items = ValueOf(instance).OfType<Value.Items>().ToList();
-        if (LibraryTypes.CanBeColumn(reference.Property))
+        if (instance.Type is { } type)
         {
-            _known = _known.Union(items.Select(item => new Fact.IsChanged(new Change(item.Read, reference.Property.Name, reference.Syntax))));
+            _putOnOthers.UnionWith(values.OfType<Value.Changed>()
+                .Where(value => items.All(item => item.Read != value.Change.Items))
+                .Select(value => (value.Change, type)));
+        }
+
+        if (_library.CanBeColumn(reference.Property))
+        {
+            _known = _known.Union(items
+                .Where(item => HoldingTypes.HasProperty(item.Read.Entity, reference.Property, _compilation))
+                .Select(item => new Fact.IsChanged(new Change(item.Read, reference.Property.Name, reference.Syntax))));
         }
 
         return values;
@@ -202,7 +232,15 @@ internal sealed class FunctionWalk
             Take(values);
         }
 
-        _known = _known.Except(_known.OfType<Fact.Holds>().Where(fact => IsSame(fact.Variable, variable))).Union(values.Select(value => new Fact.Holds(variable, value)));
+        // If it held a List Context, that is another one now, and a save of it is none of what was read with the one before.
+        _known = _known
+            .Except(_known.Where(fact => fact switch
+            {
+                Fact.Holds holds => IsSame(holds.Variable, variable),
+                Fact.IsChanged { Change.Items: var items } => IsSame(items.Context, variable),
+                _ => false,
+            }))
+            .Union(values.Select(value => new Fact.Holds(variable, value)));
     }
 
     private IReadOnlyList<Value> HeldBy(ISymbol variable) =>
@@ -229,15 +267,30 @@ internal sealed class FunctionWalk
         // An extension method is called on its first argument.
         var on = call.Instance ?? call.Arguments.FirstOrDefault(argument => argument.Parameter is { Ordinal: 0 });
         var others = call.Arguments.Where(argument => argument != on).ToList();
-        Take(others);
-        return On(on, value => value switch
+        var madeOf = Take(others);
+        foreach (var variable in others.Where(argument => argument.Parameter is { RefKind: RefKind.Out }).Select(argument => VariableIn(argument.Value)).OfType<ILocalSymbol>())
+        {
+            Hold(variable);
+        }
+
+        var given = On(on, value => value switch
         {
             Value.Query when _library.IsQuery(call.TargetMethod.ReturnType) => value,
+            Value.Query query when _library.IsOwn(call.TargetMethod) && call.TargetMethod.ReturnsVoid => Register(query),
             Value.Query query when _library.IsOwn(call.TargetMethod) && CanHold(call.Type, query.Entity) => new Value.Items(new ItemsRead(call.Syntax, query.Context, query.Entity)),
             Value.Items items when HoldingTypes.IsDotNet(call.TargetMethod) => CallOfDotNet(call, items, others),
             Value.Items items => Take(items),
             _ => null,
         });
+
+        // What the library reads is what SharePoint has. Any other method may give what it got.
+        return _library.IsOwn(call.TargetMethod) ? given : given.Concat(madeOf).ToList();
+    }
+
+    private Value? Register(Value.Query query)
+    {
+        _registered.Add(query.Entity);
+        return null;
     }
 
     /// <summary>Calls a method of .NET's on something that holds items, such as a list. Its lambdas are called for them, and what it gives may have them.</summary>
@@ -289,7 +342,7 @@ internal sealed class FunctionWalk
                 Hold(parameter, CanHold(parameter.Type, items.Read.Entity) ? [items] : Nothing);
             }
 
-            known = known.Union(ControlFlow.Follow(_function, _known, After));
+            known = known.Union(ControlFlow.Follow(_function, _known, After, _cancellationToken));
         }
 
         var returnsIt = _returnsIt;
@@ -301,15 +354,16 @@ internal sealed class FunctionWalk
     private Value.Query? ListOf(IOperation operation, IOperation? instance) =>
         _library.EntityOf(operation.Type) is { } entity && ContextIn(instance) is { } context ? new Value.Query(context, entity) : null;
 
-    /// <summary>What a member gives, by what the value that it is called on may be.</summary>
+    /// <summary>What a member gives, by what the value that it is called on may be. Whatever it gives of something that was set is made of that.</summary>
     private IReadOnlyList<Value> On(IOperation? operation, Func<Value, Value?> gives) =>
-        operation is null ? Nothing : ValueOf(operation).Select(gives).OfType<Value>().ToList();
+        operation is null ? Nothing : ValueOf(operation).Select(value => value is Value.Changed ? value : gives(value)).OfType<Value>().ToList();
 
-    /// <summary>Notes that these may register whatever items they have got.</summary>
+    /// <summary>Notes that these may register whatever items they have got, and gives what was set of what they are made of.</summary>
     private IReadOnlyList<Value> Take(IEnumerable<IOperation> operations)
     {
-        Take(operations.SelectMany(ValueOf));
-        return Nothing;
+        var values = operations.SelectMany(ValueOf).ToList();
+        Take(values);
+        return values.OfType<Value.Changed>().ToList();
     }
 
     private void Take(IEnumerable<Value> values) => _taken.UnionWith(values.OfType<Value.Items>().Select(items => items.Read));

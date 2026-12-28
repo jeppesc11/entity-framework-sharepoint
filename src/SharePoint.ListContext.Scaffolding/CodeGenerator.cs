@@ -6,18 +6,18 @@ internal static class CodeGenerator
     /// <summary>Generates one file per List and one for the List Context.</summary>
     /// <param name="lists">The Lists.</param>
     /// <param name="options">What the generated code is called.</param>
-    /// <param name="earlier">What the names in the files stand for that this replaces; <c>null</c> if it replaces none.</param>
-    /// <exception cref="ScaffoldingException">A name asked for cannot be used in C#.</exception>
-    public static ScaffoldedCode Generate(IReadOnlyList<SelectedList> lists, ScaffoldOptions options, EarlierNames? earlier = null)
+    /// <param name="files">The C# files in the folder that the new ones are for; <c>null</c> for an empty folder.</param>
+    /// <exception cref="ScaffoldingException">A name asked for cannot be used in C#, or git left a conflict in a generated file.</exception>
+    public static ScaffoldedCode Generate(IReadOnlyList<SelectedList> lists, ScaffoldOptions options, IReadOnlyList<ScaffoldedFile>? files = null)
     {
-        earlier ??= EarlierNames.None;
+        var earlier = EarlierNames.In(files ?? [], options.ContextName, lists);
         Names.Check(options, [.. lists.Where(l => l.EntityName is not null).Select(l => new AskedName(l.EntityName!, l.SiteRole, l.Schema.Url))]);
 
         var warnings = new List<string>();
         var entityNames = Names.Entities(lists, options, earlier, warnings);
         var setNames = Names.Sets(lists, entityNames, options, earlier, warnings);
         var entities = lists
-            .Select((list, i) => EntityOf(list, entityNames[i], setNames[i], lookup => EntityReferencedBy(list, lookup), options, earlier.PropertiesOf(list), warnings))
+            .Select((list, i) => EntityOf(list, entityNames[i], setNames[i], lookup => EntityReferencedBy(list, lookup), options, earlier, warnings))
             .ToList();
         return new ScaffoldedCode(
             [
@@ -36,7 +36,7 @@ internal static class CodeGenerator
     /// <param name="setName">The name of its <c>ListSet</c>.</param>
     /// <param name="referencedBy">The name of the Entity of the List a lookup column points at; <c>null</c> for any other column, or if that List is not scaffolded.</param>
     /// <param name="options">What is part of the generated code.</param>
-    /// <param name="earlier">What its properties stand for in the files that were generated earlier.</param>
+    /// <param name="earlier">What the names stand for in the files that were generated earlier.</param>
     /// <param name="warnings">Where the warnings are added.</param>
     private static ScaffoldedEntity EntityOf(
         SelectedList list,
@@ -44,7 +44,7 @@ internal static class CodeGenerator
         string setName,
         Func<ColumnSchema, string?> referencedBy,
         ScaffoldOptions options,
-        IReadOnlyList<EarlierProperty> earlier,
+        EarlierNames earlier,
         List<string> warnings)
     {
         var properties = new List<ScaffoldedProperty>();
@@ -93,9 +93,10 @@ internal static class CodeGenerator
 
     /// <summary>Gives every property a name of its own, a navigation's id property included.</summary>
     private static List<ScaffoldedProperty> WithUniqueNames(
-        SelectedList list, string entityName, List<ScaffoldedProperty> properties, IReadOnlyList<EarlierProperty> earlier, List<string> warnings)
+        SelectedList list, string entityName, List<ScaffoldedProperty> properties, EarlierNames earlier, List<string> warnings)
     {
-        var names = new Queue<string>(Names.Properties(list, entityName, properties.SelectMany(WantedBy).ToList(), earlier, warnings));
+        var before = earlier.PropertiesOf(list, entityName);
+        var names = new Queue<string>(Names.Properties(list, entityName, properties.SelectMany(WantedBy).ToList(), before, earlier.Developers[entityName], warnings));
         return properties
             .Select(p => p with { Name = names.Dequeue(), Ids = p.Ids is null ? null : p.Ids with { Name = names.Dequeue() } })
             .ToList();
@@ -116,7 +117,7 @@ internal static class CodeGenerator
         }
 
         IReadOnlyList<string> EarlierNamesOf(ColumnSchema column, bool holdsIds) =>
-            earlier.Where(p => p.Column == column.InternalName && p.HoldsIds == holdsIds).Select(p => p.Name).ToList();
+            before.Where(p => p.Column == column.InternalName && p.HoldsIds == holdsIds).Select(p => p.Name).ToList();
     }
 
     /// <summary>The warning about an Entity holding a property the library does not write; <c>null</c> for any other.</summary>
@@ -129,10 +130,23 @@ internal static class CodeGenerator
         }
 
         var lookups = notWritten.Where(p => ListOf(entity.List, p.Column) is { IsDocumentLibrary: false }).Select(p => p.Name).ToList();
+        var required = notWritten.Where(p => p.Column.Required).Select(p => p.Name).ToList();
         return $"Entity {entity.Name} (List {entity.List.Schema.Url} in Site Role {entity.List.SiteRole}) cannot be added, nor updated without naming the properties to write, " +
             $"since the library does not write {Joined(notWritten.Select(p => $"{p.Name} ({ColumnTypes.NotWritten(p.Column)})"))}. " +
-            $"To do either, mark each as only read with {Joined(notWritten.Select(p => $"HasReadOnlyColumn(e => e.{p.Name})"))}" +
-            (lookups.Count == 0 ? "." : $", or scaffold the {(lookups.Count == 1 ? "List" : "Lists")} {Joined(lookups)} {(lookups.Count == 1 ? "points" : "point")} at too.");
+            $"To {(required.Count == 0 ? "do either" : "update one whole")}, mark each as only read with {Joined(notWritten.Select(p => $"HasReadOnlyColumn(e => e.{p.Name})"))}" +
+            (lookups.Count == 0 ? "." : $", or scaffold the {(lookups.Count == 1 ? "List" : "Lists")} {Joined(lookups)} {(lookups.Count == 1 ? "points" : "point")} at too.") +
+            (required.Count == 0 ? "" : $" {StillNotAdded(required, areLookups: required.All(lookups.Contains))}");
+    }
+
+    /// <summary>
+    /// What the warning about an Entity says of its required columns: the library adds no item that leaves one empty, as it does with one that is only read, unless SharePoint fills
+    /// in a default value. Whether the column has one is not read.
+    /// </summary>
+    private static string StillNotAdded(List<string> required, bool areLookups)
+    {
+        var isOne = required.Count == 1;
+        return $"{Joined(required)} {(isOne ? "is" : "are")} required, so none can be added then either, unless {(isOne ? "it has a default value" : "they have default values")}: " +
+            (areLookups ? $"scaffold the {(isOne ? "List it points" : "Lists they point")} at instead." : "make new items with PnP.Core.");
     }
 
     /// <summary>
@@ -165,13 +179,15 @@ internal static class CodeGenerator
     {
         var (written, column) = (property.Ids?.Name ?? property.Name, property.Column.InternalName);
         return $"{entity.Name}.{written} cannot be written: SharePoint calls the id of column '{column}' '{column}Id', and the List has another column of that " +
-            $"name, which it would write instead. Mark it as only read with HasReadOnlyColumn(e => e.{written}), or ValidateModelAsync fails.";
+            $"name, which it would write instead. Mark it as only read with HasReadOnlyColumn(e => e.{written}), or ValidateModelAsync fails." +
+            (property.Column.Required ? " The column is required, so items can then only be added through the model if it has a default value." : "");
     }
 
     /// <summary>The List a lookup column points at, if it is on the column's own Site: SharePoint also takes one that is not.</summary>
     private static SiteList? ListOf(SelectedList list, ColumnSchema lookup) => list.SiteLists.FirstOrDefault(l => l.Id == lookup.LookupList);
 
-    private static string Joined(IEnumerable<string> items)
+    /// <summary>The items as a sentence lists them.</summary>
+    public static string Joined(IEnumerable<string> items)
     {
         var all = items.ToList();
         return all.Count == 1 ? all[0] : $"{string.Join(", ", all[..^1])} and {all[^1]}";

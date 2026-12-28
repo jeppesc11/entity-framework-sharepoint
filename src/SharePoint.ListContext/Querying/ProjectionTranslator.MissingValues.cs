@@ -339,19 +339,21 @@ internal static partial class ProjectionTranslator
                 _ => false,
             };
 
-        /// <summary>Reads a member.</summary>
+        /// <summary>Reads a member. A navigation that is empty is <c>null</c>, also if its getter throws then.</summary>
         /// <param name="from">What it is read of, as rewritten.</param>
         /// <param name="node">The member, as the selector has it.</param>
         private Expression Read(Expression from, MemberExpression node)
         {
-            var member = Expression.MakeMemberAccess(from, node.Member);
-            if (UnfilledOf(node) is not { } navigation)
+            if (paths.To(node) is not [.., var relationship])
             {
-                return member;
+                return Expression.MakeMemberAccess(from, node.Member);
             }
 
-            var followed = Expression.Call(unfilled, nameof(UnfilledNavigations.Follow), null, from, Expression.Constant(navigation, typeof(Relationship)), member);
-            return Expression.Convert(followed, node.Type);
+            var navigation = Expression.Constant(relationship, typeof(Relationship));
+            var held = UnfilledOf(node) is null
+                ? Expression.Call(navigation, nameof(Relationship.HeldBy), null, from)
+                : Expression.Call(unfilled, nameof(UnfilledNavigations.Follow), null, from, navigation);
+            return Expression.Convert(held, node.Type);
         }
 
         /// <summary>The navigation that a member of an Entity is, if it is not filled; <c>null</c> for one that is, and for any other member.</summary>

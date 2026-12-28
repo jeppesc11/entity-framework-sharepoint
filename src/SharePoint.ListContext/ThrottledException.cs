@@ -39,10 +39,11 @@ public sealed class ThrottledException : Exception
     /// <summary>The host of a request has refused it, or another one, and had it wait.</summary>
     /// <param name="host">The host that the request was for.</param>
     /// <param name="reason">Why it was given up, and which setting decides that.</param>
+    /// <param name="isOutOfTime">Whether its time was up, and not its tries.</param>
     /// <param name="retryAfter">How long SharePoint still asks to wait, if it does.</param>
     /// <param name="innerException">What PnP.Core threw, if it says anything of what happened.</param>
-    internal static ThrottledException Refused(string host, string reason, TimeSpan? retryAfter, Exception? innerException) =>
-        new(MessageFor($"A request to {host} had to wait, and was given up: {reason}", retryAfter), retryAfter, innerException);
+    internal static ThrottledException Refused(string host, string reason, bool isOutOfTime, TimeSpan? retryAfter, Exception? innerException) =>
+        new(MessageFor($"A request to {host} had to wait, and was given up: {reason}", retryAfter), retryAfter, innerException) { IsOutOfTime = isOutOfTime };
 
     /// <summary>PnP.Core has held a request back by itself, so nothing is known of its host.</summary>
     /// <param name="host">The host that the request was for.</param>
@@ -57,6 +58,9 @@ public sealed class ThrottledException : Exception
 
     /// <summary>How long SharePoint still asked to wait when the request was given up; <c>null</c> if it did not say, or asked for no more.</summary>
     public TimeSpan? RetryAfter { get; }
+
+    /// <summary>Whether the request took all the time that it had, so that the next one may do the same.</summary>
+    internal bool IsOutOfTime { get; private init; }
 
     private static string MessageFor(string whatHappened, TimeSpan? retryAfter) =>
         $"SharePoint throttles the application. {whatHappened}" +
