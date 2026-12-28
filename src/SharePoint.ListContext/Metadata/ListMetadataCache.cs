@@ -80,6 +80,11 @@ internal sealed class ListMetadataCache
 
                     // Lists absent from the Site, or refused, are not cached, so they are found once provisioned, or once the user has access.
                     EvictResolutions(resolving, l => !found.Any(f => f.Identity == l));
+                    lock (_sync)
+                    {
+                        DoubtReplaced(site, resolving, found);
+                    }
+
                     return found;
                 },
                 failed => EvictResolutions(failed, _ => true));
@@ -113,20 +118,26 @@ internal sealed class ListMetadataCache
     }
 
     /// <summary>
-    /// Looks up Lists on a Site again, whatever is kept. Those it finds are the kept ones from then on. One it does not find stays: another user may see it, and if it is gone, whoever uses
-    /// its id finds out.
+    /// Looks up Lists on a Site again, whatever is kept. Those it finds are the kept ones from then on, unless that was asked for later than <paramref name="now"/>: a title may have gone to
+    /// another List since. One it does not find stays: another user may see it, and if it is gone, whoever uses its id finds out.
     /// </summary>
+    /// <returns>The Lists that are there, by the ids that are kept from then on.</returns>
     public async Task<IReadOnlyList<ResolvedList>> ResolveAgainAsync(
         ISharePointGateway gateway, Uri site, IReadOnlyList<ListIdentity> lists, TimeSpan lifetime, DateTimeOffset now, CancellationToken cancellationToken)
     {
         var found = await gateway.ResolveListsAsync(site, lists, cancellationToken).ConfigureAwait(false);
         lock (_sync)
         {
-            Keep(site, found.Select(l => l.Identity).ToList(), new SharedTask<IReadOnlyList<ResolvedList>>(found), lifetime, now);
+            Keep(site, found.Select(l => l.Identity).Where(l => LaterIdOf(l) is null).ToList(), new SharedTask<IReadOnlyList<ResolvedList>>(found), lifetime, now);
+            return found.Select(l => LaterIdOf(l.Identity) is { } id ? l with { Id = id } : l).ToList();
         }
 
-        return found;
+        Guid? LaterIdOf(ListIdentity list) =>
+            _resolutions.TryGetValue(new ListOnSite(site, list), out var kept) && !kept.IsInDoubt && IsAskedLater(kept.Work, kept.FoundAt, now) ? kept.IdOf(list) : null;
     }
+
+    /// <summary>Whether what is kept was asked for later than something that comes now, and has come. An answer that is long on its way does not take its place.</summary>
+    private static bool IsAskedLater<T>(SharedTask<T> kept, DateTimeOffset askedAt, DateTimeOffset now) => askedAt > now && kept.TryGetResult(out _);
 
     /// <summary>The id that a List is known by, without a request; <c>null</c> if it is not known, or has to be looked up again.</summary>
     public Guid? KnownIdOf(Uri site, ListIdentity list, TimeSpan lifetime, DateTimeOffset now)
@@ -137,15 +148,26 @@ internal sealed class ListMetadataCache
         }
     }
 
-    /// <summary>Has a List looked up again before it is next used, if this is the id it is known by.</summary>
-    public void Doubt(Uri site, ResolvedList list)
+    /// <summary>Has a List looked up again before it is next used, by each name that leads to this id: one Entity may name it by its address, and another by its title.</summary>
+    public void Doubt(Uri site, Guid list)
     {
-        var key = new ListOnSite(site, list.Identity);
         lock (_sync)
         {
-            if (_resolutions.TryGetValue(key, out var kept) && kept.IdOf(list.Identity) == list.Id)
+            foreach (var (key, kept) in _resolutions.Where(e => e.Key.Site == site && e.Value.IdOf(e.Key.List) == list).ToList())
             {
                 _resolutions[key] = kept with { IsInDoubt = true };
+            }
+        }
+    }
+
+    /// <summary>Puts in doubt what other names lead to, where one of these leads to another List than before.</summary>
+    private void DoubtReplaced(Uri site, SharedTask<IReadOnlyList<ResolvedList>> work, IReadOnlyList<ResolvedList> found)
+    {
+        foreach (var list in found)
+        {
+            if (_resolutions.TryGetValue(new ListOnSite(site, list.Identity), out var kept) && kept.Work == work && kept.Before is { } before && before != list.Id)
+            {
+                Doubt(site, before);
             }
         }
     }
@@ -167,6 +189,11 @@ internal sealed class ListMetadataCache
             _resolutions[key] = _resolutions.TryGetValue(key, out var replaced)
                 ? resolution.KeptAtLeast(replaced.Lifetime) with { Before = replaced.IdOf(list) ?? replaced.Before }
                 : resolution;
+        }
+
+        if (work.TryGetResult(out var found))
+        {
+            DoubtReplaced(site, work, found);
         }
 
         foreach (var (old, _) in _resolutions.Where(kept => now - kept.Value.FoundAt - PnPContextTemplates.Lifetime >= kept.Value.Lifetime).ToList())
@@ -247,7 +274,7 @@ internal sealed class ListMetadataCache
         var key = new ListOnSite(site, list.Identity);
         lock (_sync)
         {
-            if (!_schemas.TryGetValue(key, out var cached) || cached.List != list.Id || cached.LoadedAt <= now || !cached.Load.TryGetResult(out _))
+            if (!_schemas.TryGetValue(key, out var cached) || cached.List != list.Id || !IsAskedLater(cached.Load, cached.LoadedAt, now))
             {
                 Keep(key, new SchemaEntry(list.Id, new SharedTask<ListSchema?>(schema), now, lifetime), now);
             }
@@ -256,14 +283,24 @@ internal sealed class ListMetadataCache
         return schema;
     }
 
-    /// <summary>Removes the entries still holding a resolution, for the Lists <paramref name="which"/> selects.</summary>
+    /// <summary>
+    /// Has the Lists that <paramref name="which"/> selects looked up again, if a resolution is still kept that did not find them. The id that one was known by before stays: whoever finds
+    /// that again has to read its schema again too.
+    /// </summary>
     private void EvictResolutions(SharedTask<IReadOnlyList<ResolvedList>> resolution, Func<ListIdentity, bool> which)
     {
         lock (_sync)
         {
-            foreach (var key in _resolutions.Where(e => e.Value.Work == resolution && which(e.Key.List)).Select(e => e.Key).ToList())
+            foreach (var (key, kept) in _resolutions.Where(e => e.Value.Work == resolution && which(e.Key.List)).ToList())
             {
-                _resolutions.Remove(key);
+                if (kept.Before is null)
+                {
+                    _resolutions.Remove(key);
+                }
+                else
+                {
+                    _resolutions[key] = kept with { IsInDoubt = true };
+                }
             }
         }
     }
@@ -314,7 +351,7 @@ internal sealed class ListMetadataCache
         /// <summary>Whether anybody has read the schema that came along with the id. The schema itself may have been dropped since.</summary>
         public bool IsSchemaRead { get; init; }
 
-        /// <summary>Whether SharePoint has refused something by the id since, so that it has to be looked up again.</summary>
+        /// <summary>Whether it has to be looked up again: SharePoint has refused something by the id since, another name of the List leads elsewhere by now, or it was not found.</summary>
         public bool IsInDoubt { get; init; }
 
         public Resolution KeptAtLeast(TimeSpan lifetime) => lifetime > Lifetime ? this with { Lifetime = lifetime } : this;
