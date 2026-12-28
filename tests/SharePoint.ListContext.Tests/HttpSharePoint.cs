@@ -105,6 +105,9 @@ internal sealed partial class HttpSharePoint : HttpMessageHandler, IAsyncDisposa
             configure?.Invoke(options);
         });
 
+    /// <summary>A context of PnP.Core's own on the Site, as an application has one for what it does without the library.</summary>
+    public Task<PnPContext> CreatePnPContextAsync() => _services.GetRequiredService<IPnPContextFactory>().CreateAsync(Site);
+
     /// <summary>SharePoint's error, as a refused request of a batch carries it.</summary>
     public static string Error(string code, string message) =>
         $$$$"""{"odata.error":{"code":"{{{{code}}}}","message":{"lang":"en-US","value":"{{{{message}}}}"}}}""";

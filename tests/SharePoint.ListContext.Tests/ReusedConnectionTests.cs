@@ -18,7 +18,7 @@ public sealed class ReusedConnectionTests
     private const string LoadsAList = "_api/web/lists";
     private const string Asks = "_vti_bin/client.svc/ProcessQuery";
 
-    private static readonly Guid NotesId = new("11111111-1111-1111-1111-111111111111");
+    internal static readonly Guid NotesId = new("11111111-1111-1111-1111-111111111111");
 
     [Fact]
     public async Task The_next_List_Context_on_a_Site_sends_nothing_but_its_queries()
@@ -174,7 +174,8 @@ public sealed class ReusedConnectionTests
         Assert.InRange(after - GC.GetTotalMemory(forceFullCollection: true), long.MinValue, 5_000_000);
     }
 
-    private static HttpSharePoint Serving(HttpSharePoint sharePoint)
+    /// <summary>Gives it the Lists of <see cref="NotesContext"/>, and a note that every query finds.</summary>
+    internal static HttpSharePoint Serving(HttpSharePoint sharePoint)
     {
         var notes = ListOf(NotesId, ("Title", FieldType.Text), ("Amount", FieldType.Number));
         var comments = ListOf(Guid.NewGuid(), ("Title", FieldType.Text), ("CommentNote", FieldType.Lookup));
