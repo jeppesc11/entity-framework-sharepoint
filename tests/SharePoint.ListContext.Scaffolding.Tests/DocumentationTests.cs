@@ -64,6 +64,7 @@ public sealed partial class DocumentationTests : IDisposable
                 "changed by somebody else" => Refused(new SharePointError(412, null, "The version is another.")),
                 "deleted" => Refused(new SharePointError(404, "-2130575338", "Item does not exist.")),
                 "throttled" => new SaveChangesException([Change(ChangeOutcome.NotSent)], new ThrottledException(TimeSpan.FromSeconds(30))),
+                "with a stage that is not there" => new InvalidChangeException(new Order { Id = 5 }, nameof(Order.Stage), "No such stage."),
                 "over the threshold" => new ListViewThresholdException("Lists/Orders", Site),
                 _ => null,
             };
@@ -401,7 +402,8 @@ public sealed partial class DocumentationTests : IDisposable
         Assert.Equal("Closed", (await editor.LoadAsync(5)).Stage);
 
         dynamic withoutVersion = Activator.CreateInstance(assembly.Type("Contoso.Sales.OrderForm"), 5, null, "Planned", null)!;
-        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => (Task<bool>)editor.SaveAsync(withoutVersion));
+        var refused = await Assert.ThrowsAsync<InvalidChangeException>(() => (Task<bool>)editor.SaveAsync(withoutVersion));
+        Assert.Equal("Version", refused.PropertyName);
         Assert.Contains("'Order.Version' is null", refused.Message);
         Assert.Equal("Closed", (await editor.LoadAsync(5)).Stage);
 
@@ -422,6 +424,7 @@ public sealed partial class DocumentationTests : IDisposable
         Assert.True(await SaveAsync("saved"));
         Assert.False(await SaveAsync("changed by somebody else"));
         Assert.Equal(404, Assert.Single((await Assert.ThrowsAsync<SaveChangesException>(() => SaveAsync("deleted"))).Changes).Error!.StatusCode);
+        Assert.Equal("Stage", (await Assert.ThrowsAsync<InvalidChangeException>(() => SaveAsync("with a stage that is not there"))).PropertyName);
         Assert.IsType<ThrottledException>((await Assert.ThrowsAsync<SaveChangesException>(() => SaveAsync("throttled"))).InnerException);
         Assert.Equal("Lists/Orders", (await Assert.ThrowsAsync<ListViewThresholdException>(() => SaveAsync("over the threshold"))).List);
     }

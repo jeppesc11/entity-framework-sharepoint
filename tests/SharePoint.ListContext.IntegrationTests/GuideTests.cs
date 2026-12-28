@@ -36,6 +36,7 @@ public sealed class GuideTests(CrossSites sites, ITestOutputHelper log) : IDispo
         ("var orders = await context.Orders\n    .Include(o => o.Customer)\n    .Where(o => o.Customer!.City == \"Aarhus\")",
             "Print(orders.OrderBy(o => o.Id).Select(o => $\"{o.Id} {o.Customer!.Title}\"));",
             "1 Fabrikam, 3 Adventure Works, 4 Fabrikam, 5 Litware, 8 Adventure Works, 9 Fabrikam, 11 Litware"),
+        ("var dearest =", "Print(dearest.Select(o => o.Title));", "Cabinets, Tables, Desks, Tables for the meeting room"),
         ("var rows = await context.Orders.Select(", "Print(rows.Where(r => r.City == null).Select(r => r.Title).Append($\"{rows.Count}\"));",
             "From the old catalogue, Samples, 14"),
         ("var cards =",

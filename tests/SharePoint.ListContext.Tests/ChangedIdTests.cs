@@ -39,7 +39,7 @@ public sealed class ChangedIdTests
                  })
         {
             change();
-            var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+            var error = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
 
             Assert.Contains("Job item 6 in List Lists/Jobs", error.Message);
             Assert.Contains($"read or saved the object as item {own}, and 'Job.Id' has been changed since", error.Message);
@@ -98,7 +98,7 @@ public sealed class ChangedIdTests
 
         (job.Id, job.Version) = (5, 1);
         context.Jobs.Update(job, j => j.Title);
-        Assert.Contains("as item 6", (await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync())).Message);
+        Assert.Contains("as item 6", (await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync())).Message);
     }
 
     /// <summary>As the refusal says to do, also with the values of an object that is another item.</summary>
@@ -142,7 +142,7 @@ public sealed class ChangedIdTests
         }
         else
         {
-            Assert.Contains("its Item Version is unknown", (await Assert.ThrowsAsync<InvalidOperationException>(() => other.SaveChangesAsync())).Message);
+            Assert.Contains("its Item Version is unknown", (await Assert.ThrowsAsync<InvalidChangeException>(() => other.SaveChangesAsync())).Message);
             other.DiscardPendingChange(job);
         }
 

@@ -80,7 +80,7 @@ public sealed class NothingToSaveTests
     [Theory]
     [InlineData("SharePoint makes the change", null)]
     [InlineData("SharePoint refuses it", typeof(SaveChangesException))]
-    [InlineData("The library refuses it", typeof(InvalidOperationException))]
+    [InlineData("The library refuses it", typeof(InvalidChangeException))]
     [InlineData("It never leaves", typeof(SaveChangesException))]
     [InlineData("No answer arrives", typeof(SaveChangesException))]
     [InlineData("The save is cancelled", typeof(OperationCanceledException))]

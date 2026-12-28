@@ -64,7 +64,7 @@ public sealed class AddNamedColumnsTests
         await context.SaveChangesAsync();
 
         context.Jobs.Update(job);
-        Assert.Contains("an Add that wrote, only some of its columns", (await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync())).Message);
+        Assert.Contains("an Add that wrote, only some of its columns", (await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync())).Message);
         context.DiscardPendingChange(job);
 
         job.Title = "b";
@@ -80,7 +80,7 @@ public sealed class AddNamedColumnsTests
         await using var _1 = context;
         context.Jobs.Add(new Job { Title = "a", Code = "A" }, j => j.Title);
 
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+        var error = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
 
         Assert.Contains("required column 'Code' is left empty, since it is not among the columns the Add names", error.Message);
         Assert.Empty(gateway.WriteBatches);
@@ -99,7 +99,7 @@ public sealed class AddNamedColumnsTests
         Assert.Equal(0, await context.SaveChangesAsync());
 
         context.Jobs.Add(new Job(), j => j.Created);
-        Assert.Contains("the columns the Add names", (await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync())).Message);
+        Assert.Contains("the columns the Add names", (await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync())).Message);
     }
     [Fact]
     public async Task A_navigation_cannot_be_named_and_the_refusal_says_which_property_can()

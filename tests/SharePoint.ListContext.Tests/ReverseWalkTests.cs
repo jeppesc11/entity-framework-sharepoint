@@ -352,7 +352,78 @@ public sealed class ReverseWalkTests
         Assert.Contains("ordered", error.Message);
         Assert.Contains("found 501 keys in List Lists/Clients", error.Message);
         Assert.Contains("Engagement.Client", error.Message);
+        Assert.Contains(
+            "query HubClient with that condition first, select the ClientNumber of what it finds, without any null, and use keys.Contains(i.ClientNumber)", error.Message);
         Assert.Single(gateway.CamlRequests, r => r.ListId == engagements.Id);
+    }
+
+    [Fact]
+    public async Task The_query_that_the_error_shows_across_a_Logical_Relationship_is_one_ordered_request()
+    {
+        var (gateway, engagements, clients, _) = Fake();
+        for (var id = 1; id <= 501; id++)
+        {
+            clients.Row(id, ("Title", "Contoso"), ("ClientNumber", $"C-{id}"), ("Revenue", null));
+        }
+
+        engagements
+            .Row(1, ("Title", "E1"), ("ClientNumber", "C-501"), ("LedgerNumber", null))
+            .Row(2, ("Title", "E2"), ("ClientNumber", "C-1"), ("LedgerNumber", null));
+        await using var context = Context(gateway);
+
+        var keys = await context.Clients.Where(c => c.Title == "Contoso" && c.ClientNumber != null).Select(c => c.ClientNumber).ToListAsync();
+        var found = await context.Engagements.Where(i => keys.Contains(i.ClientNumber)).OrderBy(i => i.Title).Take(10).ToListAsync();
+
+        Assert.Equal(["E1", "E2"], found.Select(e => e.Title));
+        AssertOneOrderedRequest(gateway, engagements, "Title", 500, 1);
+    }
+
+    [Fact]
+    public async Task Over_a_lookup_the_error_shows_a_query_that_is_one_ordered_request_with_the_items_that_lead_to_none()
+    {
+        var (gateway, orders, accounts) = Accounts.Fake();
+        for (var id = 1; id <= 501; id++)
+        {
+            accounts.Row(id, ("Title", $"A{id}"), ("Notes", null));
+        }
+
+        orders.Row(1, ("Title", "O1"), ("OrderAccount", Relations.Lookup(501)));
+        await using var context = Accounts.Context(gateway);
+
+        var error = await Assert.ThrowsAsync<NotSupportedException>(
+            () => context.Orders.Where(o => o.Account!.Notes != "VIP").OrderBy(o => o.Title).Take(10).ToListAsync());
+
+        Assert.Contains(
+            "query Account with that condition first, select the Id of what it finds, and use ids.Contains(i.Account!.Id), " +
+            "with || i.Account == null where the condition is also met without one",
+            error.Message);
+        Assert.DoesNotContain(gateway.CamlRequests, r => r.ListId == orders.Id);
+
+        var ids = await context.Accounts.Where(a => a.Notes != "VIP").Select(a => a.Id).ToListAsync();
+        var found = await context.Orders.Where(i => ids.Contains(i.Account!.Id) || i.Account == null).OrderBy(i => i.Title).Take(10).ToListAsync();
+
+        Assert.Equal(["O1"], found.Select(o => o.Title));
+        AssertOneOrderedRequest(gateway, orders, "Title", 500, 1);
+        Assert.Contains("""<IsNull><FieldRef Name="Account_owshiddenversion" /></IsNull>""", gateway.CamlRequests.Last().ViewXml);
+    }
+
+    [Fact]
+    public async Task The_Query_Plan_says_of_an_ordered_query_only_that_it_is_refused_past_500_related_items()
+    {
+        const string limit = "the query is ordered, so it is refused if there are more than 500 keys, since SharePoint orders the items of each request on its own";
+        var (gateway, _, _, _) = Fake();
+        var log = new RecordingLoggerProvider();
+        using var loggerFactory = LoggerFactory.Create(logging => logging.AddProvider(log).SetMinimumLevel(LogLevel.Debug));
+        await using var context = Context(gateway, new ListContextOptions().UseLoggerFactory(loggerFactory));
+        var query = context.Engagements.Where(e => e.Client!.Title == "Contoso");
+
+        var ordered = (await query.OrderBy(e => e.Title).ToQueryPlanAsync()).ToString();
+        var plain = (await query.ToQueryPlanAsync()).ToString();
+        await query.OrderBy(e => e.Title).ToListAsync();
+
+        Assert.Contains($"keeping items whose ClientNumber holds a key the Reverse Walk found, in chunks of at most 500 keys: number of chunks determined at run time; {limit}", ordered);
+        Assert.DoesNotContain(limit, plain);
+        Assert.Contains(limit, log.QueryPlan);
     }
 
     [Fact]
@@ -606,6 +677,14 @@ public sealed class ReverseWalkTests
         Assert.Equal(string.Format(keyed, "<!--at most 500 ClientNumber values per chunk-->"), plan.Steps[1].Caml);
         Assert.Equal(string.Format(keyed, """<Value Type="Text">C-100</Value>"""), gateway.CamlRequests.Last().ViewXml);
         Assert.Equal(("E1", (int?)4100), (result.Title, result.LedgerNumber));
+    }
+
+    /// <summary>Checks that a List was asked once, in order, with an <c>In</c> of so many values each.</summary>
+    private static void AssertOneOrderedRequest(FakeSharePointGateway gateway, FakeSharePointGateway.FakeList list, string orderedBy, params int[] values)
+    {
+        var view = XElement.Parse(Assert.Single(gateway.CamlRequests, r => r.ListId == list.Id).ViewXml);
+        Assert.Equal(values, view.Descendants("In").Select(one => one.Descendants("Value").Count()));
+        Assert.Equal(orderedBy, view.Descendants("OrderBy").Single().Element("FieldRef")!.Attribute("Name")!.Value);
     }
 
     /// <summary>The keys a keyed request's <c>In</c> asks for, with the CAML type they are sent as.</summary>

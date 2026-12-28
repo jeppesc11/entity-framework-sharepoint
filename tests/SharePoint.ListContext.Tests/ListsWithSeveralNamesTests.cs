@@ -141,7 +141,7 @@ public sealed class ListsWithSeveralNamesTests
         context.Cases.Update(Assert.Single(await context.Cases.ToListAsync()));
         context.ShortCases.Remove(Assert.Single(await context.ShortCases.ToListAsync()));
 
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+        var error = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
 
         Assert.StartsWith($"Cannot save two changes for ShortCase item 1 in List {Named(names.Second)} on Site {HttpSharePoint.Site} in one SaveChangesAsync: Update of SupportCase and ", error.Message);
         Assert.DoesNotContain(sharePoint.Batched, request => request.Method != "GET");
@@ -162,7 +162,7 @@ public sealed class ListsWithSeveralNamesTests
         var named = new ShortCase { Id = 1, Version = 1 };
 
         context.ShortCases.Remove(named, permanently: true);
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+        var error = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
 
         Assert.Contains("it is a folder or a document set", error.Message);
         Assert.DoesNotContain(sharePoint.Batched, request => request.Method != "GET");

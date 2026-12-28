@@ -192,7 +192,7 @@ public sealed class OptionalColumnTests
         var room = new Room { Title = "added", Color = "blue" };
         context.Rooms.Add(room);
 
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+        var error = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
         Assert.Contains("maps Optional Column 'RoomColor', which the List lacks on this Site, but holds a value", error.Message);
         Assert.Contains(Old, error.Message);
 
@@ -209,7 +209,7 @@ public sealed class OptionalColumnTests
         var room = await context.Rooms.SingleAsync();
         context.Rooms.Update(room, r => r.ContactId!);
 
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+        var error = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
 
         Assert.Contains("Optional Column 'Contact'", error.Message);
         Assert.Empty(gateway.WriteBatches);
