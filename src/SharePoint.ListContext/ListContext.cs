@@ -12,7 +12,8 @@ using SharePoint.Lists.Writing;
 namespace SharePoint.Lists;
 
 /// <summary>
-/// One unit of work against SharePoint, like an Entity Framework <c>DbContext</c>.
+/// One unit of work against SharePoint, like an Entity Framework <c>DbContext</c>, but changes are not tracked: an Entity that was changed is
+/// saved only if <see cref="ListSet{TEntity}.Update(TEntity)"/> is called for it, and no error tells of one that was forgotten.
 /// Subclass it, add a <see cref="ListSet{TEntity}"/> property per List, and configure the model in <see cref="OnModelCreating"/>.
 /// A List Context is short-lived and not thread-safe: do not register changes from several threads. Queries may be started
 /// at the same time, e.g. with <c>Task.WhenAll</c>. Those to one Site then run one after another, so give each a List Context

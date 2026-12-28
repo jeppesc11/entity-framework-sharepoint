@@ -63,12 +63,17 @@ public sealed class GuideTests(CrossSites sites, ITestOutputHelper log) : IDispo
             "var lamps = await context.Orders.Include(o => o.Customer).OrderByDescending(o => o.Id).FirstAsync(); Print([lamps.Title, lamps.Customer!.City]);",
             "Lamps, Odense"),
         ("var shipment = await context.Shipments.FirstAsync(", "Print((await context.Shipments.FindAsync(shipment.Id))!.OrdersIds!);", "1, 3, 8"),
+        ("OrdersIds = [desks.Id, lamps.Id]",
+            "var odense = await context.Shipments.Include(s => s.Orders).SingleAsync(s => s.Title == \"Odense\"); Print(odense.Orders!.OrderBy(o => o.Id).Select(o => o.Title));",
+            "Desks, Lamps"),
         ("late.ForEach(",
             "Print([$\"{await context.Orders.AnyAsync(o => o.Stage == \"Planned\" && o.DueDate < DateTime.UtcNow)}\", .. (await context.Orders.OrderByDescending(o => o.Id).Take(2).ToListAsync()).Select(o => o.Title)]);",
             "False, Lamps, Tables"),
         ("context.DiscardPendingChange(order); // It is still registered", "Print([(await context.Orders.FindAsync(order.Id))!.Stage]);", "Closed"),
         ("overwrite: true);", "await context.SaveChangesAsync(); var five = await context.Orders.FindAsync(5); Print([five!.Title, five.Stage]);", "Shelves, Closed"),
         ("context.EnsureUsersAsync(", "Print([ids.Count]);", "0"),
+        ("var packed =", "Print(packed.Where(s => s.Title == \"Aarhus\").Select(s => string.Join('+', s.OrdersIds!))); Print(titles.Order());",
+            "1+3+8\nAarhus: Chairs, Lamps, Cabinets, Copenhagen: Tables, Tables for the meeting room, Jutland: Shelves, Curtains, Chairs, Nothing packed yet: "),
         ("Uri[] countries =", "Print(open.Single(o => o.country == countries[1]).orders.OrderBy(o => o.DueDate).Select(o => o.Title));", "Chairs, Lamps, Benches"),
     ];
 
@@ -132,6 +137,23 @@ public sealed class GuideTests(CrossSites sites, ITestOutputHelper log) : IDispo
         }
 
         Assert.True(wrong.Count == 0, string.Join("\n\n", wrong));
+
+        // The two orders and their shipment once more, with a title that is too long for SharePoint.
+        var halfway = GuideSamples.Compile(Guides.Scaffolding, files, [GuideSamples.StoppedHalfway()]);
+        await using (var again = new Tenant(log, services => ScaffoldTests.AddListContext(services, halfway.Assembly.Type("Contoso.Sales.SalesContext"), [])))
+        {
+            await using var scopeAgain = again.Scope();
+            var factoryAgain = (IListContextFactory<ListContext>)scopeAgain.ServiceProvider.GetRequiredService(
+                typeof(IListContextFactory<>).MakeGenericType(halfway.Assembly.Type("Contoso.Sales.SalesContext")));
+            Assert.Equal(GuideSamples.PrintedByStoppedHalfway, await halfway.RunAsync(halfway.Statements.Single(), factoryAgain));
+        }
+
+        // Last, since the other samples look for the stages that the orders have.
+        dynamic corrections = Activator.CreateInstance(samples.Assembly.Type("Contoso.Sales.OrderCorrections"), scope.ServiceProvider.GetRequiredService<IPnPContextFactory>())!;
+        await (Task)corrections.SetStageAsync(sites.Customer1, new[] { 1, 2, 1_000_000 }, "Closed"); // The last one is not there.
+        using var denmark = await sales.PnPContextAsync(sites.Customer1);
+        var orders = await denmark.Web.Lists.GetByTitleAsync("Orders", l => l.Id);
+        Assert.Equal(["Closed", "Closed"], [(await orders.Items.GetByIdAsync(1))["Stage"], (await orders.Items.GetByIdAsync(2))["Stage"]]);
 
         // What the guides show of the log and of a Query Plan is what they give here too.
         var shown = Guides.All.SelectMany(guide => Guides.Samples(guide, "text")).ToList();

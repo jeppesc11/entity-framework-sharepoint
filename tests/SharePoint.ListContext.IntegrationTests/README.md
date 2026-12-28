@@ -102,7 +102,7 @@ LISTCONTEXT_TENANT_TESTS=1 LISTCONTEXT_TWO_USERS=ann@contoso.onmicrosoft.com,bo@
 ```
 
 Beside its certificate, the app registration in `SignIn` needs the platform **Mobile and desktop applications** with the redirect URI `http://localhost`, a scope of its own under
-**Expose an API**, and SharePoint's delegated permission `AllSites.Write`, to which an administrator has consented. The run makes the two members of the hub that it has made.
+**Expose an API**, and SharePoint's delegated permission `AllSites.Write`, to which an administrator has consented. The run makes the two members of the hub that it has made, and the first of them of a customer Site too, to check out a file there.
 
 `OneSiteAppTests` try [the commands of the guide](../../docs/sign-in.md#with-a-certificate) that give an app one Site. They cannot run the commands, which an administrator does in
 the browser: `Register-PnPEntraIDApp` with `Sites.Selected`, and `Grant-PnPEntraIDAppSitePermission` for a Site that has a List and is not Project Charlie. Then name the app's client id,

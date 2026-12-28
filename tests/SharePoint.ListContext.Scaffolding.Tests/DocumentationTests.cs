@@ -496,6 +496,16 @@ public sealed partial class DocumentationTests : IDisposable
     }
 
     [Fact]
+    public async Task The_shipment_in_the_guide_to_saving_is_made_only_once_both_of_its_orders_are_and_no_order_twice()
+    {
+        var samples = GuideSamples.Compile(Guides.Scaffolding, (await ScaffoldAsync(Guides.Commands(Guides.Scaffolding).First())).Files, [GuideSamples.StoppedHalfway()]);
+        await using var services = Services(samples.Assembly, out var factory, out var orders);
+        orders.RefusesAdd = values => ((string)values["Title"]!).Length > 255 ? new SharePointError(400, null, "The text is too long.") : null;
+
+        Assert.Equal(GuideSamples.PrintedByStoppedHalfway, await samples.RunAsync(samples.Statements.Single(), factory));
+    }
+
+    [Fact]
     public async Task The_edit_form_saves_and_tells_a_change_by_somebody_else_from_any_other_failure()
     {
         var assembly = (await CompiledAsync(Guides.Scaffolding)).Assembly;
@@ -801,7 +811,7 @@ public sealed partial class DocumentationTests : IDisposable
         Add("sales-denmark", "Lists/Shipments").Rows.Add(new SharePointRow(3, new Dictionary<string, object?>
         {
             ["Title"] = "Aarhus",
-            ["Orders"] = new FieldValueCollection([new FieldLookupValue(1)]),
+            ["Orders"] = new FieldValueCollection([new Projected(1, "Chairs")]),
             ["owshiddenversion"] = 1,
         }));
 

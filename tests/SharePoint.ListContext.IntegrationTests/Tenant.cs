@@ -97,6 +97,9 @@ public sealed class Tenant : IAsyncDisposable
     /// <summary>A PnP.Core context for <paramref name="site"/>, authenticated as the List Contexts are; the caller disposes it.</summary>
     public Task<PnPContext> PnPContextAsync(Uri site) => _host.Services.GetRequiredService<IPnPContextFactory>().CreateAsync(site);
 
+    /// <summary>The same, signed in as somebody else.</summary>
+    public Task<PnPContext> PnPContextAsync(Uri site, IAuthenticationProvider signIn) => _host.Services.GetRequiredService<IPnPContextFactory>().CreateAsync(site, signIn);
+
     /// <summary>The settings of <see cref="TenantSettings"/>.</summary>
     public IConfiguration Configuration => _host.Services.GetRequiredService<IConfiguration>();
 
