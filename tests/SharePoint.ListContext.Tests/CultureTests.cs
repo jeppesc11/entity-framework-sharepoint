@@ -103,7 +103,7 @@ public sealed class CultureTests
         Assert.Equal([("handler", "", "da-DK"), ("logger", "", "da-DK"), ("sign-in", "", "da-DK")], seen.Distinct().Order());
     }
 
-    /// <summary>The guide to signing in says so. .NET gives a culture along to what is started in it, and has nothing that ends it there.</summary>
+    /// <summary>The documentation of <c>AddListContext</c> says so. .NET gives a culture along to what is started in it, and has nothing that ends it there.</summary>
     [Fact]
     public async Task What_a_sign_in_of_the_applications_starts_keeps_the_invariant_culture_after_the_query()
     {

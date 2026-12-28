@@ -403,6 +403,13 @@ public sealed partial class DocumentationTests : IDisposable
         Assert.DoesNotContain(commands, command => command.Contains("Sites.ReadWrite.All", StringComparison.Ordinal));
     }
 
+    /// <summary>Whoever asks an administrator for an app registration needs the table of permissions, and few of them more than one tenant or another cloud.</summary>
+    [Fact]
+    public void The_guide_to_signing_in_has_what_everybody_needs_before_what_few_do() =>
+        Assert.Equal(
+            ["in-the-browser", "with-a-certificate", "which-permission", "more-settings"],
+            Anchors(Guides.SigningIn).Where(anchor => anchor is not ("signing-in" or "a-certificate-from-somewhere-else")).Take(4));
+
     /// <summary>The Playground is no part of the solution's tests, so this goes by its text.</summary>
     [Fact]
     public void The_Playground_has_a_name_of_its_own_and_sends_no_usage_data()
