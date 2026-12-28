@@ -35,7 +35,7 @@
   <PropertyGroup>
     <Authors>Jeppe Mastrup Spanggaard</Authors>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
-    <PackageProjectUrl>https://github.com/jeppesc11/entity-framework-sharepoint</PackageProjectUrl>
+    <PackageProjectUrl>https://github.com/jeppesc11/sharepoint-listcontext</PackageProjectUrl>
     <RepositoryUrl>$(PackageProjectUrl)</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
     <PackageReadmeFile>README.md</PackageReadmeFile>

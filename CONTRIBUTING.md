@@ -1,6 +1,6 @@
 # Contributing
 
-Is something wrong, or missing? [Open an issue](https://github.com/jeppesc11/entity-framework-sharepoint/issues). If it is about a query, include what
+Is something wrong, or missing? [Open an issue](https://github.com/jeppesc11/sharepoint-listcontext/issues). If it is about a query, include what
 [`ToQueryPlanAsync`](docs/querying.md#seeing-what-is-sent) prints, but look it through first: it holds the address of your Site and the values you filter on.
 
 ## Building and testing
@@ -123,7 +123,7 @@ This packs what you have changed, and installs it in a project next to the clone
 dotnet pack --output packages -p:Version=99.0.0-mine
 cd ../Contoso.Sales
 dotnet new nugetconfig
-dotnet nuget add source ../entity-framework-sharepoint/packages --name listcontext --configfile nuget.config
+dotnet nuget add source ../sharepoint-listcontext/packages --name listcontext --configfile nuget.config
 dotnet add package SharePoint.ListContext --version 99.0.0-mine
 dotnet new tool-manifest
 dotnet tool install SharePoint.ListContext.Tool --version 99.0.0-mine

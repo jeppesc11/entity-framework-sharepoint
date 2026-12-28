@@ -133,7 +133,7 @@ public sealed class QueryEndLoggingTests
             LogLevel.Warning,
             10,
             $"Ran a query {Notes} in {(most + 1) * 84} ms. Requests sent: {most + 1}. Items: 2. " +
-            "An index may be missing: https://github.com/jeppesc11/entity-framework-sharepoint/blob/main/docs/querying.md#large-lists");
+            "An index may be missing: https://github.com/jeppesc11/sharepoint-listcontext/blob/main/docs/querying.md#large-lists");
     }
 
     [Fact]

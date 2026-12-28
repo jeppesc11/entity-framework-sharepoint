@@ -16,7 +16,7 @@ public sealed class PackageTests(Packages packages) : IClassFixture<Packages>
 
     private const string Analyzer = "analyzers/dotnet/cs/SharePoint.ListContext.Analyzers.dll";
 
-    private const string OnGitHub = "https://github.com/jeppesc11/entity-framework-sharepoint";
+    private const string OnGitHub = "https://github.com/jeppesc11/sharepoint-listcontext";
 
     /// <summary>Of the debug information that says where the source is, from the specification of Source Link.</summary>
     private static readonly Guid SourceLink = new("CC110556-A091-4D38-9FEC-25AB9A351A6A");

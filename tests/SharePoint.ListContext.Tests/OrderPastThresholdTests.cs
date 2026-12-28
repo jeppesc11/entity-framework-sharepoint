@@ -130,7 +130,7 @@ public sealed class OrderPastThresholdTests
         Assert.Equal(
             $"A query on List Lists/Orders on Site {Denmark} is ordered by DueDate. SharePoint refuses that once the List has more than 5,000 items, since " +
             "column 'Due_x0020_Date' (DueDate) has no index. The List has 2501. Index that column, or start the filter with a condition on an indexed column, one that leaves at most 5,000 items. " +
-            "See https://github.com/jeppesc11/entity-framework-sharepoint/blob/main/docs/querying.md#large-lists",
+            "See https://github.com/jeppesc11/sharepoint-listcontext/blob/main/docs/querying.md#large-lists",
             warning.Message);
         Assert.Equal(2, log.Entries.Count(entry => entry.Level == LogLevel.Information));
     }

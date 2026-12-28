@@ -16,7 +16,7 @@ public sealed class ForgottenUpdateAnalyzer : DiagnosticAnalyzer
         "Usage",
         DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
-        helpLinkUri: "https://github.com/jeppesc11/entity-framework-sharepoint/blob/main/docs/saving.md#if-you-forget-an-update");
+        helpLinkUri: "https://github.com/jeppesc11/sharepoint-listcontext/blob/main/docs/saving.md#if-you-forget-an-update");
 
     /// <inheritdoc />
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics { get; } = ImmutableArray.Create(ForgottenUpdate);

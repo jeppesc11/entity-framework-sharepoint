@@ -506,7 +506,7 @@ You are told of such an order while the List is still small. The [Query Plan](#s
 2,500 items, one time for each List and order while your application runs:
 
 ```text
-A query on List Lists/Orders on Site https://contoso.sharepoint.com/sites/sales-denmark is ordered by DueDate. SharePoint refuses that once the List has more than 5,000 items, since column 'Due_x0020_Date' (DueDate) has no index. The List has 2501. Index that column, or start the filter with a condition on an indexed column, one that leaves at most 5,000 items. See https://github.com/jeppesc11/entity-framework-sharepoint/blob/main/docs/querying.md#large-lists
+A query on List Lists/Orders on Site https://contoso.sharepoint.com/sites/sales-denmark is ordered by DueDate. SharePoint refuses that once the List has more than 5,000 items, since column 'Due_x0020_Date' (DueDate) has no index. The List has 2501. Index that column, or start the filter with a condition on an indexed column, one that leaves at most 5,000 items. See https://github.com/jeppesc11/sharepoint-listcontext/blob/main/docs/querying.md#large-lists
 ```
 
 Neither knows how many items your condition on an indexed column leaves. If that is more than 5,000, the order throws all the same.

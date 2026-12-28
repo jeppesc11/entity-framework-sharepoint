@@ -15,7 +15,7 @@ namespace SharePoint.Lists.Execution;
 internal sealed class QueryLog(ListContext context, EntityModel root)
 {
     /// <summary>The part of the guide to querying that says what helps a query on a large List.</summary>
-    internal const string LargeLists = "https://github.com/jeppesc11/entity-framework-sharepoint/blob/main/docs/querying.md#large-lists";
+    internal const string LargeLists = "https://github.com/jeppesc11/sharepoint-listcontext/blob/main/docs/querying.md#large-lists";
 
     /// <summary>
     /// How many items a List may have before the log warns of an order that SharePoint refuses past 5,000: half of those. Most Lists never have so many, and a warning
