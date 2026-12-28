@@ -56,7 +56,6 @@ internal static class PnPCoreQueryRefusals
     /// raw JSON, quotes included, hence <c>Contains</c>); over REST, or as a non-2xx CSOM response whose body PnP.Core
     /// does not parse, a <see cref="SharePointRestServiceException"/> carrying them in its code or message.
     /// </summary>
-    /// <remarks>The exact CSOM error is unverified against a live tenant.</remarks>
     private static bool ExceedsListViewThreshold(PnPException exception) =>
         exception.Error switch
         {

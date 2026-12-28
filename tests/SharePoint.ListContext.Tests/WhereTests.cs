@@ -331,6 +331,33 @@ public sealed class WhereTests
         Assert.Equal(View("""<IsNull><FieldRef Name="ID" /></IsNull>"""), await CamlOf(r => none.Contains(r.Budget)));
     }
 
+    [Fact]
+    public async Task None_of_a_local_collection_is_sent_as_a_Where_that_says_not_for_each_of_its_values()
+    {
+        var titles = new List<string?> { "A", "B", "C", "B" };
+        int[] budgets = [100, 200];
+        int[] ids = [1, 2];
+
+        Assert.Equal(
+            await CamlOf(r => r.Title != "A" && r.Title != "B" && r.Title != "C"),
+            await CamlOf(r => !titles.Contains(r.Title)));
+        Assert.Equal(await CamlOf(r => r.Budget != 100 && r.Budget != 200), await CamlOf(r => !budgets.Contains(r.Budget)));
+        Assert.Equal(
+            View("""<And><Neq><FieldRef Name="ID" /><Value Type="Counter">1</Value></Neq><Neq><FieldRef Name="ID" /><Value Type="Counter">2</Value></Neq></And>"""),
+            await CamlOf(r => !ids.Contains(r.Id)));
+        Assert.Equal(await CamlOf(r => r.Title != "A" || r.Approved), await CamlOf(r => !(titles.Take(1).Contains(r.Title) && !r.Approved)));
+    }
+
+    [Fact]
+    public async Task None_of_an_empty_local_collection_leaves_out_nothing_and_none_of_one_with_null_also_the_empty_items()
+    {
+        string?[] none = [], onlyNull = [null], withNull = ["A", null];
+
+        Assert.Equal(await CamlOf(_ => true), await CamlOf(r => !none.Contains(r.Title)));
+        Assert.Equal(await CamlOf(r => r.Title != null), await CamlOf(r => !onlyNull.Contains(r.Title)));
+        Assert.Equal(await CamlOf(r => r.Title != "A" && r.Title != null), await CamlOf(r => !withNull.Contains(r.Title)));
+    }
+
     /// <summary>As with Entity Framework, a search whose fields may be left empty is one condition: city == null || o.City == city.</summary>
     [Theory]
     [InlineData(null, null, false, null)]
