@@ -1,4 +1,5 @@
 using SharePoint.Lists.Modeling;
+using SharePoint.Lists.Planning;
 using SharePoint.Lists.Querying;
 
 namespace SharePoint.Lists.Execution;
@@ -33,6 +34,12 @@ internal sealed class QueryItem(int id, object instance, bool isReadPartly, Unfi
     /// <summary>The ids that one of the <see cref="Followed"/> lookups holds.</summary>
     public IReadOnlyList<int> IdsIn(MultiLookupRelationship lookup) => Followed.Single(followed => followed.Lookup == lookup).Ids;
 
+    /// <summary>
+    /// The Server Join that found the item before a row of its own List did; <c>null</c> if none was. The instance then holds the columns that the join projects, and may hold the
+    /// ids of the lookups that are followed from it.
+    /// </summary>
+    public ServerJoin? FoundBy { get; init; }
+
     /// <summary>Whether the instance holds everything the query reads of the item but its navigations, so that no step fetches it again.</summary>
     public bool IsFilled { get; private set; }
 
@@ -40,6 +47,25 @@ internal sealed class QueryItem(int id, object instance, bool isReadPartly, Unfi
     public bool IsCallers { get; private set; }
 
     public void MarkFilled() => IsFilled = true;
+
+    /// <summary>Whether the instance has been given what a column holds. Its property cannot tell: the getter may give a value of the class's own for one that holds none.</summary>
+    public bool Has(ColumnMapping column)
+    {
+        if (IsFilled || FoundBy is not { Columns: var projected })
+        {
+            return IsFilled;
+        }
+
+        for (var i = 0; i < projected.Count; i++) // Indexed, as in the materializer's FillColumns: it runs for each column of a row.
+        {
+            if (projected[i].Column == column)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     /// <summary>Hands the instance to the caller, now that every step of the page has filled what it holds.</summary>
     public void PassOn() => (IsFilled, IsCallers) = (true, true);
@@ -62,6 +88,25 @@ internal sealed class QueryItem(int id, object instance, bool isReadPartly, Unfi
             return;
         }
 
+        if (relationship is LogicalRelationship logical)
+        {
+            SetWithKey(logical, referenced);
+            return;
+        }
+
+        relationship.Navigation.SetUnlessHeld(Instance, referenced);
+    }
+
+    /// <summary>
+    /// Fills a navigation that goes by a key. Its setter may write the key as the referenced item has it, which SharePoint takes for the same though it is written in another way,
+    /// so the key is given back what the item's own column holds. If that empties the navigation, the class does not take the two together, and the navigation counts.
+    /// </summary>
+    private void SetWithKey(LogicalRelationship relationship, object? referenced)
+    {
+        var key = relationship.ReferencingKey.Property;
+        var read = key.GetValue(Instance);
+        relationship.Navigation.SetUnlessHeld(Instance, referenced);
+        key.SetUnlessHeld(Instance, read);
         relationship.Navigation.SetUnlessHeld(Instance, referenced);
     }
 

@@ -240,7 +240,10 @@ customer that you find on an order is always whole.
 - `Include` keeps every item, like a left join: the navigation is `null` if the lookup is empty, if the item it points at is deleted or in the recycle bin, or if no item
   has the key. The lookup keeps the id of a deleted item: `o.CustomerId` has it, and so does `o.Customer!.Id` in a `Select`.
 - Your class may keep the two in step itself, with a `Customer` whose setter writes `CustomerId`, or a `CustomerId` whose setter empties `Customer`. You get both all the
-  same: a query does not set a property that already holds the value, so it does not empty the id where the customer is gone.
+  same: a query leaves a navigation alone that already holds what it found, so it does not empty the id where the customer is gone. It sets
+  every id and column that it reads, also where your class gives a default for one that is empty.
+- A `Customer` whose getter throws while it is empty, as Entity Framework's documentation has it for one that is not nullable, can be queried and saved too. In a `Select` it is `null`
+  then, as any other.
 - For the orders of a customer, query the orders: `context.Orders.Where(o => o.CustomerId == customer.Id)`.
 - A filter can follow several lookups, as a `Select` can. If a customer had a lookup to its country, `o.Customer!.Country!.Title == "Denmark"` would be one request too. Where one
   of the lookups leads to no item, the column counts as empty. It has to be a line of text, or a calculated one that gives text and is compared as a whole. For anything else, such as
