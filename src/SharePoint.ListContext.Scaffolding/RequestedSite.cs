@@ -2,7 +2,7 @@ namespace SharePoint.Lists.Scaffolding;
 
 /// <summary>A Site to scaffold, and which of its Lists.</summary>
 /// <param name="SiteRole">The Site Role it fills in the generated model, e.g. <c>CustomerSite</c>.</param>
-/// <param name="Url">The Site's absolute URL.</param>
+/// <param name="Url">The Site's absolute URL, with https only, since every request to it carries the access token.</param>
 /// <param name="Lists">The Lists to scaffold; empty for every visible List that is not a document library.</param>
 public sealed record RequestedSite(string SiteRole, Uri Url, IReadOnlyList<RequestedList> Lists)
 {

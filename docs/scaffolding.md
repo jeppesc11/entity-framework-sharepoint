@@ -337,9 +337,13 @@ what to change:
   `OnModelCreatingPartial`. PnP.Core [writes several terms](files.md#what-the-library-does-not-do).
 - A lookup or person column `X` cannot be written if its List also has a column `XId`: SharePoint would write that one instead. The library refuses to, and the tool warns
   about it.
+- The tool only signs in to Microsoft's worldwide cloud, and refuses a Site in [another one](sign-in.md#in-another-cloud).
 - The tool does not read your application's configuration or sign-in, does not merge with changes made in the generated files, and does not create or change Lists.
 
 ## From a program of your own
 
 The tool is built on the package `SharePoint.ListContext.Scaffolding`, whose `Scaffolder` takes Sites and Lists, and gives back files and warnings. If you give it the files
 that are there already, their names stay. Most need only the tool.
+
+You make a `Scaffolder` with the `IPnPContextFactory` of a program that has called `AddPnPCore`, and it signs in with the default authentication provider there. That can be one that the
+tool does not have, such as one for [another cloud](sign-in.md#in-another-cloud), which has not been tried. It takes only Sites with https.

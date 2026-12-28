@@ -29,6 +29,7 @@ public sealed class Scaffolder
     /// A Site or List cannot be scaffolded, or a name asked for cannot be used in C#. A sign-in that fails throws what the
     /// authentication provider throws.
     /// </exception>
+    /// <exception cref="ArgumentException">Two of the Sites have the same Site Role, or a URL is not an absolute https URL.</exception>
     public Task<ScaffoldedCode> ScaffoldAsync(
         IReadOnlyList<RequestedSite> sites, ScaffoldOptions options, CancellationToken cancellationToken = default) =>
         ScaffoldAsync(sites, options, () => [], cancellationToken);
@@ -46,6 +47,7 @@ public sealed class Scaffolder
     /// A Site or List cannot be scaffolded, or a name asked for cannot be used in C#. A sign-in that fails throws what the
     /// authentication provider throws.
     /// </exception>
+    /// <exception cref="ArgumentException">Two of the Sites have the same Site Role, or a URL is not an absolute https URL.</exception>
     public Task<ScaffoldedCode> ScaffoldAsync(
         IReadOnlyList<RequestedSite> sites, ScaffoldOptions options, IReadOnlyList<ScaffoldedFile> earlier, CancellationToken cancellationToken = default)
     {
@@ -66,8 +68,17 @@ public sealed class Scaffolder
             throw new ArgumentException($"Site Role {twice.Key} is given more than once: each Site needs a Site Role of its own.", nameof(sites));
         }
 
+        if (sites.FirstOrDefault(s => !IsHttps(s.Url)) is { } unencrypted)
+        {
+            throw new ArgumentException(
+                $"The URL of Site Role '{unencrypted.SiteRole}' must be an absolute https URL, so that the access token goes out encrypted, but was '{unencrypted.Url}'.", nameof(sites));
+        }
+
         var (lists, leftOut) = await ListSelection.ReadAsync(_reader, sites, cancellationToken).ConfigureAwait(false);
         var code = CodeGenerator.Generate(lists, options, EarlierNames.In(earlier(), options.ContextName));
         return code with { Warnings = [.. leftOut, .. code.Warnings] };
     }
+
+    /// <summary>Whether a Site can be read at a URL: every request carries the access token, which only https encrypts.</summary>
+    internal static bool IsHttps(Uri url) => url.IsAbsoluteUri && url.Scheme == Uri.UriSchemeHttps;
 }
