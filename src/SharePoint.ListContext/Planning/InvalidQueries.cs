@@ -31,7 +31,7 @@ internal static class InvalidQueries
     /// </summary>
     private static void ThrowIfOrderedWrongly(LogicalQuery query, ListSchema schema)
     {
-        foreach (var column in query.Root.Columns.Where(column => query.OrderingsSaid.Any(ordering => ordering.ColumnName == column.ColumnName)))
+        foreach (var column in query.Root.Columns.Where(column => query.OrderingsSaid.Any(ordering => ordering.Property == column.Property)))
         {
             switch (schema.FindColumn(column.ColumnName)?.Type)
             {

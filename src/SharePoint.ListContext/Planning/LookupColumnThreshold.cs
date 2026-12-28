@@ -139,6 +139,6 @@ internal sealed record LookupSplit(int AtMost, IReadOnlyList<string> UserIds, IR
         var fields = view.Element("ViewFields")!;
         fields.Elements("FieldRef").Where(field => UserIds.Concat(Apart).Contains((string?)field.Attribute("Name"))).Remove();
         fields.Add(UserIds.Select(name => CamlView.FieldRef(name, byId: true)));
-        return view.ToString(SaveOptions.DisableFormatting);
+        return CamlView.TextOf(view);
     }
 }

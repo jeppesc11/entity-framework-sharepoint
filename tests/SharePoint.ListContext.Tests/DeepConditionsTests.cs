@@ -28,7 +28,7 @@ public sealed class DeepConditionsTests
         { "Any", (context, ids) => context.Jobs.Where(j => ids.Any(id => j.Title!.Contains(Title(id)))), 1 },
         { "one of some days", (context, ids) => context.Jobs.Where(j => ids.Select(Day).ToList().Contains(j.Due!.Value)), 2 },
         { "none of some days", (context, ids) => context.Jobs.Where(j => !ids.Select(Day).ToList().Contains(j.Due!.Value)), 3 },
-        { "one of so many texts that they are several Ins", (context, ids) => context.Jobs.Where(j => ids.SelectMany(id => Enumerable.Range(0, 500).Select(i => $"{id}-{i}")).Contains(j.Title)), 1 },
+        { "one of so many texts, in an order, that they are several Ins", (context, ids) => context.Jobs.Where(j => ids.SelectMany(id => Enumerable.Range(0, 500).Select(i => $"{id}-{i}")).Contains(j.Title)).OrderBy(j => j.Title), 1 },
         { "beside keys that the library finds", (context, ids) => context.Jobs.Where(j => !ids.Contains(j.Id)).Where(j => j.After!.Due == Monday), 1 },
         { "beside keys, or an item that leads to none", (context, ids) => context.Jobs.Where(j => j.After!.Due != Monday).Where(j => !ids.Contains(j.Id)), 1 },
         { "what the related items are found by", (context, ids) => context.Jobs.Where(j => ids.Any(id => j.After!.Due == Day(id))), 2 },

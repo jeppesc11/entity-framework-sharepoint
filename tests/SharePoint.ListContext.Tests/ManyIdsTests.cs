@@ -91,6 +91,79 @@ public sealed class ManyIdsTests
         Assert.Equal(500, IdsIn(Assert.Single(plan.Steps).Caml).Count);
     }
 
+    /// <summary>
+    /// Other values go in one query as long as SharePoint takes them: 1,500 texts, and 2,050 ids of a lookup or a person, in <c>In</c>s of 500 (verified on a tenant).
+    /// </summary>
+    [Theory]
+    [InlineData("a lookup", 1500)]
+    [InlineData("a lookup", 1501)]
+    [InlineData("a lookup", 3100)]
+    [InlineData("a text", 1500)]
+    [InlineData("a text", 1501)]
+    [InlineData("a number", 1501)]
+    [InlineData("a related text", 1501)]
+    public async Task Other_values_are_asked_for_up_to_1500_in_each_query(string column, int count)
+    {
+        var (gateway, _, _) = Accounts.Fake();
+        await using var context = Accounts.Context(gateway);
+        var numbers = Enumerable.Range(1, count).ToList();
+        var texts = numbers.Select(number => $"No {number}").ToList();
+        var plan = await (column switch
+        {
+            "a lookup" => AskAsync(context.Orders.Where(o => numbers.Contains(o.AccountId!.Value))),
+            "a text" => AskAsync(context.Orders.Where(o => texts.Contains(o.Title!))),
+            "a number" => AskAsync(context.Accounts.Where(a => numbers.Select(number => (double)number).Contains(a.Revenue!.Value))),
+            _ => AskAsync(context.Orders.Where(o => texts.Contains(o.Account!.Title!))),
+        });
+
+        var asked = gateway.CamlRequests.Select(request => XElement.Parse(request.ViewXml).Descendants("Value").Select(value => value.Value).ToList()).ToList();
+        Assert.Equal(numbers.Chunk(1500).Select(some => some.Length), asked.Select(some => some.Count));
+        Assert.Equal(count, asked.SelectMany(some => some).Distinct().Count());
+        Assert.Equal(asked.Count, plan.ExpectedRequests);
+        if (asked.Count > 1)
+        {
+            var what = column == "a lookup" ? "ids" : "values";
+            Assert.Contains($"in {asked.Count} requests, each with at most 1500 of the {count} {what} it is filtered on", plan.ToString());
+            Assert.Contains($"one per 1500 {what},", plan.ToString());
+        }
+
+        static async Task<QueryPlan> AskAsync<T>(IListQueryable<T> query)
+        {
+            await query.ToListAsync();
+            return await query.ToQueryPlanAsync();
+        }
+    }
+
+    /// <summary>SharePoint takes two texts for one that differ in case only, and so finds an item in the query for either.</summary>
+    [Fact]
+    public async Task An_item_that_two_queries_find_comes_back_once()
+    {
+        var (gateway, list) = Projects.Fake();
+        OrderingAndRowLimitTests.AddRows(list, 1);
+        await using var context = Projects.Context(gateway);
+        var titles = Enumerable.Range(1, 1500).Select(number => $"No {number}").Prepend("P1").Append("p1").ToList();
+
+        Assert.Single(await context.ProjectRequests.Where(r => titles.Contains(r.Title!)).ToListAsync());
+
+        Assert.Equal(2, gateway.CamlRequests.Count());
+    }
+
+    [Theory]
+    [InlineData("ordered")]
+    [InlineData("alternative")]
+    public async Task Other_values_go_in_one_query_too_when_SharePoint_must_see_them_all_at_once(string query)
+    {
+        var (gateway, _) = Projects.Fake();
+        await using var context = Projects.Context(gateway);
+        var titles = Enumerable.Range(1, 1600).Select(number => $"No {number}").ToList();
+
+        await (query == "ordered"
+            ? context.ProjectRequests.Where(r => titles.Contains(r.Title!)).OrderBy(r => r.Title)
+            : context.ProjectRequests.Where(r => titles.Contains(r.Title!) || r.Budget > 5)).ToListAsync();
+
+        Assert.Single(gateway.CamlRequests);
+    }
+
     /// <summary>What the guide to querying says of its times for many items by id: the gain is that of one query, whoever sends it.</summary>
     [Fact]
     public async Task PnP_Core_sends_the_same_queries_when_they_are_written_by_hand()

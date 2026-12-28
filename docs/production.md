@@ -12,7 +12,7 @@ says what to do.
 | `ThrottledException`: "SharePoint throttles the application" | Wait as long as `RetryAfter` says, and [send less](#what-requests-cost) |
 | `TimeoutException` | SharePoint took longer than [the limit for one request](#when-sharepoint-is-busy). Try again |
 | `ListViewThresholdException`: "exceeds the list view threshold" | The List has passed 5,000 items. If the query orders or filters by one column, index that in SharePoint, which takes no new version of your application. For another order, [change the query](querying.md#large-lists) |
-| `NotSupportedException` of a query that ran yesterday: "more than" | By now, it finds more than 1,500 related items [in an order](querying.md#in-order-with-many-related-items), or its values make more than 500 [conditions](querying.md#many-conditions) |
+| `NotSupportedException` of a query that ran yesterday: "more than" | By now, it finds more than 1,500 related items [in an order](querying.md#in-order-with-many-related-items), or its values make more than 500 [conditions](querying.md#many-conditions), or are more than SharePoint takes in one query |
 | `InvalidOperationException`: "does not exist on Site", or "has no such column" | Somebody changed the Lists, or the access to them. [`ValidateModelAsync`](sites.md#sites-that-are-not-quite-alike) names all that differs |
 | `InvalidOperationException`: "cannot hold null", or "more than one item with the same key" | An item is not as your classes expect. The message names it, or its List |
 | `InvalidOperationException`: "SharePoint's answer", and "is missing" | Something on the way [emptied the answer](#an-answer-without-the-result). Try again |

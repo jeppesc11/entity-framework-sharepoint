@@ -7,14 +7,15 @@ namespace SharePoint.Lists.Querying;
 /// <summary>
 /// Compares a column only with what an item can hold in it. An id may be compared with a <c>decimal</c> from a database or a <c>double</c> from JSON, as
 /// <c>o.CustomerId == 1.0m</c>. That is the id 1, and is to be asked for as such, and once. No item has the id 1.5, nor one past what an <c>int</c> holds. Nor does any
-/// hold a text of no characters: the library reads what a calculated column gives as <c>null</c> then, but SharePoint finds it for <c>""</c> (verified on a tenant).
+/// hold a text of no characters: the library reads what a calculated column gives as <c>null</c> then, but SharePoint finds it for <c>""</c>. So it is with a text of spaces or tabs
+/// alone, of which SharePoint keeps none: the item reads as <c>null</c>, and is found for <c>" "</c> (each verified on a tenant).
 /// </summary>
 internal static class PossibleValues
 {
     /// <summary>The condition that compares a column with a value: with one that no item holds, <see cref="Filter.Nothing"/> or <see cref="Filter.Everything"/>.</summary>
     public static Filter Compared(ComparisonOperator op, FilterColumn column, object value)
     {
-        if (value is "")
+        if (value is string text && text.AsSpan().Trim(" \t").IsEmpty)
         {
             return op is ComparisonOperator.Neq ? Filter.Everything : Filter.Nothing;
         }

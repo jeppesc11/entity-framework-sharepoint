@@ -82,7 +82,7 @@ internal sealed class QueryRun(
     private async Task<IReadOnlyList<string>> CamlsAsync(QueryStep query) =>
         query.Requests switch
         {
-            QueryRequests.PerIds perIds => perIds.Camls,
+            QueryRequests.PerValues some => some.Camls,
             QueryRequests.PerWalkedKeys walked => CamlsFor(await WalkAsync(walked.Walk).ConfigureAwait(false), walked, query),
             var one => [one.Caml],
         };

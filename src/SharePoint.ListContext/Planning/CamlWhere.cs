@@ -28,7 +28,16 @@ internal static class CamlWhere
     /// <summary>SharePoint rejects an <c>In</c> with more values than this; longer sets are split and joined with <c>Or</c>.</summary>
     public const int MaxInValues = 500;
 
-    /// <summary>How deep conditions are nested as the filter has them. SharePoint takes 158, and refuses 160 with an error that says something else (verified on a tenant).</summary>
+    /// <summary>
+    /// The most values that one request is made to ask for. In <c>In</c>s that are joined by Or, SharePoint answers 1,500 texts and 2,050 ids of a lookup, also beside 500
+    /// conditions, and refuses 1,800 and 2,100 (verified on a tenant).
+    /// </summary>
+    public const int MostValues = 3 * MaxInValues;
+
+    /// <summary>How many conditions SharePoint takes that are nested each one deeper than the last. It refuses 160 with an error that says something else (verified on a tenant).</summary>
+    public const int Deepest = 158;
+
+    /// <summary>How deep conditions are nested as the filter has them.</summary>
     private const int Deep = 100;
 
     /// <summary>What <see cref="ReadById"/> comes to, as the log says it.</summary>
@@ -47,7 +56,8 @@ internal static class CamlWhere
     /// </summary>
     public static XElement? NotTooDeep(XElement? condition) => condition is not null && DepthOf(condition) > Deep ? InHalves(condition) : condition;
 
-    private static int DepthOf(XElement condition) => IsJoined(condition) ? 1 + condition.Elements().Max(DepthOf) : 0;
+    /// <summary>How many conditions are nested in each other by And and Or, beside the outermost.</summary>
+    public static int DepthOf(XElement condition) => IsJoined(condition) ? 1 + condition.Elements().Max(DepthOf) : 0;
 
     private static XElement InHalves(XElement condition)
     {
@@ -173,8 +183,13 @@ internal static class CamlWhere
                 Instants.TextOf(InstantOf(value))),
             _ => new XElement("Value",
                 new XAttribute("Type", column.Kind.ToString()),
-                Convert.ToString(value, CultureInfo.InvariantCulture)),
+                value is string text ? Text(text) : Convert.ToString(value, CultureInfo.InvariantCulture)),
         };
+
+    /// <summary>
+    /// A text as a value has it. One of white space alone goes as CDATA: SharePoint's XML reader passes over any other, and takes the value for an empty one (verified on a tenant).
+    /// </summary>
+    private static XText Text(string text) => UnsendableText.IsWhiteSpace(text) ? new XCData(text) : new XText(text);
 
     /// <summary>The instant a value names. A <see cref="DateTimeKind.Unspecified"/> one names none, and was refused when the filter was translated.</summary>
     private static DateTime InstantOf(object value) =>

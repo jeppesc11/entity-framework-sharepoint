@@ -23,7 +23,7 @@ internal sealed class QueryStep(EntityModel entity, Uri site, QueryRequests requ
 
     internal override KeyedFetch? KeyedFetch => (Requests as QueryRequests.PerWalkedKeys)?.Fetch;
 
-    internal override bool MayRepeatItems => Requests.AskedInParts is { HoldsSeveral: true } or { Kind: ValueKind.Text } || AsksTwiceForItemThatIsGone;
+    internal override bool MayRepeatItems => Requests.AskedInParts is { } column && (column.HoldsSeveral || !QueryRequests.PerValues.AreIds(column)) || AsksTwiceForItemThatIsGone;
 
     /// <summary>Whether the id of an item that is gone is asked for by name in one request, while the first asks for all whose lookup leads to no item.</summary>
     private bool AsksTwiceForItemThatIsGone => Requests is QueryRequests.PerWalkedKeys { Known.Count: > 0, Fetch.FirstChunkAlso: not null };
@@ -34,8 +34,7 @@ internal sealed class QueryStep(EntityModel entity, Uri site, QueryRequests requ
     private protected override string Description =>
         $"Query List {List} ({Entity.Name}) on Site {Site} ({SiteRole}){WithServerJoins}" + Requests switch
         {
-            QueryRequests.PerIds perIds =>
-                $", in {perIds.Camls.Count} requests, each with at most {CamlWhere.MaxInValues} of the {perIds.Ids} ids it is filtered on",
+            QueryRequests.PerValues some => $", in {some.Camls.Count} requests, each with at most {some.PerRequest} of the {some.Values} {some.What} it is filtered on",
             QueryRequests.PerWalkedKeys walked =>
                 $", keeping items whose {KeyField} holds a key the Reverse Walk found{(walked.Fetch.FirstChunkAlso is null ? "" : ", or leads to no item")}, {InChunks}" +
                 (walked.IsOrdered
@@ -67,12 +66,21 @@ internal abstract record QueryRequests
         public override FilterColumn? AskedInParts => null;
     }
 
-    /// <summary>One for each chunk of the ids the query is filtered on (<see cref="IdChunks"/>).</summary>
+    /// <summary>One for each chunk of the values the query is filtered on (<see cref="ValueChunks"/>).</summary>
     /// <param name="Camls">The CAML of each request.</param>
-    /// <param name="Column">The column that holds the ids.</param>
-    /// <param name="Ids">How many different ids there are.</param>
-    public sealed record PerIds(IReadOnlyList<string> Camls, FilterColumn Column, int Ids) : QueryRequests(Camls[0])
+    /// <param name="Column">The column that holds the values.</param>
+    /// <param name="Values">How many different values there are.</param>
+    public sealed record PerValues(IReadOnlyList<string> Camls, FilterColumn Column, int Values) : QueryRequests(Camls[0])
     {
+        /// <summary>The most of the values that one asks for.</summary>
+        public int PerRequest => ValueChunks.PerRequest(Column);
+
+        /// <summary>What the values are, as the log says it.</summary>
+        public string What => AreIds(Column) ? "ids" : "values";
+
+        /// <summary>Whether a column holds ids, of which an item has one, unless the column holds several.</summary>
+        public static bool AreIds(FilterColumn column) => column == FilterColumn.Id || column.LookupId;
+
         public override int? Count => Camls.Count;
 
         public override FilterColumn AskedInParts => Column;

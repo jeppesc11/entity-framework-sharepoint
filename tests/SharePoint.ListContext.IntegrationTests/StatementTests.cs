@@ -136,8 +136,8 @@ public sealed class StatementTests(CrossSites sites, ITestOutputHelper output) :
         await FindsAsReadAsync(s => s.Remark != null && s.Remark.StartsWith(""));
         Assert.Equal(["remark filled"], (await remarks.Where(s => s.Remark!.Contains("")).ToListAsync()).Select(s => s.Title));
 
-        // Whether SharePoint looks for a space, as C# does, nobody has tried.
-        output.WriteLine($"Texts with a space in them: {(await remarks.Where(s => s.Title!.Contains(" ")).ToListAsync()).Count} of {all.Count}");
+        // Each title has a space in it.
+        Assert.Equal(all.Count, (await remarks.Where(s => s.Title!.Contains(" ")).ToListAsync()).Count);
 
         // The library reads a calculated text of no characters as null, as SharePoint finds it.
         Assert.Equal(all.Select(s => s.Remark), all.Select(s => s.Echo));
@@ -151,6 +151,33 @@ public sealed class StatementTests(CrossSites sites, ITestOutputHelper output) :
 
         async Task FindsAsReadAsync(Expression<Func<ItStatement, bool>> condition) =>
             Assert.Equal(all.Where(condition.Compile()).Select(s => s.Title).Order(), (await remarks.Where(condition).ToListAsync()).Select(s => s.Title).Order());
+    }
+
+    [TenantFact]
+    public async Task A_text_with_white_space_in_it_is_found_as_it_is_read()
+    {
+        await using var context = Context();
+        string[] remarks = ["a\r\nb", "a\nb", "a\rb", "x y", " x", "xy", "  ", "\t"];
+        await AddAsync(context, remarks.Select((remark, i) => new ItStatement { Title = $"white space {i}", Remark = remark }));
+
+        var some = context.Statements.Where(s => s.Title!.StartsWith("white space"));
+        var all = await some.ToListAsync();
+        Assert.Equal([.. remarks[..^2], null, null], all.OrderBy(s => s.Title, StringComparer.Ordinal).Select(s => s.Remark));
+        foreach (var text in new[] { "a\r\nb", "a\nb", "a\rb", " ", "\n", " x" })
+        {
+            await FindsAsReadAsync(s => s.Remark != null && s.Remark.Contains(text));
+            await FindsAsReadAsync(s => s.Remark != null && s.Remark.StartsWith(text));
+        }
+
+        foreach (var text in new[] { "a\r\nb", "a\nb", "a\rb", " ", "\t" })
+        {
+            await FindsAsReadAsync(s => s.Remark == text);
+            await FindsAsReadAsync(s => s.Remark != text);
+            await FindsAsReadAsync(s => new[] { text, "xy" }.Contains(s.Remark));
+        }
+
+        async Task FindsAsReadAsync(Expression<Func<ItStatement, bool>> condition) =>
+            Assert.Equal(all.Where(condition.Compile()).Select(s => s.Title).Order(), (await some.Where(condition).ToListAsync()).Select(s => s.Title).Order());
     }
 
     [TenantFact]
@@ -271,7 +298,12 @@ public sealed class StatementTests(CrossSites sites, ITestOutputHelper output) :
         await FindsAsync("none of some ids", one.Where(s => !ids.Contains(s.Id)));
         await FindsAsync("none of some texts", one.Where(s => !few.Contains(s.Remark!)));
         await FindsAsync("All", one.Where(s => ids.All(id => s.EngagementId != id)));
-        await FindsAsync("none of some numbers of a lookup with several values", one.Where(s => !s.EngagementsIds!.Any(id => ids.Contains(id))));
+
+        // Of these SharePoint takes some 308, however they are joined.
+        var fewIds = ids.Take(300).ToList();
+        await FindsAsync("none of some ids of a lookup with several values", one.Where(s => !s.EngagementsIds!.Any(id => fewIds.Contains(id))));
+        var refused = await Assert.ThrowsAsync<NotSupportedException>(() => one.Where(s => !s.EngagementsIds!.Any(id => ids.Contains(id))).ToListAsync());
+        Assert.Contains("SharePoint takes some 300 conditions on ids of such a column in one query", refused.Message);
         await FindsAsync("Any", one.Where(s => texts.Skip(1).Append("last").Any(text => s.Remark!.Contains(text))));
         await FindsAsync("beside 1,500 values", one.Where(s => !ids.Skip(3).Contains(s.Id)).Where(s => Enumerable.Range(501, 1499).Select(number => $"No {number}").Append("last").Contains(s.Remark)));
 
@@ -279,6 +311,33 @@ public sealed class StatementTests(CrossSites sites, ITestOutputHelper output) :
         {
             var error = await Record.ExceptionAsync(async () => Assert.Equal([item.Id], (await query.ToListAsync()).Select(s => s.Id)));
             Assert.True(error is null, $"{how}: {error}");
+        }
+    }
+
+    /// <summary>Without an order they go in several requests, of 1,500 each. In an order SharePoint refuses them.</summary>
+    [TenantFact]
+    public async Task More_values_than_SharePoint_takes_in_one_query_are_found_without_an_order_and_refused_with_one()
+    {
+        await using var context = Context();
+        var item = new ItStatement { Title = "of 2,200 values", Remark = "among many", Amount = 2200, EngagementId = 1 };
+        await AddAsync(context, [item]);
+        var one = context.Statements.Where(s => s.Title == item.Title);
+        List<int> numbers = [.. Enumerable.Range(1, 2200)], ids = [1, .. numbers.Select(number => NoItem + number)];
+        List<string> texts = [item.Remark, .. numbers.Select(number => $"No {number}"), item.Remark.ToUpperInvariant()];
+
+        foreach (var many in new[]
+        {
+            one.Where(s => texts.Contains(s.Remark!)),
+            one.Where(s => ids.Contains(s.EngagementId!.Value)),
+            one.Where(s => numbers.Select(number => (double)number).Contains(s.Amount!.Value)),
+        })
+        {
+            Assert.Equal(2, (await many.ToQueryPlanAsync()).ExpectedRequests);
+            Assert.Equal([item.Id], (await many.ToListAsync()).Select(s => s.Id));
+
+            var refused = await Record.ExceptionAsync(() => many.OrderBy(s => s.Id).ToListAsync());
+            output.WriteLine($"In an order: {refused?.Message}");
+            Assert.Contains("SharePoint takes some 1,500 texts or 2,000 ids in one query", Assert.IsType<NotSupportedException>(refused).Message);
         }
     }
 

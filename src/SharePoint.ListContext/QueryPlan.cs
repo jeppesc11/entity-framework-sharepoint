@@ -36,7 +36,7 @@ public sealed class QueryPlan
 
     /// <summary>
     /// The number of item (CAML) requests the query is expected to send, when every step's requests are known before it
-    /// runs: one per step, or one per 500 ids for a query filtered on more of them, and one more for each further page of a
+    /// runs: one per step, or one per 500 ids for a query filtered on more of them, or per 1,500 values of another column, and one more for each further page of a
     /// step whose items SharePoint returns in several pages, or finds in several parts of a List past the list view threshold.
     /// <c>null</c> when a step is fetched by key, such as a follow-up fetch, an In-Memory Join or the query after a
     /// Reverse Walk: it sends one request per chunk of keys, and the keys come from the data. Also <c>null</c> when a step
@@ -82,10 +82,10 @@ public sealed class QueryPlan
         // Once run, the requests sent take the place of an estimate the plan could not make.
         if (ExpectedRequests is { } expected)
         {
-            var perIds = Query?.Requests is QueryRequests.PerIds ? $", one per {CamlWhere.MaxInValues} ids," : ",";
+            var perValues = Query?.Requests is QueryRequests.PerValues some ? $", one per {some.PerRequest} {some.What}," : ",";
             var parts = Query is { AllowIncrementalResults: true } ? ", or 5,000 items to look through" : "";
             text.AppendLine(
-                CultureInfo.InvariantCulture, $"Expected requests: {expected} (one per step{perIds} and one per further page of a step's items{parts})");
+                CultureInfo.InvariantCulture, $"Expected requests: {expected} (one per step{perValues} and one per further page of a step's items{parts})");
         }
         else if (Requests is null)
         {

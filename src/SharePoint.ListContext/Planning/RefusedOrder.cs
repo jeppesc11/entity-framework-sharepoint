@@ -22,19 +22,18 @@ internal sealed record RefusedOrder(string By, string Why, string Instead, int I
     /// lookup or person, and by anything only beside a condition that an index finds few enough items by (verified on a tenant). How many that finds, nobody knows
     /// beforehand, so any such condition will do here.
     /// </summary>
-    /// <param name="entity">The Entity that the query starts from.</param>
     /// <param name="orderings">What it is ordered by, most significant first.</param>
     /// <param name="filter">Its filter, with the columns of related Entities resolved to the fields of their joins; <c>null</c> for none.</param>
     /// <param name="keys">How it is fetched by the keys that a Reverse Walk finds; <c>null</c> for one that is not.</param>
     /// <param name="schema">The List's schema.</param>
-    public static RefusedOrder? Of(EntityModel entity, IReadOnlyList<Ordering> orderings, Filter? filter, KeyedFetch? keys, ListSchema schema)
+    public static RefusedOrder? Of(IReadOnlyList<Ordering> orderings, Filter? filter, KeyedFetch? keys, ListSchema schema)
     {
         if (!MayBe(orderings) || IsFoundByIndex(filter, schema) || IsFoundByIndex(keys, schema))
         {
             return null;
         }
 
-        var by = string.Join(", ", orderings.Select(ordering => PropertyOf(entity, ordering)));
+        var by = string.Join(", ", orderings.Select(ordering => ordering.Property.Name));
         if (orderings.Count > 1)
         {
             return new(by, $"it is by {orderings.Count} columns", $"Order by one column alone, which has an index, {OrFilter}", schema.ItemCount);
@@ -58,9 +57,6 @@ internal sealed record RefusedOrder(string By, string Why, string Instead, int I
 
     /// <summary>Whether it takes a schema to tell. SharePoint orders any List by the id alone.</summary>
     public static bool MayBe(IReadOnlyList<Ordering> orderings) => orderings is not ([] or [{ ColumnName: EntityModel.KeyColumnName }]);
-
-    private static string PropertyOf(EntityModel entity, Ordering ordering) =>
-        ordering.ColumnName == EntityModel.KeyColumnName ? entity.IdProperty.Name : entity.PropertiesOf(ordering.ColumnName).First().Name;
 
     /// <summary>
     /// Whether every item a filter finds meets a condition on one and the same indexed column. Joined by <c>Or</c>, conditions on two help nothing, though both have an index
