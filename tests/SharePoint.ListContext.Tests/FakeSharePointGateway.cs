@@ -675,7 +675,13 @@ internal sealed class FakeSharePointGateway : ISharePointGateway
                 JsonValue id when !column.AllowsMultipleValues => [id.GetValue<int>()],
                 _ => throw Refused($"SharePoint refuses {value.ToJsonString()} for column '{column.InternalName}'."),
             };
-            IFieldValue Value(int id) => column.Type == FieldType.User ? new FieldUserValue(id) : new FieldLookupValue(id);
+            // A lookup is read with what it shows of its item, which the fake makes up.
+            IFieldValue Value(int id) => (column.Type, id) switch
+            {
+                (FieldType.User, _) => new FieldUserValue(id),
+                (_, > 0) => new Projected(id, $"Item {id}"),
+                _ => new FieldLookupValue(id),
+            };
             return (column.Type, column.AllowsMultipleValues, ids.Length) switch
             {
                 (FieldType.Lookup, true, _) => new FieldValueCollection(ids.Select(Value)),

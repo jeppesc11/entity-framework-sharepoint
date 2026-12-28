@@ -6,7 +6,7 @@ Most of it is as you know it. This is what is not:
 |---|---|
 | `SaveChangesAsync` finds what you changed | Nothing is tracked, so there is no `AsNoTracking` either: call `Update`, and name the columns to write. No error tells you [if you forget](saving.md#if-you-forget-an-update), at most a warning when you build |
 | The number that `SaveChangesAsync` returns | How many changes were saved, one for each item. It is 0 if nothing was registered, and does not count an item that you changed without an `Update` |
-| `SaveChangesAsync` is a transaction | What SharePoint refuses fails by itself, and `SaveChangesException` says what happened to each change |
+| `SaveChangesAsync` is a transaction | What SharePoint refuses fails by itself, and `SaveChangesException` says what happened to each change. [How to save changes that belong together](saving.md#changes-that-belong-together) |
 | Overriding `SaveChangesAsync` to fill in who changed what, and when | You can override it, but an override cannot read what is registered. SharePoint fills in `Created`, `Author`, `Modified` and `Editor` [itself](saving.md#which-columns-are-written) |
 | `EnableRetryOnFailure`, `RetryLimitExceededException` | The library always waits and tries again [when SharePoint asks it to](querying.md#when-sharepoint-is-busy), and throws a `ThrottledException` when it gives up |
 | `DbUpdateConcurrencyException` | A `SaveChangesException`, with a change whose `IsVersionConflict` is true |
@@ -30,7 +30,7 @@ Most of it is as you know it. This is what is not:
 | `null` for an empty value in a `Select`, as in `o.Customer!.City!.ToUpper()` | [The same](querying.md#empty-values-in-a-select), and for a value that cannot be `null` the same exception. Only a static method such as `Math.Round` needs a check for `null` first |
 | `[Column]`, `[NotMapped]` | Not read. Use `HasColumnName` and `Ignore` in `OnModelCreating`, as in `model.Entity<Order>().HasColumnName(o => o.DueDate, "Due_x0020_Date").Ignore(o => o.Note)` |
 | Lazy loading | `Include`, or the columns you need in a `Select` |
-| `FromSql` | None. For CAML of your own, use [PnP.Core](files.md) next to the library |
+| `FromSql` | None. Have [CAML of your own](querying.md#caml-of-your-own) find the ids, through PnP.Core, and the library read the items |
 | The in-memory provider, or SQLite, in tests | None. [Put an interface of your own in between](testing.md), and try the queries on a test Site |
 | Migrations | None: the library never creates or changes a List |
 

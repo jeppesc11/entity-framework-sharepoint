@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using PnP.Core.Model.SharePoint;
@@ -41,6 +42,11 @@ internal static class ItemPayload
     /// <param name="zone">The Site's time zone, needed if the Entity has a property holding a day.</param>
     public static Payload Of(PendingChange change, ItemVersions versions, ListSchema schema, Uri site, SiteTimeZone? zone)
     {
+        if (WrittenTwice(change, schema, site, zone) is { } twice)
+        {
+            return new Payload.Refused(twice);
+        }
+
         var columns = WrittenValues.ColumnsOf(change, versions, schema);
         if (WrittenValues.WhyRefused(change, columns, schema, site) is { } refusal)
         {
@@ -50,7 +56,7 @@ internal static class ItemPayload
         using var body = new MemoryStream();
         using (var json = new Utf8JsonWriter(body))
         {
-            var writer = new Writer(json, change, schema, site, zone);
+            var writer = new Writer(json, change, property => property.GetValue(change.Entity), schema, site, zone);
             json.WriteStartObject();
             foreach (var column in columns)
             {
@@ -66,8 +72,50 @@ internal static class ItemPayload
         return new Payload.Written(Encoding.UTF8.GetString(body.ToArray()), columns);
     }
 
-    /// <summary>Writes the columns of one change. Each method returns why its column cannot be written, or <c>null</c> once it is.</summary>
-    private sealed class Writer(Utf8JsonWriter json, PendingChange change, ListSchema schema, Uri site, SiteTimeZone? zone)
+    /// <summary>
+    /// Why a change is refused that would write one column from several properties; <c>null</c> if it would not. It is, whether or not they agree, and whatever
+    /// else a change leaves out for what it holds, so that no item is saved by a change that is refused for the next one.
+    /// </summary>
+    private static Refusal.OfChange? WrittenTwice(PendingChange change, ListSchema schema, Uri site, SiteTimeZone? zone)
+    {
+        // Two lookups can share an id property, which is one property all the same. A column that the List lacks is not written, or refused for that.
+        var twice = change.Columns.Of(change.Model, schema).Distinct()
+            .Where(c => schema.FindColumn(c.ColumnName) is not null)
+            .GroupBy(c => c.ColumnName, StringComparer.Ordinal)
+            .FirstOrDefault(properties => properties.Count() > 1);
+        if (twice is null)
+        {
+            return null;
+        }
+
+        var (writable, others) = (twice.Where(IsWritten).ToList(), twice.Where(c => !IsWritten(c)).ToList());
+        var whatToDo = writable switch
+        {
+            [] => "without this one, which the library writes from none of these",
+            [var only] => $"with '{only.Property.Name}' for this one, or leave {Ignored(others)}",
+            _ => $"with only one of these, or leave {(writable.Count == 2 ? "one" : "all but one")} of them out of the model, e.g. with Ignore(e => e.{writable[0].Property.Name})",
+        };
+        return new(change.MessageOf(site,
+            $"properties {string.Join(" and ", twice.Select(c => $"'{change.Model.Name}.{c.Property.Name}'"))} are {(twice.Count() == 2 ? "both" : "all")} " +
+            $"mapped to column '{twice.Key}', and it would be written from each of them. Name the columns to save, {whatToDo}."), PropertyName: null);
+
+        // By the type of the property, and so with no value of it: what one item holds says nothing of the next.
+        bool IsWritten(WrittenColumn column)
+        {
+            using var json = new Utf8JsonWriter(Stream.Null);
+            json.WriteStartObject();
+            return column.ColumnWithItsName(schema) is null && new Writer(json, change, _ => null, schema, site, zone).Write(column) is null;
+        }
+
+        static string Ignored(IReadOnlyList<WrittenColumn> properties) =>
+            $"{string.Join(" and ", properties.Select(c => $"'{c.Property.Name}'"))} out of the model with {string.Join(" and ", properties.Select(c => $"Ignore(e => e.{c.Property.Name})"))}";
+    }
+
+    /// <summary>
+    /// Writes the columns of one change, with what <paramref name="valueOf"/> gives for a property. Each method returns why its column cannot be written, or
+    /// <c>null</c> once it is.
+    /// </summary>
+    private sealed class Writer(Utf8JsonWriter json, PendingChange change, Func<PropertyInfo, object?> valueOf, ListSchema schema, Uri site, SiteTimeZone? zone)
     {
         private readonly EntityModel _model = change.Model;
 
@@ -121,10 +169,7 @@ internal static class ItemPayload
 
             if (found.Type is FieldType.Lookup)
             {
-                return new Refusal.OfModel($"Property '{NameOf(column)}' maps to {(found.AllowsMultipleValues ? "multi-value " : "")}Lookup " +
-                    $"{ColumnOf(column)} as a column, which the library does not write: a lookup " +
-                    $"is written by id, through the id property of its Relationship, e.g. HasOne(e => e.Navigation).ViaLookup(\"{column.ColumnName}\", " +
-                    $"e => e.NavigationId). Map it that way, or mark it with HasReadOnlyColumn(e => e.{column.Property.Name}). Nothing was sent.");
+                return WhyNotAsValue(column, found);
             }
 
             if (found.IsTaxonomy)
@@ -146,6 +191,22 @@ internal static class ItemPayload
 
             json.WritePropertyName(NameInRequest(column));
             return write(json, value, column.Property.PropertyType) ? null : new Refusal.OfModel($"{CannotBeWrittenTo(column, $"{found.Type}")}. Nothing was sent.");
+        }
+
+        /// <summary>A lookup that is mapped as a column, which only holds what is read of it.</summary>
+        private Refusal WhyNotAsValue(WrittenColumn column, ColumnSchema found)
+        {
+            var reason = $"Property '{NameOf(column)}' maps to {(found.AllowsMultipleValues ? "multi-value " : "")}Lookup {ColumnOf(column)} as a column, " +
+                "which the library does not write: a lookup is written by id, through the id property of its Relationship";
+            var others = WrittenColumns.OthersOn(_model, column);
+            if (others.FirstOrDefault(c => c.As is not WrittenAs.Value) is { } byId)
+            {
+                return new Refusal.OfChange($"{reason}. Name '{byId.Property.Name}' instead. Nothing was sent.", column.Property.Name);
+            }
+
+            return new Refusal.OfModel($"{reason}, e.g. HasOne(e => e.Navigation).ViaLookup(\"{column.ColumnName}\", e => e.NavigationId). Map it that way, or " +
+                (others.Count == 0 ? $"mark it with HasReadOnlyColumn(e => e.{column.Property.Name})." : "name the other columns to save those.") +
+                " Nothing was sent.");
         }
 
         /// <summary>
@@ -214,8 +275,9 @@ internal static class ItemPayload
                 // data for type TaxonomyFieldValueCollection"), [] included, and null (400); it takes terms only through the
                 // column's hidden note column, which the library does not write.
                 return new($"Property '{NameOf(column)}' maps to multi-value managed metadata {ColumnOf(column)}, which the library does not write: " +
-                    "SharePoint's REST API refuses its terms as a collection. To save the other columns, name them, or mark this one with " +
-                    $"HasReadOnlyColumn(e => e.{column.Property.Name}). Nothing was sent.");
+                    "SharePoint's REST API refuses its terms as a collection. To save the other columns, name them" +
+                    (WrittenColumns.OthersOn(_model, column).Count == 0 ? $", or mark this one with HasReadOnlyColumn(e => e.{column.Property.Name})." : ".") +
+                    " Nothing was sent.");
             }
 
             // By the property's type, not its value: a null of any other type is refused too.
@@ -229,7 +291,7 @@ internal static class ItemPayload
             return null;
         }
 
-        private object? ValueOf(WrittenColumn column) => column.Property.GetValue(change.Entity);
+        private object? ValueOf(WrittenColumn column) => valueOf(column.Property);
 
         /// <summary>
         /// What SharePoint calls a column in a request. OData takes no name that starts with an underscore, as the internal name of a

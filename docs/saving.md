@@ -52,6 +52,7 @@ It is no warning, since code that saves at the end of every request often has no
 - Some are never written, whatever you set them to: those SharePoint fills in itself (`Created`, `Modified`, `Author`, `Editor`), those it calculates, and those that you mark in
   [`OnModelCreatingPartial`](scaffolding.md#your-own-code), with `model.Entity<Order>().HasReadOnlyColumn(o => o.ProductNumber)`. That goes for the column, whichever property you
   set.
+- If [two properties are on one column](scaffolding.md#two-properties-on-one-column), `Add` and `Update` without columns are refused. Name the columns, with one of the two.
 - Nor is the status of an item in a [List that requires approval](querying.md#lists-that-require-approval): `Add` and `Update` leave it out, and neither approves anything.
   **What SharePoint makes of the status when you change an approved item has not been tried yet.** The item may have to be approved again, so try it on your List first.
 - A lookup with several values may have [items that SharePoint does not tell of](querying.md#lookups-with-several-values). So `Update(shipment)` leaves such a lookup out if its ids
@@ -120,7 +121,7 @@ await context.SaveChangesAsync();
 
 ## What is refused
 
-There are no transactions, and a change can be refused in two places.
+There are [no transactions](#changes-that-belong-together), and a change can be refused in two places.
 
 **The library refuses what it can see is wrong, before anything is sent.** `SaveChangesAsync` then throws an `InvalidChangeException`, and *nothing* is
 saved, the good changes neither. Its `Entity` is the object that you registered, its `PropertyName` the property that is wrong, such as `Stage`, and its message says what to
@@ -189,6 +190,38 @@ If the `InnerException` is a `ThrottledException`, [SharePoint throttles your ap
 
 **Nobody checks** that a customer or a person with the id you set exists, unless the lookup [is set to do so](#when-a-customer-is-removed). Otherwise SharePoint saves the id as it
 is, or leaves it out of a column with several values, without an error. The library itself refuses only an id of 0 or less.
+
+## Changes that belong together
+
+SharePoint has no transactions, so an order may be saved without one of its lines. Save in such an order that this is noticed, and does no harm.
+
+**Save last what makes the rest count**, in a save of its own. Here that is the shipment, which points at its orders:
+
+```csharp
+var desks = new Order { Title = "Desks", Stage = "Planned", CustomerId = 1 };
+var lamps = new Order { Title = "Lamps", Stage = "Planned", CustomerId = 1 };
+context.Orders.AddRange([desks, lamps]);
+await context.SaveChangesAsync(); // If an order is refused, this throws, and there is no shipment yet.
+
+context.Shipments.Add(new Shipment { Title = "Odense", OrdersIds = [desks.Id, lamps.Id] });
+await context.SaveChangesAsync();
+```
+
+**Where the lines point at their order**, the order has to be saved first, since they need its id. Give it a column that tells whether it is complete, and have your queries ask
+for that. Set it last, in a save of its own: first the order, then its lines, then `IsComplete`. **In one save with the lines, it is saved even if a line is refused**, and
+the order says that it is complete.
+
+**Give each new item a key of its own**, such as a `Guid`, in a text column that is set to *Enforce unique values*. Make the key before you first try to save, and use the same one
+when you try again. If [no answer arrives](#when-no-answer-arrives), you can find the item by its key, and SharePoint refuses a second one that has it.
+
+**When it stops half-way**, the `SaveChangesException` says [what was refused](#what-is-refused). Then do one of these, with the same context:
+
+- **Correct it and save again.** It is still registered, and what was saved is not sent again. Go on from the save that failed: if you start over, you add the first orders once more.
+- **Remove what was saved**, also by the saves before. First drop what was not, with `context.DiscardPendingChange(entity)`, or the next save tries it again.
+
+If your application itself stops half-way, nothing does that for it. What it leaves is an order that is not complete, or that no shipment has: look for those.
+
+**If nobody may ever see an order that is half saved, it belongs in a database.**
 
 ## When somebody else was faster
 
@@ -351,7 +384,7 @@ What becomes of the items that point at the one you remove [depends on their loo
 If the connection breaks or goes silent while SharePoint works, nobody knows whether it made the changes of that batch. They get the outcome `Unknown`, are never sent again by
 themselves, and no save sends anything until you have dealt with them:
 
-1. Read the item again. One that you added has no id yet: look for it by something that only it has.
+1. Read the item again. One that you added has no id yet: look for it by something that only it has, such as [a key of its own](#changes-that-belong-together).
 2. Drop the change with `context.DiscardPendingChange(entity)`. Nothing else does: `Remove` does not take back an `Add` that SharePoint may have made.
 3. If it was not made, make it again, for an update on the object that you just read.
 

@@ -63,12 +63,17 @@ public sealed class GuideTests(CrossSites sites, ITestOutputHelper log) : IDispo
             "var lamps = await context.Orders.Include(o => o.Customer).OrderByDescending(o => o.Id).FirstAsync(); Print([lamps.Title, lamps.Customer!.City]);",
             "Lamps, Odense"),
         ("var shipment = await context.Shipments.FirstAsync(", "Print((await context.Shipments.FindAsync(shipment.Id))!.OrdersIds!);", "1, 3, 8"),
+        ("OrdersIds = [desks.Id, lamps.Id]",
+            "var odense = await context.Shipments.Include(s => s.Orders).SingleAsync(s => s.Title == \"Odense\"); Print(odense.Orders!.OrderBy(o => o.Id).Select(o => o.Title));",
+            "Desks, Lamps"),
         ("late.ForEach(",
             "Print([$\"{await context.Orders.AnyAsync(o => o.Stage == \"Planned\" && o.DueDate < DateTime.UtcNow)}\", .. (await context.Orders.OrderByDescending(o => o.Id).Take(2).ToListAsync()).Select(o => o.Title)]);",
             "False, Lamps, Tables"),
         ("context.DiscardPendingChange(order); // It is still registered", "Print([(await context.Orders.FindAsync(order.Id))!.Stage]);", "Closed"),
         ("overwrite: true);", "await context.SaveChangesAsync(); var five = await context.Orders.FindAsync(5); Print([five!.Title, five.Stage]);", "Shelves, Closed"),
         ("context.EnsureUsersAsync(", "Print([ids.Count]);", "0"),
+        ("var packed =", "Print(packed.Where(s => s.Title == \"Aarhus\").Select(s => string.Join('+', s.OrdersIds!))); Print(titles.Order());",
+            "1+3+8\nAarhus: Chairs, Lamps, Cabinets, Copenhagen: Tables, Tables for the meeting room, Jutland: Shelves, Curtains, Chairs, Nothing packed yet: "),
         ("Uri[] countries =", "Print(open.Single(o => o.country == countries[1]).orders.OrderBy(o => o.DueDate).Select(o => o.Title));", "Chairs, Lamps, Benches"),
     ];
 
@@ -118,6 +123,8 @@ public sealed class GuideTests(CrossSites sites, ITestOutputHelper log) : IDispo
             await (Task)contracts.SaveAsync(sites.Customer1, 5, "contract.txt", content);
         }
 
+        await FindsWithCamlOfItsOwnAsync(samples.Assembly.Type("Contoso.Sales.OrdersByTitle"), scope.ServiceProvider.GetRequiredService<IPnPContextFactory>(), factory);
+
         var wrong = new List<string>();
         foreach (var statements in samples.Statements)
         {
@@ -131,11 +138,47 @@ public sealed class GuideTests(CrossSites sites, ITestOutputHelper log) : IDispo
 
         Assert.True(wrong.Count == 0, string.Join("\n\n", wrong));
 
+        // The two orders and their shipment once more, with a title that is too long for SharePoint.
+        var halfway = GuideSamples.Compile(Guides.Scaffolding, files, [GuideSamples.StoppedHalfway()]);
+        await using (var again = new Tenant(log, services => ScaffoldTests.AddListContext(services, halfway.Assembly.Type("Contoso.Sales.SalesContext"), [])))
+        {
+            await using var scopeAgain = again.Scope();
+            var factoryAgain = (IListContextFactory<ListContext>)scopeAgain.ServiceProvider.GetRequiredService(
+                typeof(IListContextFactory<>).MakeGenericType(halfway.Assembly.Type("Contoso.Sales.SalesContext")));
+            Assert.Equal(GuideSamples.PrintedByStoppedHalfway, await halfway.RunAsync(halfway.Statements.Single(), factoryAgain));
+        }
+
         // What the guides show of the log and of a Query Plan is what they give here too.
         var shown = Guides.All.SelectMany(guide => Guides.Samples(guide, "text")).ToList();
         Assert.All(shown.Single(s => s.StartsWith("Ran a query", StringComparison.Ordinal)).Split('\n'), line => Assert.Contains(recorded.Lines, l => l.EndsWith(line, StringComparison.Ordinal)));
         var plan = await samples.RunAsync(samples.StatementsWith("ToQueryPlanAsync"), factory);
         Assert.Contains(HereInsteadOfContoso(shown.Single(s => s.StartsWith("1. ", StringComparison.Ordinal))), plan);
+    }
+
+    /// <summary>The sample with CAML of its own: orders with their customers in the order of their titles, which can be saved, and none after the last. What it saves is what was there.</summary>
+    private static async Task FindsWithCamlOfItsOwnAsync(Type ordersByTitle, IPnPContextFactory sites, IListContextFactory<ListContext> factory)
+    {
+        await using var context = factory.Create();
+        dynamic sample = Activator.CreateInstance(ordersByTitle, sites, context)!;
+
+        dynamic orders = await sample.AfterAsync("Curtains", 7);
+        var found = new List<string>();
+        foreach (var order in orders)
+        {
+            found.Add($"{order.Id} {order.Title}: {order.Customer?.Title}");
+        }
+
+        Assert.Equal(
+            [
+                "4 Desks: Fabrikam", "13 From the old catalogue: ", "3 Lamps: Adventure Works", "14 Samples: ", "5 Shelves: Litware", "9 Stools: Fabrikam", "2 Tables: Northwind",
+                "12 Tables for the meeting room: Northwind",
+            ],
+            found);
+        Assert.Equal(7, (await sample.AfterAsync("Curtains", 6))[0].Id); // The same title, and a higher id.
+        Assert.Equal(0, (await sample.AfterAsync("Tables for the meeting room", 12)).Count);
+
+        ((dynamic)context).Orders.Update(orders[0]);
+        Assert.Equal(1, await context.SaveChangesAsync());
     }
 
     /// <summary>
