@@ -18,7 +18,7 @@ public sealed class ReusedConnectionTests
     private const string LoadsAList = "_api/web/lists";
     private const string Asks = "_vti_bin/client.svc/ProcessQuery";
 
-    private static readonly Guid NotesId = new("11111111-1111-1111-1111-111111111111");
+    internal static readonly Guid NotesId = new("11111111-1111-1111-1111-111111111111");
 
     [Fact]
     public async Task The_next_List_Context_on_a_Site_sends_nothing_but_its_queries()
@@ -47,6 +47,19 @@ public sealed class ReusedConnectionTests
         await ReadAsync(sharePoint);
 
         Assert.Equal([Asks], sharePoint.Sent);
+    }
+
+    /// <summary>Each Site goes by the columns of its own Lists, and those come with the batch that finds the Lists.</summary>
+    [Fact]
+    public async Task Another_Site_of_the_Site_Role_takes_no_more_requests_to_open_than_the_first()
+    {
+        await using var sharePoint = Serving(HttpSharePoint.ForListContexts());
+
+        await ReadAsync(sharePoint);
+        await ReadAsync(sharePoint, site: new Uri("https://contoso.sharepoint.com/sites/another"));
+
+        string[] opening = ["_api/Web", "_api/Site", "_api/$batch", Asks];
+        Assert.Equal([.. opening, .. opening], sharePoint.Sent);
     }
 
     [Fact]
@@ -207,10 +220,11 @@ public sealed class ReusedConnectionTests
         Assert.InRange(after - GC.GetTotalMemory(forceFullCollection: true), long.MinValue, 5_000_000);
     }
 
+    /// <summary>Gives it the Lists of <see cref="NotesContext"/>, and a note that every query finds.</summary>
     internal static HttpSharePoint Serving(HttpSharePoint sharePoint)
     {
-        var notes = ListOf(NotesId, ("Title", FieldType.Text), ("Amount", FieldType.Number));
-        var comments = ListOf(Guid.NewGuid(), ("Title", FieldType.Text), ("CommentNote", FieldType.Lookup));
+        var notes = HttpSharePoint.ListOf(NotesId, new("Title", FieldType.Text), new("Amount", FieldType.Number));
+        var comments = HttpSharePoint.ListOf(Guid.NewGuid(), new("Title", FieldType.Text), new("CommentNote", FieldType.Lookup));
         sharePoint.Items = """{"_ObjectType_":"SP.ListItem","Id":1,"Title":"A","Amount":2.5}""";
         sharePoint.Answer = request => request.Method == "POST"
             ? (HttpStatusCode.Created, """{"odata.etag":"\"1\"","Id":2}""")
@@ -219,18 +233,9 @@ public sealed class ReusedConnectionTests
         return sharePoint;
     }
 
-    /// <summary>A List with its columns, as SharePoint gives them to PnP.Core.</summary>
-    private static string ListOf(Guid id, params (string Name, FieldType Type)[] columns)
+    private static async Task ReadAsync(HttpSharePoint sharePoint, TimeProvider? clock = null, Uri? site = null)
     {
-        var fields = columns.Select(column =>
-            $$"""{"Id":"{{Guid.NewGuid()}}","InternalName":"{{column.Name}}","Title":"{{column.Name}}","FieldTypeKind":{{(int)column.Type}},"TypeAsString":"{{column.Type}}",""" +
-            """ "Required":false,"ReadOnlyField":false,"Hidden":false,"DefaultValue":null,"IsDependentLookup":false}""");
-        return $$"""{"Id":"{{id}}","ContentTypes":[],"Fields":[{{string.Join(",", fields)}}]}""";
-    }
-
-    private static async Task ReadAsync(HttpSharePoint sharePoint, TimeProvider? clock = null)
-    {
-        await using var context = sharePoint.CreateListContext(options => options.UseClock(clock ?? TimeProvider.System));
+        await using var context = sharePoint.CreateListContext(options => options.UseClock(clock ?? TimeProvider.System).BindSiteRole("CustomerSite", site ?? HttpSharePoint.Site));
         var note = Assert.Single(await context.Notes.ToListAsync());
         Assert.Equal((1, "A", 2.5), (note.Id, note.Title, note.Amount));
     }

@@ -104,11 +104,16 @@ public sealed class InMemoryJoinTests
         Assert.Equal(["4100", "4200"], KeysIn(gateway.CamlRequests.Last().ViewXml, "Number"));
     }
 
-    [Fact]
-    public async Task No_request_is_sent_to_the_Referenced_List_when_no_item_holds_a_key()
+    /// <summary>A client without a number is not the one of the engagements without one.</summary>
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public async Task No_request_is_sent_to_the_Referenced_List_when_no_item_holds_a_key(string? empty)
     {
-        var (gateway, engagements, _, _) = Fake();
-        engagements.Row(1, ("Title", "E1"), ("ClientNumber", null), ("LedgerNumber", null));
+        var (gateway, engagements, clients, _) = Fake();
+        engagements.Row(1, ("Title", "E1"), ("ClientNumber", empty), ("LedgerNumber", null));
+        clients.Row(70, ("Title", "Contoso"), ("ClientNumber", empty), ("Revenue", null));
         await using var context = Context(gateway);
 
         var engagement = Assert.Single(await context.Engagements.Include(e => e.Client).ToListAsync());
@@ -135,6 +140,53 @@ public sealed class InMemoryJoinTests
         Assert.Contains("Engagement.Client", error.Message);
     }
 
+    /// <summary>Two ways to write what SharePoint takes for one text, as <c>StatementTests</c> hold on a tenant.</summary>
+    public static TheoryData<string, string> OneKeyWrittenInTwoWays => new()
+    {
+        { "c-100", "C-100" },
+        { "C-100 ", "C-100" },
+        { "C-100", "C-100  " },
+        { "c-100 ", "C-100" },
+        { "Kærby", "Kaerby" },
+        { "Kaerby", "KÆRBY" },
+        { "Straße 1", "STRASSE 1" },
+        { "STRASSE 1", "Straße 1" },
+    };
+
+    [Theory]
+    [MemberData(nameof(OneKeyWrittenInTwoWays))]
+    public async Task The_item_that_SharePoint_finds_by_a_text_key_is_the_one_the_navigation_holds(string referencing, string referenced)
+    {
+        var (gateway, engagements, clients, _) = Fake();
+        engagements.Row(1, ("Title", "E1"), ("ClientNumber", referencing), ("LedgerNumber", null));
+        clients.Row(70, ("Title", "Contoso"), ("ClientNumber", referenced), ("Revenue", 1250.5d));
+        await using var context = Context(gateway);
+
+        var engagement = Assert.Single(await context.Engagements.Where(e => e.Client!.Title == "Contoso").Include(e => e.Client).ToListAsync());
+        var selected = Assert.Single(await context.Engagements.Select(e => new { e.Client!.Title, e.Client.Revenue }).ToListAsync());
+
+        Assert.Equal((referencing, 70, referenced), (engagement.ClientNumber, engagement.Client?.Id, engagement.Client?.ClientNumber));
+        Assert.Equal(("Contoso", 1250.5d), (selected.Title, selected.Revenue));
+    }
+
+    /// <summary>Nobody knows all that SharePoint takes for one text. That it does so with œ and oe has not been tried.</summary>
+    [Fact]
+    public async Task An_item_that_SharePoint_finds_though_it_fits_none_of_the_keys_asked_for_fails_the_query_naming_it_but_not_its_key()
+    {
+        var (gateway, engagements, clients, _) = Fake();
+        engagements.Row(1, ("Title", "E1"), ("ClientNumber", "Cœur 7"), ("LedgerNumber", null));
+        clients.Row(70, ("Title", "Contoso"), ("ClientNumber", "Coeur 7"), ("Revenue", null));
+        clients.AreOneText = (one, other) => one.Replace("œ", "oe") == other.Replace("œ", "oe");
+        await using var context = Context(gateway);
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.Engagements.Include(e => e.Client).ToListAsync());
+
+        Assert.Contains("Logical Relationship 'Engagement.Client'", error.Message);
+        Assert.Contains($"item 70 of List Lists/Clients on Site {new Uri(HubUrl)}", error.Message);
+        Assert.Contains("'ClientNumber'", error.Message);
+        Assert.DoesNotContain("ur 7", error.ToString());
+    }
+
     [Fact]
     public async Task Text_keys_that_differ_only_in_case_are_one_key_as_SharePoint_compares_text()
     {
@@ -154,6 +206,71 @@ public sealed class InMemoryJoinTests
         clients.Row(71, ("Title", "Contoso (lower case)"), ("ClientNumber", "c-100"), ("Revenue", null));
         var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.Engagements.Include(e => e.Client).ToListAsync());
         Assert.Contains("items 70 and 71", error.Message);
+    }
+
+    [Theory]
+    [MemberData(nameof(OneKeyWrittenInTwoWays))]
+    public async Task One_key_leads_to_one_item_however_it_is_written_and_two_items_that_hold_it_fail_the_query(string one, string other)
+    {
+        var (gateway, engagements, clients, _) = Fake();
+        engagements
+            .Row(1, ("Title", "E1"), ("ClientNumber", one), ("LedgerNumber", null))
+            .Row(2, ("Title", "E2"), ("ClientNumber", other), ("LedgerNumber", null));
+        clients.Row(70, ("Title", "Contoso"), ("ClientNumber", other), ("Revenue", null));
+        await using var context = Context(gateway);
+
+        var result = await context.Engagements.Include(e => e.Client).ToListAsync();
+        clients.Row(71, ("Title", "Contoso (copy)"), ("ClientNumber", one), ("Revenue", null));
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.Engagements.Include(e => e.Client).ToListAsync());
+
+        Assert.Equal(70, result[0].Client?.Id);
+        Assert.Same(result[0].Client, result[1].Client);
+        Assert.Contains("items 70 and 71", error.Message);
+        Assert.Contains("differ only in case, spaces at the end, æ for ae and ß for ss are one key", error.Message);
+    }
+
+    /// <summary>
+    /// Nobody has tried whether SharePoint takes two ways to write a key for one text everywhere, as in an indexed column or on a Site in another language.
+    /// Where it does not, an engagement whose key is written just like the client's must not lose it because another one writes it differently.
+    /// </summary>
+    [Fact]
+    public async Task Each_way_a_key_is_written_is_asked_for_in_case_SharePoint_tells_them_apart()
+    {
+        var (gateway, engagements, clients, _) = Fake();
+        clients.AreOneText = StringComparer.OrdinalIgnoreCase.Equals;
+        engagements
+            .Row(1, ("Title", "E1"), ("ClientNumber", "C-100 "), ("LedgerNumber", null))
+            .Row(2, ("Title", "E2"), ("ClientNumber", "C-100"), ("LedgerNumber", null));
+        clients.Row(70, ("Title", "Contoso"), ("ClientNumber", "C-100"), ("Revenue", null));
+        await using var context = Context(gateway);
+        var query = context.Engagements.Include(e => e.Client);
+
+        var ofOne = await query.ToListAsync();
+        clients.Row(71, ("Title", "Fabrikam"), ("ClientNumber", "C-100 "), ("Revenue", null));
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => query.ToListAsync());
+        engagements.PageSize = 1;
+        var ofTwo = await query.ToListAsync();
+
+        Assert.Equal([70, 70], ofOne.Select(e => e.Client?.Id));
+        Assert.Contains("items 70 and 71", error.Message);
+        Assert.Equal([71, 70], ofTwo.Select(e => e.Client?.Id));
+    }
+
+    [Fact]
+    public async Task Text_keys_that_SharePoint_tells_apart_are_two()
+    {
+        var (gateway, engagements, clients, _) = Fake();
+        engagements
+            .Row(1, ("Title", "E1"), ("ClientNumber", "Ål"), ("LedgerNumber", null))
+            .Row(2, ("Title", "E2"), ("ClientNumber", "Aal"), ("LedgerNumber", null));
+        clients
+            .Row(70, ("Title", "Contoso"), ("ClientNumber", "ål"), ("Revenue", null))
+            .Row(80, ("Title", "Fabrikam"), ("ClientNumber", "aal"), ("Revenue", null));
+        await using var context = Context(gateway);
+
+        var result = await context.Engagements.Include(e => e.Client).ToListAsync();
+
+        Assert.Equal([70, 80], result.Select(e => e.Client?.Id));
     }
 
     [Fact]

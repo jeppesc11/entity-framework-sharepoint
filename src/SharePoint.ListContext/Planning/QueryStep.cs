@@ -20,7 +20,7 @@ internal sealed class QueryStep(EntityModel entity, Uri site, QueryRequests requ
 
     internal override KeyedFetch? KeyedFetch => (Requests as QueryRequests.PerWalkedKeys)?.Fetch;
 
-    internal override bool MayRepeatItems => Requests.AskedInParts?.HoldsSeveral == true;
+    internal override bool MayRepeatItems => Requests.AskedInParts is { HoldsSeveral: true } or { Kind: ValueKind.Text };
 
     private protected override string Description =>
         $"Query List {List} ({Entity.Name}) on Site {Site} ({SiteRole}){WithServerJoins}" + Requests switch

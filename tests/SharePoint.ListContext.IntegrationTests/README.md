@@ -89,7 +89,8 @@ run an application with the result. Everything NuGet and the .NET CLI write goes
 nothing is installed for the user, and the user's package cache is not used. They need nuget.org, for the packages' dependencies.
 
 `GuideTests` make the Lists of the Playground's templates on the three Sites, scaffold them with the command of the guides, and run every sample of the guides
-on them, in the order they come in. Each that finds or saves something has to give what the test says.
+on them, in the order they come in. Each that finds or saves something has to give what the test says. The sample for JSON takes columns that those Lists do not have, so
+it has a List of its own.
 
 `TwoUsersTests` need two people, so they are skipped unless you name them. Each signs in in the browser, to a web application that then reads and saves on their behalf:
 

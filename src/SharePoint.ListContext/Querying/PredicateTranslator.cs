@@ -2,6 +2,7 @@ using System.Collections;
 using System.Globalization;
 using System.Linq.Expressions;
 using System.Reflection;
+using System.Runtime.ExceptionServices;
 using SharePoint.Lists.Modeling;
 
 namespace SharePoint.Lists.Querying;
@@ -76,10 +77,11 @@ internal sealed class PredicateTranslator
     /// so negation is pushed down to the leaves (De Morgan, inverted comparisons, IsNull/IsNotNull).
     /// </summary>
     private Filter Translate(Expression expression, bool negate) =>
-        Known(expression, negate) ?? expression switch
+        expression switch
         {
             UnaryExpression { NodeType: ExpressionType.Not } not when not.Type == typeof(bool) => Translate(not.Operand, !negate),
             BinaryExpression { NodeType: ExpressionType.AndAlso or ExpressionType.OrElse } logical => Logical(logical, negate),
+            _ when Known(expression, negate) is { } known => known,
             BinaryExpression binary when Comparisons.ContainsKey(binary.NodeType) => Comparison(binary, negate),
             MemberExpression { Member.Name: nameof(Nullable<int>.HasValue) } hasValue
                 when hasValue.Expression is { } nullable && Nullable.GetUnderlyingType(nullable.Type) is not null
@@ -93,11 +95,10 @@ internal sealed class PredicateTranslator
     /// <summary>A method call, by the first of these that recognises it.</summary>
     private Filter Method(MethodCallExpression call, bool negate) =>
         TextMatch(call, negate)
-        ?? HoldsOne(call, negate)
+        ?? Contains(call, negate)
         ?? HoldsAny(call, negate)
         ?? LeadsToOne(call, negate)
         ?? HoldsOneOf(call, negate)
-        ?? OneOf(call, negate)
         ?? throw Untranslatable(call, "CAML has no equivalent");
 
     /// <summary><c>t.Title.Contains("a")</c> or <c>t.Title.StartsWith("a")</c>; <c>null</c> for any other call.</summary>
@@ -132,10 +133,17 @@ internal sealed class PredicateTranslator
             : new ComparisonFilter(ComparisonOperator.Contains, column, text);
     }
 
+    /// <summary>
+    /// <c>source.Contains(item)</c>, by the first of these that recognises it. The call is read once for both, since that may evaluate a comparer.
+    /// <c>null</c> for any other call.
+    /// </summary>
+    private Filter? Contains(MethodCallExpression call, bool negate) =>
+        ContainsIn(call) is { } contains ? HoldsOne(call, contains, negate) ?? OneOf(call, contains, negate) : null;
+
     /// <summary><c>t.TagIds.Contains(id)</c>: whether a column holding several values holds one. <c>null</c> for any other call.</summary>
-    private Filter? HoldsOne(MethodCallExpression call, bool negate)
+    private Filter? HoldsOne(MethodCallExpression call, (Expression Source, Expression Item) contains, bool negate)
     {
-        if (ContainsIn(call) is not { } contains || ColumnOf(contains.Source) is not { HoldsSeveral: true } column)
+        if (ColumnOf(contains.Source) is not { HoldsSeveral: true } column)
         {
             return null;
         }
@@ -290,10 +298,9 @@ internal sealed class PredicateTranslator
     }
 
     /// <summary><c>ids.Contains(t.Id)</c>: whether a column holds one of the values known before the query runs. <c>null</c> for any other call.</summary>
-    private Filter? OneOf(MethodCallExpression call, bool negate)
+    private Filter? OneOf(MethodCallExpression call, (Expression Source, Expression Item) contains, bool negate)
     {
-        if (ContainsIn(call) is not { } contains
-            || !TryEvaluate(contains.Source, out var collection)
+        if (!TryEvaluate(contains.Source, out var collection)
             || collection is not IEnumerable values
             || ColumnOf(contains.Item) is not { } column)
         {
@@ -384,20 +391,58 @@ internal sealed class PredicateTranslator
         return hasNull ? new OrFilter(new NullFilter(column, IsNull: true), @in) : @in;
     }
 
-    private Filter Logical(BinaryExpression logical, bool negate)
+    /// <summary>
+    /// A chain of <c>&amp;&amp;</c> or <c>||</c>, read from left to right as C# reads it. What comes after a part that decides is never evaluated, since
+    /// <c>form.City</c> means nothing where <c>form</c> is <c>null</c>. Nor is any part evaluated twice: it may give another answer the second time.
+    /// </summary>
+    private Filter Logical(BinaryExpression chain, bool negate)
     {
         // De Morgan: !(a && b) is !a || !b, and !(a || b) is !a && !b.
-        var isAnd = (logical.NodeType == ExpressionType.AndAlso) != negate;
-
-        // A side that is known may decide alone. The other is not looked at then, as C# would not: Contains(city) means nothing where city is null.
-        var decides = isAnd ? Filter.Nothing : Filter.Everything;
-        if (Known(logical.Left, negate) == decides || Known(logical.Right, negate) == decides)
+        var isAnd = (chain.NodeType == ExpressionType.AndAlso) != negate;
+        var (decides, joined) = isAnd ? (Filter.Nothing, Filter.Everything) : (Filter.Everything, Filter.Nothing);
+        ExceptionDispatchInfo? failed = null;
+        foreach (var part in PartsOf(chain))
         {
-            return decides;
+            // Where a part fails, C# throws. Here a guard to the right of it may still decide: what o.Title.Contains(text) || text == null asks for is plain.
+            if (failed is not null && ParameterFinder.IsIn(part))
+            {
+                continue;
+            }
+
+            try
+            {
+                var filter = Translate(part, negate);
+                if (filter == decides)
+                {
+                    return decides;
+                }
+
+                joined = isAnd ? Filter.Both(joined, filter) : Filter.Either(joined, filter);
+            }
+            catch (Exception failure)
+            {
+                // Whatever failed, the query cannot run unless a guard decides. The first is what C# throws.
+                failed ??= ExceptionDispatchInfo.Capture(failure);
+            }
         }
 
-        var (left, right) = (Translate(logical.Left, negate), Translate(logical.Right, negate));
-        return isAnd ? Filter.Both(left, right) : Filter.Either(left, right);
+        failed?.Throw();
+        return joined;
+    }
+
+    /// <summary>The parts of a chain, from left to right: <c>a</c>, <c>b</c> and <c>c</c> of <c>a || b || c</c>, which C# takes for <c>(a || b) || c</c>.</summary>
+    private static IEnumerable<Expression> PartsOf(BinaryExpression chain)
+    {
+        var parts = new Stack<Expression>();
+        Expression rest = chain;
+        while (rest is BinaryExpression joined && joined.NodeType == chain.NodeType)
+        {
+            parts.Push(joined.Right);
+            rest = joined.Left;
+        }
+
+        parts.Push(rest);
+        return parts;
     }
 
     /// <summary>

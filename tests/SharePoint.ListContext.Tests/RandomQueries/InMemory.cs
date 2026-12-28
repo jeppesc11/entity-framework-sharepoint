@@ -6,7 +6,7 @@ namespace SharePoint.Lists.Tests.RandomQueries;
 /// <summary>
 /// Turns what a query says into what it means, to be run on Entities in memory. That is what C# does with it, but for three things: what
 /// is read through a navigation that leads nowhere is <c>null</c>, as through a LEFT join, or no items where there may be several, except
-/// the id that a lookup keeps of an item that is gone, and text is compared regardless of case.
+/// the id that a lookup keeps of an item that is gone, and text is compared as SharePoint does.
 /// </summary>
 internal sealed class InMemory(ListModel model, RandomItems items) : ExpressionVisitor
 {
@@ -80,11 +80,11 @@ internal sealed class InMemory(ListModel model, RandomItems items) : ExpressionV
 
     private static MethodCallExpression Call(string method, params Expression[] arguments) => Expression.Call(typeof(InMemory), method, null, arguments);
 
-    private static bool Same(string? one, string? other) => string.Equals(one, other, StringComparison.OrdinalIgnoreCase);
+    private static bool Same(string? one, string? other) => SharePointText.Comparer.Equals(one, other);
 
     private static bool StartsWith(string? text, string start) => text?.StartsWith(start, StringComparison.OrdinalIgnoreCase) == true;
 
     private static bool Contains(string? text, string part) => text?.Contains(part, StringComparison.OrdinalIgnoreCase) == true;
 
-    private static bool OneOf(IEnumerable<string?> several, string? text) => several.Contains(text, StringComparer.OrdinalIgnoreCase);
+    private static bool OneOf(IEnumerable<string?> several, string? text) => several.Contains(text, SharePointText.Comparer);
 }

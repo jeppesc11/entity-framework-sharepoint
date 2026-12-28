@@ -171,14 +171,14 @@ internal sealed class SiteSaver(ListContext context, Uri site, IReadOnlyList<IRe
             context.ItemVersions.RecordReadPartly(change.Entity);
         }
 
-        if (item.Version is { } version)
+        if (change.WritesColumns)
         {
-            context.ItemVersions.RecordSaved(change.Model, change.Entity, version, planned.Written.Select(c => c.ColumnName).ToHashSet());
+            // An overwrite leaves the version unknown: others may have changed the item before, so it is not the one after the one read.
+            context.ItemVersions.RecordSaved(change.Model, change.Entity, item.ItemId, item.Version, planned.Written.Select(c => c.ColumnName).ToHashSet());
         }
         else
         {
-            // The item is gone: the Entity keeps its Id, naming the removed item, but has no Item Version left to send. Or it
-            // was overwritten, and may have been changed by others before: its version is not the one after the one read.
+            // The item is gone: the Entity keeps its Id, naming the removed item, but has no Item Version left to send.
             context.ItemVersions.Forget(change.Model, change.Entity);
         }
     }

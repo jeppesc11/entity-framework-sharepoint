@@ -39,7 +39,7 @@ A Relationship backed by a SharePoint lookup column. Both Lists are on the same 
 _Avoid_: Lookup join
 
 **Logical Relationship**:
-A Relationship declared only in the model, by matching a column value on one List to a unique column value on another. It needs no lookup column and may span Sites.
+A Relationship declared only in the model, by matching a column value on one List to a unique column value on another. It needs no lookup column and may span Sites. Two texts match if SharePoint takes them for one: it disregards case and spaces at the end, and does not tell `æ` from `ae`, or `ß` from `ss`.
 _Avoid_: Virtual relationship, soft key, cross-site lookup
 
 **Referencing List**:
@@ -53,6 +53,10 @@ _Avoid_: Parent list, principal list, target list
 **Hidden Reference**:
 An item that a multi-value lookup points at and SharePoint leaves out of the column's value without a word, because the item is in the recycle bin or deleted, or because the column that the lookup shows, mostly `Title`, is empty on it (verified against a live tenant). A filter on its id still finds the item that points at it. Once it is restored, or has a value to show, SharePoint returns it again, unless the lookup has been written without it in the meantime. A lookup holding one value hides nothing: it keeps the id.
 _Avoid_: Dangling reference (the item may well exist), broken lookup
+
+**Enforced Relationship**:
+A Lookup Relationship that SharePoint looks after, because its lookup column is set to *Enforce relationship behavior*. With Restrict delete, SharePoint refuses to remove an item that others point at; with Cascade delete, it removes those too. Either way it refuses an id that no item has. All of this is what Microsoft writes, and not verified against a live tenant yet. A lookup is not set so unless somebody does it, and one that holds several values cannot be. The library neither reads the setting nor changes it.
+_Avoid_: Foreign key, referential integrity, required lookup (whether the column may be empty is another matter)
 
 ## Querying
 
@@ -77,7 +81,7 @@ The strategy chosen for one query: which Relationships become Server Joins, whic
 _Avoid_: Execution plan, query strategy
 
 **Optional Column**:
-A mapped column that some of the Sites filling a Site Role may lack, usually because it was added to the Lists after they were provisioned. Marked in the model; every other mapped column must exist on every Site. A query reads it as empty where it is lacking, and `HasColumnAsync` tells the two apart.
+A mapped column that some of the Sites filling a Site Role may lack, usually because it was added to the Lists after they were provisioned. Marked in the model; every other mapped column must exist on every Site, and a query is refused where it does not. A query reads an Optional Column as empty where it is lacking, and `HasColumnAsync` tells the two apart.
 _Avoid_: Nullable column (whether an item has a value is another matter), missing column
 
 **Read-Only Column**:
@@ -103,7 +107,7 @@ An Add, Update or Remove registered on a List Context and not yet sent. `SaveCha
 _Avoid_: Tracked change, dirty entity
 
 **Item Version**:
-The version SharePoint keeps for a list item (`owshiddenversion`, also its REST ETag), raised by every change. A query reads it, also for an item it reads through a Server Join, which projects it like a Projectable Column (verified against a live tenant), and the List Context remembers it per instance it read, or a version property mapped with `HasVersion` carries it; an Update or permanent delete sends it, and SharePoint refuses the change if the item has moved on since.
+The version SharePoint keeps for a list item (`owshiddenversion`, also its REST ETag), raised by every change. A query reads it, also for an item it reads through a Server Join, which projects it like a Projectable Column (verified against a live tenant). A version property mapped with `HasVersion` carries it, and what that holds counts: if it is empty, the version is unknown. For an Entity without one, the List Context remembers it per instance it read. An Update or permanent delete sends it, and SharePoint refuses the change if the item has moved on since. It is that of one item: an Update or permanent delete is refused too if the List Context read, added or updated the instance as another.
 _Avoid_: ETag (when the concept, not the header, is meant), row version
 
 **Version Conflict**:

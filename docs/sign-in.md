@@ -165,6 +165,9 @@ PnP.Core has more authentication providers, which your application can use in th
 [PnP.Core's list of samples](https://github.com/pnp/pnpcore/tree/dev/samples) has an example of it, and you can
 [write a provider of your own](https://pnp.github.io/pnpcore/using-the-sdk/custom-authentication-provider.html).
 
+With `ExternalAuthenticationProvider` or a provider of your own, look at the address that the token is for, which PnP.Core gives you each time. If its `Host` is not your
+tenant's, give none: throw an exception, and nothing is sent. The library sends a token to [whatever host a Site Role is bound to](sites.md#addresses-that-others-can-change).
+
 ## Two more settings
 
 Both go in `AddPnPCore`, next to the default authentication provider:

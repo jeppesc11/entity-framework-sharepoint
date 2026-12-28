@@ -49,10 +49,11 @@ public sealed class ListContextOptions
 
     /// <summary>
     /// Sets how long the List Context uses a List's schema (its columns, their types, choices and required flags) before
-    /// reading it from SharePoint again: 10 minutes unless set. The schema is kept for the process and shared by its List
-    /// Contexts, so reading it again costs one request per List and Site Role each time. A change made to a List in
-    /// SharePoint is seen after at most this long; a save about to refuse a value because of the schema reads it again
-    /// first, whatever its age. <see cref="TimeSpan.MaxValue"/> keeps schemas for the life of the process.
+    /// reading it from SharePoint again: 10 minutes unless set. Each Site has the schemas of its own Lists. They are kept for the
+    /// process and shared by the List Contexts on the Site, so reading them again costs one request per List and Site each time. A
+    /// change made to a List in SharePoint is seen after at most this long; a save about to refuse a value because of the schema,
+    /// and a query or save about to refuse a column that is missing from it, read it again first, whatever its age.
+    /// <see cref="TimeSpan.MaxValue"/> keeps schemas for the life of the process.
     /// </summary>
     /// <param name="lifetime">How long; more than zero.</param>
     public ListContextOptions KeepListSchemasFor(TimeSpan lifetime)
@@ -64,14 +65,18 @@ public sealed class ListContextOptions
 
     /// <summary>Binds a Site Role to the Site that fills it for this List Context.</summary>
     /// <param name="siteRole">The Site Role, as named in the model, e.g. <c>CustomerSite</c>.</param>
-    /// <param name="siteUrl">The absolute URL of the Site.</param>
+    /// <param name="siteUrl">
+    /// The absolute URL of the Site, with https only, since every request to it carries the access token. The library does not know which hosts are
+    /// your tenant's: compare the <see cref="Uri.Host"/> yourself before you bind a URL from a user, or from a List that others may edit.
+    /// </param>
+    /// <exception cref="ArgumentException"><paramref name="siteUrl"/> is not an absolute https URL.</exception>
     public ListContextOptions BindSiteRole(string siteRole, Uri siteUrl)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(siteRole);
         ArgumentNullException.ThrowIfNull(siteUrl);
-        if (!siteUrl.IsAbsoluteUri || (siteUrl.Scheme != Uri.UriSchemeHttps && siteUrl.Scheme != Uri.UriSchemeHttp))
+        if (!IsHttps(siteUrl))
         {
-            throw new ArgumentException($"The Site URL bound to Site Role '{siteRole}' must be an absolute http(s) URL, but was '{siteUrl}'.", nameof(siteUrl));
+            throw new ArgumentException(NotHttps($"Site Role '{siteRole}'", $"{siteUrl}"), nameof(siteUrl));
         }
 
         _siteBindings[siteRole] = siteUrl;
@@ -86,10 +91,9 @@ public sealed class ListContextOptions
     {
         foreach (var setting in configuration.GetSection("SiteRoles").GetChildren())
         {
-            if (!Uri.TryCreate(setting.Value, UriKind.Absolute, out var siteUrl))
+            if (!Uri.TryCreate(setting.Value, UriKind.Absolute, out var siteUrl) || !IsHttps(siteUrl))
             {
-                throw new InvalidOperationException(
-                    $"The Site URL bound to Site Role '{setting.Key}' in configuration ('{setting.Path}') must be an absolute URL, but was '{setting.Value}'.");
+                throw new InvalidOperationException(NotHttps($"Site Role '{setting.Key}' in configuration ('{setting.Path}')", setting.Value));
             }
 
             BindSiteRole(setting.Key, siteUrl);
@@ -97,6 +101,12 @@ public sealed class ListContextOptions
 
         return this;
     }
+
+    /// <summary>Whether a Site Role can be bound to a URL: every request carries the access token, which only https encrypts.</summary>
+    private static bool IsHttps(Uri url) => url.IsAbsoluteUri && url.Scheme == Uri.UriSchemeHttps;
+
+    private static string NotHttps(string boundTo, string? url) =>
+        $"The Site URL bound to {boundTo} must be an absolute https URL, so that the access token goes out encrypted, but was '{url}'.";
 
     /// <summary>
     /// Takes over what a List Context sets itself in <see cref="ListContext.OnConfiguring"/>, except where these options set it already:
