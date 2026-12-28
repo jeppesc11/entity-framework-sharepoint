@@ -234,7 +234,8 @@ public abstract class ListContext : IDisposable, IAsyncDisposable
     /// SharePoint removes along with a removed one, since that is a folder or a lookup column has Cascade delete, are not counted either.
     /// </returns>
     /// <exception cref="SaveChangesException">
-    /// Not every change succeeded. <see cref="SaveChangesException.Changes"/> gives every change of the save with its outcome.
+    /// Not every change succeeded. <see cref="SaveChangesException.Changes"/> gives every change of the save with its outcome. If something kept the save from reaching one of its
+    /// Sites before it had sent anything, such as a refusal or a sign-in that failed, they are all <see cref="ChangeOutcome.NotSent"/>.
     /// </exception>
     /// <exception cref="InvalidOperationException">
     /// A save of this List Context is already running; or a change cannot be written, e.g. its Entity maps a column type the
