@@ -49,6 +49,9 @@ internal sealed partial class HttpSharePoint : HttpMessageHandler, IAsyncDisposa
     /// <summary>The URL of every request that was sent, from the Site's, in the order they were sent. A batch is one.</summary>
     public ConcurrentQueue<string> Sent { get; } = [];
 
+    /// <summary>The query string of every request that was sent, in the order they were sent, and empty for one without. PnP.Core loads a List by the id it has there.</summary>
+    public ConcurrentQueue<string> QueryStrings { get; } = [];
+
     /// <summary>Whom every request was sent as, by the token it had, the host that got it, and what it asked for, in the order they were sent.</summary>
     public ConcurrentQueue<(string? User, string Host, string Body)> SentAs { get; } = [];
 
@@ -157,6 +160,7 @@ internal sealed partial class HttpSharePoint : HttpMessageHandler, IAsyncDisposa
         var site = new Uri(request.RequestUri, path[..path.IndexOf("/_", StringComparison.Ordinal)]); // Site, unless a test binds another.
         var url = Uri.UnescapeDataString(path)[(site.AbsolutePath.Length + 1)..];
         Sent.Enqueue(url);
+        QueryStrings.Enqueue(Uri.UnescapeDataString(request.RequestUri.Query));
         var arrival = Arrives(url);
         await WorkAsync(Takes(url), AnswersAfter(url), cancellationToken);
         if (Refuses(url) is var (status, retryAfter))
