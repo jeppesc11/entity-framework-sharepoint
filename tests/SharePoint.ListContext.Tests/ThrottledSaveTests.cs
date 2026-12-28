@@ -77,6 +77,26 @@ public sealed class ThrottledSaveTests
         Assert.Equal(100, await context.SaveChangesAsync());
     }
 
+    /// <summary>Each batch would take the whole limit, one after the other, and each try makes SharePoint throttle the application for longer.</summary>
+    [Fact]
+    public async Task A_batch_that_is_refused_until_the_limit_ends_the_save_of_its_Site_and_the_next_save_sends_all_changes()
+    {
+        await using var sharePoint = TimeLimitTests.WithALimitOf(seconds: 3);
+        await using var context = await TimeLimitTests.OpenAsync(sharePoint);
+        sharePoint.Refuses = _ => (HttpStatusCode.TooManyRequests, TimeSpan.FromSeconds(5));
+        context.Notes.AddRange(Enumerable.Range(1, 201).Select(i => new Note { Title = $"Note {i}" }));
+
+        var error = await Assert.ThrowsAsync<SaveChangesException>(() => context.SaveChangesAsync());
+
+        Assert.Equal([.. Enumerable.Repeat(ChangeOutcome.Failed, 100), .. Enumerable.Repeat(ChangeOutcome.NotSent, 101)], error.Changes.Select(change => change.Outcome));
+        var throttled = Assert.IsType<ThrottledException>(error.InnerException);
+        Assert.Equal([Batch], sharePoint.Sent);
+
+        sharePoint.Refuses = _ => null;
+        await Task.Delay(throttled.RetryAfter!.Value);
+        Assert.Equal(201, await context.SaveChangesAsync());
+    }
+
     /// <summary>SharePoint may have carried it out by then. To say that it throttles the application would be to say that it has not.</summary>
     [Fact]
     public async Task A_save_that_has_waited_and_gets_no_answer_in_the_time_that_is_left_has_an_Unknown_Outcome_and_says_that_there_was_no_answer()

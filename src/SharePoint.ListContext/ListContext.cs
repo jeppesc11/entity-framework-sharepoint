@@ -195,7 +195,7 @@ public abstract class ListContext : IDisposable, IAsyncDisposable
     /// <list type="bullet">
     /// <item><description>With a <c>429</c>, or a <c>503</c> that has a <c>Retry-After</c>: SharePoint throttles the application, and has done nothing. The batch is sent again, after
     /// waiting at the Throttle Gate. If that takes too long, its changes are <see cref="ChangeOutcome.Failed"/>, or <see cref="ChangeOutcome.NotSent"/> if it never left, and the
-    /// reason is a <see cref="ThrottledException"/>.</description></item>
+    /// reason is a <see cref="ThrottledException"/>. Once the time of one batch is up, the later ones to that Site are not sent, since each would take as long.</description></item>
     /// <item><description>With a <c>401</c>, <c>403</c> or <c>404</c>, or a <c>400</c> or <c>413</c> if it has only one change: SharePoint has done nothing, and its changes are
     /// <see cref="ChangeOutcome.Failed"/>.</description></item>
     /// <item><description>With any other error, such as a <c>500</c>, a <c>504</c> or a <c>503</c> without <c>Retry-After</c>, or not at all (a timeout, a lost connection): SharePoint
