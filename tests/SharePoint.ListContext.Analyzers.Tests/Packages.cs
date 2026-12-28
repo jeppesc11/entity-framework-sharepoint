@@ -29,7 +29,7 @@ public sealed class Packages : IAsyncLifetime
     {
         if (OfTheWorkflow is null)
         {
-            await PackAsync(_temporary.FullName);
+            await PackAsync("SharePoint.ListContext.slnx", _temporary.FullName, "--no-build");
         }
 
         foreach (var file in Directory.EnumerateFiles(OfTheWorkflow ?? _temporary.FullName, "*.nupkg"))
@@ -53,13 +53,16 @@ public sealed class Packages : IAsyncLifetime
     /// <summary>
     /// What is public has a check of its own, so it is not compared here. The version is a prerelease, since the tests may have one of PnP.Core, which a release cannot ask for.
     /// </summary>
-    private static async Task PackAsync(string folder)
+    /// <param name="project">The path in the repository of what to pack.</param>
+    /// <param name="folder">Where the packages go.</param>
+    /// <param name="built">Where what is packed was built, or is to be.</param>
+    public static async Task PackAsync(string project, string folder, params string[] built)
     {
         var configuration = typeof(Packages).Assembly.GetCustomAttribute<AssemblyConfigurationAttribute>()!.Configuration;
         using var pack = Process.Start(new ProcessStartInfo(
             "dotnet",
             [
-                "pack", Path.Combine(Repository.Folder, "SharePoint.ListContext.slnx"), "--no-build", "--configuration", configuration, "--output", folder,
+                "pack", Path.Combine(Repository.Folder, project), .. built, "--configuration", configuration, "--output", folder,
                 "-p:EnablePackageValidation=false", "-p:Version=99.0.0-test",
             ])
         {

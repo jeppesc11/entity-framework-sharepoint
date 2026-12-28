@@ -39,8 +39,23 @@
   <!-- The analyzer that finds a forgotten Update comes in the package, where the compiler looks for it (ADR 0015). The library itself does not use it. -->
   <ItemGroup>
     <ProjectReference Include="..\SharePoint.ListContext.Analyzers\SharePoint.ListContext.Analyzers.csproj" ReferenceOutputAssembly="false" PrivateAssets="all" />
-    <None Include="..\SharePoint.ListContext.Analyzers\bin\$(Configuration)\netstandard2.0\SharePoint.ListContext.Analyzers.dll" Pack="true" PackagePath="analyzers/dotnet/cs" Visible="false" />
   </ItemGroup>
+
+  <!--
+    Its project says where it is, which goes by how it was built, such as with an artifacts path. In the default place there may be one from another build. This runs once, and not for
+    each framework, before what goes into the package is gathered.
+  -->
+  <PropertyGroup>
+    <BeforePack>$(BeforePack);FindAnalyzerToPack</BeforePack>
+  </PropertyGroup>
+  <Target Name="FindAnalyzerToPack">
+    <MSBuild Projects="..\SharePoint.ListContext.Analyzers\SharePoint.ListContext.Analyzers.csproj" Targets="GetTargetPath">
+      <Output TaskParameter="TargetOutputs" ItemName="AnalyzerToPack" />
+    </MSBuild>
+    <ItemGroup>
+      <None Include="@(AnalyzerToPack)" Pack="true" PackagePath="analyzers/dotnet/cs" />
+    </ItemGroup>
+  </Target>
 
   <ItemGroup>
     <InternalsVisibleTo Include="SharePoint.ListContext.Tests" />
