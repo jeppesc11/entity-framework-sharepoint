@@ -203,7 +203,7 @@ var lamps = new Order { Title = "Lamps", Stage = "Planned", CustomerId = 1 };
 context.Orders.AddRange([desks, lamps]);
 await context.SaveChangesAsync(); // If an order is refused, this throws, and there is no shipment yet.
 
-context.Shipments.Add(new Shipment { Title = "Odense", OrdersIds = [desks.Id, lamps.Id] });
+context.Shipments.Add(new Shipment { Title = "Odense", OrdersIds = [desks.Id, lamps.Id] }, s => new { s.Title, s.OrdersIds });
 await context.SaveChangesAsync();
 ```
 
