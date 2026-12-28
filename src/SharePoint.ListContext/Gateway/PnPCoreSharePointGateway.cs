@@ -63,7 +63,7 @@ internal sealed class PnPCoreSharePointGateway(Func<IPnPContextFactory> contextF
 
         return connection;
 
-        async Task<PnPCoreSite> OpenAsync() => new(await PnPContextTemplates.CreateAsync(factory, provider, site, metadataScope).ConfigureAwait(false));
+        async Task<PnPCoreSite> OpenAsync() => new(await PnPContextTemplates.CreateAsync(factory, provider, site, metadataScope).ConfigureAwait(false), metadataScope.Clock);
     }
 
     /// <summary>
@@ -93,7 +93,7 @@ internal sealed class PnPCoreSharePointGateway(Func<IPnPContextFactory> contextF
     {
         using var own = OwnRequestScope.Begin(cancellationToken);
         var connection = Connected(site);
-        if (again)
+        if (again || connection.Site.HasOutdated(list.Id))
         {
             cancellationToken.ThrowIfCancellationRequested();
             await connection.ForgetAsync(list.Id).ConfigureAwait(false);

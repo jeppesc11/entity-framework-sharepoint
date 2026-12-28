@@ -86,6 +86,9 @@ internal sealed class FakeSharePointGateway : ISharePointGateway
         return list;
     }
 
+    /// <summary>Deletes a List. One that is added at its address after that has another id, as in SharePoint.</summary>
+    public void DeleteList(FakeList list) => _lists.Remove(list);
+
     /// <summary>When set, a Site opens only once this has completed, as over a slow or throttled connection.</summary>
     public Task? OpensAfter { get; set; }
 
@@ -152,14 +155,14 @@ internal sealed class FakeSharePointGateway : ISharePointGateway
         return await Serve(site, () => LoadSchema(site, list, again));
     }
 
-    private Task<ListSchema> LoadSchema(Uri site, ResolvedList list, bool again)
+    private Task<ListSchema?> LoadSchema(Uri site, ResolvedList list, bool again)
     {
         EnsureConnected(site);
         Record(new LoadSchemaRequest(site, list, again));
         if (FailNextSchema)
         {
             FailNextSchema = false;
-            return Task.FromException<ListSchema>(new HttpRequestException("SharePoint is unavailable."));
+            return Task.FromException<ListSchema?>(new HttpRequestException("SharePoint is unavailable."));
         }
 
         // Like the PnP.Core gateway, one List Context's gateway keeps a List as it was when it first loaded it.
@@ -167,11 +170,16 @@ internal sealed class FakeSharePointGateway : ISharePointGateway
         {
             if (again || !_keptSchemas.TryGetValue(list.Id, out var schema))
             {
-                schema = new ListSchema([.. Find(site, list.Id).Columns]) { ContentTypes = [.. Find(site, list.Id).ContentTypes] };
+                if (Find(site, list.Id) is not { } found)
+                {
+                    return Task.FromResult<ListSchema?>(null);
+                }
+
+                schema = new ListSchema([.. found.Columns]) { ContentTypes = [.. found.ContentTypes] };
                 _keptSchemas.TryAdd(list.Id, schema);
             }
 
-            return Task.FromResult(schema);
+            return Task.FromResult<ListSchema?>(schema);
         }
     }
 
@@ -213,7 +221,11 @@ internal sealed class FakeSharePointGateway : ISharePointGateway
         EnsureConnected(request.Site);
         Record(request);
         OnCamlQuery?.Invoke(request);
-        var list = Find(request.Site, request.ListId);
+        if (Find(request.Site, request.ListId) is not { } list)
+        {
+            return Task.FromException<CamlQueryPage>(new SharePointListNotFoundException(request.ListId, request.Site));
+        }
+
         list.RefuseNamesInUse(request.ViewXml);
         if (list.RefusesQuery?.Invoke(request) is { } refusal)
         {
@@ -325,7 +337,7 @@ internal sealed class FakeSharePointGateway : ISharePointGateway
         var batch = new WriteBatchRequest(site, requests);
         Record(batch);
         OnWriteBatch?.Invoke(batch);
-        IReadOnlyList<WriteResponse> responses = requests.Select(request => Find(site, request.ListId).Write(request)).ToList();
+        IReadOnlyList<WriteResponse> responses = requests.Select(request => Find(site, request.ListId)?.Write(request) ?? NoList).ToList();
         responses = AnswerWith?.Invoke(responses) ?? responses;
         return Task.FromResult(responses);
     }
@@ -377,9 +389,10 @@ internal sealed class FakeSharePointGateway : ISharePointGateway
         }
     }
 
-    private FakeList Find(Uri site, Guid id) =>
-        _lists.SingleOrDefault(l => l.Site == site && l.Id == id)
-        ?? throw new InvalidOperationException($"Fake has no List {id} on {site}.");
+    /// <summary>The answer to a change of a List that is gone. SharePoint's own has not been seen on a tenant.</summary>
+    private static WriteResponse NoList => new WriteResponse.Failed(new SharePointError(404, "-2130575322, System.IO.FileNotFoundException", "The list does not exist."));
+
+    private FakeList? Find(Uri site, Guid id) => _lists.SingleOrDefault(l => l.Site == site && l.Id == id);
 
     public sealed class FakeConnection(Uri site) : IDisposable
     {
@@ -413,7 +426,7 @@ internal sealed class FakeSharePointGateway : ISharePointGateway
     {
         public Uri Site { get; } = site;
         public string WebRelativeUrl { get; } = webRelativeUrl;
-        public string Title { get; } = title;
+        public string Title { get; set; } = title;
         public Guid Id { get; } = id;
         public List<ColumnSchema> Columns { get; } = [];
         public List<SharePointRow> Rows { get; } = [];

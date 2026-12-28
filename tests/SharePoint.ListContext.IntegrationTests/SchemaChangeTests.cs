@@ -65,6 +65,61 @@ public sealed class SchemaChangeTests(CrossSites sites, ITestOutputHelper output
             return rules.Fields.AsRequested().Single(f => f.InternalName == name);
         }
     }
+
+    /// <summary>One List Context has read the old List, and has it loaded. The other gets the ids that the library has kept.</summary>
+    [TenantTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_List_deleted_and_made_again_is_found_by_the_next_query_and_by_the_save_after_one_that_failed(bool inTheSameListContext)
+    {
+        await using var tenant = new Tenant(output, services => services.AddListContext<ItRemadeContext>(options => options.BindSiteRole("Hub", sites.Hub)));
+        await MakeAsync();
+        await using var before = tenant.Context<ItRemadeContext>();
+        before.Items.Add(new ItRemade { Title = "Old" });
+        await before.SaveChangesAsync();
+        Assert.Equal("Old", Assert.Single(await before.Items.ToListAsync()).Title);
+
+        // Between two queries.
+        await MakeAsync();
+        await using var other = tenant.Context<ItRemadeContext>();
+        var context = inTheSameListContext ? before : other;
+        Assert.Empty(await context.Items.ToListAsync());
+        context.Items.Add(new ItRemade { Title = "New" });
+        Assert.Equal(1, await context.SaveChangesAsync());
+        Assert.Equal("New", Assert.Single(await context.Items.ToListAsync()).Title);
+
+        // Between two saves.
+        await MakeAsync();
+        context.Items.Add(new ItRemade { Title = "Newer" });
+        var error = await Assert.ThrowsAsync<SaveChangesException>(() => context.SaveChangesAsync());
+        var change = Assert.Single(error.Changes);
+        output.WriteLine($"SharePoint answers a change of a List that is gone with {change.Error}");
+        Assert.Equal(ChangeOutcome.Failed, change.Outcome);
+        Assert.Equal(1, await context.SaveChangesAsync());
+        Assert.Equal("Newer", Assert.Single(await context.Items.ToListAsync()).Title);
+
+        // Gone for good.
+        await DeleteAsync();
+        var gone = await Assert.ThrowsAsync<InvalidOperationException>(() => context.Items.ToListAsync());
+        output.WriteLine($"SharePoint answers a query on a List that is gone with {gone.InnerException}");
+        Assert.StartsWith($"List Lists/ItRemade of Entity 'ItRemade' (Site Role Hub) does not exist on Site {sites.Hub}", gone.Message);
+
+        async Task MakeAsync()
+        {
+            await DeleteAsync();
+            using var hub = await _tenant.PnPContextAsync(sites.Hub);
+            await hub.Web.Lists.AddAsync("ItRemade", ListTemplateType.GenericList);
+        }
+
+        async Task DeleteAsync()
+        {
+            using var hub = await _tenant.PnPContextAsync(sites.Hub);
+            if (await hub.Web.Lists.GetByTitleAsync("ItRemade") is { } list)
+            {
+                await list.DeleteAsync();
+            }
+        }
+    }
 }
 
 public sealed class ItRule
@@ -80,4 +135,18 @@ public sealed class ItRulesContext(ListContextOptions options) : ListContext(opt
 
     protected override void OnModelCreating(ListModelBuilder model) =>
         model.Entity<ItRule>().ToList("Lists/ItRules").InSiteRole("Hub");
+}
+
+public sealed class ItRemade
+{
+    public int Id { get; set; }
+    public string? Title { get; set; }
+}
+
+public sealed class ItRemadeContext(ListContextOptions options) : ListContext(options)
+{
+    public ListSet<ItRemade> Items { get; set; } = null!;
+
+    protected override void OnModelCreating(ListModelBuilder model) =>
+        model.Entity<ItRemade>().ToList("Lists/ItRemade").InSiteRole("Hub");
 }

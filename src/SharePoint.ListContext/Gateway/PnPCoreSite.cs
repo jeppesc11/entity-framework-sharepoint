@@ -12,7 +12,8 @@ namespace SharePoint.Lists.Gateway;
 /// (<see cref="SiteConnections"/>). Then another may, which finds the lists loaded (<see cref="IdleConnections{T}"/>).
 /// </summary>
 /// <param name="context">The Site's context.</param>
-internal sealed class PnPCoreSite(PnPContext context) : IDisposable
+/// <param name="clock">Tells how long ago a List was loaded.</param>
+internal sealed class PnPCoreSite(PnPContext context, TimeProvider clock) : IDisposable
 {
     /// <summary>
     /// What every List is loaded with: its id, its content types, and the field properties PnP.Core needs to read CAML results,
@@ -28,7 +29,7 @@ internal sealed class PnPCoreSite(PnPContext context) : IDisposable
             f => f.DisplayFormat, f => f.IsDependentLookup, f => f.OutputType),
     ];
 
-    private readonly ConcurrentDictionary<Guid, IList> _lists = new();
+    private readonly ConcurrentDictionary<Guid, LoadedList> _lists = new();
     private readonly Batch _nothing = context.NewBatch();
 
     public PnPContext Context { get; } = context;
@@ -43,23 +44,28 @@ internal sealed class PnPCoreSite(PnPContext context) : IDisposable
         if (list.IsPropertyAvailable(l => l.Fields) && list.Fields.Requested &&
             list.IsPropertyAvailable(l => l.ContentTypes) && list.ContentTypes.Requested)
         {
-            _lists[list.Id] = list;
+            _lists[list.Id] = new LoadedList(list, clock.GetUtcNow());
         }
     }
 
     /// <summary>Whether the list is loaded. The context then returns it as it was at the time, also if it is asked for again.</summary>
     public bool Has(Guid id) => _lists.ContainsKey(id);
 
+    /// <summary>
+    /// Whether the list was loaded so long ago that no other List Context would be handed it any more. One that stays open all day has it still, with the columns it had then.
+    /// </summary>
+    public bool HasOutdated(Guid id) => _lists.TryGetValue(id, out var loaded) && clock.GetUtcNow() - loaded.At >= PnPContextTemplates.Lifetime;
+
     /// <summary>The list, which is loaded first if it is not yet; <c>null</c> if the Site gives none with this id.</summary>
     public async Task<IList?> FindListAsync(Guid id, CancellationToken cancellationToken)
     {
         if (_lists.TryGetValue(id, out var loaded))
         {
-            return loaded;
+            return loaded.List;
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        return await LoadAsync(id).ConfigureAwait(false) is { } list ? _lists.GetOrAdd(id, list) : null;
+        return await LoadAsync(id).ConfigureAwait(false) is { } list ? _lists.GetOrAdd(id, new LoadedList(list, clock.GetUtcNow())).List : null;
     }
 
     /// <summary>Loads a list; <c>null</c> if the Site has none with this id.</summary>
@@ -86,4 +92,7 @@ internal sealed class PnPCoreSite(PnPContext context) : IDisposable
     public Task LetGoOfAnswersAsync() => Context.ExecuteAsync(_nothing);
 
     public void Dispose() => Context.Dispose();
+
+    /// <summary>A list, and when it was loaded.</summary>
+    private sealed record LoadedList(IList List, DateTimeOffset At);
 }

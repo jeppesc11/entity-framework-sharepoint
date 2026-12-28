@@ -14,19 +14,21 @@ internal static class QueryExecutor
     /// </summary>
     /// <param name="query">The query.</param>
     /// <param name="context">The List Context to run it in, which records the Item Version of every Entity that the run materializes.</param>
-    /// <param name="onCompleted">
-    /// Called once when the run ends, however it ends, with the plan as it ran: each keyed step with the chunks it sent,
-    /// and the number of item requests it sent. A query that cannot be planned has no run.
+    /// <param name="sentBefore">The number of item requests that an earlier attempt has sent.</param>
+    /// <param name="onEnded">
+    /// Called once when the run ends, however it ends, with the run, which has the plan as it ran: each keyed step with the chunks it sent,
+    /// and the number of item requests. A query that cannot be planned has no run.
     /// </param>
     /// <param name="cancellationToken">Cancels the query.</param>
     public static async IAsyncEnumerable<TEntity> StreamAsync<TEntity>(
         LogicalQuery query,
         ListContext context,
-        Action<QueryPlan> onCompleted,
+        int sentBefore,
+        Action<QueryRun> onEnded,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         var plan = await QueryPlanner.PlanAsync(query, context, cancellationToken).ConfigureAwait(false);
-        var run = new QueryRun(plan, context.Metadata, context.Gateway, context.ItemVersions, cancellationToken);
+        var run = new QueryRun(plan, context.Metadata, context.Gateway, context.ItemVersions, sentBefore, cancellationToken);
         try
         {
             await foreach (var page in run.PagesAsync().ConfigureAwait(false))
@@ -41,7 +43,7 @@ internal static class QueryExecutor
         }
         finally
         {
-            onCompleted(run.Executed());
+            onEnded(run);
         }
     }
 }
