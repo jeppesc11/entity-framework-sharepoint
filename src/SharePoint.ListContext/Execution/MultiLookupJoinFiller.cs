@@ -39,7 +39,7 @@ internal sealed class MultiLookupJoinFiller(KeyedStep step, MultiLookupJoin join
 
             foreach (var (item, ids) in referencing)
             {
-                item.SetNavigation(relationship, CollectionOf(ids));
+                item.SetNavigation(join.Include, CollectionOf(ids));
             }
         });
     }

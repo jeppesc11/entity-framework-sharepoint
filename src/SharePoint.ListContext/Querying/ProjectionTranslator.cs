@@ -28,6 +28,11 @@ namespace SharePoint.Lists.Querying;
 /// anything else or not: it needs no Server Join. That is not so of whether the navigation is <c>null</c>, which only a join tells:
 /// a lookup keeps the id of an item that is gone.
 /// </para>
+/// <para>
+/// An Entity gets a navigation filled if that is included, or if the selector returns the item it leads to beside the Entity (<see cref="EntitiesReturned"/>).
+/// Any other that the selector goes by is left as it is, and the selector follows it in the <see cref="UnfilledNavigations"/> of the run instead. A selector that
+/// only reads a customer's city would else leave a customer on the order that has nothing but a city.
+/// </para>
 /// </remarks>
 internal static class ProjectionTranslator
 {
@@ -37,13 +42,22 @@ internal static class ProjectionTranslator
         var usage = new Usage(source.Root, paths);
         usage.Visit(selector.Body);
         usage.Own.Keep(source.Includes);
+        foreach (var path in EntitiesReturned.PathsIn(selector, paths))
+        {
+            // A property of type object may hold an Entity, as far as its type tells. One that is not used whole is not returned.
+            if (usage.Own.Find(path) is { IsWhole: true } read)
+            {
+                read.IsReturned = true;
+            }
+        }
 
-        var (item, ids) = (selector.Parameters[0], Expression.Parameter(typeof(IReadOnlyList<int?>), "lookupIds"));
+        var (ids, unfilled) = (Expression.Parameter(typeof(IReadOnlyList<int?>), "lookupIds"), Expression.Parameter(typeof(UnfilledNavigations), "unfilled"));
+        var body = new NullNavigations(paths, usage, ids, unfilled).Visit(selector.Body);
         return source with
         {
             Selection = usage.Own.Selection with { NavigationIds = usage.NavigationIds },
             Includes = usage.Own.Includes,
-            Projection = Expression.Lambda(new NullNavigations(paths, usage.NavigationIds, ids).Visit(selector.Body), item, ids),
+            Projection = Expression.Lambda(body, selector.Parameters[0], ids, unfilled),
         };
     }
 
@@ -63,6 +77,12 @@ internal static class ProjectionTranslator
         /// <summary>Whether the selector uses the Entities themselves, and so anything they hold.</summary>
         public bool IsWhole { get; set; }
 
+        /// <summary>Whether the selector returns the Entities, and does not only work something out with them.</summary>
+        public bool IsReturned { get; set; }
+
+        /// <summary>Whether <c>Include</c> or <c>ThenInclude</c> loads the Entities from others that the selector uses whole.</summary>
+        private bool IsIncluded { get; set; }
+
         public Selection Selection => IsWhole
             ? Selection.Whole(entity)
             : new Selection(
@@ -72,7 +92,18 @@ internal static class ProjectionTranslator
                 entity.MultiLookupsWithIdProperty.Where(_ids.Contains).ToList());
 
         public IReadOnlyList<IncludeNode> Includes =>
-            _next.Select(next => new IncludeNode(next.Navigation) { Selection = next.Read.Selection, Children = next.Read.Includes }).ToList();
+            _next.Select(next => new IncludeNode(next.Navigation)
+            {
+                Selection = next.Read.Selection,
+                IsFilled = IsFilled(next.Navigation),
+                Children = next.Read.Includes,
+            }).ToList();
+
+        /// <summary>Whether the Entities get a navigation filled: if the items it leads to are included, or if the selector returns those beside the Entities.</summary>
+        public bool IsFilled(Relationship navigation) => Find(navigation) is { } read && (read.IsIncluded || (IsReturned && read.IsReturned));
+
+        /// <summary>What is read of the Entities that a path leads to from these; <c>null</c> if the selector does not go by it.</summary>
+        public Read? Find(IEnumerable<Relationship> path) => path.Aggregate((Read?)this, (read, navigation) => read?.Find(navigation));
 
         /// <summary>What is read of the Entities that a navigation leads to from these.</summary>
         public Read By(Relationship navigation)
@@ -129,7 +160,8 @@ internal static class ProjectionTranslator
             {
                 if (IsWhole)
                 {
-                    By(include.Relationship).IsWhole = true;
+                    var included = By(include.Relationship);
+                    (included.IsWhole, included.IsIncluded) = (true, true);
                 }
 
                 Find(include.Relationship)?.Keep(include.Children);
@@ -340,12 +372,14 @@ internal static class ProjectionTranslator
     /// <summary>
     /// Makes a member read through a navigation yield <c>null</c> where the navigation is <c>null</c>, as a LEFT join
     /// does, so <c>r.Customer.Title</c> is <c>null</c> for an item that references no customer. A collection read that way is empty. A value
-    /// that cannot be <c>null</c> fails with a message saying how to project it. An id that a lookup holds is read as such.
+    /// that cannot be <c>null</c> fails with a message saying how to project it. An id that a lookup holds is read as such, and a navigation
+    /// that is not filled is followed where the run has noted what it leads to.
     /// </summary>
     /// <param name="paths">Tells the expressions that yield Entities.</param>
-    /// <param name="navigationIds">The lookups whose id is read through their navigation.</param>
-    /// <param name="lookupIds">The parameter that gives the ids those hold, in the same order.</param>
-    private sealed class NullNavigations(SelectorPaths paths, List<SingleLookupRelationship> navigationIds, ParameterExpression lookupIds) : ExpressionVisitor
+    /// <param name="usage">What the selector reads.</param>
+    /// <param name="lookupIds">The parameter that gives the ids of the lookups whose id is read through their navigation, in the same order.</param>
+    /// <param name="unfilled">The parameter that gives the <see cref="UnfilledNavigations"/> of the run.</param>
+    private sealed class NullNavigations(SelectorPaths paths, Usage usage, ParameterExpression lookupIds, ParameterExpression unfilled) : ExpressionVisitor
     {
         private static readonly ConstructorInfo InvalidOperation = typeof(InvalidOperationException).GetConstructor([typeof(string)])!;
 
@@ -359,8 +393,8 @@ internal static class ProjectionTranslator
             }
 
             return NavigationOf(node) is { } navigation
-                ? IfThere(Visit(navigation), Without(node), there => Expression.MakeMemberAccess(there, node.Member))
-                : base.VisitMember(node);
+                ? IfThere(Visit(navigation), Without(node), there => Read(there, node))
+                : Read(Visit(node.Expression), node);
         }
 
         /// <summary>A member of a navigation converted to a nullable type, e.g. <c>(int?)r.Ledger.Number</c>, is <c>null</c> where the navigation is.</summary>
@@ -376,8 +410,27 @@ internal static class ProjectionTranslator
 
             return LookupIdOf(member) is { } id
                 ? node.Update(id)
-                : IfThere(Visit(navigation), Expression.Default(node.Type), there => node.Update(Expression.MakeMemberAccess(there, member.Member)));
+                : IfThere(Visit(navigation), Expression.Default(node.Type), there => node.Update(Read(there, member)));
         }
+
+        /// <summary>Reads a member.</summary>
+        /// <param name="from">What it is read of, as rewritten; <c>null</c> for a static one.</param>
+        /// <param name="node">The member, as the selector has it.</param>
+        private Expression Read(Expression? from, MemberExpression node)
+        {
+            var member = Expression.MakeMemberAccess(from, node.Member);
+            if (from is null || UnfilledOf(node) is not { } navigation)
+            {
+                return member;
+            }
+
+            var followed = Expression.Call(unfilled, nameof(UnfilledNavigations.Follow), null, from, Expression.Constant(navigation, typeof(Relationship)), member);
+            return Expression.Convert(followed, node.Type);
+        }
+
+        /// <summary>The navigation that a member of an Entity is, if it is not filled; <c>null</c> for one that is, and for any other member.</summary>
+        private Relationship? UnfilledOf(MemberExpression node) =>
+            paths.To(node) is [.., var navigation] path && usage.Own.Find(path.SkipLast(1)) is { } from && !from.IsFilled(navigation) ? navigation : null;
 
         /// <summary>
         /// The Entity that a member is read of, if it may not be there: one that a navigation leads to, or an operator such as <c>FirstOrDefault</c> looks
@@ -389,7 +442,7 @@ internal static class ProjectionTranslator
         /// <summary>The id that a lookup holds, or <c>null</c>, for a member that reads it through its navigation; <c>null</c> for any other.</summary>
         private IndexExpression? LookupIdOf(MemberExpression node) =>
             LookupReadForItsId(node, paths) is { } lookup
-                ? Expression.Property(lookupIds, LookupId, Expression.Constant(navigationIds.IndexOf(lookup)))
+                ? Expression.Property(lookupIds, LookupId, Expression.Constant(usage.NavigationIds.IndexOf(lookup)))
                 : null;
 
         /// <summary>What a member of an Entity is where the Entity is not there.</summary>

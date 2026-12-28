@@ -39,10 +39,10 @@ internal sealed record ServerJoin(
     public ServerJoin? Parent { get; init; }
 
     /// <summary>
-    /// What the query reads of the items it finds, to fill the navigation with, of which the join itself projects the
+    /// The included navigation it follows, with what the query reads of the items it finds, of which the join itself projects the
     /// <see cref="Columns"/>; <c>null</c> for a join made only to filter on them, which leaves the navigation <c>null</c>.
     /// </summary>
-    public Selection? Selection { get; init; }
+    public IncludeNode? Include { get; init; }
 
     /// <summary>Whether a filter asks if the join finds an item, as <c>r.Customer == null</c> does.</summary>
     public bool IsAskedForItem { get; init; }

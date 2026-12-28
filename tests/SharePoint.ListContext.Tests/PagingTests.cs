@@ -129,6 +129,21 @@ public sealed class PagingTests
     }
 
     [Fact]
+    public async Task Nor_does_it_when_a_Select_reads_something_of_a_related_item_and_returns_the_Entity()
+    {
+        var (gateway, lists) = Chains.Fake();
+        lists.Staff.PageSize = 10;
+        for (var id = 1; id <= 40; id++)
+        {
+            lists.Staff.Row(id, ("Title", $"S{id}"), ("StaffOffice", Relations.Lookup(20)), ("StaffManager", Relations.NoLookup()), ("Office_Title", new Projected(20, "Aarhus")));
+        }
+
+        await using var context = Chains.Context(gateway);
+
+        await KeepsNoPageAsync(context.Staff.Select(s => s.Office!.Title == "Aarhus" ? s : null));
+    }
+
+    [Fact]
     public async Task Take_stops_paging_once_n_rows_are_returned_even_when_more_pages_exist()
     {
         var gateway = PagedProjects(rows: 6, pageSize: 2);
