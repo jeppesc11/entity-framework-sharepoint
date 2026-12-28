@@ -9,7 +9,8 @@ namespace SharePoint.Lists;
 /// succeeded left the queue; the others are still pending, so fixing the cause and saving again sends only them, except
 /// those with an <see cref="ChangeOutcome.Unknown"/> outcome, which must be resolved first. When a Site could not be opened, a batch never left, no answer
 /// tells whether SharePoint carried out a change, or a response could not be applied to its Entity, <see cref="Exception.InnerException"/> is the
-/// reason. The message quotes neither the values sent nor SharePoint's words, which may quote them: those are the <see cref="SharePointError.Message"/> of a change's
+/// reason. If there are several, it is that of a change with an <see cref="ChangeOutcome.Unknown"/> outcome, also if the caller cancelled the save. The message quotes neither the values
+/// sent nor SharePoint's words, which may quote them: those are the <see cref="SharePointError.Message"/> of a change's
 /// <see cref="ChangeResult.Error"/>. If SharePoint throttled the application for too long, that is a <see cref="ThrottledException"/>.
 /// </summary>
 public sealed class SaveChangesException : Exception
