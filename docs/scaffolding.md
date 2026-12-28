@@ -231,6 +231,9 @@ The two numbers need not be written alike. Upper and lower case make no differen
 number is `c-100` with a space after it gets the product `C-100`, and two products with the numbers `Straße 1` and `STRASSE 1` fail the query. If SharePoint finds a product by a
 number that differs from its own in any other way, the query fails too, and says which product it is.
 
+**That last error may be missing if the query also reads an order with the product's own number.** That order gets the product, but the one with the other number gets `null`, as if
+there were no such product. So it is safest to write a number alike in both Lists.
+
 A number may have a character that no request to SharePoint can carry, such as the line break `U+000B` that Word makes. An order or a product with such a number counts as one
 without: `Product` is `null`, a filter on the product leaves the order out, and the log has a warning that names the List, the item and the column.
 
