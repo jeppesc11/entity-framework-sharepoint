@@ -58,7 +58,7 @@ internal static class CamlJoins
     /// </summary>
     private static IEnumerable<(string Name, string ShowField)> ProjectedFields(ServerJoin join) =>
         (join.Parent is null ? [] : new[] { (join.IdField, EntityModel.KeyColumnName) })
-            .Concat(join.Selection is not null || join.IsAskedForItem ? [(join.VersionField, EntityModel.VersionColumnName)] : [])
+            .Concat(join.Include is not null || join.IsAskedForItem ? [(join.VersionField, EntityModel.VersionColumnName)] : [])
             .Concat(join.Columns.Select(c => (c.FieldName, c.Column.ColumnName)));
 
     private static XElement ProjectedField(ServerJoin join, string name, string showField) =>

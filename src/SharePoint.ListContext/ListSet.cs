@@ -131,7 +131,7 @@ public sealed class ListSet<TEntity> : IListQueryable<TEntity>
     /// overwritten. The save fails before sending anything if the Item Version is unknown (the Entity's version property, mapped
     /// with <c>HasVersion</c>, holds none, or, for an Entity without one, this List Context neither read nor added it), if the
     /// Entity's <c>Id</c> was changed after this List Context read, added or updated it (make a new object for another item), or if
-    /// this List Context read the Entity only partly, through a <c>Select</c> (name the columns to send, with
+    /// this List Context knows the Entity only partly, as a <c>Select</c> made it with some of its columns (name the columns to send, with
     /// <see cref="Update(TEntity, Expression{Func{TEntity, object}}, bool)"/>).
     /// <para>
     /// A multi-value lookup whose ids are as this List Context read them is left out too. SharePoint may have left items out of them
