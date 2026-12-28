@@ -15,8 +15,8 @@ internal static class InvalidChanges
     /// <exception cref="InvalidOperationException">A change is invalid; the message names its Entity, item and property.</exception>
     public static void ThrowIfAny(ListContext context, IReadOnlyList<PendingChange> queue)
     {
-        var byInstance = new Dictionary<object, PendingChange>(ReferenceEqualityComparer.Instance);
-        var byItem = new Dictionary<(Uri Site, string List, int Id), PendingChange>();
+        // First, since what an error says to do about one of two changes leaves the other registered.
+        ThrowIfTwoForOneItem(context, queue);
         foreach (var change in queue)
         {
             var site = context.SiteFor(change.Model.SiteRole);
@@ -30,7 +30,21 @@ internal static class InvalidChanges
                 ThrowIfSystemColumnNamed(change, site);
                 ThrowIfNavigationDisagrees(change, site);
             }
+        }
+    }
 
+    /// <summary>
+    /// Two changes for one item in one save: SharePoint would carry out both, in order, so which one wins would depend on
+    /// the order, and the second would be refused as a Version Conflict or for an item that is gone. Those of one object that
+    /// are one change are so already when a save begins (<see cref="PendingChanges"/>).
+    /// </summary>
+    private static void ThrowIfTwoForOneItem(ListContext context, IReadOnlyList<PendingChange> queue)
+    {
+        var byInstance = new Dictionary<object, PendingChange>(ReferenceEqualityComparer.Instance);
+        var byItem = new Dictionary<(Uri Site, string List, int Id), PendingChange>();
+        foreach (var change in queue)
+        {
+            var site = context.SiteFor(change.Model.SiteRole);
             if (!byInstance.TryAdd(change.Entity, change))
             {
                 throw TwoChanges(byInstance[change.Entity], change, site);
@@ -52,11 +66,6 @@ internal static class InvalidChanges
     /// </summary>
     private static void ThrowIfSystemColumnNamed(PendingChange change, Uri site)
     {
-        if (change.Columns.IsWhole)
-        {
-            return;
-        }
-
         foreach (var written in change.Columns.Of(change.Model).Where(c => WrittenColumns.IsSystemColumn(c.ColumnName)))
         {
             throw change.Refused(site,
@@ -199,20 +208,22 @@ internal static class InvalidChanges
     }
 
     /// <summary>
-    /// Two changes for one item in one save: SharePoint would carry out both, in order, so which one wins would depend on
-    /// the order, and the second would be refused as a Version Conflict or for an item that is gone.
+    /// The refusal of two changes for one item. What it says to do depends on whether they are of one object, since discarding drops all
+    /// that is registered for an object.
     /// </summary>
     private static InvalidOperationException TwoChanges(PendingChange first, PendingChange second, Uri site)
     {
         var model = second.Model;
         var id = model.IdOf(second.Entity);
         var item = id > 0 ? $"{model.Name} item {id}" : $"the same new {model.Name}";
-        var instances = ReferenceEquals(first.Entity, second.Entity) ? "the same instance" : "two instances";
+        var (registeredFor, whatToDo) = ReferenceEquals(first.Entity, second.Entity)
+            ? ("one object",
+               "DiscardPendingChange(entity) drops all that is registered for the object: call it, and then register the one change that should be made")
+            : ("two objects",
+               "Keep the one that should be made, and drop the other: call DiscardPendingChange(entity) with the object it is registered for");
         return new InvalidOperationException(
-            $"Cannot save two changes for {item} in List {model.List} on Site {site} in one SaveChangesAsync: a {first.Kind.Noun()} and " +
-            $"a {second.Kind.Noun()}, registered for {instances}. One save makes one change per item. Keep the one that should be made " +
-            "and drop the other with DiscardPendingChange(entity); an Update sends the Entity's values as they are when it is saved, " +
-            "so registering it once is enough. Nothing was sent.");
+            $"Cannot save two changes for {item} in List {model.List} on Site {site} in one SaveChangesAsync: {first.Noun} and {second.Noun}, " +
+            $"registered for {registeredFor}. One save makes one change per item. {whatToDo}. Nothing was sent.");
     }
 
     /// <summary>SharePoint gives a new item its id: an Entity that already has one names an item that exists, or another List's.</summary>

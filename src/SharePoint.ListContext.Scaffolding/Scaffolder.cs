@@ -29,8 +29,35 @@ public sealed class Scaffolder
     /// A Site or List cannot be scaffolded, or a name asked for cannot be used in C#. A sign-in that fails throws what the
     /// authentication provider throws.
     /// </exception>
-    public async Task<ScaffoldedCode> ScaffoldAsync(
-        IReadOnlyList<RequestedSite> sites, ScaffoldOptions options, CancellationToken cancellationToken = default)
+    public Task<ScaffoldedCode> ScaffoldAsync(
+        IReadOnlyList<RequestedSite> sites, ScaffoldOptions options, CancellationToken cancellationToken = default) =>
+        ScaffoldAsync(sites, options, () => [], cancellationToken);
+
+    /// <summary>
+    /// Scaffolds Lists of one or more Sites into one List Context, to replace files that were generated earlier. A List or a column that is in those keeps the
+    /// names it has there, so that code which uses them goes on with the same one.
+    /// </summary>
+    /// <param name="sites">The Sites, each in a Site Role of its own, and which of their Lists.</param>
+    /// <param name="options">What the generated code is called, and what is part of it.</param>
+    /// <param name="earlier">The C# files in the folder that the new ones are for. Those that were not generated are passed over.</param>
+    /// <param name="cancellationToken">Cancels the read between requests.</param>
+    /// <returns>The files, and a warning for everything that was left out or that the model cannot do.</returns>
+    /// <exception cref="ScaffoldingException">
+    /// A Site or List cannot be scaffolded, or a name asked for cannot be used in C#. A sign-in that fails throws what the
+    /// authentication provider throws.
+    /// </exception>
+    public Task<ScaffoldedCode> ScaffoldAsync(
+        IReadOnlyList<RequestedSite> sites, ScaffoldOptions options, IReadOnlyList<ScaffoldedFile> earlier, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(earlier);
+        return ScaffoldAsync(sites, options, () => earlier, cancellationToken);
+    }
+
+    /// <summary>
+    /// The same, but it asks for the earlier files only when it has read the Lists: signing in can take minutes, in which the files may change.
+    /// </summary>
+    internal async Task<ScaffoldedCode> ScaffoldAsync(
+        IReadOnlyList<RequestedSite> sites, ScaffoldOptions options, Func<IReadOnlyList<ScaffoldedFile>> earlier, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(sites);
         ArgumentNullException.ThrowIfNull(options);
@@ -40,7 +67,7 @@ public sealed class Scaffolder
         }
 
         var (lists, leftOut) = await ListSelection.ReadAsync(_reader, sites, cancellationToken).ConfigureAwait(false);
-        var code = CodeGenerator.Generate(lists, options);
+        var code = CodeGenerator.Generate(lists, options, EarlierNames.In(earlier(), options.ContextName));
         return code with { Warnings = [.. leftOut, .. code.Warnings] };
     }
 }

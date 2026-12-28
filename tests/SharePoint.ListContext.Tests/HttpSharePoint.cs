@@ -21,7 +21,7 @@ internal sealed partial class HttpSharePoint : HttpMessageHandler, IAsyncDisposa
 
     private readonly ServiceProvider _services;
 
-    private HttpSharePoint(bool withListContext, Action<IServiceCollection>? register = null)
+    private HttpSharePoint(bool withListContext, Action<IServiceCollection>? register = null, bool isDevelopment = false)
     {
         var services = new ServiceCollection();
         services.AddLogging();
@@ -39,7 +39,7 @@ internal sealed partial class HttpSharePoint : HttpMessageHandler, IAsyncDisposa
 
         services.AddHttpClient(nameof(SharePointRestClient)).ConfigurePrimaryHttpMessageHandler(() => this);
         register?.Invoke(services);
-        _services = services.BuildServiceProvider();
+        _services = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = isDevelopment, ValidateOnBuild = isDevelopment });
         Gateway = new PnPCoreSharePointGateway(_services.GetRequiredService<IPnPContextFactory>, new PnPCoreMetadataScope());
     }
 
@@ -111,7 +111,12 @@ internal sealed partial class HttpSharePoint : HttpMessageHandler, IAsyncDisposa
 
     /// <summary>One that no gateway has opened the Site of yet, for List Contexts of the application's.</summary>
     /// <param name="register">Registers what the application has besides PnP.Core and the List Contexts.</param>
-    public static HttpSharePoint ForListContexts(Action<IServiceCollection>? register = null) => new(withListContext: true, register);
+    /// <param name="isDevelopment">Whether .NET finds services with the wrong lifetime, as it does in Development, and by default nowhere else.</param>
+    public static HttpSharePoint ForListContexts(Action<IServiceCollection>? register = null, bool isDevelopment = false) =>
+        new(withListContext: true, register, isDevelopment);
+
+    /// <summary>The application's root service provider.</summary>
+    public IServiceProvider Services => _services;
 
     /// <summary>A List Context as the application gets one, whose Site Role is this Site.</summary>
     public NotesContext CreateListContext(Action<ListContextOptions>? configure = null) =>

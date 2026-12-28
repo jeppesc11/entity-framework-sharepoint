@@ -188,24 +188,29 @@ internal enum ValueKind
 }
 
 /// <summary>A column a filter applies to, by internal name, with the CAML type of its values.</summary>
-internal sealed record FilterColumn(string ColumnName, ValueKind Kind, bool IsNullable)
+internal sealed record FilterColumn(string ColumnName, ValueKind Kind)
 {
-    /// <summary>The item id column, which is never empty.</summary>
-    public static FilterColumn Id { get; } = new(EntityModel.KeyColumnName, ValueKind.Counter, IsNullable: false);
+    /// <summary>The item id column.</summary>
+    public static FilterColumn Id { get; } = new(EntityModel.KeyColumnName, ValueKind.Counter);
 
     /// <summary>
     /// A lookup column compared by the id it holds, which it keeps when the item is deleted or in the recycle bin. Whether there is an
     /// item is for <see cref="ItemOf"/>.
     /// </summary>
-    public static FilterColumn LookupIdOf(SingleLookupRelationship lookup, bool isNullable) =>
-        new(lookup.LookupColumn, ValueKind.Lookup, isNullable) { LookupId = true };
+    public static FilterColumn LookupIdOf(SingleLookupRelationship lookup) => new(lookup.LookupColumn, ValueKind.Lookup) { LookupId = true };
 
     /// <summary>A multi-value lookup column compared by the ids of the items it references.</summary>
     public static FilterColumn LookupIdsOf(MultiLookupRelationship lookup) =>
-        new(lookup.LookupColumn, ValueKind.Lookup, IsNullable: true) { LookupId = true, HoldsSeveral = true };
+        new(lookup.LookupColumn, ValueKind.Lookup) { LookupId = true, HoldsSeveral = true };
 
     /// <summary>The item a Relationship leads to, by its id on its own List: empty where the Relationship leads to none.</summary>
-    public static FilterColumn ItemOf(Relationship relationship) => Id with { IsNullable = true, Via = relationship };
+    public static FilterColumn ItemOf(Relationship relationship) => Id with { Via = relationship };
+
+    /// <summary>
+    /// Whether the column may be empty on an item, as any may but the id. A property that cannot be <c>null</c> does not say otherwise: not even of
+    /// a required column does SharePoint see to it that every item holds a value (verified on a tenant).
+    /// </summary>
+    public bool CanBeEmpty => this != Id;
 
     /// <summary>
     /// Whether the column holds several values. It is not compared with one, but asked whether it holds one of some
@@ -250,6 +255,12 @@ internal sealed record FilterColumn(string ColumnName, ValueKind Kind, bool IsNu
 
     /// <summary>The enum type of the property a <see cref="ValueKind.Choice"/> column maps to; <c>null</c> for any other column.</summary>
     public Type? EnumType { get; init; }
+
+    /// <summary>
+    /// Whether the property that the filter reads is a <c>bool</c>. That has no <c>null</c> for an empty column, so all that is not <c>true</c> is
+    /// <c>false</c>, and <c>!o.Done</c> asks for the items where the column is empty too. Of a <c>bool?</c> it does not, as in C#.
+    /// </summary>
+    public bool IsBool { get; init; }
 
     /// <summary>
     /// Whether the property the column maps to is an <c>int</c>, which holds a user id when the column is a Person column:

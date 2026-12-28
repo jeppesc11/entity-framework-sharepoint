@@ -43,7 +43,8 @@ internal sealed record WrittenColumn(PropertyInfo Property, string ColumnName, W
 }
 
 /// <summary>
-/// The columns an Add or Update writes: every writable mapped column (a whole change), or only those an Update names.
+/// The columns an Add or Update writes: every writable mapped column (a whole change), or only those it names. Two Updates
+/// that are one change can be both: every column, of which one of them names some.
 /// A whole change leaves out what SharePoint sets itself, so an Entity may map such a column to read it: a system
 /// column (<see cref="IsSystemColumn"/>), known from the model alone, and, once the List's schema is known, a column
 /// SharePoint marks read-only or computes (<see cref="ColumnSchema.IsWritable"/>). A named one is refused before anything
@@ -54,18 +55,24 @@ internal sealed class WrittenColumns
     private static readonly HashSet<string> SystemColumns =
         new([EntityModel.KeyColumnName, "Created", "Modified", "Author", "Editor"], StringComparer.Ordinal);
 
-    private readonly IReadOnlySet<PropertyInfo>? _named;
+    private readonly IReadOnlySet<PropertyInfo> _named;
 
-    private WrittenColumns(IReadOnlySet<PropertyInfo>? named) => _named = named;
+    private WrittenColumns(bool isWhole, IReadOnlySet<PropertyInfo> named) => (IsWhole, _named) = (isWhole, named);
 
     /// <summary>Every writable mapped column: what an Add and an Update naming no columns write.</summary>
-    public static WrittenColumns Whole { get; } = new(null);
+    public static WrittenColumns Whole { get; } = new(isWhole: true, new HashSet<PropertyInfo>());
 
-    /// <summary>Whether the change writes every writable mapped column, rather than named ones.</summary>
-    public bool IsWhole => _named is null;
+    /// <summary>Whether the change writes every writable mapped column, rather than named ones alone.</summary>
+    public bool IsWhole { get; }
 
     /// <summary>Only the named properties, each one of <see cref="Writable"/>'s.</summary>
-    public static WrittenColumns Named(IReadOnlySet<PropertyInfo> properties) => new(properties);
+    public static WrittenColumns Named(IReadOnlySet<PropertyInfo> properties) => new(isWhole: false, properties);
+
+    /// <summary>What two Updates that are one change write: every column if either names none, and what either names is named still.</summary>
+    public WrittenColumns And(WrittenColumns other) => new(IsWhole || other.IsWhole, _named.Union(other._named).ToHashSet());
+
+    /// <summary>Whether the change names a property: its column is then written, or the change refused, but it is never left out.</summary>
+    public bool Names(PropertyInfo property) => _named.Contains(property);
 
     /// <summary>
     /// Whether a column is one SharePoint sets itself on every item: the item id, when and by whom the item was created
@@ -86,14 +93,14 @@ internal sealed class WrittenColumns
 
     /// <summary>The columns written, as far as the model tells: a whole change leaves out the system columns.</summary>
     public IEnumerable<WrittenColumn> Of(EntityModel model) =>
-        Writable(model).Where(c => _named?.Contains(c.Property) ?? !IsSystemColumn(c.ColumnName));
+        Writable(model).Where(c => Names(c.Property) || (IsWhole && !IsSystemColumn(c.ColumnName)));
 
     /// <summary>
     /// The columns written, once the List's schema is known: a whole change also leaves out the columns SharePoint marks
     /// read-only or computes. A column missing from the schema is kept, to be refused as missing.
     /// </summary>
     public IEnumerable<WrittenColumn> Of(EntityModel model, ListSchema schema) =>
-        Of(model).Where(c => !IsWhole || schema.FindColumn(c.ColumnName)?.IsWritable != false);
+        Of(model).Where(c => Names(c.Property) || schema.FindColumn(c.ColumnName)?.IsWritable != false);
 
     /// <summary>Whether the change writes a property, as far as the model tells.</summary>
     public bool Writes(EntityModel model, PropertyInfo property) => Of(model).Any(c => c.Property == property);

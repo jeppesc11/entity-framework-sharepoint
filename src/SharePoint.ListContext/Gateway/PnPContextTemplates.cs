@@ -15,12 +15,11 @@ namespace SharePoint.Lists.Gateway;
 /// cloned by one thread at a time (PnP.Core's <see cref="PnPContext.Site"/> getter writes to the context).
 /// </para>
 /// <para>
-/// Templates are kept per <see cref="PnPCoreMetadataScope"/>, the singleton of one service provider. A clone
-/// authenticates with its template's provider, which is the one <c>CreateAsync(site)</c> would use: PnP.Core's
-/// <see cref="PnPContextFactory"/> opens every context with the default provider of its
-/// <c>IOptions&lt;PnPContextFactoryOptions&gt;</c>, a singleton of the same service provider. Any other factory,
-/// including a subclass, may authenticate or open contexts its own way, so it opens every context itself, as before.
-/// Tokens are not held by a context: every request asks the provider, which caches and refreshes them, so a clone's
+/// Templates are kept per <see cref="PnPCoreMetadataScope"/>, the singleton of one service provider, and there per authentication provider: a
+/// clone goes on signing in with that of its template, and an application may have one for each user. When it lets go of a provider, the
+/// templates of that go too. Which provider <c>CreateAsync(site)</c> would use is known of PnP.Core's own <see cref="PnPContextFactory"/> only
+/// (<see cref="ProviderOf"/>). Any other factory, including a subclass, may authenticate or open contexts its own way, so it opens every
+/// context itself. Tokens are not held by a context: every request asks the provider, which caches and refreshes them, so a clone's
 /// tokens are as fresh as a new context's.
 /// </para>
 /// <para>
@@ -37,30 +36,39 @@ internal static class PnPContextTemplates
 {
     public static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(2);
 
-    private static readonly ConditionalWeakTable<PnPCoreMetadataScope, SiteTemplates<PnPContext>> Templates = new();
+    private static readonly ConditionalWeakTable<PnPCoreMetadataScope, ConditionalWeakTable<IAuthenticationProvider, SiteTemplates<PnPContext>>> Templates = new();
+
+    /// <summary>
+    /// The authentication provider that every context <c>factory.CreateAsync(site)</c> opens signs in with, or <c>null</c> if that is not known: a factory of the
+    /// application's may open each for one user.
+    /// </summary>
+    public static IAuthenticationProvider? ProviderOf(IPnPContextFactory factory) =>
+        factory.GetType() == typeof(PnPContextFactory) ? OptionsOf((PnPContextFactory)factory)?.DefaultAuthenticationProvider : null;
+
+    /// <summary>
+    /// What PnP.Core's factory was made with, which PnP.Core shows to the classes that derive from it. A context tells its provider to everybody, but only once it
+    /// is open.
+    /// </summary>
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_ContextOptions")]
+    private static extern PnPContextFactoryOptions? OptionsOf(PnPContextFactory factory);
 
     /// <summary>Opens a context on <paramref name="site"/> as <c>factory.CreateAsync(site)</c> would.</summary>
     /// <param name="factory">The factory of the service provider <paramref name="scope"/> belongs to.</param>
+    /// <param name="provider">Its <see cref="ProviderOf"/>.</param>
     /// <param name="site">The Site.</param>
     /// <param name="scope">The singleton of that service provider: templates are never shared between providers.</param>
     /// <remarks>
     /// It takes no token: PnP.Core keeps the token given to <c>CreateAsync</c> for every later request on the context
     /// (and a template's for its clones'), so one cancelled query would fail every later query on the Site.
     /// </remarks>
-    public static Task<PnPContext> CreateAsync(IPnPContextFactory factory, Uri site, PnPCoreMetadataScope scope)
+    public static Task<PnPContext> CreateAsync(IPnPContextFactory factory, IAuthenticationProvider? provider, Uri site, PnPCoreMetadataScope scope)
     {
-        if (!ClonesFromTemplates(factory))
+        if (provider is null)
         {
             return factory.CreateAsync(site);
         }
 
-        return Templates.GetValue(scope, _ => new SiteTemplates<PnPContext>(Lifetime, TimeProvider.System))
-            .CopyAsync(site, () => factory.CreateAsync(site), template => template.CloneAsync(), CancellationToken.None);
+        return Templates.GetOrCreateValue(scope).GetValue(provider, _ => new SiteTemplates<PnPContext>(Lifetime, TimeProvider.System))
+            .CopyAsync(site, () => factory.CreateAsync(site, provider), template => template.CloneAsync(), CancellationToken.None);
     }
-
-    /// <summary>
-    /// Whether contexts of <paramref name="factory"/> are cloned from templates: only PnP.Core's own factory, whose
-    /// <c>CreateAsync(site)</c> is known to authenticate every context alike.
-    /// </summary>
-    internal static bool ClonesFromTemplates(IPnPContextFactory factory) => factory.GetType() == typeof(PnPContextFactory);
 }

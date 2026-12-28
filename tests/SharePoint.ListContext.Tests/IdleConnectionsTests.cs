@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Time.Testing;
+using PnP.Core.Services;
 using SharePoint.Lists.Gateway;
 
 namespace SharePoint.Lists.Tests;
@@ -11,6 +12,8 @@ public sealed class IdleConnectionsTests
     private static readonly Uri Site = new("https://contoso.sharepoint.com/sites/hub");
     private static readonly Uri Other = new("https://contoso.sharepoint.com/sites/other");
     private static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(2);
+    private static readonly IAuthenticationProvider App = new SignedInAs("app");
+    private static readonly IAuthenticationProvider Bo = new SignedInAs("Bo");
 
     private readonly FakeTimeProvider _clock = new(new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero));
     private readonly IdleConnections<Connection> _connections;
@@ -29,6 +32,30 @@ public sealed class IdleConnectionsTests
         Assert.NotSame(first.Connection, other.Connection);
         Assert.Same(first.Connection, second.Connection);
         Assert.False(first.Connection.IsDisposed);
+    }
+
+    /// <summary>It goes on signing in as whoever opened it. Two providers for the same user are two all the same: they may sign them in in different ways.</summary>
+    [Fact]
+    public async Task One_goes_only_to_whoever_signs_in_with_the_very_same_provider()
+    {
+        var ann = new SignedInAs("Ann");
+        var first = await TakeAsync(Site, ann);
+        _connections.GiveBack(first);
+
+        Assert.NotSame(first.Connection, (await TakeAsync(Site, Bo)).Connection);
+        Assert.NotSame(first.Connection, (await TakeAsync(Site, new SignedInAs("Ann"))).Connection);
+        Assert.NotSame(first.Connection, (await TakeAsync(Site, provider: null)).Connection);
+        Assert.Same(first.Connection, (await TakeAsync(Site, ann)).Connection);
+    }
+
+    [Fact]
+    public async Task One_goes_to_nobody_if_it_is_not_known_who_signs_in()
+    {
+        var first = await TakeAsync(Site, provider: null);
+        _connections.GiveBack(first);
+
+        Assert.True(first.Connection.IsDisposed);
+        Assert.NotSame(first.Connection, (await TakeAsync(Site, provider: null)).Connection);
     }
 
     [Fact]
@@ -83,12 +110,14 @@ public sealed class IdleConnectionsTests
     [Fact]
     public async Task Once_a_Site_is_forgotten_nobody_gets_one_opened_before_that()
     {
-        var (idle, used, other) = (await TakeAsync(Site), await TakeAsync(Site), await TakeAsync(Other));
+        var (idle, used, other, somebodyElses) = (await TakeAsync(Site), await TakeAsync(Site), await TakeAsync(Other), await TakeAsync(Site, Bo));
         _connections.GiveBack(idle);
         _connections.GiveBack(other);
+        _connections.GiveBack(somebodyElses);
 
         _connections.Forget(Site);
         Assert.True(idle.Connection.IsDisposed);
+        Assert.True(somebodyElses.Connection.IsDisposed);
         Assert.False(used.Connection.IsDisposed);
         _clock.Advance(TimeSpan.FromSeconds(1));
         var after = await TakeAsync(Site);
@@ -119,15 +148,39 @@ public sealed class IdleConnectionsTests
         Assert.Same(taken[^1].Connection, (await TakeAsync(sites[^1])).Connection);
     }
 
+    /// <summary>An application may have a provider for each of its users.</summary>
+    [Fact]
+    public async Task So_many_are_kept_in_all_however_many_providers_there_are()
+    {
+        var users = Enumerable.Range(1, Most + 1).Select(i => new SignedInAs($"user{i}")).ToList();
+        var taken = new List<Opened<Connection>>();
+        foreach (var user in users)
+        {
+            taken.Add(await TakeAsync(Site, user));
+        }
+
+        foreach (var connection in taken)
+        {
+            _connections.GiveBack(connection);
+        }
+
+        Assert.Equal([true, false, false, false], taken.Select(t => t.Connection.IsDisposed));
+        Assert.NotSame(taken[0].Connection, (await TakeAsync(Site, users[0])).Connection);
+        Assert.Same(taken[1].Connection, (await TakeAsync(Site, users[1])).Connection);
+    }
+
     [Fact]
     public async Task One_that_does_not_open_is_not_kept()
     {
-        await Assert.ThrowsAsync<InvalidOperationException>(() => _connections.TakeAsync(Site, () => throw new InvalidOperationException()));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => _connections.TakeAsync(Site, App, () => throw new InvalidOperationException()));
 
         Assert.False((await TakeAsync(Site)).Connection.IsDisposed);
     }
 
-    private Task<Opened<Connection>> TakeAsync(Uri site) => _connections.TakeAsync(site, () => Task.FromResult(new Connection()));
+    private Task<Opened<Connection>> TakeAsync(Uri site) => TakeAsync(site, App);
+
+    private Task<Opened<Connection>> TakeAsync(Uri site, IAuthenticationProvider? provider) =>
+        _connections.TakeAsync(site, provider, () => Task.FromResult(new Connection()));
 
     private sealed class Connection : IDisposable
     {

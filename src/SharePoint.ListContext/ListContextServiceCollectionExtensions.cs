@@ -45,16 +45,45 @@ public static class ListContextServiceCollectionExtensions
         this IServiceCollection services,
         IConfiguration? configuration,
         Action<ListContextOptions>? configure = null)
+        where TContext : ListContext =>
+        services.AddListContext<TContext>(ServiceLifetime.Singleton, configuration, configure);
+
+    /// <summary>
+    /// Registers a List Context, and sets the lifetime of its <see cref="IListContextFactory{TContext}"/>, as Entity Framework's <c>AddDbContextFactory</c> does. With
+    /// the other overloads it is a singleton, which can be had anywhere, also from the root service provider of a console application.
+    /// </summary>
+    /// <remarks>
+    /// Make it <see cref="ServiceLifetime.Scoped"/> if your application registers how it signs in for each scope, such as a web request: an
+    /// <c>IPnPContextFactory</c>, the <c>IOptions&lt;PnPContextFactoryOptions&gt;</c> of PnP.Core's own, or something that either is made with. A singleton would sign in
+    /// every user as the first one, so it refuses to create a List Context then. It goes by how they are registered, which does not show what a delegate asks for. A
+    /// List Context that is injected itself is always scoped, and signs in as its scope does.
+    /// <para>It takes .NET's resilience handlers off PnP.Core's HTTP client for SharePoint, as the other overloads do.</para>
+    /// </remarks>
+    /// <param name="services">The services.</param>
+    /// <param name="factoryLifetime">The lifetime of the factory. The List Contexts that it creates sign in as the scope that it was got from.</param>
+    /// <param name="configuration">The List Context's configuration section, if it has one, e.g. <c>configuration.GetSection("Portal")</c>.</param>
+    /// <param name="configure">Binds the fixed Site Roles in code. It is applied before the configuration section.</param>
+    public static IServiceCollection AddListContext<TContext>(
+        this IServiceCollection services,
+        ServiceLifetime factoryLifetime,
+        IConfiguration? configuration = null,
+        Action<ListContextOptions>? configure = null)
         where TContext : ListContext
     {
         ArgumentNullException.ThrowIfNull(services);
         services.TryAddSingleton<PnPCoreMetadataScope>();
+        services.TryAddSingleton(root => new SignInGuard(root, services));
 
         // Among them the Throttle Gate: once SharePoint throttles one request, every PnP.Core request to that host waits it out.
         services.TryAddSingleton(_ => new ThrottleGate(TimeProvider.System));
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IPostConfigureOptions<HttpClientFactoryOptions>, SharePointHandlers>());
-        services.AddSingleton<IListContextFactory<TContext>>(
-            provider => new ListContextFactory<TContext>(provider, configuration, configure));
+
+        // A singleton gets the root, and the guard has to know it again: see SignInGuard.Root.
+        services.Add(new ServiceDescriptor(
+            typeof(IListContextFactory<TContext>),
+            provider => new ListContextFactory<TContext>(
+                factoryLifetime == ServiceLifetime.Singleton ? provider.GetRequiredService<SignInGuard>().Root : provider, configuration, configure),
+            factoryLifetime));
         services.AddScoped(provider => provider.GetRequiredService<IListContextFactory<TContext>>() switch
         {
             // Within the scope, so the List Context's own dependencies are the scope's.

@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using PnP.Core.Services;
 using SharePoint.Lists.Gateway;
+using SharePoint.Lists.Modeling;
 
 namespace SharePoint.Lists;
 
@@ -34,11 +35,27 @@ internal sealed class ListContextFactory<TContext>(
         bindSiteRoles?.Invoke(options);
         if (options.CreateGateway is null)
         {
+            ThrowIfRootSignsIn(scope);
             var metadataScope = scope.GetRequiredService<PnPCoreMetadataScope>();
             options.UseGateway(() => new PnPCoreSharePointGateway(() => PnPContextFactory(scope), metadataScope));
         }
 
         return ActivatorUtilities.CreateInstance<TContext>(scope, options);
+    }
+
+    /// <summary>It is told at once, also to the first who comes, for whom all would go well.</summary>
+    private static void ThrowIfRootSignsIn(IServiceProvider scope)
+    {
+        if (scope.GetRequiredService<SignInGuard>().TakenFromRoot(scope) is not { } service)
+        {
+            return;
+        }
+
+        var name = PropertyTypes.NameOf(typeof(TContext));
+        throw new InvalidOperationException(
+            $"List Context '{name}' would sign in as whoever used the application first, whoever uses it now. {PropertyTypes.NameOf(service)} is registered for each " +
+            "scope, such as a web request, but the List Context is created from the root service provider, as by a factory that is a singleton. " +
+            $"Register it with AddListContext<{name}>(factoryLifetime: ServiceLifetime.Scoped), and get it, or its factory, from the scope.");
     }
 
     /// <summary>Resolved only when a List Context first connects to a Site, so planning queries needs no PnP.Core.</summary>

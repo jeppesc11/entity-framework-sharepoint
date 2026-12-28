@@ -69,6 +69,7 @@ public sealed class ListSet<TEntity> : IListQueryable<TEntity>
     /// Registers a Pending Change that adds <paramref name="entity"/> as a new item of the List. Nothing is sent until
     /// <see cref="ListContext.SaveChangesAsync"/>, which sends every writable mapped column's value as it is then (leaving out
     /// the columns SharePoint sets itself, such as <c>Created</c>, or computes), and gives the Entity its new <c>Id</c>.
+    /// Until then, <see cref="Remove"/> takes it back.
     /// </summary>
     /// <param name="entity">The Entity to add.</param>
     public void Add(TEntity entity)
@@ -137,6 +138,9 @@ public sealed class ListSet<TEntity> : IListQueryable<TEntity>
     /// (<see cref="CollectionNavigationBuilder{TEntity, TRelated}.ViaLookup(string)"/> says which), and writing them back would remove
     /// those from the lookup. Name the ids property to write them all the same.
     /// </para>
+    /// <para>
+    /// Another Update of the same object before the save, which may name columns, is one change with this, and writes every column.
+    /// </para>
     /// </summary>
     /// <param name="entity">The Entity to update. Its <c>Id</c> says which item.</param>
     public void Update(TEntity entity)
@@ -156,6 +160,10 @@ public sealed class ListSet<TEntity> : IListQueryable<TEntity>
     /// <c>Update(new Order { Id = 5, Stage = "Closed" }, o => o.Stage, overwrite: true)</c>. The last writer wins: what somebody
     /// else wrote to the same columns in the meantime is lost, without an error. The new Item Version is not known afterwards, so
     /// another Update of the instance must overwrite too, or read the item first.
+    /// </para>
+    /// <para>
+    /// Several Updates of the same object before the save are one change, which writes the columns that any of them names, or every
+    /// column if one names none. Either all of them overwrite, or none: otherwise the save is refused.
     /// </para>
     /// </summary>
     /// <param name="entity">The Entity to update. Its <c>Id</c> says which item.</param>
@@ -231,6 +239,11 @@ public sealed class ListSet<TEntity> : IListQueryable<TEntity>
     /// bin), but no longer has an Item Version: the List Context forgets it and a version property mapped with
     /// <c>HasVersion</c> is cleared. An Update or a permanent delete of the Entity then fails before anything is sent,
     /// rather than reach SharePoint for an item that is gone; read the item again if it was restored.
+    /// </para>
+    /// <para>
+    /// If the Entity was added, and that is not saved yet, this takes the Add back, and nothing is sent for the Entity. An Add with
+    /// an <see cref="ChangeOutcome.Unknown"/> outcome is not taken back, since the item may be there:
+    /// <see cref="ListContext.DiscardPendingChange"/> resolves that.
     /// </para>
     /// </summary>
     /// <param name="entity">The Entity to remove. Its <c>Id</c> says which item.</param>

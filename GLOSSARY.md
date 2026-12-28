@@ -103,7 +103,7 @@ _Avoid_: Rate limiter, circuit breaker
 ## Writing
 
 **Pending Change**:
-An Add, Update or Remove registered on a List Context and not yet sent. `SaveChangesAsync` sends the Pending Changes registered when it starts, one save at a time; those that succeed leave the queue, those that fail or were not sent stay, and those with an Unknown Outcome stay marked as such. An Add, and an Update naming no columns, write every writable mapped column: not the system columns (ID, Created, Modified, Author, Editor) nor those SharePoint marks read-only or computes, which an Entity may map to read them. Such an Update also leaves out a multi-value lookup whose ids are as the List Context read them, since they may lack a Hidden Reference.
+An Add, Update or Remove registered on a List Context and not yet sent. Two Updates of one instance are one Pending Change, which writes the columns of both, and a Remove takes back an Add that is not saved yet; any other two for one item are refused. `SaveChangesAsync` sends the Pending Changes registered when it starts, one save at a time; those that succeed leave the queue, those that fail or were not sent stay, and those with an Unknown Outcome stay marked as such. An Add, and an Update naming no columns, write every writable mapped column: not the system columns (ID, Created, Modified, Author, Editor) nor those SharePoint marks read-only or computes, which an Entity may map to read them. Such an Update also leaves out a multi-value lookup whose ids are as the List Context read them, since they may lack a Hidden Reference.
 _Avoid_: Tracked change, dirty entity
 
 **Item Version**:
@@ -129,5 +129,5 @@ _Avoid_: Soft delete
 ## Scaffolding
 
 **Scaffold**:
-To generate the Entities and the List Context as C# from Lists that already exist, with `dotnet listcontext scaffold`. It only reads from SharePoint. What it leaves out, or what the generated model cannot do, it reports as a warning; it never guesses silently.
+To generate the Entities and the List Context as C# from Lists that already exist, with `dotnet listcontext scaffold`. It only reads from SharePoint. What it leaves out, or what the generated model cannot do, it reports as a warning; it never guesses silently. Done again, it keeps the names that the files it replaces have for a List or a column.
 _Avoid_: Reverse engineer, import, generate (when the whole step is meant)
