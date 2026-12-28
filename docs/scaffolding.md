@@ -85,7 +85,9 @@ model.Entity<Order>()
     .HasOne(e => e.Customer).ViaLookup("Customer", e => e.CustomerId);
 ```
 
-You can write the same by hand: the library does not need the tool.
+You can write the same by hand: the library does not need the tool. Then make every property but `Id` nullable, as the tool does: `bool? Done`, not `bool Done`.
+In SharePoint, any column can be empty. One that is added to a List is empty on the items from before, and that a column is required holds only in SharePoint's own
+forms. A query that has to read such an item throws if the property cannot be `null`, and says which property it is.
 
 **The classes** have a property for each column. They are called Entities, as in Entity Framework. This is `Order.cs`:
 

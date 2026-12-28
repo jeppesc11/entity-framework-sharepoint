@@ -96,6 +96,32 @@ public sealed class HiddenReferenceTests
         Assert.Equal(["""{"ArticleTopicsId":[1,2]}"""], Bodies(gateway));
     }
 
+    /// <summary>The two are one change, which writes the columns of both: what one of them names is not left out because the other names nothing.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task So_does_naming_them_in_one_of_two_Updates_of_which_the_other_names_no_columns(bool namesThemFirst)
+    {
+        var (gateway, _) = Fake();
+        await using var context = Context(gateway);
+        var article = Assert.Single(await context.Articles.ToListAsync());
+
+        if (namesThemFirst)
+        {
+            context.Articles.Update(article, a => a.TopicIds);
+            context.Articles.Update(article);
+        }
+        else
+        {
+            context.Articles.Update(article);
+            context.Articles.Update(article, a => a.TopicIds);
+        }
+
+        await context.SaveChangesAsync();
+
+        Assert.Equal(["""{"Title":"Read","ArticleTopicsId":[1,2]}"""], Bodies(gateway));
+    }
+
     [Theory]
     [InlineData("read by another List Context")]
     [InlineData("made by the caller")]

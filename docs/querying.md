@@ -113,6 +113,9 @@ skip in memory. On [a large List](#large-lists), only the order of the id works.
   `ae`, or `ß` from `ss`. In memory they differ, so group by a text with `StringComparer.OrdinalIgnoreCase`. An empty search text finds nothing: leave the `Where` out then.
 - Any column can be compared with `null`, to find the items where it is empty, whatever its type. Otherwise an empty one counts as `null` does in C#: `o.Stage != "Closed"` finds
   the orders without a stage too, and `o.Customer!.City != "Aarhus"` those without a customer, while `o.DueDate < limit` leaves out those without a date.
+- **In a class that you write yourself, make every property but the id nullable.** [Any column can be empty](scaffolding.md#what-you-get), and a filter goes by the column,
+  whatever the property says. So with `bool Done`, `!o.Done` finds the orders where `Done` is empty too, and the query throws at the first of them, since it cannot be
+  read. With `bool? Done`, `o.Done != true` finds them, and `o.Done == false` leaves them out.
 - A column with several values is asked [whether it holds one, one of some, or any](#lookups-with-several-values).
 - For "none of these", add a `Where` for each. SharePoint takes about 150 conditions in one query, and answers more with "Cannot complete this action":
 
@@ -360,6 +363,14 @@ a query throws PnP.Core's `ServiceException`, and a save a `SaveChangesException
 Nor does a query wait for ever if the connection goes silent, as when a firewall drops it. Each request ends after 100 seconds, however much of its answer has come. The query
 then fails, and the next one asks again. PnP.Core's `options.HttpRequests.Timeout`, in `AddPnPCore`, sets the limit.
 
+**`AddListContext` takes .NET's resilience handlers off the client that PnP.Core sends to SharePoint with.** Many applications have the standard one on all their HTTP clients,
+as the service defaults of .NET Aspire put it there. It ends each try after 10 seconds, also that of a save which SharePoint is still working on. PnP.Core does the same work,
+and its options set the limits: the timeout above, and `options.HttpRequests.SharePointRest` for how often it tries again. It does not try again after a 500 or 502. Your
+other clients keep their handlers.
+
+The client is called `SharePointRestClient`. Do not put any other handler on it that gives up or sends again. The library leaves it there, and a save that it cuts off has
+[an Unknown Outcome](saving.md#when-no-answer-arrives).
+
 [Name your application](sign-in.md#two-more-settings) to be served first. [The Playground](../samples/SharePoint.ListContext.Playground/README.md#when-sharepoint-is-busy-slow-or-fails)
 lets you see it happen, with Dev Proxy.
 
@@ -367,7 +378,8 @@ lets you see it happen, with Dev Proxy.
 
 - A query returns the items in every folder of a List, but not the folders themselves. To get those too, map the Entity with `Scope(ListScope.ItemsAndFolders)`
   (SharePoint's `RecursiveAll`; the default is its `Recursive`). A folder looks like any item: add a `string? ContentTypeId`, which starts with `0x0120` for folders, to tell
-  them apart. Document sets come along either way. Theirs starts with `0x0120D520`.
+  them apart. Document sets come along either way. Theirs starts with `0x0120D520`. If you remove one of either kind,
+  [all that is in it goes with it](saving.md#a-folder-or-a-document-set).
 - A lookup can point at a folder. `Include` gives you that folder in either scope, though `FindAsync` with its id gives `null` in the default one.
 
 ## Several queries at once

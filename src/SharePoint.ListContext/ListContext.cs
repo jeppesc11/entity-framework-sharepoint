@@ -154,6 +154,12 @@ public abstract class ListContext : IDisposable, IAsyncDisposable
     /// without any column value. A save sends the changes registered when it starts; one registered while it runs is sent
     /// by the next save, and a second save while one runs is refused.
     /// <para>
+    /// A save makes one change for each item. Two Updates of one object are one, made where the first was registered, which
+    /// writes the columns of both. A <see cref="ListSet{TEntity}.Remove"/> takes back an Add of the object that is not saved yet.
+    /// A change that a save did not save is still registered, so an Update after one that failed is one change with it too. Any
+    /// other two changes for one item are refused.
+    /// </para>
+    /// <para>
     /// An Add or Update naming no columns writes every writable mapped column, an empty one as empty: the system columns (<c>ID</c>,
     /// <c>Created</c>, <c>Modified</c>, <c>Author</c>, <c>Editor</c>) and the columns SharePoint marks read-only or computes
     /// (Calculated, Computed) are left out, so an Entity may map them to read them; an Update naming one fails before
@@ -199,16 +205,16 @@ public abstract class ListContext : IDisposable, IAsyncDisposable
     /// happened to each, the rest being <see cref="ChangeOutcome.NotSent"/>.
     /// </param>
     /// <returns>
-    /// The number of changes saved. Items that SharePoint removes along with a removed one, since a lookup column has Cascade delete, are not counted.
+    /// The number of changes saved. Items that SharePoint removes along with a removed one, since that is a folder or a lookup column has Cascade delete, are not counted.
     /// </returns>
     /// <exception cref="SaveChangesException">
     /// Not every change succeeded. <see cref="SaveChangesException.Changes"/> gives every change of the save with its outcome.
     /// </exception>
     /// <exception cref="InvalidOperationException">
     /// A save of this List Context is already running; or a change cannot be written, e.g. its Entity maps a column type the
-    /// library does not write, an Update's or permanent delete's Item Version is unknown, its Entity's <c>Id</c> was changed after it was read or saved, or a queued change has an Unknown
-    /// Outcome not yet resolved; or the model alone tells it is wrong: an Add of an Entity whose <c>Id</c> is set, two
-    /// changes for one item (or one instance) in one save, a navigation that points at another item than the id or key
+    /// library does not write, an Update's or permanent delete's Item Version is unknown, its Entity's <c>Id</c> was changed after it was read or saved, a folder or a document set is
+    /// to be deleted permanently without <c>recursive: true</c>, or a queued change has an Unknown Outcome not yet resolved; or the model alone tells it is wrong: an Add of an Entity whose <c>Id</c> is set, two
+    /// changes for one item that are not one, a navigation that points at another item than the id or key
     /// property the change writes (navigations are never saved; one that agrees, or is null, is ignored), an Add whose
     /// lookup navigation has no id property to be written from, or an Update naming a system column; or, once the List's
     /// schema is read, a column that the List lacks, an Update naming a read-only column, a value not among a Choice column's
@@ -231,11 +237,11 @@ public abstract class ListContext : IDisposable, IAsyncDisposable
     }
 
     /// <summary>
-    /// Drops the Pending Change registered for <paramref name="entity"/> from the queue, whatever its outcome so far, so
-    /// <see cref="SaveChangesAsync"/> no longer sends it. This is how a change with an <see cref="ChangeOutcome.Unknown"/>
-    /// outcome is resolved: read its item again to see whether SharePoint carried it out, discard the change, and register
-    /// it again if it should still be made. It also drops a change that failed and should not be retried, e.g. an Update
-    /// refused as a Version Conflict.
+    /// Drops all that is registered for <paramref name="entity"/> from the queue, whatever its outcome so far, so
+    /// <see cref="SaveChangesAsync"/> no longer sends it. To keep one of two changes, register that one again afterwards. This
+    /// is how a change with an <see cref="ChangeOutcome.Unknown"/> outcome is resolved, and the only way: read its item again to
+    /// see whether SharePoint carried it out, discard the change, and register it again if it should still be made. It also
+    /// drops a change that failed and should not be retried, e.g. an Update refused as a Version Conflict.
     /// </summary>
     /// <param name="entity">The Entity instance the change was registered for.</param>
     /// <returns><c>true</c> if a change was queued for the Entity and is now dropped; otherwise <c>false</c>.</returns>
@@ -255,13 +261,18 @@ public abstract class ListContext : IDisposable, IAsyncDisposable
     /// <param name="entity">The Entity.</param>
     /// <param name="columns">The columns an Add or Update names, e.g. <c>t => new { t.Title }</c>; <c>null</c> for every writable mapped column.</param>
     /// <param name="overwrite">Whether an Update is sent without a version check.</param>
+    /// <param name="recursive">Whether a permanent delete of a folder may delete all that is in it.</param>
     /// <exception cref="ArgumentException"><paramref name="columns"/> names anything but mapped columns.</exception>
     internal void Register(
-        ChangeKind kind, Type entityType, object entity, System.Linq.Expressions.LambdaExpression? columns = null, bool overwrite = false)
+        ChangeKind kind, Type entityType, object entity, System.Linq.Expressions.LambdaExpression? columns = null, bool overwrite = false, bool recursive = false)
     {
         ThrowIfDisposed();
         var model = Model.GetEntity(entityType);
-        _pendingChanges.Add(new PendingChange(kind, entity, model, columns is null ? null : UpdatedColumns.Of(kind, model, columns)) { Overwrites = overwrite });
+        _pendingChanges.Add(new PendingChange(kind, entity, model, columns is null ? null : UpdatedColumns.Of(kind, model, columns))
+        {
+            Overwrites = overwrite,
+            IsRecursive = recursive,
+        });
     }
 
     /// <summary>Releases what the List Context created. It cannot be used afterwards.</summary>

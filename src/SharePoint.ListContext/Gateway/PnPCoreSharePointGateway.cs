@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Linq.Expressions;
 using System.Runtime.CompilerServices;
 using PnP.Core;
 using PnP.Core.Model.SharePoint;
@@ -30,6 +31,9 @@ internal sealed class PnPCoreSharePointGateway(Func<IPnPContextFactory> contextF
     private const int MostIdle = 64;
 
     private static readonly ConditionalWeakTable<PnPCoreMetadataScope, IdleConnections<PnPCoreSite>> IdleSites = new();
+
+    /// <summary>What tells whether an item is a folder, by which PnP.Core is asked whether it has that. Kept, since it is asked for every row.</summary>
+    private static readonly Expression<Func<IListItem, object>> FileOrFolder = item => item.FileSystemObjectType;
 
     private readonly ConcurrentDictionary<Uri, SiteConnection> _sites = new();
 
@@ -171,7 +175,7 @@ internal sealed class PnPCoreSharePointGateway(Func<IPnPContextFactory> contextF
             throw refusal;
         }
 
-        var rows = result.Items.Select(item => new SharePointRow(item.Id, Snapshot(item.Values))).ToList();
+        var rows = result.Items.Select(item => new SharePointRow(item.Id, Snapshot(item.Values)) { IsFolder = IsFolder(item) }).ToList();
         list.Items.Clear();
         await open.LetGoOfAnswersAsync().ConfigureAwait(false);
         return new CamlQueryPage(rows, result.PagingInfo);
@@ -183,6 +187,9 @@ internal sealed class PnPCoreSharePointGateway(Func<IPnPContextFactory> contextF
         using var own = OwnRequestScope.Begin();
         return await PnPCoreWriteBatch.SendAsync(() => Connected(site).Site.Context, requests).ConfigureAwait(false);
     }
+
+    /// <summary>Whether SharePoint's answer says that an item is a folder. PnP.Core throws on reading what an answer does not have.</summary>
+    private static bool IsFolder(IListItem item) => item.IsPropertyAvailable(FileOrFolder) && item.FileSystemObjectType is FileSystemObjectType.Folder;
 
     /// <summary>
     /// A copy of an item's values, keyed by internal name and, like PnP.Core's, case-insensitive. Sized up front: every

@@ -28,6 +28,10 @@ _Avoid_: Model, POCO, class model
 A List whose items exist only to connect items of two other Lists, forming a many-to-many relationship (e.g. UsersCustomerRelations connecting Users and Customers).
 _Avoid_: Relation list, mapping list, link list
 
+**Folder**:
+An item of a List that holds others: files in a document library, items in any other List. A document set is one too. A query returns document sets like files (verified against a live tenant), and other Folders only if the model asks for them. SharePoint's answer says of every item whether it is a Folder, and the content type of every Folder starts with `0x0120`. Removing one removes all that is in it. That is what Microsoft writes, and not verified against a live tenant yet. So a permanent delete of one is refused, unless the code says that it is meant.
+_Avoid_: Directory, container
+
 ## Relationships
 
 **Relationship**:
@@ -103,7 +107,7 @@ _Avoid_: Rate limiter, circuit breaker
 ## Writing
 
 **Pending Change**:
-An Add, Update or Remove registered on a List Context and not yet sent. `SaveChangesAsync` sends the Pending Changes registered when it starts, one save at a time; those that succeed leave the queue, those that fail or were not sent stay, and those with an Unknown Outcome stay marked as such. An Add, and an Update naming no columns, write every writable mapped column: not the system columns (ID, Created, Modified, Author, Editor) nor those SharePoint marks read-only or computes, which an Entity may map to read them. Such an Update also leaves out a multi-value lookup whose ids are as the List Context read them, since they may lack a Hidden Reference.
+An Add, Update or Remove registered on a List Context and not yet sent. Two Updates of one instance are one Pending Change, which writes the columns of both, and a Remove takes back an Add that is not saved yet; any other two for one item are refused. `SaveChangesAsync` sends the Pending Changes registered when it starts, one save at a time; those that succeed leave the queue, those that fail or were not sent stay, and those with an Unknown Outcome stay marked as such. An Add, and an Update naming no columns, write every writable mapped column: not the system columns (ID, Created, Modified, Author, Editor) nor those SharePoint marks read-only or computes, which an Entity may map to read them. Such an Update also leaves out a multi-value lookup whose ids are as the List Context read them, since they may lack a Hidden Reference.
 _Avoid_: Tracked change, dirty entity
 
 **Item Version**:

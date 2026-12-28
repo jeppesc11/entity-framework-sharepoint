@@ -26,7 +26,7 @@ public sealed class GuideTests(CrossSites sites, ITestOutputHelper log) : IDispo
     /// </summary>
     private static readonly (string Words, string AndThen, string Printed)[] Results =
     [
-        ("await context.Contracts.Where(", "Print(contracts.Select(c => c.FileName));", "contract.txt"),
+        ("var contracts =", "Print(contracts.Select(c => c.FileName));", "contract.txt"),
         ("string? stage = \"Planned\";", "Print(found.Select(o => o.Title));",
             "Cabinets, Chairs, Lamps, Shelves, Curtains, Chairs for the canteen, Tables for the meeting room"),
         ("var either =", "Print(either.Select(o => o.Id).Order());", "1, 2, 3, 4, 5, 8, 9, 11, 12"),

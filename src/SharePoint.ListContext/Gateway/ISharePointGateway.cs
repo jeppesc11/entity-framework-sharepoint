@@ -214,7 +214,11 @@ internal sealed record CamlQueryRequest(
     bool AllowIncrementalResults);
 
 /// <summary>One list item: its id, and its column values as PnP.Core-typed values keyed by internal name.</summary>
-internal sealed record SharePointRow(int Id, IReadOnlyDictionary<string, object?> Values);
+internal sealed record SharePointRow(int Id, IReadOnlyDictionary<string, object?> Values)
+{
+    /// <summary>Whether the item is a folder, as a document set is too. SharePoint's answer to a query says so of every item, whichever columns the view asks for.</summary>
+    public bool IsFolder { get; init; }
+}
 
 internal sealed record CamlQueryPage(IReadOnlyList<SharePointRow> Rows, string? NextPagingInfo);
 
@@ -294,4 +298,8 @@ internal abstract record WriteResponse
 
     /// <summary>The batch's response has no answer to it, so whether SharePoint carried it out is unknown.</summary>
     public sealed record Unanswered : WriteResponse;
+
+    /// <summary>SharePoint said to try it again, and the batch it was then sent in got no response, so whether SharePoint carried it out is unknown.</summary>
+    /// <param name="Reason">Why that batch got none.</param>
+    public sealed record Lost(Exception Reason) : WriteResponse;
 }

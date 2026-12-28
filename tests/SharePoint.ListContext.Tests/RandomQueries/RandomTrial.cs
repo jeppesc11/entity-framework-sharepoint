@@ -93,6 +93,9 @@ internal sealed class RandomTrial : IAsyncDisposable
     /// <summary>Streams Entities, and changes some of them, as the caller may, before the next one comes.</summary>
     public Task StreamAsync() => OfRootAsync(nameof(StreamAsync));
 
+    /// <summary>Asks which items meet a condition, by their ids: nothing else is read, so there may be some that cannot be.</summary>
+    public Task FindAsync() => OfRootAsync(nameof(FindAsync));
+
     public ValueTask DisposeAsync() => _context.DisposeAsync();
 
     public override string ToString() => $"number {_seed}: {_asked}";
@@ -166,6 +169,20 @@ internal sealed class RandomTrial : IAsyncDisposable
         }
 
         _returned.Check();
+        CheckLog?.Invoke(_root, [], []);
+    }
+
+    private async Task FindAsync<T>() where T : class
+    {
+        var (asked, meant) = Filtered<T>();
+        var item = Expression.Parameter(typeof(T), "x");
+        var ids = asked.Select(Expression.Lambda<Func<T, int>>(Expression.Property(item, _root.IdProperty), item));
+        if (await RefusesAsync(ids) || await FoundAsync(ids) is not { } found)
+        {
+            return;
+        }
+
+        Assert.Equal(meant.Select(IdOf), found);
         CheckLog?.Invoke(_root, [], []);
     }
 

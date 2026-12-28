@@ -81,8 +81,8 @@ context.Orders.AddRange([new Order { Title = "Tables" }, new Order { Title = "La
 await context.SaveChangesAsync();
 ```
 
-- A save makes one change for each item. Name all the columns in one `Update`, or save in between. To take back an `Add` that is not saved yet, use
-  `context.DiscardPendingChange(order)`, not `Remove`.
+- A save makes one change for each item. Two updates of one object are one change, which writes the columns of both, or every column if one of them names none. `Remove` takes
+  back an `Add` that is not saved yet, and nothing is sent. Any other two changes to one item in one save [are refused](#what-is-refused).
 - SharePoint still makes the changes one by one: 100 new items took about 9 seconds, and 100 updates 6.
 
 ## What is refused
@@ -100,7 +100,9 @@ saved, the good changes neither. That goes for:
 - a `Customer` that is not the one `CustomerId` names
 - an id of 0 or less for a customer or a person: a new customer's `Id` is 0 until [it is saved](#related-items), and an `int` of your own is 0 until you set it
 - a content type that the List does not have
-- two changes to one item
+- a folder or a document set that you delete for good, unless you [say that you mean it](#a-folder-or-a-document-set)
+- two changes to one item that are not [one change](#many-at-once): an update and a remove, for example, changes of two objects with the same `Id`, or two updates of which only
+  one has `overwrite: true`
 
 **SharePoint refuses the rest**, such as a text that is too long, a value that has to be unique, or an item that somebody else changed or removed. The other changes are saved
 all the same, and a `SaveChangesException` says what happened to each:
@@ -128,6 +130,8 @@ catch (SaveChangesException failure)
 | `Unknown` | [SharePoint's answer never arrived](#when-no-answer-arrives), so nobody knows whether it made the change. |
 
 Either way, what was not saved stays registered, and the next save tries it again. Correct it, drop it with `context.DiscardPendingChange(entity)`, or go on with a new context.
+If you update the object again, that is one change with the update that is still registered. `DiscardPendingChange` drops all that is registered for the object: to keep one of
+two changes, register that one again.
 
 **Nobody checks** that a customer or a person with the id you set exists, unless the lookup [is set to do so](#when-a-customer-is-removed). Otherwise SharePoint saves the id as it
 is, or leaves it out of a column with several values, without an error. The library itself refuses only an id of 0 or less.
@@ -271,14 +275,31 @@ the item for good, and needs its version, as an update does. The library does no
 
 What becomes of the items that point at the one you remove [depends on their lookup](#when-a-customer-is-removed). It may have SharePoint remove them too.
 
+### A folder or a document set
+
+**All the files in it go with it**, to the recycle bin or for good. You may have one without knowing: a query on a document library
+[returns its document sets like files](files.md#the-columns-of-files).
+
+- `Remove(contract)` moves it to the recycle bin with its files, from where you can restore them all.
+- `Remove(contract, permanently: true)` is refused, since all its files would be lost. The version does not protect them: it is that of the folder alone. If you mean it, pass
+  `recursive: true` as well, as you do for .NET's `Directory.Delete`.
+- The context knows what an item is if a query returned it. It does not know it of an object [from a form](#an-edit-form), and not always of one that came along with an
+  `Include`. Give the class a `string? ContentTypeId`, and have it travel with the form as the version does: it starts with `0x0120` for both. **Without it, the folder is deleted,
+  and all its files.**
+- **That the files go with it, and come back with it, has not been tried yet.** It is what Microsoft writes of
+  [deleting a folder](https://support.microsoft.com/en-US/sharepoint/documents-and-library/delete-a-file-folder-or-link-from-a-sharepoint-document-library) and of
+  [restoring one](https://support.microsoft.com/en-us/office/restore-deleted-items-from-the-site-collection-recycle-bin-5fa924ee-16d7-487b-9a0a-021b9062d14b).
+
 ## When no answer arrives
 
 If the connection breaks or goes silent while SharePoint works, nobody knows whether it made the changes of that batch. They get the outcome `Unknown`, are never sent again by
 themselves, and no save sends anything until you have dealt with them:
 
 1. Read the item again. One that you added has no id yet: look for it by something that only it has.
-2. Drop the change with `context.DiscardPendingChange(entity)`.
+2. Drop the change with `context.DiscardPendingChange(entity)`. Nothing else does: `Remove` does not take back an `Add` that SharePoint may have made.
 3. If it was not made, make it again, for an update on the object that you just read.
+
+The `InnerException` of the `SaveChangesException` says why there was no answer, and after how many seconds if [a time limit](querying.md#when-sharepoint-is-busy) ended the request.
 
 ## People
 

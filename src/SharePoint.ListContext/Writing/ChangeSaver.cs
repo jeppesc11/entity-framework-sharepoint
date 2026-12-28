@@ -76,8 +76,8 @@ internal static class ChangeSaver
             throw new InvalidOperationException(
                 $"{unknown.Count} Pending Changes have an Unknown Outcome: they were sent, but SharePoint's response never arrived, so " +
                 "they may or may not have been carried out. The library does not send them again. Read their items again to see " +
-                "what happened, then call DiscardPendingChange(entity) for each, and register the change again if it should " +
-                "still be made. Nothing was sent:" +
+                "what happened, then call DiscardPendingChange(entity) for each, which drops all that is registered for the object, " +
+                "and register again what should still be made. Nothing was sent:" +
                 string.Concat(unknown.Select(c =>
                     $"{Environment.NewLine}- {c.Kind} of {c.Model.Name} to List {c.Model.List} on Site {context.SiteFor(c.Model.SiteRole)}")));
         }

@@ -69,6 +69,7 @@ public sealed class ListSet<TEntity> : IListQueryable<TEntity>
     /// Registers a Pending Change that adds <paramref name="entity"/> as a new item of the List. Nothing is sent until
     /// <see cref="ListContext.SaveChangesAsync"/>, which sends every writable mapped column's value as it is then (leaving out
     /// the columns SharePoint sets itself, such as <c>Created</c>, or computes), and gives the Entity its new <c>Id</c>.
+    /// Until then, <see cref="Remove"/> takes it back.
     /// </summary>
     /// <param name="entity">The Entity to add.</param>
     public void Add(TEntity entity)
@@ -137,6 +138,9 @@ public sealed class ListSet<TEntity> : IListQueryable<TEntity>
     /// (<see cref="CollectionNavigationBuilder{TEntity, TRelated}.ViaLookup(string)"/> says which), and writing them back would remove
     /// those from the lookup. Name the ids property to write them all the same.
     /// </para>
+    /// <para>
+    /// Another Update of the same object before the save, which may name columns, is one change with this, and writes every column.
+    /// </para>
     /// </summary>
     /// <param name="entity">The Entity to update. Its <c>Id</c> says which item.</param>
     public void Update(TEntity entity)
@@ -156,6 +160,10 @@ public sealed class ListSet<TEntity> : IListQueryable<TEntity>
     /// <c>Update(new Order { Id = 5, Stage = "Closed" }, o => o.Stage, overwrite: true)</c>. The last writer wins: what somebody
     /// else wrote to the same columns in the meantime is lost, without an error. The new Item Version is not known afterwards, so
     /// another Update of the instance must overwrite too, or read the item first.
+    /// </para>
+    /// <para>
+    /// Several Updates of the same object before the save are one change, which writes the columns that any of them names, or every
+    /// column if one names none. Either all of them overwrite, or none: otherwise the save is refused.
     /// </para>
     /// </summary>
     /// <param name="entity">The Entity to update. Its <c>Id</c> says which item.</param>
@@ -221,6 +229,13 @@ public sealed class ListSet<TEntity> : IListQueryable<TEntity>
     /// as for an <see cref="Update(TEntity)"/>.
     /// </para>
     /// <para>
+    /// <b>A folder or a document set goes with all that is in it</b>, to the recycle bin or for good (by Microsoft's documentation). A query on a document library returns
+    /// document sets like files. So to delete one permanently fails the save before anything is sent, unless <paramref name="recursive"/> says that it is meant: all its files
+    /// would be lost, and the Item Version says nothing of them. The List Context knows what an item is if a query returned it. Of one that came along with an <c>Include</c>
+    /// it may not, and of one from a form it does not. There, a mapped <c>ContentTypeId</c> tells: it starts with <c>0x0120</c> for both. Without that, the item is deleted
+    /// with all that is in it.
+    /// </para>
+    /// <para>
     /// The items that point at it through a lookup stay (verified on a tenant), unless the lookup column is set to enforce the relationship,
     /// a setting that the library neither reads nor changes. By Microsoft's documentation, SharePoint then refuses to remove the item while
     /// others point at it (Restrict delete), or <b>removes those too</b> (Cascade delete), of which
@@ -232,16 +247,25 @@ public sealed class ListSet<TEntity> : IListQueryable<TEntity>
     /// <c>HasVersion</c> is cleared. An Update or a permanent delete of the Entity then fails before anything is sent,
     /// rather than reach SharePoint for an item that is gone; read the item again if it was restored.
     /// </para>
+    /// <para>
+    /// If the Entity was added, and that is not saved yet, this takes the Add back, and nothing is sent for the Entity. An Add with
+    /// an <see cref="ChangeOutcome.Unknown"/> outcome is not taken back, since the item may be there:
+    /// <see cref="ListContext.DiscardPendingChange"/> resolves that.
+    /// </para>
     /// </summary>
     /// <param name="entity">The Entity to remove. Its <c>Id</c> says which item.</param>
     /// <param name="permanently">
     /// <c>true</c> to delete the item for good, version-checked; <c>false</c> (the default) to recycle it, which can be
     /// undone but is not version-checked.
     /// </param>
-    public void Remove(TEntity entity, bool permanently = false)
+    /// <param name="recursive">
+    /// <c>true</c> to delete a folder or a document set for good with all that is in it; <c>false</c> (the default) to have that refused. It makes no difference to any other
+    /// item, nor to one that is recycled.
+    /// </param>
+    public void Remove(TEntity entity, bool permanently = false, bool recursive = false)
     {
         ArgumentNullException.ThrowIfNull(entity);
-        _context.Register(permanently ? ChangeKind.Delete : ChangeKind.Recycle, typeof(TEntity), entity);
+        _context.Register(permanently ? ChangeKind.Delete : ChangeKind.Recycle, typeof(TEntity), entity, recursive: recursive);
     }
 
     /// <summary>Registers a <see cref="Remove"/> for each Entity, in order. If one is <c>null</c>, none is registered.</summary>
@@ -250,11 +274,14 @@ public sealed class ListSet<TEntity> : IListQueryable<TEntity>
     /// <c>true</c> to delete the items for good, version-checked; <c>false</c> (the default) to recycle them, which can be undone
     /// but is not version-checked.
     /// </param>
-    public void RemoveRange(IEnumerable<TEntity> entities, bool permanently = false)
+    /// <param name="recursive">
+    /// <c>true</c> to delete the folders and document sets among them for good with all that is in them; <c>false</c> (the default) to have that refused.
+    /// </param>
+    public void RemoveRange(IEnumerable<TEntity> entities, bool permanently = false, bool recursive = false)
     {
         foreach (var entity in All(entities))
         {
-            Remove(entity, permanently);
+            Remove(entity, permanently, recursive);
         }
     }
 

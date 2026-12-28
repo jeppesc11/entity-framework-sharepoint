@@ -85,6 +85,14 @@ internal sealed partial class HttpSharePoint : HttpMessageHandler, IAsyncDisposa
     /// <summary>How much of an answer arrives, by the URL of its request, from the Site's. It is asked for each, once the request has come.</summary>
     public Func<string, Arrival> Arrives { get; set; } = _ => Arrival.Whole;
 
+    /// <summary>How long SharePoint works on a request before it answers, by the URL as in <see cref="Arrives"/>.</summary>
+    public Func<string, TimeSpan> Takes { get; set; } = _ => TimeSpan.Zero;
+
+    /// <summary>
+    /// The status of a refusal, and how long it asks to wait, if it does, by the URL as in <see cref="Arrives"/>; <c>null</c> to answer the request. It is asked for each.
+    /// </summary>
+    public Func<string, (HttpStatusCode Status, TimeSpan? RetryAfter)?> Refuses { get; set; } = _ => null;
+
     /// <summary>Whether signing in fails from now on, as when a certificate has expired.</summary>
     public bool RefusesSignIn { get; set; }
 
@@ -147,6 +155,14 @@ internal sealed partial class HttpSharePoint : HttpMessageHandler, IAsyncDisposa
         var url = Uri.UnescapeDataString(path)[(site.AbsolutePath.Length + 1)..];
         Sent.Enqueue(url);
         var arrival = Arrives(url);
+        await WorkAsync(Takes(url), cancellationToken);
+        if (Refuses(url) is var (status, retryAfter))
+        {
+            var refusal = new HttpResponseMessage(status);
+            refusal.Headers.RetryAfter = retryAfter is { } wait ? new RetryConditionHeaderValue(wait) : null;
+            return refusal;
+        }
+
         var response = await AnswerAsync(request, site, cancellationToken);
         if (arrival != Arrival.Whole)
         {
@@ -154,6 +170,20 @@ internal sealed partial class HttpSharePoint : HttpMessageHandler, IAsyncDisposa
         }
 
         return response;
+    }
+
+    /// <summary>A request that is cancelled meanwhile fails as over a real connection, where the innermost error is that of an aborted I/O operation.</summary>
+    private static async Task WorkAsync(TimeSpan time, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await Task.Delay(time, cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            var aborted = new IOException("Unable to read data from the transport connection.", new SocketException((int)SocketError.OperationAborted));
+            throw new TaskCanceledException("The operation was canceled.", aborted, cancellationToken);
+        }
     }
 
     private async Task<HttpResponseMessage> AnswerAsync(HttpRequestMessage request, Uri site, CancellationToken cancellationToken)

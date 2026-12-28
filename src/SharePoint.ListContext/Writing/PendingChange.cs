@@ -12,6 +12,9 @@ internal sealed class PendingChange(ChangeKind kind, object entity, EntityModel 
     public object Entity { get; } = entity;
     public EntityModel Model { get; } = model;
 
+    /// <summary>Whether it is registered for this Entity instance, rather than for another, which may be of the same item.</summary>
+    public bool IsFor(object entity) => ReferenceEquals(Entity, entity);
+
     /// <summary>Whether it writes columns, as an Add and an Update do. A recycle or permanent delete writes none.</summary>
     public bool WritesColumns => Kind is ChangeKind.Add or ChangeKind.Update;
 
@@ -23,18 +26,48 @@ internal sealed class PendingChange(ChangeKind kind, object entity, EntityModel 
     /// </summary>
     public bool Overwrites { get; init; }
 
+    /// <summary>Whether a permanent delete of a folder may delete all that is in it too: the developer asked for it. Otherwise it is refused.</summary>
+    public bool IsRecursive { get; init; }
+
     /// <summary>
     /// It was sent, but its response never arrived: an Unknown Outcome. It is never sent again; only discarding it
     /// resolves it.
     /// </summary>
     public bool OutcomeUnknown { get; set; }
 
+    /// <summary>
+    /// This Update and a later one of the same Entity instance as one change, which writes the columns of both; <c>null</c> if they are two. They are if only one
+    /// overwrites, if they are for two Lists, since the instance is registered as two Entities, or if SharePoint may have carried out this one.
+    /// </summary>
+    public PendingChange? And(PendingChange later) =>
+        Kind == ChangeKind.Update && later.Kind == ChangeKind.Update && !OutcomeUnknown && Model == later.Model && Overwrites == later.Overwrites
+            ? new PendingChange(Kind, Entity, Model, Columns.And(later.Columns)) { Overwrites = Overwrites }
+            : null;
+
+    /// <summary>
+    /// Whether this is a Remove that takes back an earlier Add of the same Entity instance: not if that is for another List, nor if SharePoint may have carried it out.
+    /// </summary>
+    public bool TakesBack(PendingChange earlier) =>
+        Kind is ChangeKind.Recycle or ChangeKind.Delete && earlier.Kind == ChangeKind.Add && !earlier.OutcomeUnknown && Model == earlier.Model;
+
     /// <summary>The item the change is for, in a message: e.g. <c>Note item 3</c>, or <c>a new Note</c> for an Add.</summary>
     public string Item =>
         Kind != ChangeKind.Add && Model.IdOf(Entity) is > 0 and var id ? $"{Model.Name} item {id}" : $"a new {Model.Name}";
 
+    /// <summary>What the change is, in a message about two of them: e.g. <c>Recycle of Note</c>, or <c>Update of Note with overwrite: true</c>.</summary>
+    public string Noun => $"{Kind.Noun()} of {Model.Name}{(Overwrites ? " with overwrite: true" : "")}{(IsRecursive ? " with recursive: true" : "")}";
+
     /// <summary>The error refusing the change before anything is sent.</summary>
-    public InvalidOperationException Refused(Uri site, string reason) => new(Refusal(site, reason));
+    public InvalidOperationException Refused(Uri site, string reason) => Refused(Refusal(site, reason));
+
+    /// <summary>
+    /// The error refusing the change before anything is sent, given its message. That may advise to register an Update in another way, such as with fewer
+    /// columns. The one refused is still registered, though, and would be one with it, so the error says how to register one in its place.
+    /// </summary>
+    public InvalidOperationException Refused(string refusal) =>
+        new(Kind == ChangeKind.Update
+            ? $"{refusal} The Update stays registered, and another Update of the object adds to it. To register one in its place, call DiscardPendingChange(entity) first."
+            : refusal);
 
     /// <summary>
     /// The message refusing the change before anything is sent, naming the change, its item, List and Site, e.g.
