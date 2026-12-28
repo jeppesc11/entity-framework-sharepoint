@@ -34,6 +34,15 @@
     <ProjectReference Include="..\..\src\SharePoint.ListContext.Analyzers\SharePoint.ListContext.Analyzers.csproj" />
   </ItemGroup>
 
+  <!-- The packages are opened once: two frameworks could not pack at the same time. The tests compile nothing against the other two, but they have to be built. -->
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\SharePoint.ListContext.Scaffolding\SharePoint.ListContext.Scaffolding.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="..\..\src\SharePoint.ListContext.Tool\SharePoint.ListContext.Tool.csproj" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(TargetFramework)' == 'net8.0'">
+    <Compile Remove="Packages.cs;PackageTests.cs" />
+  </ItemGroup>
+
   <ItemGroup>
     <Compile Include="..\SharePoint.ListContext.Tests\TestCulture.cs" Link="TestCulture.cs" />
   </ItemGroup>

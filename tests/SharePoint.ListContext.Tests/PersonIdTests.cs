@@ -63,6 +63,9 @@ public sealed class PersonIdTests
         var byOwner = await Assert.ThrowsAsync<NotSupportedException>(() => context.Assignments.OrderBy(a => a.OwnerId).ToListAsync());
         var byReviewers = await Assert.ThrowsAsync<NotSupportedException>(() => context.Assignments.OrderBy(a => a.Reviewers).ToListAsync());
 
+        // It cannot be asked whether there is an item either, though that needs no order: ToListAsync would fail.
+        await Assert.ThrowsAsync<NotSupportedException>(() => context.Assignments.OrderBy(a => a.OwnerId).AnyAsync());
+
         Assert.Contains("Ordering by 'Assignment.OwnerId'", byOwner.Message);
         Assert.Contains("Person column 'Owner'", byOwner.Message);
         Assert.Contains("display name", byOwner.Message);

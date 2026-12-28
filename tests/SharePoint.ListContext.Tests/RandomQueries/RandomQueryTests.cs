@@ -26,6 +26,10 @@ public sealed class RandomQueryTests
     public Task A_filter_finds_what_it_does_in_memory_also_where_a_column_is_empty_whose_property_cannot_be_null() =>
         RandomTrial.ForManyAsync(Queries, seed => OnItemsOfItsOwn(seed, someAreEmpty: true), trial => trial.FindAsync());
 
+    [Fact]
+    public Task AnyAsync_tells_whether_there_is_an_item_in_memory() =>
+        RandomTrial.ForManyAsync(Queries, seed => OnItemsOfItsOwn(seed, someAreEmpty: true), trial => trial.AnyAsync());
+
     /// <summary>
     /// A trial on items that no other has, some of which are gone or none, on two Sites or on one, which come in pages of a few or all at once, and which
     /// SharePoint looks through a few or all at a time.

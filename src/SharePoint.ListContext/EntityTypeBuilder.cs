@@ -30,7 +30,7 @@ public sealed class EntityTypeBuilder<TEntity>
 
     /// <summary>
     /// Maps the Entity to the List with this title, for Lists whose URL is not known in advance.
-    /// Prefer <see cref="ToList(string)"/> where possible: users can rename a List, but not change its URL (ADR 0003).
+    /// Prefer <see cref="ToList(string)"/> where possible: users can rename a List, but not change its URL.
     /// </summary>
     /// <param name="title">The title as SharePoint shows it, whatever characters it has. Nothing in it is encoded or doubled: <c>Children's orders</c>, <c>100% done</c>.</param>
     public EntityTypeBuilder<TEntity> ToListWithTitle(string title)

@@ -9,7 +9,7 @@ Names say what the code does. A comment gives a reason the code cannot show: a c
 Two kinds of reason need more than a comment:
 
 - A **rule** the code must keep, such as an order or a guarantee to callers, has a test that goes red when the rule is broken.
-- A choice between alternatives is an ADR, in `docs/adr/`.
+- A choice between alternatives is an ADR, in `docs/adr/`. A comment names it by its number, but not on something public: the developer who reads that has only the package. It gives the reason itself.
 
 ## Make impossible states impossible
 

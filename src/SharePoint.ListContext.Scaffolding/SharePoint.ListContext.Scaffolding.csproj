@@ -6,8 +6,8 @@
     <RootNamespace>SharePoint.Lists.Scaffolding</RootNamespace>
 
     <PackageId>SharePoint.ListContext.Scaffolding</PackageId>
-    <Description>Scaffolds the Entities and the List Context of SharePoint.ListContext from existing SharePoint lists.</Description>
-    <PackageTags>SharePoint;PnP;scaffolding</PackageTags>
+    <Description>The library that the tool SharePoint.ListContext.Tool is built on, for scaffolding from a program of your own: it writes the Entities and the List Context of SharePoint.ListContext from existing SharePoint Online lists. This is an independent project, not affiliated with Microsoft.</Description>
+    <PackageTags>SharePoint;SharePointOnline;Microsoft365;PnP;scaffolding</PackageTags>
   </PropertyGroup>
 
   <ItemGroup>

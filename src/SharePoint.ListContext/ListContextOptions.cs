@@ -5,7 +5,7 @@ using SharePoint.Lists.Gateway;
 namespace SharePoint.Lists;
 
 /// <summary>
-/// The Site bindings and services of one <see cref="ListContext"/>: every Site Role it queries is bound to exactly one Site (ADR 0004).
+/// The Site bindings and services of one <see cref="ListContext"/>: every Site Role it queries is bound to exactly one Site. Another Site takes another List Context.
 /// </summary>
 public sealed class ListContextOptions
 {

@@ -128,6 +128,9 @@ public partial class Order
 - Every property is nullable, required columns included: items from before a column became required can be empty.
 - A lookup between two scaffolded Lists of one Site becomes two properties: `CustomerId`, which is saved, and `Customer`, which `Include` fills. The second is called a
   *navigation*. Its comment says whether SharePoint joins the item, or the library [fetches it separately](querying.md#related-items).
+- Where a lookup leads to a class, as from an order to `Customer`, the comments of its properties say on which ones a filter such as `o.Customer!.City == "Aarhus"` takes one more
+  request, and so [cannot be combined with others as freely](querying.md#related-items). That is every type but a line of text, a choice among them. Of a calculated column that gives
+  text, only a filter with `Contains` or `StartsWith` does. For a lookup with several values it is every column, so there the navigation's own comment says it.
 - A property is called what its column's internal name says: `Due_x0020_Date` is `DueDate`. If two would get the same name, one gets a number, and a warning says
   which column has the name without it.
 - An internal name that says nothing, such as the `field_7` an Excel import gives, leaves it to the display name: a column shown as "Order no." is `OrderNo`. It is
@@ -299,6 +302,9 @@ folder of the manifest.
 - A generated file whose List is no longer scaffolded is reported, never deleted.
 - To learn at startup that a List no longer fits your classes, call `await context.ValidateModelAsync()`. It throws, and names every column that is gone or has another
   type. `GetModelDeviationsAsync` returns the same as a list, for [an overview of many Sites](sites.md#an-overview-of-many-sites).
+- Neither finds a line of text that somebody made a choice, or multiple lines, since a `string?` holds those too. But a filter on it
+  [through a lookup](querying.md#related-items) then takes one more request, and one that combines it by `||` with a condition on the order itself throws from then on.
+  Scaffold again to see it: the comment of the property says so.
 - The same Lists give the same files again, so a diff shows only what changed in SharePoint. They do whoever signs in: columns are named in the Site's own language,
   whatever yours is.
 

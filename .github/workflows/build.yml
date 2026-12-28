@@ -22,6 +22,8 @@ jobs:
         shell: bash
     env:
       TAG: ${{ inputs.tag }}
+      # MSBuild takes it as a property. It leaves the paths of this machine out of the packages.
+      ContinuousIntegrationBuild: true
     steps:
       - uses: actions/checkout@v7
         with:
@@ -59,6 +61,12 @@ jobs:
         run: |
           perl -pi -e "s{\]\((?!https?:|#)}{](https://github.com/$GITHUB_REPOSITORY/blob/${TAG:-dev}/}g" README.md
           dotnet pack --configuration Release --no-build "-p:$SET_VERSION" --output packages
+
+      # What a release puts on NuGet is these, so they are opened, not others that are packed for the tests: the symbols, the paths and what they say of themselves.
+      - name: Check the packages
+        run: >
+          LISTCONTEXT_PACKAGES="$PWD/packages" dotnet test tests/SharePoint.ListContext.Analyzers.Tests --configuration Release --no-build --framework net10.0
+          --filter PackageTests -- RunConfiguration.TreatNoTestsAsError=true
 
       - uses: actions/upload-artifact@v7
         with:

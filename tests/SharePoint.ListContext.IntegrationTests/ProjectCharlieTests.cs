@@ -534,6 +534,9 @@ public sealed class ProjectCharlieTests(ITestOutputHelper output) : IAsyncLifeti
         {
             var refused = await Assert.ThrowsAsync<ListViewThresholdException>(() => query.ToListAsync());
             Assert.Contains("only in the order of their id or of one indexed column", refused.Message);
+
+            // It asks for no order, and all these queries find something.
+            Assert.True(await query.AnyAsync());
         }
     }
 
