@@ -40,6 +40,20 @@ public sealed class SelectThroughSeveralTests
         await AssertGivesAsync(["Ann"], p => new List<string?> { p.Jobs!.Aggregate("", (titles, j) => titles + j.Owner!.Title) });
     }
 
+    /// <summary>C# has an object of its own take the variables on after a let, and after a second from.</summary>
+    [Fact]
+    public async Task What_a_let_and_a_from_take_on_is_followed_by_its_own_navigation()
+    {
+        await AssertGivesAsync(["Paint, Ann"], p => (from j in p.Jobs! let title = j.Title select title + ", " + j.Owner!.Title).ToList());
+        await AssertGivesAsync(["Bo"], p => (from j in p.Jobs! let parent = j.Parent where parent!.Owner!.Title == "Bo" orderby j.Title select parent!.Owner!.Title).ToList());
+        await AssertGivesAsync(
+            ["Paint, Ann, Clean, Bo"],
+            p => (from j in p.Jobs! from n in j.Needs! let title = n.Title let both = j.Title + ", " + j.Owner!.Title select both + ", " + title + ", " + n.Owner!.Title).ToList());
+        await AssertGivesAsync(["Bo"], p => (from j in p.Jobs! let needs = j.Needs from n in needs select n.Owner!.Title).ToList());
+        await AssertGivesAsync(["Ann, Bo"], p => (from j in p.Jobs! join n in p.Jobs!.SelectMany(j => j.Needs!) on j.Parent!.Id equals n.Id into needs from n in needs select j.Owner!.Title + ", " + n.Owner!.Title).ToList());
+        await AssertGivesAsync(["Ann, Bo"], p => new List<string?> { p.Jobs!.Select(j => new { Job = j, j.Parent }).First().Job.Owner!.Title + ", " + p.Jobs!.Select(j => new { Job = j, j.Parent }).First().Parent!.Owner!.Title });
+    }
+
     /// <summary>What the application has read before holds its navigations itself.</summary>
     [Fact]
     public async Task An_item_of_the_applications_own_that_is_joined_with_those_of_the_query_is_read_as_it_is()

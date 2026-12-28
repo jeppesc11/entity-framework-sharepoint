@@ -32,6 +32,12 @@ internal sealed class SelectorPaths(EntityModel root, ParameterExpression parame
     /// <summary>What each parameter of a lambda on Entities of the query stands for: some of those a path leads to, or <c>null</c> where that is not known.</summary>
     private readonly Dictionary<ParameterExpression, IReadOnlyList<Relationship>?> _items = [];
 
+    /// <summary>
+    /// What makes the objects of an anonymous type that a parameter of a lambda stands for. C# has one take the variables of a query expression on after a <c>let</c> or a
+    /// second <c>from</c>.
+    /// </summary>
+    private readonly Dictionary<ParameterExpression, NewExpression> _made = [];
+
     /// <summary>The Entities that any path can lead to, by their class.</summary>
     private readonly Dictionary<Type, EntityModel> _reachable = Reachable(root);
 
@@ -49,6 +55,7 @@ internal sealed class SelectorPaths(EntityModel root, ParameterExpression parame
         expression switch
         {
             ParameterExpression one => one == parameter ? [] : _items.GetValueOrDefault(one),
+            MemberExpression member when PutInto(member) is { } put => To(put),
             MemberExpression { Expression: { } entity } member =>
                 ToOne(entity) is { } path && EntityAt(path).FindRelationship(member.Member.Name) is { } relationship ? [.. path, relationship] : null,
             UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.TypeAs } converted => To(converted.Operand),
@@ -59,6 +66,9 @@ internal sealed class SelectorPaths(EntityModel root, ParameterExpression parame
     /// <summary>The path to the one Entity that an expression is; <c>null</c> also for a sequence of them.</summary>
     public IReadOnlyList<Relationship>? ToOne(Expression expression) =>
         To(expression) is { } path && expression.Type.IsAssignableFrom(EntityAt(path).ClrType) ? path : null;
+
+    /// <summary>The navigation that a member of an Entity is; <c>null</c> for any other member, also for one of an anonymous type that an Entity was put into.</summary>
+    public Relationship? NavigationOf(MemberExpression member) => PutInto(member) is null && To(member) is [.., var navigation] ? navigation : null;
 
     /// <summary>
     /// The Relationship that a member follows from an Entity of the query to which no path is known, so that it is not known what to fetch;
@@ -169,6 +179,23 @@ internal sealed class SelectorPaths(EntityModel root, ParameterExpression parame
         return passes && !HasDefaultOfQuery(call) ? To(call.Object ?? call.Arguments[0]) : null;
     }
 
+    /// <summary>What a member of an anonymous type was given where that was made; <c>null</c> for any other member.</summary>
+    private Expression? PutInto(MemberExpression member) =>
+        member.Expression is { } from && MakerOf(from) is { Members: { } members, Arguments: var given } && members.IndexOf(member.Member) is >= 0 and var at ? given[at] : null;
+
+    /// <summary>What makes the objects of an anonymous type that an expression yields; <c>null</c> if it yields none, or if that is not known.</summary>
+    private NewExpression? MakerOf(Expression expression) =>
+        expression switch
+        {
+            NewExpression { Members: not null } made => made,
+            ParameterExpression one => _made.GetValueOrDefault(one),
+            MemberExpression member => PutInto(member) is { } put ? MakerOf(put) : null,
+            MethodCallExpression call when Projects(call) || (IsOperator(call.Method) && call.Method.Name is nameof(Enumerable.Join) or nameof(Enumerable.GroupJoin)) =>
+                LambdasOf(call).LastOrDefault() is { } result ? MakerOf(result.Body) : null,
+            MethodCallExpression call when IsOperator(call.Method) && Passing.Contains(call.Method.Name) && !HasDefaultOfQuery(call) => MakerOf(call.Arguments[0]),
+            _ => null,
+        };
+
     /// <summary>Whether a call gives an Entity of the query where it finds none, as <c>p.Topics.FirstOrDefault(p.MainTopic)</c> does, which came by another path.</summary>
     private bool HasDefaultOfQuery(MethodCallExpression call) =>
         call.Method.Name is nameof(Enumerable.FirstOrDefault) or nameof(Enumerable.LastOrDefault) or nameof(Enumerable.SingleOrDefault)
@@ -270,6 +297,11 @@ internal sealed class SelectorPaths(EntityModel root, ParameterExpression parame
         /// <param name="given">What holds what the parameter gets; <c>null</c> if that cannot be told.</param>
         private void Note(ParameterExpression one, Expression? given)
         {
+            if (given is not null && paths.MakerOf(given) is { } maker)
+            {
+                paths._made[one] = maker;
+            }
+
             if (given is null)
             {
                 paths._items[one] = null;

@@ -212,7 +212,15 @@ internal static partial class ProjectionTranslator
                     return;
                 case MemberExpression { Expression: { } from }:
                     ReadBy(paths.To(entities)!);
-                    VisitPartly(from);
+                    if (paths.To(from) is null)
+                    {
+                        Visit(from); // An object of an anonymous type, as after a let.
+                    }
+                    else
+                    {
+                        VisitPartly(from);
+                    }
+
                     return;
                 case MethodCallExpression call:
                     VisitOperator(call);
