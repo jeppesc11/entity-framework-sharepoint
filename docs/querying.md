@@ -48,6 +48,10 @@ var either = await context.Orders
     .ToListAsync();
 ```
 
+Such a condition is read from left to right, as in C#, and what comes after a part that decides is never evaluated. So in
+`form != null && o.Stage == form.Stage && o.Customer!.City == form.City`, the first part protects both of the others: without a form, the query finds no orders. Unlike in C#,
+such a part may also stand to the right of what it protects, as in `o.Title!.Contains(text) || text == null`.
+
 ### Ordering
 
 You can order by the List's own columns that hold a line of text, a number, an amount, a date, yes/no or a choice, and by the id. Items where the column is empty come first, or
