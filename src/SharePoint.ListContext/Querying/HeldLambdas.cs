@@ -4,7 +4,7 @@ using System.Runtime.CompilerServices;
 namespace SharePoint.Lists.Querying;
 
 /// <summary>
-/// Writes out the lambdas that a <c>Select</c> gives an operator by a variable, a property or a method that holds one, as in
+/// Writes out the lambdas that a <c>Select</c> gives a method by a variable, a property or a method that holds one, as in
 /// <c>s => s.Orders.AsQueryable().Where(isOpen)</c>, as Entity Framework does. What they read of the items can then be told as if they were written there.
 /// </summary>
 internal sealed class HeldLambdas : ExpressionVisitor
@@ -23,7 +23,7 @@ internal sealed class HeldLambdas : ExpressionVisitor
     protected override Expression VisitMethodCall(MethodCallExpression node)
     {
         var call = (MethodCallExpression)base.VisitMethodCall(node);
-        return SelectorPaths.IsOperator(call.Method) ? call.Update(call.Object, call.Arguments.Select(WrittenOut)) : call;
+        return call.Update(call.Object, call.Arguments.Select(WrittenOut));
     }
 
     /// <summary>One lambda may be used in several places, where its parameter stands for other items. So each place gets parameters of its own.</summary>

@@ -135,10 +135,10 @@ internal sealed class SelectorPaths(EntityModel root, ParameterExpression parame
 
     /// <summary>What a call takes its Entities from: the object it is called on and its arguments, but for lambdas.</summary>
     public static IEnumerable<Expression> SourcesOf(MethodCallExpression call) =>
-        (call.Object is { } instance ? call.Arguments.Prepend(instance) : call.Arguments).Where(argument => LambdaIn(call, argument) is null);
+        (call.Object is { } instance ? call.Arguments.Prepend(instance) : call.Arguments).Where(argument => LambdaIn(argument) is null);
 
     /// <summary>The lambdas that a call is given.</summary>
-    public static IEnumerable<LambdaExpression> LambdasOf(MethodCallExpression call) => call.Arguments.Select(argument => LambdaIn(call, argument)).OfType<LambdaExpression>();
+    public static IEnumerable<LambdaExpression> LambdasOf(MethodCallExpression call) => call.Arguments.Select(LambdaIn).OfType<LambdaExpression>();
 
     /// <summary>Whether a method is one of LINQ's operators, on items in memory or, after <c>AsQueryable</c>, on a query over them.</summary>
     public static bool IsOperator(MethodInfo method) => method.DeclaringType == typeof(Enumerable) || method.DeclaringType == typeof(Queryable);
@@ -149,17 +149,17 @@ internal sealed class SelectorPaths(EntityModel root, ParameterExpression parame
 
     /// <summary>
     /// The lambda that an argument of a call is; <c>null</c> for any other argument. An operator on a query is given it quoted, and runs it as the one on items in
-    /// memory does. What a method of the application's does with a quoted lambda is not known: it may read a name from it, and never run it.
+    /// memory does.
     /// </summary>
-    public static LambdaExpression? LambdaIn(MethodCallExpression call, Expression argument) =>
-        argument is UnaryExpression { NodeType: ExpressionType.Quote } quoted && IsOperator(call.Method) ? quoted.Operand as LambdaExpression : argument as LambdaExpression;
+    public static LambdaExpression? LambdaIn(Expression argument) =>
+        argument is UnaryExpression { NodeType: ExpressionType.Quote } quoted ? quoted.Operand as LambdaExpression : argument as LambdaExpression;
 
     private IReadOnlyList<Relationship>? Through(MethodCallExpression call)
     {
         if (Projects(call))
         {
             Enter(call);
-            return call.Arguments is [_, var selector] && LambdaIn(call, selector) is { } lambda ? To(lambda.Body) : null;
+            return call.Arguments is [_, var selector] && LambdaIn(selector) is { } lambda ? To(lambda.Body) : null;
         }
 
         // The groups of a GroupBy hold the items too, unless it takes a further lambda to say what they hold. p.Topics[0] is a call of get_Item.

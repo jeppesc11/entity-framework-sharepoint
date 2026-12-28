@@ -1,4 +1,5 @@
 using System.Linq.Expressions;
+using System.Reflection;
 using PnP.Core.Model.SharePoint;
 
 namespace SharePoint.Lists.Tests;
@@ -122,6 +123,22 @@ public sealed class CastInSelectTests
         var expected = (await RunAsync(written)).Asked;
         Assert.Equal(expected, asked);
         Assert.Equal(expected, askedByProperty);
+    }
+
+    /// <summary>One that runs what it is given gets it with the customers, and one that reads a name from it finds that.</summary>
+    [Fact]
+    public async Task An_operator_of_the_applications_own_on_a_query_can_go_by_a_navigation()
+    {
+        Expression<Func<Order, bool>> isInAarhus = o => o.Customer!.City == "Aarhus";
+
+        var (found, asked) = await RunAsync(s => s.Orders!.AsQueryable().WhereIf(true, o => o.Customer!.City == "Aarhus").Select(o => o.Title).ToList());
+        var (ofVariable, askedByVariable) = await RunAsync(s => s.Orders!.AsQueryable().WhereIf(true, isInAarhus).Select(o => o.Title).ToList());
+        var (sorted, _) = await RunAsync(s => s.Orders!.AsQueryable().SortedBy(o => o.Title).Select(o => o.Title).ToList());
+
+        Assert.Equal([["Chairs"], ["Chairs"], []], found);
+        Assert.Equal(found, ofVariable);
+        Assert.Equal(asked, askedByVariable);
+        Assert.Equal([["Chairs"], ["Chairs", "Tables"], []], sorted);
     }
 
     [Fact]
@@ -317,5 +334,16 @@ public sealed class CastInSelectTests
                 .HasMany(s => s.Orders).ViaLookup("Orders")
                 .HasOne(s => s.MainOrder).ViaLookup("MainOrder");
         }
+    }
+}
+
+file static class OwnOperators
+{
+    public static IQueryable<T> WhereIf<T>(this IQueryable<T> items, bool isAsked, Expression<Func<T, bool>> condition) => isAsked ? items.Where(condition) : items;
+
+    public static IEnumerable<T> SortedBy<T>(this IQueryable<T> items, Expression<Func<T, string?>> property)
+    {
+        var sorted = (PropertyInfo)((MemberExpression)property.Body).Member;
+        return items.AsEnumerable().OrderBy(item => (string?)sorted.GetValue(item), StringComparer.Ordinal);
     }
 }

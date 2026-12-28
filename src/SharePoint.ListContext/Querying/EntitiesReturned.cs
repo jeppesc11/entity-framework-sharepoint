@@ -94,7 +94,7 @@ internal sealed class EntitiesReturned : ExpressionVisitor
                 _given[parameter] = [.. HeldBy(parameter.Type)];
             }
 
-            if (SelectorPaths.Projects(node) && lambda == SelectorPaths.LambdaIn(node, node.Arguments[^1]))
+            if (SelectorPaths.Projects(node) && lambda == SelectorPaths.LambdaIn(node.Arguments[^1]))
             {
                 _held = [];
             }

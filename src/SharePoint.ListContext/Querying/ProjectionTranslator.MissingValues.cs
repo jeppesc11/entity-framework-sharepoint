@@ -44,6 +44,9 @@ internal static partial class ProjectionTranslator
 
         private static readonly MethodInfo ErrorMethod = typeof(MissingValues).GetMethod(nameof(Error), BindingFlags.NonPublic | BindingFlags.Static)!;
 
+        /// <summary>The parameters of the lambdas that a method of the application's gets as they are written.</summary>
+        private readonly HashSet<ParameterExpression> _asWritten = [];
+
         /// <summary>An expression as the selector has it, of the same type. If its value is missing and cannot be <c>null</c>, the selector fails.</summary>
         [return: NotNullIfNotNull(nameof(node))]
         public override Expression? Visit(Expression? node) => node is null ? null : Found(node, base.Visit(node), takenBy: null);
@@ -133,6 +136,13 @@ internal static partial class ProjectionTranslator
         {
             var isOperator = SelectorPaths.IsOperator(node.Method) || node.Method.DeclaringType == typeof(MemoryExtensions);
             var needsAll = isOperator || (node.Object is not null && IsOfDotNet(node.Method));
+            if (!needsAll)
+            {
+                // Such a method may run a quoted lambda, or read a name from it, as SortedBy(o => o.Title) does. It has to be rewritten only to follow what is not filled.
+                _asWritten.UnionWith(node.Arguments.Where(argument => argument.NodeType == ExpressionType.Quote && !UnfilledFinder.IsIn(argument, this))
+                    .SelectMany(argument => SelectorPaths.LambdaIn(argument)!.Parameters));
+            }
+
             var arguments = node.Arguments
                 .Select((argument, i) => argument switch
                 {
@@ -240,7 +250,7 @@ internal static partial class ProjectionTranslator
         private bool IsOfQuery(Expression node) =>
             node switch
             {
-                ParameterExpression one => paths.IsOfQuery(one),
+                ParameterExpression one => paths.IsOfQuery(one) && !_asWritten.Contains(one),
                 MemberExpression { Expression: { } from } => IsOfQuery(from),
                 UnaryExpression unary => IsOfQuery(unary.Operand),
                 BinaryExpression { NodeType: ExpressionType.ArrayIndex } element => IsOfQuery(element.Left),
@@ -276,6 +286,25 @@ internal static partial class ProjectionTranslator
         /// <summary>The navigation that a member of an Entity is, if it is not filled; <c>null</c> for one that is, and for any other member.</summary>
         private Relationship? UnfilledOf(MemberExpression node) =>
             paths.To(node) is [.., var navigation] path && usage.Own.Find(path.SkipLast(1)) is { } from && !from.IsFilled(navigation) ? navigation : null;
+
+        /// <summary>Finds a navigation that is not filled.</summary>
+        private sealed class UnfilledFinder(MissingValues values) : ExpressionVisitor
+        {
+            private bool _isFound;
+
+            public static bool IsIn(Expression node, MissingValues values)
+            {
+                var finder = new UnfilledFinder(values);
+                finder.Visit(node);
+                return finder._isFound;
+            }
+
+            protected override Expression VisitMember(MemberExpression node)
+            {
+                _isFound |= values.UnfilledOf(node) is not null;
+                return base.VisitMember(node);
+            }
+        }
 
         /// <summary>The id that a lookup holds, or <c>null</c>, for a member that reads it through its navigation; <c>null</c> for any other.</summary>
         private IndexExpression? LookupIdOf(MemberExpression node) =>
