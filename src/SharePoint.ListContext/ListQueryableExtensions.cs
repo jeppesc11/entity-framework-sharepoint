@@ -86,6 +86,8 @@ public static class ListQueryableExtensions
     /// <summary>
     /// Makes something of each item, and reads only the columns that takes, also through navigations. An Entity that it returns has a navigation filled if that is
     /// included, or if the selector returns the related item as well, and then with the whole item. What the selector only reads of a related item is not on the Entity.
+    /// What is made of an empty column, or of an item that is not there, is <c>null</c> if it can be, and <c>false</c> if it is a condition. Any other value throws an
+    /// <see cref="InvalidOperationException"/> when the query runs: write <c>(int?)r.Title!.Length</c> for a <c>null</c>.
     /// </summary>
     /// <param name="source">The query.</param>
     /// <param name="selector">What to make of an item, e.g. <c>r => new { r.Title, r.Customer!.City }</c>.</param>
@@ -265,13 +267,14 @@ public static class ListQueryableExtensions
     /// <para>
     /// A <c>Select</c> needs no <c>Include</c>: it follows the navigations it reads the same way, and fetches by each only the
     /// columns it reads by that one, e.g. <c>Select(r => new { r.User.Email, r.Customer.Title })</c>. A member read through a
-    /// navigation that is <c>null</c> projects as <c>null</c>, except <c>r.Customer.Id</c>, which is the id the lookup holds,
+    /// navigation that is <c>null</c> projects as <c>null</c> if it can be, except <c>r.Customer.Id</c>, which is the id the lookup holds,
     /// also that of a deleted item. <c>Include</c> before a <c>Select</c> only loads navigations of an Entity the projection
     /// returns whole, as in Entity Framework.
     /// </para>
     /// <para>
-    /// What a query came to is told in the log once it has run, at Information level in the category <c>SharePoint.Lists.Query</c>: how many requests
-    /// it took, what SharePoint joined, and what was fetched separately, and why.
+    /// What a query came to is told in the log once it has run, in the category <c>SharePoint.Lists.Query</c>: how many requests it took, what SharePoint
+    /// joined, and what was fetched separately, and why. That is at Information level, or a warning if it took more requests than
+    /// <see cref="ListContextOptions.WarnOfMoreRequestsThan"/> says.
     /// </para>
     /// </summary>
     /// <param name="source">The query.</param>
@@ -348,17 +351,12 @@ public static class ListQueryableExtensions
         ProviderOf(source).PlanAsync(source.Expression, cancellationToken);
 
     /// <summary>Runs the query as <see cref="Narrowed"/>, and tells how it was planned too.</summary>
-    private static async Task<(List<TEntity> Entities, QueryPlan Plan)> RunAsync<TEntity>(
+    private static Task<(List<TEntity> Entities, QueryPlan Plan)> RunAsync<TEntity>(
         IListQueryable<TEntity> source,
         Expression<Func<TEntity, bool>>? predicate,
         int rowLimit,
-        CancellationToken cancellationToken)
-    {
-        var provider = ProviderOf(source);
-        var plan = await provider.PlanAsync(Narrowed(source, predicate, rowLimit), cancellationToken).ConfigureAwait(false);
-        var entities = await provider.ToListAsync<TEntity>(plan, cancellationToken).ConfigureAwait(false);
-        return (entities, plan);
-    }
+        CancellationToken cancellationToken) =>
+        ProviderOf(source).RunAsync<TEntity>(Narrowed(source, predicate, rowLimit), cancellationToken);
 
     /// <summary>
     /// The query narrowed by an optional predicate, composed as <c>Where</c> so it is translated exactly like one,

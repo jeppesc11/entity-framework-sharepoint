@@ -75,7 +75,12 @@ dotnet listcontext scaffold \
   --certificate-thumbprint 0000000000000000000000000000000000000000
 ```
 
-**Your application** gives the certificate to PnP.Core, whose default authentication provider the library uses:
+**Your application** gives the certificate to PnP.Core, whose default authentication provider the library uses. This is a whole console application. It needs one package more than
+[the README installs](../README.md#get-started):
+
+```sh
+dotnet add package Microsoft.Extensions.Hosting
+```
 
 ```csharp
 using System.Security.Cryptography.X509Certificates;
@@ -88,7 +93,7 @@ using PnP.Core.Auth;
 using SharePoint.Lists;
 
 var builder = Host.CreateApplicationBuilder(args);
-builder.Logging.SetMinimumLevel(LogLevel.Warning); // Otherwise every request is written to the console.
+builder.Logging.AddFilter("System.Net.Http.HttpClient", LogLevel.Warning); // Otherwise .NET logs every request. The library logs a line for each query.
 
 var settings = builder.Configuration.GetSection("SignIn");
 var signIn = new X509CertificateAuthenticationProvider(

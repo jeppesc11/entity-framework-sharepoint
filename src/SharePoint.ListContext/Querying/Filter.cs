@@ -10,21 +10,42 @@ internal abstract record Filter
 {
     /// <summary>The conditions on one column each that the filter is made of.</summary>
     public IEnumerable<ColumnFilter> Leaves =>
-        this switch
+        PartsJoinedBy(_ => true).SelectMany<Filter, ColumnFilter>(part => part switch
         {
-            AndFilter and => and.Left.Leaves.Concat(and.Right.Leaves),
-            OrFilter or => or.Left.Leaves.Concat(or.Right.Leaves),
             AnyItemFilter any => any.Condition.Leaves,
             ColumnFilter leaf => [leaf],
-            _ => throw new InvalidOperationException($"Unknown filter {this}."),
-        };
+            _ => throw new InvalidOperationException($"Unknown filter {part}."),
+        });
 
     /// <summary>Every column the filter applies to.</summary>
     public IEnumerable<FilterColumn> Columns => Leaves.Select(leaf => leaf.Column);
 
     /// <summary>The conditions that must all hold: those joined by <c>And</c> at the top of the filter, or the filter itself.</summary>
-    public IEnumerable<Filter> Conditions =>
-        this is AndFilter and ? and.Left.Conditions.Concat(and.Right.Conditions) : [this];
+    public IEnumerable<Filter> Conditions => PartsJoinedBy(joined => joined is AndFilter);
+
+    /// <summary>The conditions of which one must hold: those joined by <c>Or</c> at the top of the filter, or the filter itself.</summary>
+    public IEnumerable<Filter> Alternatives => PartsJoinedBy(joined => joined is OrFilter);
+
+    /// <summary>
+    /// The parts of the filter, from left to right, taken apart at the top wherever they are <paramref name="joined"/> so. It keeps a stack of its own: a loop that adds
+    /// a <c>Where</c> for each of many values nests each one deeper than the last, and to go down into them one by one would use up the thread's.
+    /// </summary>
+    private IEnumerable<Filter> PartsJoinedBy(Func<JoinedFilter, bool> joined)
+    {
+        var rest = new Stack<Filter>([this]);
+        while (rest.TryPop(out var part))
+        {
+            if (part is JoinedFilter two && joined(two))
+            {
+                rest.Push(two.Right);
+                rest.Push(two.Left);
+            }
+            else
+            {
+                yield return part;
+            }
+        }
+    }
 
     /// <summary>The same filter with every column replaced by <paramref name="map"/>.</summary>
     public Filter MapColumns(Func<FilterColumn, FilterColumn> map) => MapLeaves(leaf => leaf with { Column = map(leaf.Column) });
@@ -122,9 +143,12 @@ internal abstract record Filter
             : join(Joined([.. filters.Take(filters.Count / 2)], join), Joined([.. filters.Skip(filters.Count / 2)], join));
 }
 
-internal sealed record AndFilter(Filter Left, Filter Right) : Filter;
+/// <summary>Two filters, joined.</summary>
+internal abstract record JoinedFilter(Filter Left, Filter Right) : Filter;
 
-internal sealed record OrFilter(Filter Left, Filter Right) : Filter;
+internal sealed record AndFilter(Filter Left, Filter Right) : JoinedFilter(Left, Right);
+
+internal sealed record OrFilter(Filter Left, Filter Right) : JoinedFilter(Left, Right);
 
 /// <summary>
 /// Matches items whose multi-value lookup references an item that meets a condition, as <c>p.Topics.Any(t => t.Title == "AI")</c> asks.

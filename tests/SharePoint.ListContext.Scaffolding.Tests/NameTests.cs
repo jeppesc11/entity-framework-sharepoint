@@ -24,6 +24,7 @@ public sealed class NameTests
     [InlineData("Q1_x0020_2024", "Q1 2024", "Q1_2024")]
     [InlineData("_x65e5__x672c__x8a9e_", "日本語", "日本語")]
     [InlineData("_x0001f600__x0020_Mood", "😀 Mood", "Mood")]
+    [InlineData("_x10d5__x10d0__x10d3__x10d0_", "ვადა", "ვადა")] // Georgian, whose capitals the compiler on .NET Framework does not know.
     public async Task A_property_is_named_after_the_decoded_internal_name_and_mapped_to_it(string internalName, string displayName, string property)
     {
         var orders = Orders(new ColumnSchema(internalName, displayName, "Text"));
@@ -147,6 +148,7 @@ public sealed class NameTests
     [InlineData("Lists/Påmindelser 2024", "Påmindelser2024")]
     [InlineData("Lists/class", "Class")]
     [InlineData("Lists/😀", "UnnamedList")]
+    [InlineData("Lists/ახალი შეკვეთები", "ახალიშეკვეთები")]
     [InlineData("SharedStuff", "SharedStuff")]
     public void An_Entity_and_its_ListSet_are_named_after_the_last_part_of_the_Lists_URL(string url, string name) =>
         Assert.Equal([(name, name)], EntitiesOf(Selected.List("CustomerSite", url, [])));

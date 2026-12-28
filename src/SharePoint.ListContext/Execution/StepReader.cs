@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
+using PnP.Core;
 using SharePoint.Lists.Gateway;
 using SharePoint.Lists.Modeling;
 using SharePoint.Lists.Planning;
@@ -111,6 +112,8 @@ internal sealed class StepReader(ISharePointGateway gateway, QueryPlanStep step,
         string? pagingInfo = null;
         do
         {
+            // The Site may not be open yet, since what its Lists are like is kept for the process. If it does not open, or the caller has gone, there is no request to count.
+            await gateway.ConnectAsync(step.Site, cancellationToken).ConfigureAwait(false);
             sent.CountRequest();
             var page = await FetchPageAsync(caml, pagingInfo, cancellationToken).ConfigureAwait(false);
             yield return page;
@@ -120,7 +123,8 @@ internal sealed class StepReader(ISharePointGateway gateway, QueryPlanStep step,
     }
 
     /// <summary>
-    /// Fetches one page of a step's CAML query, surfacing a list view threshold failure as the one public exception.
+    /// Fetches one page of a step's CAML query, turning the gateway's signals into errors that name the List, the Site and the Entity, and saying of a query
+    /// with many conditions that SharePoint may have refused it for them.
     /// Every CAML request goes through here.
     /// </summary>
     private async Task<CamlQueryPage> FetchPageAsync(string caml, string? pagingInfo, CancellationToken cancellationToken)
@@ -135,6 +139,10 @@ internal sealed class StepReader(ISharePointGateway gateway, QueryPlanStep step,
         {
             throw new ListViewThresholdException(step.List, step.Site, step.AllowIncrementalResults, threshold.InnerException ?? threshold);
         }
+        catch (SharePointListNotFoundException missing)
+        {
+            throw new InvalidOperationException(step.Entity.NoList(step.Site), missing);
+        }
         catch (SharePointLookupColumnThresholdException lookups)
         {
             throw new NotSupportedException(
@@ -145,6 +153,10 @@ internal sealed class StepReader(ISharePointGateway gateway, QueryPlanStep step,
                     : "The library counted no more than that: the List has a column SharePoint looks up that the library does not count. Read fewer " +
                       "lookup, person or managed metadata columns in this query, and please report this with the List's column types."),
                 lookups.InnerException ?? lookups);
+        }
+        catch (PnPException error) when (ConditionLimit.MayBeWhy(error, step, caml) is { } manyConditions)
+        {
+            throw manyConditions;
         }
     }
 }

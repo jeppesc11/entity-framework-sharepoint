@@ -31,6 +31,9 @@ Lists:
 | `Lists/Customers` on a sales Site | Title, City (text) |
 | `Lists/Shipments` on a sales Site | Title, Orders (lookup to `Lists/Orders` that allows several values) |
 
+Code that uses the model needs `using Contoso.Sales;` and `using SharePoint.Lists;` at the top of its file. The examples in these guides take those two for granted, and show any
+others that they need.
+
 **Read the warnings it prints.** They name every column it left out, other than hidden and system ones, and everything the model cannot do.
 
 Run it in the folder of your project.
@@ -55,7 +58,8 @@ Run it in the folder of your project.
 
 - A List is named by its URL on the Site, not by its title, and after `=` comes the class for its items: `--list Lists/Orders=Order`. The URL is what comes between the
   Site's address and the page, when you open the List: `Lists/Orders` for `…/sales-denmark/Lists/Orders/AllItems.aspx`. One with a space needs quotes:
-  `--list "Lists/Support cases=SupportCase"`.
+  `--list "Lists/Support cases=SupportCase"`. Characters that your shell or the tool reads as its own, such as `$` and `=`, can be percent-encoded:
+  `--list "Lists/Budget %24year"`. The options that the tool prints are written that way.
 - A class that you do not name is called what the List's URL is called: `Orders`, not `Order`.
 - With several Sites, start with the Site Role: `--list Sales:Lists/Orders=Order`.
 - A Site without a `--list` has every visible List scaffolded that is not a document library. That includes the Events calendar that comes with new communication Sites, and
@@ -175,6 +179,8 @@ To return one, take the parts that you need in a `Select`. The example's product
 lookups `Supplier` and `Suppliers` to a List that is not scaffolded, it would be:
 
 ```csharp
+using PnP.Core.Model.SharePoint;
+
 var products = await context.Products
     .Select(p => new
     {

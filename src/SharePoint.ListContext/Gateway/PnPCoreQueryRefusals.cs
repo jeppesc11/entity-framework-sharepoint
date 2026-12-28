@@ -1,3 +1,4 @@
+using System.Net;
 using PnP.Core;
 
 namespace SharePoint.Lists.Gateway;
@@ -27,6 +28,13 @@ internal static class PnPCoreQueryRefusals
 
         return ExceedsListViewThreshold(error) ? new SharePointThresholdException(error) : null;
     }
+
+    /// <summary>
+    /// Whether SharePoint refused the query itself, for whatever reason: it answered with an error over CSOM, or failed on the request. A status such as 403 or 404 says
+    /// what else is wrong.
+    /// </summary>
+    public static bool IsOfTheQuery(PnPException error) =>
+        error.Error is CsomError or SharePointRestError { HttpResponseCode: (int)HttpStatusCode.BadRequest or (int)HttpStatusCode.InternalServerError };
 
     private static bool ExceedsLookupColumnThreshold(PnPException exception) =>
         exception.Error switch

@@ -4,7 +4,7 @@ Most of it is as you know it. This is what is not:
 
 | Entity Framework Core | SharePoint.ListContext |
 |---|---|
-| `SaveChangesAsync` finds what you changed | Nothing is tracked, so there is no `AsNoTracking` either: call `Update`, and name the columns to write. No error tells you [if you forget](saving.md#if-you-forget-an-update) |
+| `SaveChangesAsync` finds what you changed | Nothing is tracked, so there is no `AsNoTracking` either: call `Update`, and name the columns to write. No error tells you [if you forget](saving.md#if-you-forget-an-update), at most a warning when you build |
 | The number that `SaveChangesAsync` returns | How many changes were saved, one for each item. It is 0 if nothing was registered, and does not count an item that you changed without an `Update` |
 | `SaveChangesAsync` is a transaction | What SharePoint refuses fails by itself, and `SaveChangesException` says what happened to each change |
 | `EnableRetryOnFailure`, `RetryLimitExceededException` | The library always waits and tries again [when SharePoint asks it to](querying.md#when-sharepoint-is-busy), and throws a `ThrottledException` when it gives up |
@@ -21,6 +21,7 @@ Most of it is as you know it. This is what is not:
 | `ToList`, `First` | Only the asynchronous ones: `ToListAsync`, `FirstAsync`, `SingleAsync`, `AnyAsync`, `AsAsyncEnumerable` |
 | `IQueryable<Order>` as a parameter or return type | `IListQueryable<Order>` |
 | A property that cannot be `null`, for a required column | [Every property but the id is nullable](scaffolding.md#what-you-get), as in `bool? Done`: a required column can be empty too |
+| `null` for an empty value in a `Select`, as in `o.Customer!.City!.ToUpper()` | [The same](querying.md#empty-values-in-a-select), and for a value that cannot be `null` the same exception. Only a static method such as `Math.Round` needs a check for `null` first |
 | Lazy loading | `Include`, or the columns you need in a `Select` |
 | `FromSql` | None. For CAML of your own, use [PnP.Core](files.md) next to the library |
 | Migrations | None: the library never creates or changes a List |

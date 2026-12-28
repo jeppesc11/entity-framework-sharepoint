@@ -16,7 +16,11 @@ internal static partial class Guides
     /// <summary>The guide whose command gives the model that the samples of every guide use.</summary>
     public const string Scaffolding = "docs/scaffolding.md";
 
+    public const string Querying = "docs/querying.md";
+
     public const string Saving = "docs/saving.md";
+
+    public const string SigningIn = "docs/sign-in.md";
 
     public const string Playground = "samples/SharePoint.ListContext.Playground";
 
@@ -48,6 +52,25 @@ internal static partial class Guides
         return text[from..sample.Index];
     }
 
+    /// <summary>The packages that a text has you add to your project.</summary>
+    public static IEnumerable<string> PackagesIn(string text) => AddsPackage().Matches(text).Select(m => m.Groups[1].Value);
+
+    /// <summary>
+    /// The <c>using</c> lines that a sample can have without showing them. Those of the README are for one file, so any of them shows them for all. The guide to
+    /// scaffolding names those that go with the model, for the samples of every guide.
+    /// </summary>
+    public static IReadOnlyList<string> UsingsWith(string model) => model == Readme
+        ? Samples(Readme, "csharp").SelectMany(sample => Parts(sample).Usings).ToList()
+        : UsingInText().Matches(Prose(Scaffolding)).Select(m => m.Groups[1].Value).ToList();
+
+    /// <summary>The <c>using</c> lines that a sample starts with, and what follows them.</summary>
+    public static (IReadOnlyList<string> Usings, string Code) Parts(string sample)
+    {
+        var lines = sample.Split('\n');
+        var usings = lines.TakeWhile(l => l.StartsWith("using ", StringComparison.Ordinal)).ToList();
+        return (usings, string.Join('\n', lines.Skip(usings.Count)));
+    }
+
     /// <summary>The C# samples that use the model of a document's command.</summary>
     public static List<string> SamplesUsing(string model) =>
         (model == Readme ? [Readme] : All).SelectMany(document => Samples(document, "csharp")).Where(sample => !TakesFieldValuesApart(sample)).ToList();
@@ -57,6 +80,10 @@ internal static partial class Guides
     /// model that has.
     /// </summary>
     public static string FieldValues => All.SelectMany(document => Samples(document, "csharp")).Single(TakesFieldValuesApart);
+
+    /// <summary>What the guides show of the log for two of their samples. The time that a query takes is another every time.</summary>
+    public static IReadOnlyList<string> LinesOfQueriesThatRan =>
+        Samples(Querying, "text").Single(sample => sample.StartsWith("Ran a query", StringComparison.Ordinal) && !sample.Contains(" failed ", StringComparison.Ordinal)).Split('\n');
 
     private static bool TakesFieldValuesApart(string sample) => sample.Contains("OfType<IField", StringComparison.Ordinal);
 
@@ -82,6 +109,12 @@ internal static partial class Guides
 
     [GeneratedRegex(@"^```(\w+)\n(.*?)\n```$", RegexOptions.Multiline | RegexOptions.Singleline)]
     private static partial Regex Sample();
+
+    [GeneratedRegex(@"^dotnet add package (\S+)$", RegexOptions.Multiline)]
+    private static partial Regex AddsPackage();
+
+    [GeneratedRegex("`(using [\\w.]+;)`")]
+    private static partial Regex UsingInText();
 
     [GeneratedRegex(@" [\\`]\n *")]
     private static partial Regex GoesOn();
