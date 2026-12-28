@@ -704,6 +704,17 @@ public sealed partial class DocumentationTests : IDisposable
         Assert.Equal(GuideSamples.PrintedByStoppedHalfway, await samples.RunAsync(samples.Statements.Single(), factory));
     }
 
+    /// <summary>What the table leaves out reaches the client as a 500 that says nothing. SharePoint's codes are held by <c>EnforcedLookupTests</c> and <c>AddEntitiesTests</c>, on a tenant.</summary>
+    [Fact]
+    public void The_guide_has_an_answer_of_a_web_API_for_whatever_a_save_can_end_with()
+    {
+        var table = Guides.Text(Guides.Saving).Split("\n### In a web API\n")[1].Split("\n#")[0].Split('\n').Where(line => line.StartsWith("| A", StringComparison.Ordinal)).ToList();
+        string[] ends = [.. Enum.GetNames<ChangeOutcome>().Except([nameof(ChangeOutcome.Succeeded)]), nameof(ChangeResult.IsVersionConflict), nameof(ThrottledException), nameof(InvalidChangeException)];
+
+        Assert.All(ends, end => Assert.Contains(table, row => row.Split('|')[1].Contains($"`{end}`", StringComparison.Ordinal)));
+        Assert.All(table, row => Assert.Matches(@"^ `[45]\d\d( [A-Z][A-Za-z ]+)?`", row.Split('|')[2]));
+    }
+
     [Fact]
     public async Task The_edit_form_saves_and_tells_a_change_by_somebody_else_from_any_other_failure()
     {
