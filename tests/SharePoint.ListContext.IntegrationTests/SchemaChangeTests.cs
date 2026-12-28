@@ -122,48 +122,38 @@ public sealed class SchemaChangeTests(CrossSites sites, ITestOutputHelper output
     }
 
     /// <summary>
-    /// The Site itself has another id then, which PnP.Core asks for items by. A subsite can be made again at once, where a Site Collection has to leave the recycle bin first. One List Context
-    /// is open all the while and finds out, one is open too and hears of it, and one comes after that.
+    /// The Site itself has another id then, which PnP.Core asks for items by. Its web has the same as before (tried on a tenant). One List Context is open all the while and finds out, one is
+    /// open too and hears of it, and one comes after that.
     /// </summary>
     [TenantFact]
     public async Task A_Site_deleted_and_made_again_is_found_by_the_next_query_of_every_List_Context()
     {
-        var site = new Uri($"{sites.Hub.ToString().TrimEnd('/')}/itremade");
+        var site = await sites.MakeSiteAsync("remade");
         await using var tenant = new Tenant(output, services => services.AddListContext<ItRemadeContext>(options => options.BindSiteRole("Hub", site)));
-        await MakeAsync("Old");
+        await FillAsync("Old");
         await using var open = tenant.Context<ItRemadeContext>();
         await using var alsoOpen = tenant.Context<ItRemadeContext>();
         Assert.Equal("Old", Assert.Single(await open.Items.ToListAsync()).Title);
         Assert.Equal("Old", Assert.Single(await alsoOpen.Items.ToListAsync()).Title);
 
-        await DeleteAsync();
-        await MakeAsync("New");
+        await sites.DeleteSiteAsync(site);
+        Assert.Equal(site, await sites.MakeSiteAsync("remade"));
+        await FillAsync("New");
 
-        try
-        {
-            Assert.Equal("New", Assert.Single(await open.Items.ToListAsync()).Title);
-            Assert.Equal("New", Assert.Single(await alsoOpen.Items.ToListAsync()).Title);
-            await using var next = tenant.Context<ItRemadeContext>();
-            Assert.Equal("New", Assert.Single(await next.Items.ToListAsync()).Title);
-        }
-        finally
-        {
-            await DeleteAsync();
-        }
+        Assert.Equal("New", Assert.Single(await open.Items.ToListAsync()).Title);
+        Assert.Equal("New", Assert.Single(await alsoOpen.Items.ToListAsync()).Title);
+        await using var next = tenant.Context<ItRemadeContext>();
+        Assert.Equal("New", Assert.Single(await next.Items.ToListAsync()).Title);
 
-        async Task MakeAsync(string title)
+        // A save, by a List Context that has the Site as it is now.
+        open.Items.Add(new ItRemade { Title = "Newer" });
+        Assert.Equal(1, await open.SaveChangesAsync());
+
+        async Task FillAsync(string title)
         {
-            using var hub = await _tenant.PnPContextAsync(sites.Hub);
-            await hub.Web.Webs.AddAsync(new WebOptions { Title = "ItRemade", Url = "itremade", Template = "STS#3" });
             using var made = await _tenant.PnPContextAsync(site);
             var list = await made.Web.Lists.AddAsync("ItRemade", ListTemplateType.GenericList);
             await list.Items.AddAsync(new Dictionary<string, object> { ["Title"] = title });
-        }
-
-        async Task DeleteAsync()
-        {
-            using var made = await _tenant.PnPContextAsync(site);
-            await made.Web.DeleteAsync();
         }
     }
 }

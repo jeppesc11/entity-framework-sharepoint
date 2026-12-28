@@ -102,7 +102,7 @@ public sealed class PersonIdTests(CrossSites sites, ITestOutputHelper output) : 
         Assert.Equal([added[1].Id], unowned.Select(p => p.Id));
     }
 
-    /// <remarks>Not verified on a tenant yet. That a person is read as a lookup to the Site's users, which shows the name, is what PnP.Core makes of the answer.</remarks>
+    /// <remarks>PnP.Core makes of the answer that a person is read as a lookup to the Site's users, which shows the name.</remarks>
     [TenantFact]
     public async Task People_are_read_with_their_names_and_nobody_as_null_or_an_empty_list()
     {
