@@ -1,4 +1,6 @@
 using System.Net;
+using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace SharePoint.Lists.Tests;
 
@@ -29,6 +31,46 @@ public sealed class AnswersInDoubtTests
         Assert.All(error.Changes, change => Assert.Equal(ChangeOutcome.Unknown, change.Outcome));
         Assert.Equal(["POST", "PATCH", "PATCH", "POST", "DELETE"], sharePoint.Batched.Select(request => request.Method));
         Assert.Contains(said, $"{error}");
+    }
+
+    /// <summary>
+    /// A handler of the application's own is around PnP.Core's and the library's, and a <c>500</c> comes through to it as an answer like any other. .NET's standard one sends again four times
+    /// so, but that one is taken off (<see cref="ResilienceHandlerTests"/>).
+    /// </summary>
+    [Theory]
+    [InlineData(HttpStatusCode.InternalServerError)]
+    [InlineData(HttpStatusCode.GatewayTimeout)]
+    public async Task A_batch_that_a_handler_of_the_applications_own_sends_again_is_sent_once_and_its_changes_are_Unknown(HttpStatusCode status)
+    {
+        await using var sharePoint = ReusedConnectionTests.Serving(HttpSharePoint.ForListContexts(
+            services => services.ConfigureHttpClientDefaults(http => http.AddHttpMessageHandler(() => new SendsAgain()))));
+        await using var context = await TimeLimitTests.OpenAsync(sharePoint);
+        var sent = 0;
+        sharePoint.LosesResponse = () => ++sent == 1 ? (status, null) : null;
+        context.Notes.Add(new Note { Title = "B" });
+
+        var error = await Assert.ThrowsAsync<SaveChangesException>(() => context.SaveChangesAsync());
+
+        Assert.Equal(ChangeOutcome.Unknown, Assert.Single(error.Changes).Outcome);
+        Assert.Equal([Batch], sharePoint.Sent);
+    }
+
+    /// <summary>What came of each change is read from the first line of each answer, and an item's text may look like one. A line break in it is escaped.</summary>
+    [Theory]
+    [InlineData("HTTP/1.1 200 OK")]
+    [InlineData("A\r\nHTTP/1.1 200 OK")]
+    public async Task A_title_that_looks_like_an_answer_is_not_taken_for_that_of_a_change_that_was_never_answered(string title)
+    {
+        await using var sharePoint = ReusedConnectionTests.Serving(HttpSharePoint.ForListContexts());
+        await using var context = await WithOneChangeOfEachKindAsync(sharePoint);
+        sharePoint.Answer = request => request.Method == "POST"
+            ? (HttpStatusCode.Created, $$"""{"odata.etag":"\"1\"","Id":5,"Title":{{JsonSerializer.Serialize(title)}}}""")
+            : (HttpStatusCode.NoContent, "");
+        sharePoint.AnswersAtMost = 2;
+
+        var error = await Assert.ThrowsAsync<SaveChangesException>(() => context.SaveChangesAsync());
+
+        Assert.Equal([.. Enumerable.Repeat(ChangeOutcome.Succeeded, 2), .. Enumerable.Repeat(ChangeOutcome.Unknown, 3)], error.Changes.Select(change => change.Outcome));
     }
 
     /// <summary>The first answer says that nothing was done. That is not true of what is sent after it.</summary>
@@ -166,5 +208,28 @@ public sealed class AnswersInDoubtTests
         context.Notes.Remove(notes[3], permanently: true);
         sharePoint.Batched.Clear();
         return context;
+    }
+
+    /// <summary>Sends a request again, up to three times, whatever it failed with.</summary>
+    private sealed class SendsAgain : DelegatingHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            for (var left = 3; ; left--)
+            {
+                try
+                {
+                    var response = await base.SendAsync(request, cancellationToken);
+                    if (response.IsSuccessStatusCode || left == 0)
+                    {
+                        return response;
+                    }
+                }
+                catch (Exception) when (left > 0)
+                {
+                    // Sent again.
+                }
+            }
+        }
     }
 }
