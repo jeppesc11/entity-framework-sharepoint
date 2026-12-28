@@ -125,8 +125,8 @@ public sealed class ThrottledTests
     }
 
     /// <summary>
-    /// SharePoint tells with an answer how much is left of what it allows the application. When that is little, PnP.Core holds the next requests back by itself, so as not to be
-    /// refused. SharePoint has not been asked anything then, so it is not slow to answer.
+    /// An answer may tell how much is left of what the application may send. When that is little, PnP.Core holds the next requests back by itself, so as not to be
+    /// refused. SharePoint has not been asked anything then, so it is not slow to answer. Microsoft writes that SharePoint Online itself does not tell it.
     /// </summary>
     [Fact]
     public async Task A_query_that_PnP_Core_holds_back_since_the_application_has_used_nearly_all_it_may_throws_that_SharePoint_throttles_too()
@@ -138,6 +138,25 @@ public sealed class ThrottledTests
         var error = await Assert.ThrowsAsync<ThrottledException>(() => context.Notes.ToListAsync());
 
         Assert.Null(error.RetryAfter);
+        Assert.Empty(sharePoint.Sent);
+    }
+
+    /// <summary>The guide to signing in as each user says so. SharePoint has a limit for each user too, but its answer does not say that it was that one.</summary>
+    [Fact]
+    public async Task When_SharePoint_throttles_one_user_the_queries_of_another_wait_too()
+    {
+        await using var sharePoint = TimeLimitTests.WithALimitOf(seconds: 1);
+        var user = "Ann";
+        sharePoint.User = () => user;
+        await using var ann = await TimeLimitTests.OpenAsync(sharePoint);
+        await using var bo = await TimeLimitTests.OpenAsync(sharePoint);
+        sharePoint.Refuses = _ => user == "Ann" ? (HttpStatusCode.TooManyRequests, TimeSpan.FromSeconds(60)) : null;
+        await Assert.ThrowsAsync<ThrottledException>(() => ann.Notes.ToListAsync());
+        sharePoint.Sent.Clear();
+
+        user = "Bo";
+        await Assert.ThrowsAsync<ThrottledException>(() => bo.Notes.ToListAsync());
+
         Assert.Empty(sharePoint.Sent);
     }
 

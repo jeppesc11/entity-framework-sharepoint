@@ -212,6 +212,9 @@ builder.Services.AddListContext<SalesContext>();
   save fails, and nothing is sent.
 - What this takes in Microsoft Entra ID is in [Microsoft's guide to the on-behalf-of flow](https://learn.microsoft.com/entra/identity-platform/v2-oauth2-on-behalf-of-flow).
   For SharePoint, the app needs [a delegated permission](#which-permission).
+- **When SharePoint throttles one user, all of them wait.** [By Microsoft's documentation](https://learn.microsoft.com/sharepoint/dev/general-development/how-to-avoid-getting-throttled-or-blocked-in-sharepoint-online#user-throttling),
+  it has a limit for your application and one for each user, whatever programs they use. Its answer does not say which one it was, so the library has every request to the tenant
+  [wait](querying.md#when-sharepoint-is-busy).
 - **This sample has not been tried on a tenant.** That each query and save has the token of its own user is tested with a simulated SharePoint, also with many users at the same time.
 
 Your application can also register a provider for each web request: an `IPnPContextFactory`, or the `IOptions<PnPContextFactoryOptions>` that PnP.Core's own is made with, as a scoped
@@ -277,10 +280,7 @@ Then [bind each context](sites.md#one-model-many-sites) to the Site of its custo
   [given its Sites](#with-a-certificate) in each tenant.
 - **This is for SharePoint, not for Microsoft Graph.** Graph has one address for all tenants, so there the host does not tell which tenant is meant, and `SignInByHost` refuses. The library
   asks nothing of Graph. If your application does through PnP.Core, open that context with the provider for its tenant: `IPnPContextFactory.CreateAsync` takes one.
-- **When SharePoint throttles your application in one tenant**, only the requests to that host [wait](querying.md#when-sharepoint-is-busy), and the others go on. PnP.Core also waits by itself, for
-  up to a minute, when SharePoint says that less than 10 % is left of what it allows, and that wait is for all tenants. An error that comes of it names the tenant that the request was for, and
-  says that another one may have caused the wait. `options.HttpRequests.RateLimiterMinimumCapacityLeft = 0` turns it off: SharePoint then refuses requests sooner, but one tenant does
-  not hold up the others.
+- **When SharePoint throttles your application in one tenant**, only the requests to that host [wait](querying.md#when-sharepoint-is-busy), and the others go on.
 
 **A real sign-in to two tenants has not been tried.** That each request has the token for its own host is tested with a simulated SharePoint, with many contexts on two hosts at the same time.
 

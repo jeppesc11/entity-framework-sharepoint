@@ -64,8 +64,8 @@ internal sealed class SentRequest : FlowMark<SentRequest>, IDisposable
     public bool WasThrottled => _hadToWait || WasHeldBack;
 
     /// <summary>
-    /// Whether it has never left, and has not come to the Throttle Gate either. PnP.Core holds a request back by itself once SharePoint has said that little is left of what it allows the
-    /// application, and goes by the last answer from any host.
+    /// Whether it has never left, and has not come to the Throttle Gate either. PnP.Core holds a request back by itself once an answer has said in its <c>RateLimit</c> headers that little is
+    /// left of what the application may send, and goes by the last answer from any host. Microsoft writes that SharePoint Online sends no such headers, but a proxy may, and PnP.Core reads them.
     /// </summary>
     public bool WasHeldBack => !_hadToWait && !_hasLeft && !_isWithTheApplication;
 
