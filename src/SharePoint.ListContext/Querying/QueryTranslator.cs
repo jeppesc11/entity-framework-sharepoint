@@ -1,5 +1,6 @@
 using System.Linq.Expressions;
 using SharePoint.Lists.Modeling;
+using SharePoint.Lists.Planning;
 
 namespace SharePoint.Lists.Querying;
 
@@ -100,14 +101,8 @@ internal static class QueryTranslator
                 return source with { RowLimit = source.RowLimit is { } limit ? Math.Min(limit, count) : count };
             }
 
-            // The overload whose predicate also takes the index has no CAML equivalent.
-            case nameof(Queryable.Where) when StripQuotes(call.Arguments[1]) is LambdaExpression { Parameters.Count: 1 } predicate:
-            {
-                // Source() also rejects a Where after Take: filtering the first n rows has no CAML equivalent.
-                var source = Source(model, call);
-                var filter = PredicateTranslator.Translate(source.Root, predicate);
-                return source with { Filter = source.Filter is null || filter is null ? source.Filter ?? filter : new AndFilter(source.Filter, filter) };
-            }
+            case nameof(Queryable.Where) when PredicateOf(call) is not null:
+                return TranslateWheres(model, call);
 
             // The overload whose selector also takes the index has no meaning for SharePoint items.
             case nameof(Queryable.Select) when StripQuotes(call.Arguments[1]) is LambdaExpression { Parameters.Count: 1 } selector:
@@ -127,6 +122,45 @@ internal static class QueryTranslator
                 throw Untranslatable(call);
         }
     }
+
+    /// <summary>
+    /// Translates a <c>Where</c> with those directly before it. A loop may have added thousands, so they are taken one after another: to go from each to the one before it
+    /// would use up the stack.
+    /// </summary>
+    private static LogicalQuery TranslateWheres(ListModel model, MethodCallExpression last)
+    {
+        var predicates = new Stack<LambdaExpression>();
+        var first = last;
+        for (var call = last; call is not null && PredicateOf(call) is { } predicate; call = call.Arguments[0] as MethodCallExpression)
+        {
+            predicates.Push(predicate);
+            first = call;
+        }
+
+        // Source() also rejects a Where after Take: filtering the first n rows has no CAML equivalent.
+        var query = Source(model, first);
+        foreach (var predicate in predicates)
+        {
+            var filter = PredicateTranslator.Translate(query.Root, predicate);
+            query = query with { Filter = query.Filter is null || filter is null ? query.Filter ?? filter : new AndFilter(query.Filter, filter) };
+        }
+
+        if (query.Filter is { } all)
+        {
+            ConditionLimit.ThrowIfPassed(query.Root, all);
+        }
+
+        return query;
+    }
+
+    /// <summary>
+    /// The condition of a <c>Where</c>; <c>null</c> for any other operator, and for the overload whose condition also takes the index, which has no CAML equivalent.
+    /// </summary>
+    private static LambdaExpression? PredicateOf(MethodCallExpression call) =>
+        call.Method.DeclaringType == typeof(Queryable) && call.Method.Name == nameof(Queryable.Where)
+        && StripQuotes(call.Arguments[1]) is LambdaExpression { Parameters.Count: 1 } predicate
+            ? predicate
+            : null;
 
     private static bool IsIncrementalResultsOption(MethodCallExpression call, out bool allow)
     {
