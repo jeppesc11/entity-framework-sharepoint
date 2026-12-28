@@ -35,6 +35,9 @@ internal sealed record LogicalQuery(EntityModel Root)
     /// navigation that is <c>null</c> yields <c>null</c>.
     /// </summary>
     public LambdaExpression? Projection { get; init; }
+
+    /// <summary>The query that finds the same items, and reads nothing of them but the id, nor of what they lead to.</summary>
+    public LogicalQuery ReadingNothing() => this with { Selection = Selection.Nothing(Root), Includes = [], Projection = null };
 }
 
 /// <summary>One included navigation, and the navigations included from its Entity in turn.</summary>

@@ -52,7 +52,7 @@ internal static class SchemaTypes
         }
 
         var keyType = PropertyTypes.WithoutNull(key.Property.PropertyType);
-        var column = new FilterColumn(key.ColumnName, keyType == typeof(string) ? ValueKind.Text : ValueKind.Number, IsNullable: true)
+        var column = new FilterColumn(key.ColumnName, keyType == typeof(string) ? ValueKind.Text : ValueKind.Number)
         {
             MayBeUserId = PropertyTypes.IsId(keyType),
         };

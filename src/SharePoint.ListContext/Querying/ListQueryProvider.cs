@@ -32,18 +32,21 @@ internal sealed class ListQueryProvider(ListContext context) : IQueryProvider
     /// Translates and plans a query. Translation needs only the model, so an untranslatable query fails before any request;
     /// planning may then load List metadata, never items.
     /// </summary>
-    public async Task<QueryPlan> PlanAsync(Expression expression, CancellationToken cancellationToken)
-    {
-        context.ThrowIfDisposed();
-        var query = QueryTranslator.Translate(context.Model, expression);
-        return await QueryPlanner.PlanAsync(query, context, cancellationToken).ConfigureAwait(false);
-    }
+    public async Task<QueryPlan> PlanAsync(Expression expression, CancellationToken cancellationToken) =>
+        await QueryPlanner.PlanAsync(Translate(expression), context, cancellationToken).ConfigureAwait(false);
 
     public async Task<List<TEntity>> ToListAsync<TEntity>(Expression expression, CancellationToken cancellationToken) =>
         await ToListAsync<TEntity>(await PlanAsync(expression, cancellationToken).ConfigureAwait(false), cancellationToken).ConfigureAwait(false);
 
     public Task<List<TEntity>> ToListAsync<TEntity>(QueryPlan plan, CancellationToken cancellationToken) =>
         QueryExecutor.ToListAsync<TEntity>(plan, context.Metadata, context.Gateway, context.ItemVersions, _log.Ran, cancellationToken);
+
+    /// <summary>Whether a query finds an item. It reads nothing of one, so one that its Entity cannot hold is found too.</summary>
+    public async Task<bool> AnyAsync(Expression expression, CancellationToken cancellationToken)
+    {
+        var plan = await QueryPlanner.PlanAsync(Translate(expression).ReadingNothing(), context, cancellationToken).ConfigureAwait(false);
+        return (await ToListAsync<object>(plan, cancellationToken).ConfigureAwait(false)).Count > 0;
+    }
 
     /// <summary>Plans and runs the query when enumeration starts, like <see cref="ToListAsync{TEntity}(Expression, CancellationToken)"/> does when awaited.</summary>
     public async IAsyncEnumerable<TEntity> AsAsyncEnumerable<TEntity>(
@@ -60,6 +63,12 @@ internal sealed class ListQueryProvider(ListContext context) : IQueryProvider
 
     public static NotSupportedException SynchronousExecutionNotSupported() =>
         new("SharePoint lists are queried asynchronously only. End the query with an async operator such as ToListAsync().");
+
+    private LogicalQuery Translate(Expression expression)
+    {
+        context.ThrowIfDisposed();
+        return QueryTranslator.Translate(context.Model, expression);
+    }
 }
 
 // Ordered, whether it is or not, because Queryable.OrderBy casts the provider's query to IOrderedQueryable.

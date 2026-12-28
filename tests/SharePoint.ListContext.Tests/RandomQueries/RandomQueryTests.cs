@@ -13,20 +13,24 @@ public sealed class RandomQueryTests
     private const int Queries = 500;
 
     [Fact]
-    public Task A_query_returns_what_it_does_in_memory() => RandomTrial.ForManyAsync(Queries, OnItemsOfItsOwn, trial => trial.QueryAsync());
+    public Task A_query_returns_what_it_does_in_memory() => RandomTrial.ForManyAsync(Queries, seed => OnItemsOfItsOwn(seed), trial => trial.QueryAsync());
 
     [Fact]
-    public Task A_Select_reads_what_it_does_in_memory() => RandomTrial.ForManyAsync(Queries, OnItemsOfItsOwn, trial => trial.SelectAsync());
+    public Task A_Select_reads_what_it_does_in_memory() => RandomTrial.ForManyAsync(Queries, seed => OnItemsOfItsOwn(seed), trial => trial.SelectAsync());
 
     [Fact]
     public Task An_Entity_changed_while_its_query_streams_stays_as_changed() =>
-        RandomTrial.ForManyAsync(Queries, OnItemsOfItsOwn, trial => trial.StreamAsync());
+        RandomTrial.ForManyAsync(Queries, seed => OnItemsOfItsOwn(seed), trial => trial.StreamAsync());
+
+    [Fact]
+    public Task A_filter_finds_what_it_does_in_memory_also_where_a_column_is_empty_whose_property_cannot_be_null() =>
+        RandomTrial.ForManyAsync(Queries, seed => OnItemsOfItsOwn(seed, someAreEmpty: true), trial => trial.FindAsync());
 
     /// <summary>
     /// A trial on items that no other has, some of which are gone or none, on two Sites or on one, which come in pages of a few or all at once, and which
     /// SharePoint looks through a few or all at a time.
     /// </summary>
-    private static RandomTrial OnItemsOfItsOwn(int seed)
+    private static RandomTrial OnItemsOfItsOwn(int seed, bool someAreEmpty = false)
     {
         // Not made from the numbers its query is made from, or a kind of query would only ever meet the same kind of items.
         var random = new Random(seed + 1_000_000);
@@ -42,7 +46,12 @@ public sealed class RandomQueryTests
             .UseGateway(sharePoint)
             .UseLoggerFactory(log));
         var items = new RandomItems(
-            context.Model, random, versionOf: (_, entity, original) => 10 * entity.IdOf(original), someAreGone: random.Next(2) == 0, someKeysEndInSpaces: random.Next(2) == 0);
+            context.Model,
+            random,
+            versionOf: (_, entity, original) => 10 * entity.IdOf(original),
+            someAreGone: random.Next(2) == 0,
+            someKeysEndInSpaces: random.Next(2) == 0,
+            someAreEmpty: someAreEmpty);
         sharePoint.Hold(items, context.Model, context.SiteFor);
         return new RandomTrial(seed, context, items) { CheckLog = log.Check };
     }

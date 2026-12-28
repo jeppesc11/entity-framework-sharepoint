@@ -17,6 +17,9 @@ internal sealed record Selection(
     public static Selection Whole(EntityModel entity) =>
         new(entity, entity.Columns, entity.LookupsWithIdProperty.ToList(), entity.MultiLookupsWithIdProperty.ToList());
 
+    /// <summary>Nothing of an Entity but the id and the Item Version, which every item is read with.</summary>
+    public static Selection Nothing(EntityModel entity) => new(entity, [], [], []);
+
     /// <summary>
     /// The Lookup Relationships whose id a <c>Select</c> reads through their navigation, and gets from the lookup column. Only the
     /// Entity it selects from has any.

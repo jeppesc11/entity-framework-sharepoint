@@ -53,7 +53,9 @@ public sealed class WhereTests
         Assert.Equal(View("""<Geq><FieldRef Name="Budget" /><Value Type="Number">1000</Value></Geq>"""), await CamlOf(r => r.Budget >= 1000));
         Assert.Equal(View("""<Lt><FieldRef Name="Budget" /><Value Type="Number">1000</Value></Lt>"""), await CamlOf(r => r.Budget < 1000));
         Assert.Equal(View("""<Leq><FieldRef Name="Budget" /><Value Type="Number">1000</Value></Leq>"""), await CamlOf(r => r.Budget <= 1000));
-        Assert.Equal(View("""<Neq><FieldRef Name="Budget" /><Value Type="Number">1000</Value></Neq>"""), await CamlOf(r => r.Budget != 1000));
+        Assert.Equal(
+            View("""<Or><Neq><FieldRef Name="Budget" /><Value Type="Number">1000</Value></Neq><IsNull><FieldRef Name="Budget" /></IsNull></Or>"""),
+            await CamlOf(r => r.Budget != 1000));
     }
 
     [Fact]
@@ -131,10 +133,13 @@ public sealed class WhereTests
             await CamlOf(r => r.Deadline == saved));
     }
 
+    /// <summary>Every item has one, so <c>!=</c> does not ask for those without, as it does of any other column.</summary>
     [Fact]
     public async Task The_Entity_key_filters_on_the_item_id()
     {
         Assert.Equal(View("""<Eq><FieldRef Name="ID" /><Value Type="Counter">7</Value></Eq>"""), await CamlOf(r => r.Id == 7));
+        Assert.Equal(View("""<Neq><FieldRef Name="ID" /><Value Type="Counter">7</Value></Neq>"""), await CamlOf(r => r.Id != 7));
+        Assert.Equal(View("""<Leq><FieldRef Name="ID" /><Value Type="Counter">7</Value></Leq>"""), await CamlOf(r => !(r.Id > 7)));
     }
 
     [Fact]
@@ -170,7 +175,9 @@ public sealed class WhereTests
     public async Task A_Boolean_column_is_a_predicate_on_its_own_and_negated()
     {
         Assert.Equal(View("""<Eq><FieldRef Name="Approved" /><Value Type="Boolean">1</Value></Eq>"""), await CamlOf(r => r.Approved));
-        Assert.Equal(View("""<Eq><FieldRef Name="Approved" /><Value Type="Boolean">0</Value></Eq>"""), await CamlOf(r => !r.Approved));
+        Assert.Equal(
+            View("""<Or><Eq><FieldRef Name="Approved" /><Value Type="Boolean">0</Value></Eq><IsNull><FieldRef Name="Approved" /></IsNull></Or>"""),
+            await CamlOf(r => !r.Approved));
     }
 
     [Fact]
@@ -190,10 +197,14 @@ public sealed class WhereTests
     public async Task Not_is_pushed_down_with_De_Morgan_and_inverted_comparisons()
     {
         Assert.Equal(
-            View("""<Or><Leq><FieldRef Name="Budget" /><Value Type="Number">1000</Value></Leq><Eq><FieldRef Name="Approved" /><Value Type="Boolean">0</Value></Eq></Or>"""),
+            View(
+                """<Or><Or><Leq><FieldRef Name="Budget" /><Value Type="Number">1000</Value></Leq><IsNull><FieldRef Name="Budget" /></IsNull></Or>""" +
+                """<Or><Eq><FieldRef Name="Approved" /><Value Type="Boolean">0</Value></Eq><IsNull><FieldRef Name="Approved" /></IsNull></Or></Or>"""),
             await CamlOf(r => !(r.Budget > 1000 && r.Approved)));
         Assert.Equal(
-            View("""<And><Neq><FieldRef Name="Budget" /><Value Type="Number">1</Value></Neq><IsNotNull><FieldRef Name="Title" /></IsNotNull></And>"""),
+            View(
+                """<And><Or><Neq><FieldRef Name="Budget" /><Value Type="Number">1</Value></Neq><IsNull><FieldRef Name="Budget" /></IsNull></Or>""" +
+                """<IsNotNull><FieldRef Name="Title" /></IsNotNull></And>"""),
             await CamlOf(r => !(r.Budget == 1 || r.Title == null)));
     }
 
@@ -345,7 +356,8 @@ public sealed class WhereTests
         await context.Tasks.Where(t => !t.Done && t.Title == "Onboard").ToListAsync();
 
         Assert.Equal(
-            """<View Scope="Recursive"><Query><Where><And><Eq><FieldRef Name="EmployeeTask_Done" /><Value Type="Boolean">0</Value></Eq><Eq><FieldRef Name="Title" /><Value Type="Text">Onboard</Value></Eq></And></Where></Query><ViewFields><FieldRef Name="ID" /><FieldRef Name="owshiddenversion" /><FieldRef Name="Title" /><FieldRef Name="EmployeeTask_Done" /></ViewFields><RowLimit Paged="TRUE">5000</RowLimit></View>""",
+            """<View Scope="Recursive"><Query><Where><And><Or><Eq><FieldRef Name="EmployeeTask_Done" /><Value Type="Boolean">0</Value></Eq><IsNull><FieldRef Name="EmployeeTask_Done" /></IsNull></Or>""" +
+            """<Eq><FieldRef Name="Title" /><Value Type="Text">Onboard</Value></Eq></And></Where></Query><ViewFields><FieldRef Name="ID" /><FieldRef Name="owshiddenversion" /><FieldRef Name="Title" /><FieldRef Name="EmployeeTask_Done" /></ViewFields><RowLimit Paged="TRUE">5000</RowLimit></View>""",
             Assert.Single(gateway.CamlRequests).ViewXml);
     }
 
@@ -374,7 +386,7 @@ public sealed class WhereTests
             Assert.Single(gateway.CamlRequests).ViewXml);
     }
 
-    /// <summary>The terminal operators' predicate overloads filter exactly as Where does.</summary>
+    /// <summary>The terminal operators' predicate overloads filter exactly as Where does. AnyAsync reads no column of what it finds.</summary>
     [Fact]
     public async Task Terminal_operator_predicates_translate_like_Where()
     {
@@ -395,7 +407,7 @@ public sealed class WhereTests
                 $"<View Scope=\"Recursive\">{Where}{ViewFields}<RowLimit Paged=\"TRUE\">1</RowLimit></View>",
                 $"<View Scope=\"Recursive\">{Where}{ViewFields}<RowLimit Paged=\"TRUE\">2</RowLimit></View>",
                 $"<View Scope=\"Recursive\">{Where}{ViewFields}<RowLimit Paged=\"TRUE\">2</RowLimit></View>",
-                $"<View Scope=\"Recursive\">{Where}{ViewFields}<RowLimit Paged=\"TRUE\">1</RowLimit></View>",
+                $"""<View Scope="Recursive">{Where}<ViewFields><FieldRef Name="ID" /><FieldRef Name="owshiddenversion" /></ViewFields><RowLimit Paged="TRUE">1</RowLimit></View>""",
             ],
             gateway.CamlRequests.Select(r => r.ViewXml));
     }
