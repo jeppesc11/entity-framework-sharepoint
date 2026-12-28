@@ -17,31 +17,13 @@ namespace SharePoint.Lists.Scaffolding.Tests;
 /// </summary>
 public sealed partial class AlternativesTests
 {
-    private static readonly Guid Customers = Guid.NewGuid();
-
-    /// <summary>The two Lists of the task, with the columns that it needs.</summary>
-    private static readonly SelectedList[] Lists =
-    [
-        Selected.List(
-            "Sales",
-            "Lists/Orders",
-            [
-                new("Title", "Title", "Text"),
-                new("Due_x0020_Date", "Due Date", "DateTime"),
-                new("Stage", "Stage", "Choice") { Choices = ["Planned", "In progress", "Closed"] },
-                new("ProductNumber", "Product number", "Text"),
-                new("Customer", "Customer", "Lookup") { LookupList = Customers },
-            ]) with { EntityName = "Order" },
-        Selected.List("Sales", "Lists/Customers", [new("Title", "Title", "Text"), new("City", "City", "Text")], Customers) with { EntityName = "Customer" },
-    ];
-
     /// <summary>Their views have the same parts in the same order, too: SharePoint gives an answer in parts only if the <c>Query</c> comes first.</summary>
     [Fact]
     public async Task Both_versions_ask_for_the_same_orders()
     {
-        await using var sharePoint = await SharePointWithAsync([1]);
+        await using var sharePoint = await OrdersWithPnPCore.SharePointWithAsync([1]);
         await StartWithPnPCoreAsync(sharePoint);
-        var query = Assert.Single(QueriesTo(sharePoint));
+        var query = Assert.Single(OrdersWithPnPCore.QueriesTo(sharePoint));
         var here = await QueryOfThisLibraryAsync();
 
         Assert.Equal(("true", true), (query["AllowIncrementalResults"], here.AllowIncrementalResults));
@@ -63,11 +45,11 @@ public sealed partial class AlternativesTests
     [Fact]
     public async Task The_version_for_PnP_Core_goes_on_until_it_has_ten_orders_and_starts_no_more()
     {
-        await using var sharePoint = await SharePointWithAsync([1, 2, 3, 4], [], [5, 6, 7, 8, 9, 10, 11, 12], [13]);
+        await using var sharePoint = await OrdersWithPnPCore.SharePointWithAsync([1, 2, 3, 4], [], [5, 6, 7, 8, 9, 10, 11, 12], [13]);
 
         await StartWithPnPCoreAsync(sharePoint);
 
-        Assert.Equal(3, QueriesTo(sharePoint).Count);
+        Assert.Equal(3, OrdersWithPnPCore.QueriesTo(sharePoint).Count);
         Assert.Equal(["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"], sharePoint.Batched.Select(update => ItemInUrl().Match(update.Url).Groups[1].Value));
         Assert.All(sharePoint.Batched, update => Assert.Contains("\"FieldValue\": \"In progress\"", update.Body));
     }
@@ -75,7 +57,7 @@ public sealed partial class AlternativesTests
     [Fact]
     public async Task The_version_for_PnP_Core_saves_nothing_when_it_finds_no_order()
     {
-        await using var sharePoint = await SharePointWithAsync([]);
+        await using var sharePoint = await OrdersWithPnPCore.SharePointWithAsync([]);
 
         await StartWithPnPCoreAsync(sharePoint);
 
@@ -88,7 +70,7 @@ public sealed partial class AlternativesTests
     [InlineData(true)]
     public async Task An_update_of_PnP_Core_has_what_was_changed_and_not_the_version_that_was_read(bool inBatch)
     {
-        await using var sharePoint = await SharePointWithAsync([1]);
+        await using var sharePoint = await OrdersWithPnPCore.SharePointWithAsync([1]);
         using var context = await sharePoint.CreatePnPContextAsync();
         var list = await context.Web.Lists.GetByServerRelativeUrlAsync($"{HttpSharePoint.Site.AbsolutePath}/Lists/Orders", l => l.Id);
         var order = (await list.LoadItemsByCamlQueryViaCsomAsync(new CamlQueryOptions { ViewXml = "<View />" })).Items.Single();
@@ -107,7 +89,7 @@ public sealed partial class AlternativesTests
     [Fact]
     public async Task The_example_of_leaving_reads_the_orders_of_every_page_with_their_dates_and_customers_into_the_same_classes()
     {
-        await using var sharePoint = await SharePointWithAsync([]);
+        await using var sharePoint = await OrdersWithPnPCore.SharePointWithAsync([]);
         sharePoint.Items = """
             {"_ObjectType_":"SP.ListItem","Id":3,"owshiddenversion":7,"Title":"Chairs","Due_x0020_Date":"\/Date(1796166000000)\/","Stage":"Planned","ProductNumber":"P-1",
              "Customer":{"_ObjectType_":"SP.FieldLookupValue","LookupId":8,"LookupValue":"Fabrikam"},
@@ -127,37 +109,17 @@ public sealed partial class AlternativesTests
                 """{"Id":5,"Title":"Samples","DueDate":null,"Stage":"Planned","ProductNumber":null,"CustomerId":null,"Customer":null}""",
             ],
             orders.Select(order => JsonSerializer.Serialize(order)));
-        Assert.All(QueriesTo(sharePoint), query => Assert.Equal(("true", "true"), (query["AllowIncrementalResults"], query["DatesInUtc"])));
+        Assert.All(OrdersWithPnPCore.QueriesTo(sharePoint), query => Assert.Equal(("true", "true"), (query["AllowIncrementalResults"], query["DatesInUtc"])));
     }
 
     /// <summary>As the query does, whose <c>Take</c> SharePoint sees only as the size of a page.</summary>
     [Fact]
     public async Task The_example_of_leaving_reads_no_more_orders_than_the_query_takes()
     {
-        await using var sharePoint = await SharePointWithAsync([1, 2, 3, 4, 5, 6], [7, 8, 9, 10, 11, 12], [13]);
+        await using var sharePoint = await OrdersWithPnPCore.SharePointWithAsync([1, 2, 3, 4, 5, 6], [7, 8, 9, 10, 11, 12], [13]);
 
         Assert.Equal(10, (await ReadAfterLeavingAsync(sharePoint)).Count);
-        Assert.Equal(2, QueriesTo(sharePoint).Count);
-    }
-
-    /// <summary>A SharePoint whose answer to every query has these orders on its pages. Each is there in version 7.</summary>
-    /// <param name="page">The ids of the orders on the first page.</param>
-    /// <param name="nextPages">Those on each page after it.</param>
-    private static async Task<HttpSharePoint> SharePointWithAsync(int[] page, params int[][] nextPages)
-    {
-        const string updated = """{"value":[{"ErrorCode":0,"ErrorMessage":null,"FieldName":"Stage","FieldValue":"In progress","HasException":false}]}""";
-        var list = HttpSharePoint.ListOf(Guid.NewGuid());
-        var sharePoint = await HttpSharePoint.ConnectAsync(withListContext: false);
-        sharePoint.AnswerAlone = path =>
-            path.EndsWith("/ValidateUpdateListItem", StringComparison.Ordinal) ? (HttpStatusCode.OK, updated)
-            : path.Contains("/_api/web/", StringComparison.OrdinalIgnoreCase) ? (HttpStatusCode.OK, list)
-            : null;
-        sharePoint.Answer = _ => (HttpStatusCode.OK, updated);
-        sharePoint.Items = Items(page);
-        sharePoint.NextPages = [.. nextPages.Select(Items)];
-        return sharePoint;
-
-        static string Items(int[] ids) => string.Join(',', ids.Select(id => $$"""{"_ObjectType_":"SP.ListItem","Id":{{id}},"Title":"Chairs","Due_x0020_Date":null,"Stage":"Planned","ProductNumber":null,"Customer":null,"owshiddenversion":7}"""));
+        Assert.Equal(2, OrdersWithPnPCore.QueriesTo(sharePoint).Count);
     }
 
     private static async Task StartWithPnPCoreAsync(HttpSharePoint sharePoint)
@@ -172,17 +134,10 @@ public sealed partial class AlternativesTests
         return await (dynamic)orders.PlannedInAarhusAsync(HttpSharePoint.Site);
     }
 
-    /// <summary>What each query had set, by the names that CSOM has for it.</summary>
-    private static List<Dictionary<string, string>> QueriesTo(HttpSharePoint sharePoint) =>
-        sharePoint.SentAs.Where(sent => sent.Body.StartsWith("<Request ", StringComparison.Ordinal)).Select(sent => PropertiesIn(XElement.Parse(sent.Body))).ToList();
-
-    private static Dictionary<string, string> PropertiesIn(XElement request) =>
-        request.Descendants().Where(element => element.Name.LocalName == "Property").ToDictionary(p => p.Attribute("Name")!.Value, p => p.Value);
-
     private static async Task<CamlQueryRequest> QueryOfThisLibraryAsync()
     {
         var gateway = new FakeSharePointGateway();
-        Array.ForEach(Lists, list => gateway.AddList($"{list.Site}", list.Schema));
+        Array.ForEach(OrdersWithPnPCore.Lists, list => gateway.AddList($"{list.Site}", list.Schema));
         var assembly = Compile();
         await using var context = assembly.CreateContext("Contoso.Sales.SalesContext", new ListContextOptions().BindSiteRole("Sales", Selected.Site).UseGateway(gateway));
 
@@ -192,15 +147,9 @@ public sealed partial class AlternativesTests
     }
 
     /// <summary>The model that the tool writes of the Lists, with both versions of the guide, and what it says to leave with.</summary>
-    private static GeneratedAssembly Compile()
-    {
-        const string implicitUsings = "global using System; global using System.Collections.Generic; global using System.Linq; global using System.Threading.Tasks;";
-        const string noComments = "#pragma warning disable CS1591"; // A sample need not have the XML comments that the generated files are checked for.
-        return GeneratedAssembly.Compile(
-            CodeGenerator.Generate(Lists, new ScaffoldOptions("SalesContext", "Contoso.Sales")).Files,
-            implicitUsings,
-            $"{noComments}\n{SampleWith("class PlannedOrders")}",
-            $"{noComments}\n{SampleWith("class OrdersByCaml")}",
+    private static GeneratedAssembly Compile() =>
+        OrdersWithPnPCore.Compile(
+            [SampleWith("class PlannedOrders"), SampleWith("class OrdersByCaml")],
             $$"""
             using Contoso.Sales;
             using SharePoint.Lists;
@@ -214,7 +163,6 @@ public sealed partial class AlternativesTests
                 }
             }
             """);
-    }
 
     private static string SampleWith(string words) => Guides.Samples(Guides.Alternatives, "csharp").Single(sample => sample.Contains(words, StringComparison.Ordinal));
 
