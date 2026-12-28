@@ -66,7 +66,7 @@ internal sealed partial class PredicateTranslator
     private NotSupportedException ThroughMultiLookup(MultiLookupRelationship multiLookup, IReadOnlyList<Relationship> before)
     {
         var (navigation, referencing) = (multiLookup.Navigation.Name, multiLookup.Referencing.Name);
-        return new($"The filter '{_predicate}' on Entity '{_entity.Name}' reads '{multiLookup}', which follows multi-value lookup " +
+        return new($"The filter '{ExpressionText.Of(_predicate)}' on Entity '{_entity.Name}' reads '{multiLookup}', which follows multi-value lookup " +
             $"column '{multiLookup.LookupColumn}'. " +
             (before.Count == 0
                 ? $"SharePoint can only be asked whether it references any item, with {navigation}.Any(), or one that meets a condition, as in " +
@@ -106,7 +106,7 @@ internal sealed partial class PredicateTranslator
         return expression switch
         {
             UnaryExpression { NodeType: ExpressionType.Not } not when not.Type == typeof(bool) => Translate(not.Operand, !negate),
-            BinaryExpression { NodeType: ExpressionType.AndAlso or ExpressionType.OrElse } logical => Logical(logical, negate),
+            BinaryExpression logical when JoinOf(logical) is not null => Logical(logical, negate),
             _ when Known(expression, negate) is { } known => known,
             BinaryExpression binary when Comparisons.ContainsKey(binary.NodeType) => Comparison(binary, negate),
             MemberExpression { Member.Name: nameof(Nullable<int>.HasValue) } hasValue
@@ -311,7 +311,7 @@ internal sealed partial class PredicateTranslator
     private IReadOnlyList<object>? ValuesFor(ParameterExpression one, Expression condition) =>
         condition switch
         {
-            BinaryExpression { NodeType: ExpressionType.OrElse } or => InAny(PartsOf(or), part => ValuesFor(one, part)),
+            BinaryExpression chain when JoinOf(chain) == ExpressionType.OrElse => InAny(PartsOf(chain), part => ValuesFor(one, part)),
             BinaryExpression { NodeType: ExpressionType.Equal } equal when ByRulesOfAType(equal) is { } refused && refused.Compared == one =>
                 throw Untranslatable(equal, refused.Reason),
             BinaryExpression { NodeType: ExpressionType.Equal } equal when StripConversions(equal.Left) == one => KnownValue(equal.Right),
@@ -500,11 +500,12 @@ internal sealed partial class PredicateTranslator
     /// <summary>
     /// A chain of <c>&amp;&amp;</c> or <c>||</c>, read from left to right as C# reads it. What comes after a part that decides is never evaluated, since
     /// <c>form.City</c> means nothing where <c>form</c> is <c>null</c>. Nor is any part evaluated twice: it may give another answer the second time.
+    /// One of <c>&amp;</c> or <c>|</c> is read in the same way, though C# throws where a part fails after one that decides: what it asks for is as plain.
     /// </summary>
     private Filter Logical(BinaryExpression chain, bool negate)
     {
         // De Morgan: !(a && b) is !a || !b, and !(a || b) is !a && !b.
-        var isAnd = (chain.NodeType == ExpressionType.AndAlso) != negate;
+        var isAnd = (JoinOf(chain) == ExpressionType.AndAlso) != negate;
         var (decides, joined) = isAnd ? (Filter.Nothing, Filter.Everything) : (Filter.Everything, Filter.Nothing);
         ExceptionDispatchInfo? failed = null;
         foreach (var part in PartsOf(chain))
@@ -537,14 +538,28 @@ internal sealed partial class PredicateTranslator
     }
 
     /// <summary>
+    /// What two conditions are joined by: <see cref="ExpressionType.AndAlso"/>, also for <c>a &amp; b</c>, or <see cref="ExpressionType.OrElse"/>, also for <c>a | b</c>.
+    /// <c>null</c> for any other expression, such as an <c>&amp;</c> of two numbers, or one that a type of the application's defines.
+    /// </summary>
+    private static ExpressionType? JoinOf(BinaryExpression expression) =>
+        expression switch
+        {
+            { NodeType: ExpressionType.AndAlso or ExpressionType.OrElse } => expression.NodeType,
+            { NodeType: ExpressionType.And, Method: null } when expression.Type == typeof(bool) => ExpressionType.AndAlso,
+            { NodeType: ExpressionType.Or, Method: null } when expression.Type == typeof(bool) => ExpressionType.OrElse,
+            _ => null,
+        };
+
+    /// <summary>
     /// The parts of a chain, from left to right: <c>a</c>, <c>b</c> and <c>c</c> of <c>a || b || c</c>, which C# takes for <c>(a || b) || c</c>, and of <c>a || (b || c)</c>.
     /// </summary>
     private static IEnumerable<Expression> PartsOf(BinaryExpression chain)
     {
+        var join = JoinOf(chain);
         var rest = new Stack<Expression>([chain]);
         while (rest.TryPop(out var part))
         {
-            if (part is BinaryExpression joined && joined.NodeType == chain.NodeType)
+            if (part is BinaryExpression joined && (join is null ? joined.NodeType == chain.NodeType : JoinOf(joined) == join))
             {
                 rest.Push(joined.Right);
                 rest.Push(joined.Left);
@@ -556,7 +571,7 @@ internal sealed partial class PredicateTranslator
         }
     }
 
-    /// <summary>How many parts an expression has that <c>&amp;&amp;</c> and <c>||</c> join, however deep they are nested, also inside an <c>Any</c>.</summary>
+    /// <summary>How many parts an expression has that <c>&amp;&amp;</c>, <c>||</c>, <c>&amp;</c> and <c>|</c> join, however deep they are nested, also inside an <c>Any</c>.</summary>
     private static int PartsIn(Expression expression)
     {
         var parts = 0;
@@ -565,7 +580,7 @@ internal sealed partial class PredicateTranslator
         {
             switch (part)
             {
-                case BinaryExpression { NodeType: ExpressionType.AndAlso or ExpressionType.OrElse } joined:
+                case BinaryExpression joined when JoinOf(joined) is not null:
                     rest.Push(joined.Right);
                     rest.Push(joined.Left);
                     break;
@@ -917,7 +932,7 @@ internal sealed partial class PredicateTranslator
 
         var mapping = referenced.FindMapping(property.Name)
             ?? throw new NotSupportedException(
-                $"The filter '{_predicate}' on Entity '{_entity.Name}' uses property '{name}', which is not mapped to a column of List {referenced.List}.");
+                $"The filter '{ExpressionText.Of(_predicate)}' on Entity '{_entity.Name}' uses property '{name}', which is not mapped to a column of List {referenced.List}.");
 
         return MappedColumn(mapping, property, name) with { Via = relationship, RelatedColumn = mapping };
     }
@@ -941,7 +956,7 @@ internal sealed partial class PredicateTranslator
 
         var mapping = _entity.FindMapping(property.Name)
             ?? throw new NotSupportedException(
-                $"The filter '{_predicate}' on Entity '{_entity.Name}' uses property '{_entity.Name}.{property.Name}', which is not mapped to a column of List {_entity.List}.");
+                $"The filter '{ExpressionText.Of(_predicate)}' on Entity '{_entity.Name}' uses property '{_entity.Name}.{property.Name}', which is not mapped to a column of List {_entity.List}.");
 
         return MappedColumn(mapping, property, $"{_entity.Name}.{property.Name}");
     }
@@ -983,7 +998,7 @@ internal sealed partial class PredicateTranslator
 
         var kind = KindOf(underlying)
             ?? throw new NotSupportedException(
-                $"The filter '{_predicate}' on Entity '{_entity.Name}' filters on property '{name}' of type {type.Name}, " +
+                $"The filter '{ExpressionText.Of(_predicate)}' on Entity '{_entity.Name}' filters on property '{name}' of type {type.Name}, " +
                 "which cannot be compared in CAML.");
         return new FilterColumn(mapping.ColumnName, kind) { MayBeUserId = underlying == typeof(int), IsBool = read.PropertyType == typeof(bool) };
     }
@@ -1057,7 +1072,8 @@ internal sealed partial class PredicateTranslator
     /// <summary>Evaluates a part of the predicate that does not depend on the Entity, or on an item it leads to, such as a captured variable.</summary>
     private bool TryEvaluate(Expression expression, out object? value)
     {
-        if (ReadsItem(expression))
+        // Nor has a span on its own a value, such as that of a text: it cannot be an object.
+        if (ReadsItem(expression) || expression.Type.IsByRefLike)
         {
             value = null;
             return false;
@@ -1076,8 +1092,8 @@ internal sealed partial class PredicateTranslator
     }
 
     private NotSupportedException Untranslatable(Expression part, string reason) =>
-        new($"The filter '{_predicate}' on Entity '{_entity.Name}' cannot be translated to a SharePoint query: " +
-            $"'{part}' cannot be translated ({reason}). The library never evaluates a filter in memory by itself.");
+        new($"The filter '{ExpressionText.Of(_predicate)}' on Entity '{_entity.Name}' cannot be translated to a SharePoint query: " +
+            $"'{ExpressionText.Of(part)}' cannot be translated ({reason}). The library never evaluates a filter in memory by itself.");
 
     /// <summary>
     /// Looks through an expression that may have thousands of parts: through those of a chain one after another, and not from each into the next, which would use up the stack.

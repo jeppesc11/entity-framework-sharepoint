@@ -336,12 +336,12 @@ internal static partial class ProjectionTranslator
                 value = converted.Operand;
             }
 
-            var (read, type) = (CastsInCode.Of(value), PropertyTypes.CodeOf(PropertyTypes.WithoutNull(value.Type)));
+            var (shown, type) = (CastsInCode.Of(value), PropertyTypes.CodeOf(PropertyTypes.WithoutNull(value.Type)));
             var empty = EmptyIn(node).ToList();
             var names = empty.Select(CastsInCode.Of).Distinct().ToList();
             var isNull = string.Join(" || ", names.Select(name => $"{name} == null"));
             var instead = takenBy is null
-                ? $"Project it as a value that can be null, as in ({type}?){read}, or check '{names[0]}' for null."
+                ? $"Project it as a value that can be null, as in ({type}?){shown}, or check '{names[0]}' for null."
                 : $"'{InCode(takenBy)}' cannot take null for it. Say what to project then, as in {isNull} ? null : {NullableInCode(takenBy)}.";
 
             var items = ItemsNamedFor(empty[0]).ToList();
@@ -351,7 +351,7 @@ internal static partial class ProjectionTranslator
                     sites,
                     Expression.Constant(items.Select(paths.ToOne).Select(path => paths.EntityAt(path!)).ToArray()),
                     Expression.NewArrayInit(typeof(object), items),
-                    Expression.Constant($"The projection reads '{read}' of type {type}, but there is none for "),
+                    Expression.Constant($"The projection reads '{shown}' of type {type}, but there is none for "),
                     Expression.Constant($", where {string.Join(" or ", names.Select(name => $"'{name}'"))} is null. {instead}")),
                 node.Type));
         }
@@ -366,7 +366,9 @@ internal static partial class ProjectionTranslator
         /// <summary>Shows casts as C# has them. An expression shows one as <c>Convert(o.Count.Value, Decimal)</c>, which no developer wrote.</summary>
         private sealed class CastsInCode : ExpressionVisitor
         {
-            public static string Of(Expression node) => new CastsInCode().Visit(node).ToString();
+            public static string Of(Expression node) => new CastsInCode().Text(node);
+
+            private string Text(Expression node) => ExpressionText.Of(Visit(node));
 
             /// <summary>An expression shows a parameter by its name, which may be anything.</summary>
             protected override Expression VisitUnary(UnaryExpression node)
@@ -377,7 +379,7 @@ internal static partial class ProjectionTranslator
                 }
 
                 var isNullable = Nullable.GetUnderlyingType(node.Type) is not null;
-                return Expression.Parameter(node.Type, $"({PropertyTypes.CodeOf(PropertyTypes.WithoutNull(node.Type))}{(isNullable ? "?" : "")}){Visit(node.Operand)}");
+                return Expression.Parameter(node.Type, $"({PropertyTypes.CodeOf(PropertyTypes.WithoutNull(node.Type))}{(isNullable ? "?" : "")}){Text(node.Operand)}");
             }
 
             protected override Expression VisitMember(MemberExpression node) => node.Update(Enclosed(node.Expression));
@@ -386,7 +388,7 @@ internal static partial class ProjectionTranslator
 
             /// <summary>What a <c>.</c> comes after.</summary>
             private Expression? Enclosed(Expression? node) =>
-                node is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked } ? Expression.Parameter(node.Type, $"({Visit(node)})") : Visit(node);
+                node is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked } ? Expression.Parameter(node.Type, $"({Text(node)})") : Visit(node);
         }
 
         /// <summary>What may be <c>null</c> where the value of an expression is missing.</summary>
