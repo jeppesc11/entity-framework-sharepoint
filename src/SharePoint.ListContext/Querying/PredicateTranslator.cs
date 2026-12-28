@@ -66,7 +66,7 @@ internal sealed partial class PredicateTranslator
     private NotSupportedException ThroughMultiLookup(MultiLookupRelationship multiLookup, IReadOnlyList<Relationship> before)
     {
         var (navigation, referencing) = (multiLookup.Navigation.Name, multiLookup.Referencing.Name);
-        return new($"The filter '{_predicate}' on Entity '{_entity.Name}' reads '{multiLookup}', which follows multi-value lookup " +
+        return new($"The filter '{ExpressionText.Of(_predicate)}' on Entity '{_entity.Name}' reads '{multiLookup}', which follows multi-value lookup " +
             $"column '{multiLookup.LookupColumn}'. " +
             (before.Count == 0
                 ? $"SharePoint can only be asked whether it references any item, with {navigation}.Any(), or one that meets a condition, as in " +
@@ -932,7 +932,7 @@ internal sealed partial class PredicateTranslator
 
         var mapping = referenced.FindMapping(property.Name)
             ?? throw new NotSupportedException(
-                $"The filter '{_predicate}' on Entity '{_entity.Name}' uses property '{name}', which is not mapped to a column of List {referenced.List}.");
+                $"The filter '{ExpressionText.Of(_predicate)}' on Entity '{_entity.Name}' uses property '{name}', which is not mapped to a column of List {referenced.List}.");
 
         return MappedColumn(mapping, property, name) with { Via = relationship, RelatedColumn = mapping };
     }
@@ -956,7 +956,7 @@ internal sealed partial class PredicateTranslator
 
         var mapping = _entity.FindMapping(property.Name)
             ?? throw new NotSupportedException(
-                $"The filter '{_predicate}' on Entity '{_entity.Name}' uses property '{_entity.Name}.{property.Name}', which is not mapped to a column of List {_entity.List}.");
+                $"The filter '{ExpressionText.Of(_predicate)}' on Entity '{_entity.Name}' uses property '{_entity.Name}.{property.Name}', which is not mapped to a column of List {_entity.List}.");
 
         return MappedColumn(mapping, property, $"{_entity.Name}.{property.Name}");
     }
@@ -998,7 +998,7 @@ internal sealed partial class PredicateTranslator
 
         var kind = KindOf(underlying)
             ?? throw new NotSupportedException(
-                $"The filter '{_predicate}' on Entity '{_entity.Name}' filters on property '{name}' of type {type.Name}, " +
+                $"The filter '{ExpressionText.Of(_predicate)}' on Entity '{_entity.Name}' filters on property '{name}' of type {type.Name}, " +
                 "which cannot be compared in CAML.");
         return new FilterColumn(mapping.ColumnName, kind) { MayBeUserId = underlying == typeof(int), IsBool = read.PropertyType == typeof(bool) };
     }
@@ -1092,8 +1092,8 @@ internal sealed partial class PredicateTranslator
     }
 
     private NotSupportedException Untranslatable(Expression part, string reason) =>
-        new($"The filter '{_predicate}' on Entity '{_entity.Name}' cannot be translated to a SharePoint query: " +
-            $"'{part}' cannot be translated ({reason}). The library never evaluates a filter in memory by itself.");
+        new($"The filter '{ExpressionText.Of(_predicate)}' on Entity '{_entity.Name}' cannot be translated to a SharePoint query: " +
+            $"'{ExpressionText.Of(part)}' cannot be translated ({reason}). The library never evaluates a filter in memory by itself.");
 
     /// <summary>
     /// Looks through an expression that may have thousands of parts: through those of a chain one after another, and not from each into the next, which would use up the stack.

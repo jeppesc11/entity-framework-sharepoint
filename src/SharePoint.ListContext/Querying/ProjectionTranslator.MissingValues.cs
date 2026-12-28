@@ -292,12 +292,14 @@ internal static partial class ProjectionTranslator
                 read = converted.Operand;
             }
 
+            var shown = ExpressionText.Of(read);
+
             var type = PropertyTypes.CodeOf(PropertyTypes.WithoutNull(read.Type));
             var empty = EmptyIn(node).ToList();
-            var names = empty.Select(one => one.ToString()).Distinct().ToList();
+            var names = empty.Select(ExpressionText.Of).Distinct().ToList();
             var isNull = string.Join(" || ", names.Select(name => $"{name} == null"));
             var instead = takenBy is null
-                ? $"Project it as a value that can be null, as in ({type}?){read}, or check '{names[0]}' for null."
+                ? $"Project it as a value that can be null, as in ({type}?){shown}, or check '{names[0]}' for null."
                 : $"'{InCode(takenBy)}' cannot take null for it. Say what to project then, as in {isNull} ? null : {NullableInCode(takenBy)}.";
 
             var items = ItemsNamedFor(empty[0]).ToList();
@@ -307,14 +309,14 @@ internal static partial class ProjectionTranslator
                     sites,
                     Expression.Constant(items.Select(paths.ToOne).Select(path => paths.EntityAt(path!)).ToArray()),
                     Expression.NewArrayInit(typeof(object), items),
-                    Expression.Constant($"The projection reads '{read}' of type {type}, but there is none for "),
+                    Expression.Constant($"The projection reads '{shown}' of type {type}, but there is none for "),
                     Expression.Constant($", where {string.Join(" or ", names.Select(name => $"'{name}'"))} is null. {instead}")),
                 node.Type));
         }
 
         /// <summary>A call as C# has it, where an expression does not say of which class a static method is.</summary>
         private static string InCode(MethodCallExpression call) =>
-            call.Object is null && !call.Method.IsDefined(typeof(ExtensionAttribute)) ? $"{call.Method.DeclaringType?.Name}.{call}" : call.ToString();
+            call.Object is null && !call.Method.IsDefined(typeof(ExtensionAttribute)) ? $"{call.Method.DeclaringType?.Name}.{ExpressionText.Of(call)}" : ExpressionText.Of(call);
 
         private static string NullableInCode(MethodCallExpression call) =>
             PropertyTypes.CanBeNull(call.Type) ? InCode(call) : $"({PropertyTypes.CodeOf(call.Type)}?){InCode(call)}";

@@ -1,3 +1,4 @@
+using System.Linq.Expressions;
 using PnP.Core.Model.SharePoint;
 using SharePoint.Lists.Gateway;
 
@@ -146,6 +147,75 @@ public sealed class MessagesWithoutValuesTests
         Assert.Contains("column 'Size' is compared with a value that is not a member of enum Size", choice.Message);
         AssertTellsNoneOf(date, "1987");
         AssertTellsNoneOf(choice, "7654");
+    }
+
+    /// <summary>
+    /// A record prints all that it holds. .NET has it do so in the text of an expression: a filter in one of its methods holds <c>this</c>, and one that a program puts together may
+    /// hold any object. What the developer has written in the filter is code, and stays.
+    /// </summary>
+    [Fact]
+    public async Task An_object_of_the_applications_in_a_filter_is_shown_by_its_type_and_what_is_written_there_as_it_is()
+    {
+        await using var context = Context();
+        var search = new Search(Secret);
+
+        string[] messages =
+        [
+            await RefusalOfAsync(search.ByMethod(context.Orders)),
+            await RefusalOfAsync(search.ByItself(context.Orders)),
+            await RefusalOfAsync(search.InOrder(context.Orders)),
+            await RefusalOfAsync(search.WithIncluded(context.Orders)),
+        ];
+
+        Assert.Contains($"value({typeof(Search)}).Matches(o.Title)", messages[0]);
+        Assert.Contains("(o.Stage == \"Planned\")", messages[0]);
+        Assert.Contains("Convert(Large, ", messages[0]);
+        Assert.Contains($"(o.Due == value({typeof(DateTime)}))", messages[1]);
+        Assert.Contains($"(o.CustomerEmail == value({typeof(Search)}).Email)", messages[1]);
+        Assert.All(messages, message => Assert.DoesNotContain(Secret, message, StringComparison.OrdinalIgnoreCase));
+        Assert.All(messages, message => Assert.DoesNotContain("1987", message, StringComparison.OrdinalIgnoreCase));
+
+        static async Task<string> RefusalOfAsync(IListQueryable<Order> query) =>
+            (await Assert.ThrowsAsync<NotSupportedException>(() => query.ToListAsync())).ToString();
+    }
+
+    [Fact]
+    public async Task So_it_is_in_a_projection_that_has_no_value_for_an_item()
+    {
+        _orders.Row(5, ("Title", "Chairs"));
+        await using var context = Context();
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => new Search(Secret).Projected(context.Orders).ToListAsync());
+
+        Assert.Contains($"value({typeof(Search)}).Next(", error.Message);
+        AssertTellsNoneOf(error, Secret);
+    }
+
+    /// <summary>What a page searches for, which prints as it holds.</summary>
+    private sealed record Search(string Email)
+    {
+        public IListQueryable<Order> ByMethod(IListQueryable<Order> orders) => orders.Where(o => Matches(o.Title) && o.Stage == "Planned" && o.Size == MessagesWithoutValuesTests.Size.Large);
+
+        public IListQueryable<Order> ByItself(IListQueryable<Order> orders)
+        {
+            var order = Expression.Parameter(typeof(Order), "o");
+            var due = Expression.Equal(Expression.Property(order, nameof(Order.Due)), Expression.Constant(new DateTime(1987, 6, 5, 0, 0, 0, DateTimeKind.Utc), typeof(DateTime?)));
+            var email = Expression.Equal(Expression.Property(order, nameof(Order.CustomerEmail)), Expression.Property(Expression.Constant(this), nameof(Email)));
+            var title = Expression.Call(Expression.Constant(this), nameof(Matches), [], Expression.Property(order, nameof(Order.Title)));
+            return orders.Where(Expression.Lambda<Func<Order, bool>>(Expression.AndAlso(Expression.AndAlso(due, email), title), order));
+        }
+
+        public IListQueryable<Order> InOrder(IListQueryable<Order> orders) => orders.OrderBy(o => Matches(o.Title));
+
+        public IListQueryable<Order> WithIncluded(IListQueryable<Order> orders) => orders.Include(o => CustomerOf(o));
+
+        public IListQueryable<int> Projected(IListQueryable<Order> orders) => orders.Select(o => Next(o.Customer!.Id));
+
+        private bool Matches(string? title) => title == Email;
+
+        private Customer? CustomerOf(Order order) => order.CustomerEmail == Email ? order.Customer : null;
+
+        private int Next(int id) => id + Email.Length;
     }
 
     /// <summary>SharePoint's words quote what was sent, as in "Invalid URL: …".</summary>

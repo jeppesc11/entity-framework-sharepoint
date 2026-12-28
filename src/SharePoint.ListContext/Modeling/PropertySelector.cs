@@ -1,5 +1,6 @@
 using System.Linq.Expressions;
 using System.Reflection;
+using SharePoint.Lists.Querying;
 
 namespace SharePoint.Lists.Modeling;
 
@@ -14,7 +15,7 @@ internal static class PropertySelector
         var body = selector.Body is UnaryExpression { NodeType: ExpressionType.Convert } convert ? convert.Operand : selector.Body;
         if (body is not MemberExpression { Member: PropertyInfo property, Expression: ParameterExpression })
         {
-            throw new ArgumentException($"'{selector}' must select a property of Entity '{entity.Name}', e.g. e => e.Title.", nameof(selector));
+            throw new ArgumentException($"'{ExpressionText.Of(selector)}' must select a property of Entity '{entity.Name}', e.g. e => e.Title.", nameof(selector));
         }
 
         // An inherited property is another PropertyInfo read through the base class, as the selector holds it, than through the Entity.
