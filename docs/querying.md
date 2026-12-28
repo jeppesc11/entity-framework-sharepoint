@@ -142,7 +142,8 @@ has `using SharePoint.Lists` too. On a query that you hold as an `IQueryable<Ord
 
 - `ToListAsync` throws an `InvalidOperationException`: "The source 'IQueryable' doesn't implement 'IAsyncEnumerable<Contoso.Sales.Order>'."
 - `FirstAsync`, `AnyAsync`, `CountAsync` and the like throw one too: "The provider for the source 'IQueryable' doesn't implement 'IAsyncQueryProvider'."
-- `Include("Customer")` does nothing, and says nothing: every `Customer` is `null`.
+- `Include("Customer")` does nothing, and says nothing: every `Customer` is `null`. `Include(o => o.Customer)` is lost in the same way
+  if a `Where` or the like comes after it. If none does, `AsListQueryable()` throws.
 
 Call `AsListQueryable()` on the query first, or declare it as an `IListQueryable<Order>`.
 

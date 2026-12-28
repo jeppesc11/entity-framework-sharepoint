@@ -80,6 +80,24 @@ public sealed class OperatorsBesideEntityFrameworkCoreTests
         IQueryable<ProjectRequest> query = context.ProjectRequests;
 
         Assert.Same(query, query.Include("Customer"));
-        Assert.Throws<InvalidOperationException>(() => query.Include(r => r.Title).AsListQueryable()); // By a lambda, it does not get lost.
+    }
+
+    [Fact]
+    public async Task On_an_IQueryable_Entity_Frameworks_Include_by_a_lambda_is_refused_with_the_librarys_own_unless_another_operator_follows()
+    {
+        var (gateway, _) = Chains.Fake();
+        await using var context = Chains.Context(gateway);
+        IQueryable<Expense> query = context.Expenses;
+
+        foreach (var wrapped in new IQueryable<Expense>[] { query.Include(e => e.Employee), query.Where(e => e.Id > 1).Include(e => e.Employee).ThenInclude(s => s!.Office) })
+        {
+            var error = Assert.Throws<InvalidOperationException>(() => wrapped.AsListQueryable());
+            Assert.Contains("The query of Expense starts from a ListSet<Expense>, but another library has wrapped it, as Include of Entity Framework Core does", error.Message);
+            Assert.Contains("AsListQueryable().Include(", error.Message);
+        }
+
+        // The operator goes on from the query inside, which knows nothing of the Include.
+        await query.Include(e => e.Employee).Where(e => e.Id > 1).AsListQueryable().ToListAsync();
+        Assert.DoesNotContain("<Joins>", Assert.Single(gateway.CamlRequests).ViewXml);
     }
 }
