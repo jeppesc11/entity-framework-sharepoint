@@ -72,6 +72,36 @@ public sealed class WhereTests
         Assert.Equal(View("""<Eq><FieldRef Name="Title" /><Value Type="Text">A</Value></Eq>"""), await CamlOf(r => "A" == r.Title));
     }
 
+    /// <summary>An item that holds the very value it is compared with tells <c>&lt;</c> from <c>&lt;=</c>, and any other tells which way the comparison goes.</summary>
+    public static TheoryData<Expression<Func<ProjectRequest, bool>>, string> TurnedRoundAndNegated => new()
+    {
+        { r => 1000 < r.Budget, "Gt" },
+        { r => 1000 <= r.Budget, "Geq" },
+        { r => 1000 > r.Budget, "Lt" },
+        { r => 1000 >= r.Budget, "Leq" },
+        { r => !(r.Budget < 1000), "Geq or empty" },
+        { r => !(r.Budget <= 1000), "Gt or empty" },
+        { r => !(r.Budget > 1000), "Leq or empty" },
+        { r => !(r.Budget >= 1000), "Lt or empty" },
+        { r => !(1000 < r.Budget), "Leq or empty" },
+        { r => !(1000 <= r.Budget), "Lt or empty" },
+        { r => !(1000 > r.Budget), "Geq or empty" },
+        { r => !(1000 >= r.Budget), "Gt or empty" },
+    };
+
+    [Theory]
+    [MemberData(nameof(TurnedRoundAndNegated))]
+    public async Task A_comparison_turned_round_or_negated_finds_what_it_does_in_CSharp_also_at_the_value_itself(
+        Expression<Func<ProjectRequest, bool>> predicate, string finds)
+    {
+        var sign = finds.Split(' ')[0];
+        var comparison = $"""<{sign}><FieldRef Name="Budget" /><Value Type="Number">1000</Value></{sign}>""";
+
+        Assert.Equal(
+            View(finds.EndsWith("or empty", StringComparison.Ordinal) ? $"""<Or>{comparison}<IsNull><FieldRef Name="Budget" /></IsNull></Or>""" : comparison),
+            await CamlOf(predicate));
+    }
+
     [Fact]
     public async Task Captured_variables_are_sent_as_their_values()
     {
@@ -263,6 +293,18 @@ public sealed class WhereTests
         await Assert.ThrowsAsync<NotSupportedException>(() => CamlOf(r => lookup.Contains(r.Title!)));
         await Assert.ThrowsAsync<NotSupportedException>(() => CamlOf(r => keyed.Contains(r.Title!)));
         await Assert.ThrowsAsync<NotSupportedException>(() => CamlOf(r => table.Contains(r.Title!)));
+    }
+
+    /// <summary>SharePoint compares in its own way, whatever the comparer says. That goes for the one that C# would use without being told, too.</summary>
+    [Fact]
+    public async Task A_Contains_with_a_comparer_is_refused_rather_than_sent_without_it()
+    {
+        string?[] array = ["A"];
+        List<string?> list = ["A"];
+
+        await Assert.ThrowsAsync<NotSupportedException>(() => CamlOf(r => array.Contains(r.Title, StringComparer.Ordinal)));
+        await Assert.ThrowsAsync<NotSupportedException>(() => CamlOf(r => list.Contains(r.Title, StringComparer.Ordinal)));
+        await Assert.ThrowsAsync<NotSupportedException>(() => CamlOf(r => list.Contains(r.Title, StringComparer.OrdinalIgnoreCase)));
     }
 
     [Fact]

@@ -207,7 +207,7 @@ internal sealed class RandomQuery(ListModel model, RandomItems items, Random ran
             return random.Next(4) switch
             {
                 0 or 1 => Related(from, lookup),
-                2 => Expression.MakeBinary(random.Pick(random.Next(4) == 0 ? Inequalities : Equalities), id, Expression.Constant(AnId(), typeof(int?))),
+                2 => Compared(random.Pick(random.Next(4) == 0 ? Inequalities : Equalities), id, Expression.Constant(AnId(), typeof(int?))),
                 _ => Expression.Call(typeof(Enumerable), nameof(Enumerable.Contains), [typeof(int?)], Expression.Constant(new int?[] { AnId(), AnId() }), id),
             };
         }
@@ -215,8 +215,31 @@ internal sealed class RandomQuery(ListModel model, RandomItems items, Random ran
         var (one, other) = (OnOneLookup(from, lookup, depth - 1), OnOneLookup(from, lookup, random.Next(depth)));
         return random.Next(3) == 0 ? Expression.AndAlso(one, other) : Expression.OrElse(one, other);
 
-        int? AnId() => random.Next(1, RandomItems.Each + RandomItems.Gone + 1);
+        int? AnId() => IdFor(lookup, RandomItems.Each + RandomItems.Gone);
     }
+
+    /// <summary>An id to look for in a lookup: mostly one that some item holds there, as any other finds little.</summary>
+    private int IdFor(LookupRelationship lookup, int highest)
+    {
+        var held = items.Of(lookup.Referencing).SelectMany(entity => items.IdsIn(entity, lookup)).ToList();
+        return held.Count > 0 && random.Next(4) > 0 ? random.Pick(held) : random.Next(1, highest + 1);
+    }
+
+    /// <summary>A comparison of what an item holds with a value, which now and then stands on the left: 5 &lt; x.Capacity for x.Capacity > 5.</summary>
+    private BinaryExpression Compared(ExpressionType comparison, Expression held, Expression value) =>
+        random.Next(3) > 0
+            ? Expression.MakeBinary(comparison, held, value)
+            : Expression.MakeBinary(
+                comparison switch
+                {
+                    ExpressionType.LessThan => ExpressionType.GreaterThan,
+                    ExpressionType.LessThanOrEqual => ExpressionType.GreaterThanOrEqual,
+                    ExpressionType.GreaterThan => ExpressionType.LessThan,
+                    ExpressionType.GreaterThanOrEqual => ExpressionType.LessThanOrEqual,
+                    _ => comparison,
+                },
+                value,
+                held);
 
     private Expression Comparison(Expression from, EntityModel entity)
     {
@@ -228,10 +251,10 @@ internal sealed class RandomQuery(ListModel model, RandomItems items, Random ran
                 var asked = random.Pick(lookups);
                 return WithNull(Expression.Property(from, asked.IdProperty is { } id && random.Next(2) == 0 ? id : asked.Navigation));
 
-            case 1 when SeveralOf(entity) is { IdProperty: { } ids }:
+            case 1 when SeveralOf(entity) is { IdProperty: { } ids } holding:
                 return random.Next(4) == 0 && SeveralShownOf(entity).FirstOrDefault() is { } shown
                     ? Expression.Call(typeof(Enumerable), nameof(Enumerable.Any), [typeof(LookupItemValue)], Expression.Property(from, shown))
-                    : OneOfSeveral(Expression.Property(from, ids));
+                    : OneOfSeveral(Expression.Property(from, ids), holding);
 
             case 6 when SeveralOf(entity) is { } several:
                 return AnyOfSeveral(Expression.Property(from, several.Navigation), several.Referenced);
@@ -259,18 +282,19 @@ internal sealed class RandomQuery(ListModel model, RandomItems items, Random ran
     }
 
     /// <summary>Whether several ids hold one, or one of some, or any at all.</summary>
-    private MethodCallExpression OneOfSeveral(Expression ids)
+    private MethodCallExpression OneOfSeveral(Expression ids, MultiLookupRelationship lookup)
     {
         var one = Expression.Parameter(typeof(int), "id");
         return random.Next(4) switch
         {
             0 => Call(nameof(Enumerable.Any), ids),
-            1 => Call(nameof(Enumerable.Contains), ids, Expression.Constant(random.Next(1, RandomItems.Each + 1))),
+            1 => Call(nameof(Enumerable.Contains), ids, Expression.Constant(AnId())),
             2 => Call(nameof(Enumerable.Any), ids, Expression.Lambda<Func<int, bool>>(Call(nameof(Enumerable.Contains), Some(), one), one)),
             _ => Call(nameof(Enumerable.Any), Some(), Expression.Lambda<Func<int, bool>>(Call(nameof(Enumerable.Contains), ids, one), one)),
         };
 
-        ConstantExpression Some() => Expression.Constant(Enumerable.Range(0, random.Next(4)).Select(_ => random.Next(1, RandomItems.Each + 1)).ToArray());
+        ConstantExpression Some() => Expression.Constant(Enumerable.Range(0, random.Next(4)).Select(_ => AnId()).ToArray());
+        int AnId() => IdFor(lookup, RandomItems.Each);
         static MethodCallExpression Call(string method, params Expression[] arguments) => Expression.Call(typeof(Enumerable), method, [typeof(int)], arguments);
     }
 
@@ -354,17 +378,17 @@ internal sealed class RandomQuery(ListModel model, RandomItems items, Random ran
             string text when random.Next(2) == 0 => WithPart(value, text),
 
             // C# compares enums by their numbers.
-            Enum choice => Expression.MakeBinary(
+            Enum choice => Compared(
                 random.Pick(Equalities), Expression.Convert(value, typeof(int?)), Expression.Constant(Convert.ToInt32(choice, CultureInfo.InvariantCulture), typeof(int?))),
 
             // SharePoint keeps whole seconds, but a query may ask for what is before or after a part of one.
-            DateTime instant when random.Next(2) == 0 => Expression.MakeBinary(
-                random.Pick(Inequalities), value, Expression.Constant(instant.AddMilliseconds(random.Next(2) * 500), value.Type)),
-            var one => Expression.MakeBinary(random.Pick(isOrdered && random.Next(2) == 0 ? Inequalities : Equalities), value, Expression.Constant(one, value.Type)),
+            DateTime instant when random.Next(2) == 0 => Compared(
+                random.Pick(Inequalities), value, Expression.Constant(instant.AddMilliseconds(random.Next(4) == 0 ? 500 : 0), value.Type)),
+            var one => Compared(random.Pick(isOrdered && random.Next(2) == 0 ? Inequalities : Equalities), value, Expression.Constant(one, value.Type)),
         };
     }
 
-    private BinaryExpression WithNull(Expression value) => Expression.MakeBinary(random.Pick(Equalities), value, Expression.Constant(null, value.Type));
+    private BinaryExpression WithNull(Expression value) => Compared(random.Pick(Equalities), value, Expression.Constant(null, value.Type));
 
     private MethodCallExpression WithPart(Expression text, string held)
     {

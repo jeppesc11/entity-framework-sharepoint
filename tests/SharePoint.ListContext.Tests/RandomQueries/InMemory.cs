@@ -68,7 +68,7 @@ internal sealed class InMemory(ListModel model, RandomItems items) : ExpressionV
         }
 
         var met = base.VisitBinary(node);
-        if (node.NodeType is ExpressionType.AndAlso or ExpressionType.OrElse || IsEmpty(node.Left) is not { } isEmpty)
+        if (node.NodeType is ExpressionType.AndAlso or ExpressionType.OrElse || (IsEmpty(node.Left) ?? IsEmpty(node.Right)) is not { } isEmpty)
         {
             return met;
         }
@@ -76,7 +76,7 @@ internal sealed class InMemory(ListModel model, RandomItems items) : ExpressionV
         // What it compares with is known only when it runs, as it may be what a form holds.
         Expression saysNot = node.NodeType == ExpressionType.NotEqual
             ? Expression.Constant(true)
-            : Call(nameof(IsFalse), Expression.Convert(Visit(node.Right), typeof(object)));
+            : Call(nameof(IsFalse), Expression.Convert(Visit(IsEmpty(node.Left) is null ? node.Left : node.Right), typeof(object)));
         return Expression.Condition(isEmpty, saysNot, met);
     }
 

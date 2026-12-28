@@ -178,6 +178,19 @@ public sealed class WrittenIdTests
         Assert.Empty(gateway.WriteBatches);
     }
 
+    [Fact]
+    public async Task Something_else_than_a_person_beside_good_ones_is_refused_rather_than_left_out()
+    {
+        var (gateway, _) = Fake();
+        await using var context = Context(gateway);
+        context.PersonValueOrders.Add(new PersonValueOrder { Helpers = new FieldValueCollection([People.Person(4), new FieldLookupValue(5)]) });
+
+        var error = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
+
+        Assert.Contains("PersonValueOrder.Helpers", error.Message);
+        Assert.Empty(gateway.WriteBatches);
+    }
+
     /// <summary>SharePoint gives an empty Person column as a person value with the id -1.</summary>
     [Fact]
     public async Task Null_an_empty_list_and_an_empty_person_value_are_saved_as_none()
