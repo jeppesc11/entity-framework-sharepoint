@@ -1,4 +1,5 @@
 using SharePoint.Lists.Modeling;
+using SharePoint.Lists.Querying;
 
 namespace SharePoint.Lists.Execution;
 
@@ -10,13 +11,14 @@ namespace SharePoint.Lists.Execution;
 /// <param name="id">The item's id.</param>
 /// <param name="instance">The instance.</param>
 /// <param name="isReadPartly">Whether the query reads only some of the Entity's columns into it.</param>
-internal sealed class QueryItem(int id, object instance, bool isReadPartly)
+/// <param name="unfilled">Where the navigations lead that the run follows for the <c>Select</c> alone.</param>
+internal sealed class QueryItem(int id, object instance, bool isReadPartly, UnfilledNavigations unfilled)
 {
     public int Id { get; } = id;
 
     public object Instance { get; } = instance;
 
-    /// <summary>Whether the query reads only some of the Entity's columns into the instance.</summary>
+    /// <summary>Whether the query reads only some of the Entity's columns into the instance. Then only a <c>Select</c> reads it, and the caller does not get it.</summary>
     public bool IsReadPartly { get; } = isReadPartly;
 
     /// <summary>The ids that its row's lookups hold, of those a <c>Select</c> reads the id of through their navigation.</summary>
@@ -43,11 +45,18 @@ internal sealed class QueryItem(int id, object instance, bool isReadPartly)
     public void PassOn() => (IsFilled, IsCallers) = (true, true);
 
     /// <summary>
-    /// Sets a navigation. On an instance the caller has, that is done only if it holds nothing, as no path that reached the item
-    /// before went on by it, and if the caller has not pointed its lookup elsewhere since.
+    /// Fills a navigation. On an instance the caller has, that is done only if it holds nothing, as no path that reached the item
+    /// before went on by it, and if the caller has not pointed its lookup elsewhere since. One that the <c>Select</c> alone goes by is left as it is.
     /// </summary>
-    public void SetNavigation(Relationship relationship, object? referenced)
+    public void SetNavigation(IncludeNode include, object? referenced)
     {
+        var relationship = include.Relationship;
+        if (!include.IsFilled)
+        {
+            unfilled.Note(Instance, relationship, referenced);
+            return;
+        }
+
         if (IsCallers && (!relationship.IsEmpty(Instance) || PointsElsewhere(relationship, referenced)))
         {
             return;
@@ -57,9 +66,9 @@ internal sealed class QueryItem(int id, object instance, bool isReadPartly)
     }
 
     /// <summary>
-    /// Whether the instance names another item than a row does. An Entity read partly may lack the id to tell by, and a Logical
-    /// Relationship is matched by the key the instance holds, whoever set it.
+    /// Whether the instance names another item than a row does. A Logical Relationship is matched by the key the instance holds, whoever
+    /// set it.
     /// </summary>
     private bool PointsElsewhere(Relationship relationship, object? referenced) =>
-        relationship is LookupRelationship lookup && !IsReadPartly && !lookup.PointsAt(Instance, referenced);
+        relationship is LookupRelationship lookup && !lookup.PointsAt(Instance, referenced);
 }

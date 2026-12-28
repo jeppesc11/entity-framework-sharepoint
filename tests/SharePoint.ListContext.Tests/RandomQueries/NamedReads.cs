@@ -21,11 +21,41 @@ internal sealed class NamedReads : ExpressionVisitor
     /// <summary>The navigations to Entities that it returns, or passes on to what may read anything of them. Nothing is said here of what goes on from those.</summary>
     private readonly HashSet<string> _whole = [];
 
+    /// <summary>Those of them that lead to Entities it returns.</summary>
+    private readonly HashSet<string> _returned = [];
+
+    /// <summary>Whether what is visited is given to a method, which returns something else.</summary>
+    private bool _isPassedOn;
+
     private NamedReads(EntityModel root, LambdaExpression expression)
     {
         _root = root;
         _items[expression.Parameters[0]] = "";
         Visit(expression.Body);
+    }
+
+    /// <summary>
+    /// The paths whose last navigation is filled on the Entities that it goes on from: one that is included from Entities the selector returns or passes on, and one
+    /// that leads from Entities it returns to others it returns.
+    /// </summary>
+    /// <param name="root">The Entity that is selected from.</param>
+    /// <param name="selector">The selector.</param>
+    /// <param name="included">The paths that the query includes.</param>
+    public static IReadOnlyList<IReadOnlyList<Relationship>> Filled(EntityModel root, LambdaExpression selector, IReadOnlyList<IReadOnlyList<Relationship>> included)
+    {
+        var selected = new NamedReads(root, selector);
+        var filled = selected._returned.Where(path => path.Length > 0).Select(selected.To).Where(path => selected._returned.Contains(NameOf(path.SkipLast(1)))).ToList();
+        var whole = selected._whole.ToHashSet();
+        foreach (var path in included.SelectMany(path => Enumerable.Range(1, path.Count).Select(count => path.Take(count).ToList())))
+        {
+            if (whole.Contains(NameOf(path.SkipLast(1))))
+            {
+                whole.Add(NameOf(path));
+                filled.Add(path);
+            }
+        }
+
+        return filled;
     }
 
     /// <summary>Checks that a plan reads nothing that its selector does not name, nor its condition where a join is filtered by it.</summary>
@@ -51,6 +81,11 @@ internal sealed class NamedReads : ExpressionVisitor
         {
             Add(path);
             _whole.Add(path);
+            if (!_isPassedOn)
+            {
+                _returned.Add(path);
+            }
+
             return node;
         }
 
@@ -85,7 +120,12 @@ internal sealed class NamedReads : ExpressionVisitor
         if (node.Method.Name is not (nameof(Enumerable.Count) or nameof(Enumerable.Select) or nameof(Enumerable.Any)) ||
             node.Arguments is [_, not LambdaExpression] || PathOf(node.Arguments[0]) is not { } source)
         {
-            return base.VisitMethodCall(node);
+            // It gives a text of each of them, or whether one is among others.
+            var wasPassedOn = _isPassedOn;
+            _isPassedOn = true;
+            base.VisitMethodCall(node);
+            _isPassedOn = wasPassedOn;
+            return node;
         }
 
         Add(source);
@@ -99,6 +139,21 @@ internal sealed class NamedReads : ExpressionVisitor
     }
 
     private static string Name(string path, string member) => path.Length == 0 ? member : $"{path}.{member}";
+
+    private static string NameOf(IEnumerable<Relationship> path) => string.Join('.', path.Select(relationship => relationship.Navigation.Name));
+
+    /// <summary>The Relationships that a path of navigations follows.</summary>
+    private List<Relationship> To(string path)
+    {
+        var (entity, followed) = (_root, new List<Relationship>());
+        foreach (var navigation in path.Split('.', StringSplitOptions.RemoveEmptyEntries))
+        {
+            followed.Add(entity.FindRelationship(navigation)!);
+            entity = followed[^1].Referenced;
+        }
+
+        return followed;
+    }
 
     /// <summary>The name of what an expression reads, or leads to; <c>null</c> if it has none.</summary>
     private string? PathOf(Expression expression)
@@ -137,13 +192,8 @@ internal sealed class NamedReads : ExpressionVisitor
             return true;
         }
 
-        var (entity, by) = (_root, (Relationship?)null);
-        foreach (var navigation in path.Split('.', StringSplitOptions.RemoveEmptyEntries))
-        {
-            by = entity.FindRelationship(navigation)!;
-            entity = by.Referenced;
-        }
-
+        var by = To(path).LastOrDefault();
+        var entity = by?.Referenced ?? _root;
         return property == (by as LogicalRelationship)?.ReferencedKey.Property || entity.Relationships.Where(next => _named.Contains(Name(path, next.Navigation.Name))).Any(next => next switch
         {
             LogicalRelationship logical => logical.ReferencingKey.Property == property,

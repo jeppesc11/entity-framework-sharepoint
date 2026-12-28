@@ -30,7 +30,7 @@ internal sealed class PendingChange(ChangeKind kind, object entity, EntityModel 
     public bool IsRecursive { get; init; }
 
     /// <summary>
-    /// It was sent, but its response never arrived: an Unknown Outcome. It is never sent again; only discarding it
+    /// It was sent, but no answer tells whether it was carried out: an Unknown Outcome. It is never sent again; only discarding it
     /// resolves it.
     /// </summary>
     public bool OutcomeUnknown { get; set; }

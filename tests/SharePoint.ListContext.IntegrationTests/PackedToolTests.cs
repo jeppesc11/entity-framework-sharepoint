@@ -189,8 +189,10 @@ public sealed class PackedToolTests(CrossSites sites, Packages packages, ITestOu
 /// </summary>
 public sealed class Packages : IAsyncLifetime
 {
-    /// <summary>The version of all three packages, as src/Directory.Build.props gives it.</summary>
-    public const string Version = "0.1.0";
+    /// <summary>
+    /// The version of all three packages. It is higher than any release, since the last one is in the package cache too: packing compares the libraries with it.
+    /// </summary>
+    public const string Version = "99.0.0";
 
     private static readonly TimeSpan Patience = TimeSpan.FromMinutes(5);
 
@@ -231,7 +233,9 @@ public sealed class Packages : IAsyncLifetime
         foreach (var project in new[] { "SharePoint.ListContext", "SharePoint.ListContext.Scaffolding", "SharePoint.ListContext.Tool" })
         {
             await RunAsync(
-                log: null, "dotnet", ["pack", Path.Combine(SourceFolder(), project), "--output", PathOf("packages"), "--artifacts-path", PathOf("artifacts")]);
+                log: null,
+                "dotnet",
+                ["pack", Path.Combine(SourceFolder(), project), "--output", PathOf("packages"), "--artifacts-path", PathOf("artifacts"), $"-p:Version={Version}"]);
             Assert.True(File.Exists(PathOf(Path.Combine("packages", $"{project}.{Version}.nupkg"))), $"{project} {Version} was not packed.");
         }
     }

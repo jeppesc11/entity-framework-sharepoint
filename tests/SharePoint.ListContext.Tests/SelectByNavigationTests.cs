@@ -142,13 +142,13 @@ public sealed class SelectByNavigationTests
         Assert.Equal([[2, 3, 1]], KeysOf(gateway, "Lists/Buyers"));
     }
 
-    /// <summary>The main product hangs on the offer that is returned, so the caller gets it as well, with what the selector reads of it.</summary>
+    /// <summary>The selector reads the main product, and returns the offer without it: the caller gets no product that lacks something, nor one that nobody asked for.</summary>
     [Theory]
-    [InlineData("the title", true)]
-    [InlineData("all but the supplier's id", true)]
-    [InlineData("all but the categories' ids", true)]
-    [InlineData("everything", false)]
-    public async Task What_a_returned_Entity_leads_to_is_known_as_read_partly_unless_the_selector_reads_all_of_it(string read, bool isPartly)
+    [InlineData("the title")]
+    [InlineData("all but the supplier's id")]
+    [InlineData("all but the categories' ids")]
+    [InlineData("everything")]
+    public async Task What_a_returned_Entity_leads_to_is_not_on_it_however_much_the_selector_reads_of_it(string read)
     {
         var (gateway, _, _, _) = Offers.Fake();
         await using var context = Offers.Context(gateway);
@@ -162,9 +162,23 @@ public sealed class SelectByNavigationTests
             _ => (await offers.Select(o => new { Offer = o, o.MainProduct!.Title, o.MainProduct.SupplierId, o.MainProduct.CategoryIds }).ToListAsync())[1].Offer,
         };
 
-        Assert.Equal("Saw", returned.MainProduct!.Title);
-        Assert.Equal(isPartly, context.ItemVersions.WasReadPartly(returned.MainProduct));
-        Assert.False(context.ItemVersions.WasReadPartly(returned));
+        Assert.Equal(("Summer", 5), (returned.Title, returned.MainProductId));
+        Assert.Null(returned.MainProduct);
+        Assert.Null(returned.Products);
+    }
+
+    /// <summary>A method chooses among the partners, so they are read whole. Their parents are of the same class, but only those are returned.</summary>
+    [Fact]
+    public async Task Items_that_a_selector_only_goes_on_from_are_not_on_the_Entity_that_it_returns()
+    {
+        var (_, _, context) = Fake();
+        await using var _1 = context;
+        Func<Buyer, bool> isActive = b => b.Status == "Active";
+
+        var row = await context.Deals.Select(d => new { Deal = d, Parents = d.Partners!.Where(isActive).Select(p => p.Parent).ToList() }).FirstAsync();
+
+        Assert.Equal(["Group"], row.Parents.Select(p => p!.Title));
+        Assert.Null(row.Deal.Partners);
     }
 
     /// <summary>
