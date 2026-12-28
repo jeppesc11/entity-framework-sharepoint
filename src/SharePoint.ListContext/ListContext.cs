@@ -304,13 +304,19 @@ public abstract class ListContext : IDisposable, IAsyncDisposable
 
     /// <summary>
     /// Drops all that is registered for <paramref name="entity"/> from the queue, whatever its outcome so far, so
-    /// <see cref="SaveChangesAsync"/> no longer sends it. To keep one of two changes, register that one again afterwards. This
+    /// the next <see cref="SaveChangesAsync"/> does not send it. To keep one of two changes, register that one again afterwards. This
     /// is how a change with an <see cref="ChangeOutcome.Unknown"/> outcome is resolved, and the only way: read its item again to
     /// see whether SharePoint carried it out, discard the change, and register it again if it should still be made. It also
     /// drops a change that failed and should not be retried, e.g. an Update refused as a Version Conflict.
     /// </summary>
+    /// <remarks>
+    /// It does not stop a save that is running. That still sends every change that was registered when it began, also one whose batch has not left yet: discarded meanwhile, a change that is
+    /// not saved is not kept for the next save. To stop a save, cancel the token that was given to <see cref="SaveChangesAsync"/>: what has not left by then is not sent.
+    /// </remarks>
     /// <param name="entity">The Entity instance the change was registered for.</param>
-    /// <returns><c>true</c> if a change was queued for the Entity and is now dropped; otherwise <c>false</c>.</returns>
+    /// <returns>
+    /// <c>true</c> if a change was registered for the Entity and is now dropped; otherwise <c>false</c>. While a save runs, <c>true</c> does not say that the change is not made.
+    /// </returns>
     public bool DiscardPendingChange(object entity)
     {
         ArgumentNullException.ThrowIfNull(entity);
