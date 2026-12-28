@@ -30,6 +30,21 @@ public sealed class SiteBindingTests
         Assert.Contains("PortalContext", error.Message);
     }
 
+    [Theory]
+    [InlineData("http://contoso.sharepoint.com/sites/hub")]
+    [InlineData("HTTP://contoso.sharepoint.com/sites/hub")]
+    [InlineData("ftp://contoso.sharepoint.com/sites/hub")]
+    [InlineData("sites/hub")]
+    [InlineData("/sites/hub")] // On Linux and macOS that is a file, and absolute.
+    public void Binding_a_Site_Role_to_anything_but_an_absolute_https_URL_fails_naming_the_Site_Role_and_the_URL(string url)
+    {
+        var error = Assert.Throws<ArgumentException>(() => new ListContextOptions().BindSiteRole("Hub", new Uri(url, UriKind.RelativeOrAbsolute)));
+
+        Assert.Contains("'Hub'", error.Message);
+        Assert.Contains("an absolute https URL", error.Message);
+        Assert.Contains("sites/hub'", error.Message);
+    }
+
     [Fact]
     public async Task A_List_Context_keeps_the_Sites_it_was_created_with_when_its_options_are_bound_again()
     {
