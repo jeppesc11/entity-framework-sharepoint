@@ -60,10 +60,10 @@ internal sealed class PredicateTranslator
                 ? $"SharePoint can only be asked whether it references any item, with {navigation}.Any(), or one that meets a condition, as in " +
                   $"{navigation}.Any(i => i.{multiLookup.Referenced.IdProperty.Name} == id). "
                 : $"SharePoint can only be asked for the items that the lookups of '{_entity.Name}' itself reference. " +
-                  (multiLookup.IdProperty is { } ids
-                      ? $"Filter on the ids it holds, as in {string.Join(".", before.Select(step => step.Navigation.Name))}.{ids.Name}.Contains(id), or query "
-                      : "Query ") +
-                  $"{referencing} first, and filter on the ids found. ") +
+                  (before.Count > 1
+                      ? $"Instead, {SeveralRelationships.Instead(before[0])}. "
+                      : (multiLookup.IdProperty is { } ids ? $"Filter on the ids it holds, as in {before[0].Navigation.Name}.{ids.Name}.Contains(id), or query " : "Query ") +
+                        $"{referencing} first, and filter on the ids found. ")) +
             "Filters are never evaluated in memory.");
     }
 
@@ -211,7 +211,7 @@ internal sealed class PredicateTranslator
         }
 
         return onItem.Columns.Any(column => column.Via is not null)
-            ? throw Untranslatable(call, OverSeveralRelationships)
+            ? throw TooFar(call, lookup)
             : new AnyItemFilter(lookup, onItem.MapColumns(column => column with { Via = lookup }));
     }
 
@@ -409,8 +409,6 @@ internal sealed class PredicateTranslator
             UnaryExpression { NodeType: ExpressionType.Convert, Method.Name: "op_Implicit" } convert => convert.Operand,
             _ => span,
         };
-
-    private const string OverSeveralRelationships = "filters over more than one Relationship are not supported yet";
 
     private Filter In(FilterColumn column, IReadOnlyList<object?> values, Expression expression)
     {
@@ -773,16 +771,44 @@ internal sealed class PredicateTranslator
             return ColumnOf(nullable);
         }
 
-        return MemberPath.From(expression, _parameter) switch
+        if (MemberPath.From(expression, _parameter) is not { } members)
+        {
+            return null;
+        }
+
+        var followed = NavigationsIn(expression).ToList();
+        return members switch
         {
             [PropertyInfo property] => Column(property),
 
-            // r.Customer.Title: a column of the Entity a navigation references.
-            [var navigation, PropertyInfo related] when _entity.FindRelationship(navigation.Name) is { } relationship => RelatedColumn(relationship, related),
-            _ when NavigationsIn(expression).Count() > 1 => throw Untranslatable(expression, OverSeveralRelationships),
+            // r.Customer.Title, or r.Customer.Country.Title: a column of the Entity that the last navigation references.
+            [.., PropertyInfo related] when followed.Count == members.Count - 1 => RelatedColumn(followed, related) ?? throw TooFar(expression, followed[0]),
+
+            // r.Customer.Country, whether it is there: that takes two Relationships too, though it reads no column by the second.
+            [_, ..] when followed.Count == members.Count => throw TooFar(expression, followed[0]),
             _ => null,
         };
     }
+
+    /// <summary>
+    /// A column of the Entity that some navigations lead to, one after another. If there are several, <c>null</c> for any that no Server Join can filter on, as far
+    /// as the types of the properties tell. The planner refuses the others, by the schema of the List.
+    /// </summary>
+    private FilterColumn? RelatedColumn(IReadOnlyList<Relationship> path, PropertyInfo property)
+    {
+        if (path.Count == 1)
+        {
+            return RelatedColumn(path[0], property);
+        }
+
+        return path.All(step => step is SingleLookupRelationship) && RelatedColumn(path[^1], property) is { Kind: ValueKind.Text, HoldsSeveral: false } column
+            ? column with { Before = path.SkipLast(1).Cast<SingleLookupRelationship>().Aggregate((LookupPath?)null, (before, lookup) => new LookupPath(before, lookup)) }
+            : null;
+    }
+
+    /// <summary>The error for a part that follows more than one Relationship, where the library does not.</summary>
+    private NotSupportedException TooFar(Expression part, Relationship first) =>
+        Untranslatable(part, $"{SeveralRelationships.Limit}; {SeveralRelationships.Instead(first)}");
 
     /// <summary>The navigations a member chain such as <c>r.Account.Region.Title</c> follows from the Entity being filtered, in order.</summary>
     private IEnumerable<Relationship> NavigationsIn(Expression expression)
