@@ -157,6 +157,19 @@ public sealed class ValuesInFilterTests
             await RefusalOfAsync(c => c.Products.Where(p => some.Any(w => p.Title!.Contains(w!)))));
     }
 
+    /// <summary>After a <c>!</c>, an empty list finds every item where it found none, so whoever is told otherwise may get the whole List.</summary>
+    [Fact]
+    public async Task After_a_not_the_opposite_is_said_of_what_an_empty_list_finds()
+    {
+        const string FindsAll = "is null; give an empty list to find every item";
+        string[]? words = null;
+        List<int>? ids = null;
+
+        Assert.Contains(FindsAll, await RefusalOfAsync(c => c.Products.Where(p => !ids!.Contains(p.Id))));
+        Assert.Contains(FindsAll, await RefusalOfAsync(c => c.Products.Where(p => !words!.Any(w => p.Title == w))));
+        Assert.Contains("or give an empty list to find none", await RefusalOfAsync(c => c.Products.Where(p => !words!.All(w => p.Title == w))));
+    }
+
     /// <summary>C# makes a span of an array by itself. Of a text it does only if it is told to, and .NET cannot evaluate a span on its own.</summary>
     [Fact]
     public async Task A_text_that_is_cast_to_a_span_is_refused_as_any_other_that_is_asked_for_a_part_of_a_column()

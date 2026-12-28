@@ -134,15 +134,27 @@ public sealed class RefusalTests
     {
         var (gateway, context) = Sales();
         await using var _ = context;
-        List<int>? noIds = null;
 
         await AssertRefusedAsync(gateway, context.Shipments.Where(s => s.OrdersIds!.Count > 0), "with s.OrdersIds!.Any()");
         await AssertRefusedAsync(gateway, context.Shipments.Where(s => s.OrdersIds!.Count() == 0), "with s.OrdersIds!.Any()");
         await AssertRefusedAsync(gateway, context.Shipments.Where(s => s.Orders!.Count > 0), "with Orders.Any()");
-        await AssertRefusedAsync(gateway, context.Shipments.Where(s => s.OrdersIds!.Any(id => noIds!.Contains(id))), "the list noIds is null");
-        await AssertRefusedAsync(gateway, context.Shipments.Where(s => noIds!.Any(id => s.OrdersIds!.Contains(id))), "the list noIds is null");
 
         await context.Shipments.Where(s => s.OrdersIds!.Any()).ToQueryPlanAsync();
+    }
+
+    [Fact]
+    public async Task Of_a_list_of_ids_that_is_null_it_is_said_what_an_empty_one_finds()
+    {
+        const string FindsAll = "the list noIds is null; give an empty list to find every item";
+        const string FindsNone = "the list noIds is null; write noIds == null || ... where that is to find every item, or give an empty list to find none";
+        var (gateway, context) = Sales();
+        await using var _ = context;
+        List<int>? noIds = null;
+
+        await AssertRefusedAsync(gateway, context.Shipments.Where(s => s.OrdersIds!.Any(id => noIds!.Contains(id))), FindsNone);
+        await AssertRefusedAsync(gateway, context.Shipments.Where(s => noIds!.Any(id => s.OrdersIds!.Contains(id))), FindsNone);
+        await AssertRefusedAsync(gateway, context.Shipments.Where(s => !s.OrdersIds!.Any(id => noIds!.Contains(id))), FindsAll);
+        await AssertRefusedAsync(gateway, context.Shipments.Where(s => !noIds!.Any(id => s.OrdersIds!.Contains(id))), FindsAll);
     }
 
     /// <summary>Only the List tells that a column is a choice, which no Server Join filters on, so the Lists are read first, but no items.</summary>

@@ -305,7 +305,7 @@ internal sealed partial class PredicateTranslator
 
         if (SeveralIn(any.Source) is { } column)
         {
-            return ValuesFor(one, condition.Body) is { } values
+            return ValuesFor(one, condition.Body, isAllFoundByNone: negate) is { } values
                 ? Holds(column, values, negate)
                 : throw Untranslatable(call,
                     $"column '{column.ColumnName}' holds several values, and SharePoint can only be asked whether it holds one of some, " +
@@ -316,7 +316,7 @@ internal sealed partial class PredicateTranslator
             && ContainsIn(held) is { } contains
             && StripConversions(contains.Item) == one
             && SeveralIn(contains.Source) is { } asked
-            && KnownValues(any.Source) is { } known
+            && KnownValues(any.Source, isAllFoundByNone: negate) is { } known
                 ? Holds(asked, known, negate)
                 : null;
     }
@@ -329,15 +329,15 @@ internal sealed partial class PredicateTranslator
         ColumnOf(expression) is { HoldsSeveral: true, Kind: not ValueKind.Presence } column ? column : null;
 
     /// <summary>The values that a condition asks one value of a column to be one of; <c>null</c> if it asks for anything else.</summary>
-    private IReadOnlyList<object>? ValuesFor(ParameterExpression one, Expression condition) =>
+    private IReadOnlyList<object>? ValuesFor(ParameterExpression one, Expression condition, bool isAllFoundByNone) =>
         condition switch
         {
-            BinaryExpression chain when JoinOf(chain) == ExpressionType.OrElse => InAny(PartsOf(chain), part => ValuesFor(one, part)),
+            BinaryExpression chain when JoinOf(chain) == ExpressionType.OrElse => InAny(PartsOf(chain), part => ValuesFor(one, part, isAllFoundByNone)),
             BinaryExpression { NodeType: ExpressionType.Equal } equal when ByRulesOfAType(equal) is { } refused && refused.Compared == one =>
                 throw Untranslatable(equal, refused.Reason),
             BinaryExpression { NodeType: ExpressionType.Equal } equal when StripConversions(equal.Left) == one => KnownValue(equal.Right),
             BinaryExpression { NodeType: ExpressionType.Equal } equal when StripConversions(equal.Right) == one => KnownValue(equal.Left),
-            MethodCallExpression call when ContainsIn(call) is { } contains && StripConversions(contains.Item) == one => KnownValues(contains.Source),
+            MethodCallExpression call when ContainsIn(call) is { } contains && StripConversions(contains.Item) == one => KnownValues(contains.Source, isAllFoundByNone),
             _ => null,
         };
 
@@ -353,14 +353,14 @@ internal sealed partial class PredicateTranslator
     }
 
     /// <summary>The different values, but for <c>null</c>, of a collection known before the query runs; <c>null</c> for any other expression.</summary>
-    private IReadOnlyList<object>? KnownValues(Expression expression) =>
-        KnownCollection(expression) is { } values ? [.. values.OfType<object>().Distinct()] : null;
+    private IReadOnlyList<object>? KnownValues(Expression expression, bool isAllFoundByNone) =>
+        KnownCollection(expression, isAllFoundByNone) is { } values ? [.. values.OfType<object>().Distinct()] : null;
 
     /// <summary>A collection known before the query runs; <c>null</c> for any other expression.</summary>
     /// <param name="expression">The expression.</param>
-    /// <param name="isAllFoundByNone">Whether an empty collection finds every item, as it does with <c>All</c>, or none.</param>
+    /// <param name="isAllFoundByNone">Whether an empty collection finds every item, as it does with <c>All</c>, or after a <c>!</c>, or none.</param>
     /// <exception cref="NotSupportedException">It is <c>null</c> itself. What is meant by that, only the application knows.</exception>
-    private IEnumerable? KnownCollection(Expression expression, bool isAllFoundByNone = false)
+    private IEnumerable? KnownCollection(Expression expression, bool isAllFoundByNone)
     {
         if (!TryEvaluate(expression, out var collection))
         {
@@ -410,7 +410,7 @@ internal sealed partial class PredicateTranslator
     /// <summary><c>ids.Contains(t.Id)</c>: whether a column holds one of the values known before the query runs. <c>null</c> for any other call.</summary>
     private Filter? OneOf(MethodCallExpression call, (Expression Source, Expression Item) contains, bool negate)
     {
-        if (KnownCollection(contains.Source) is not { } values)
+        if (KnownCollection(contains.Source, isAllFoundByNone: negate) is not { } values)
         {
             return null;
         }
