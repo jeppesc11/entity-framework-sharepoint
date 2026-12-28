@@ -36,6 +36,9 @@ internal static class Application
             public string? ProductNumber { get; set; } // Never written: see HasReadOnlyColumn.
             public int? Version { get; set; }
             public List<string>? Tags { get; set; }
+            public HyperlinkValue? Link { get; set; }
+            public TermValue? Category { get; set; }
+            public List<LookupItemValue>? Carriers { get; set; }
             public DateTime? Created { get; set; }
             public DateTime? Modified { get; set; }
             public IFieldUserValue? Author { get; set; }

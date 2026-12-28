@@ -184,7 +184,7 @@ internal sealed class FunctionWalk
 
         LookAt(reference.Arguments);
         var items = ValueOf(instance).OfType<Value.Items>().ToList();
-        if (LibraryTypes.CanBeColumn(reference.Property))
+        if (_library.CanBeColumn(reference.Property))
         {
             _known = _known.Union(items
                 .Where(item => HoldingTypes.HasProperty(item.Read.Entity, reference.Property, _compilation))

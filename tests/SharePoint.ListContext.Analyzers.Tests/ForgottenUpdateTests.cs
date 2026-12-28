@@ -170,6 +170,10 @@ public sealed class ForgottenUpdateTests
     [InlineData("order.CustomerId = (await context.Customers.FirstAsync(c => c.City == \"Aarhus\")).Id;", "Order.CustomerId")]
     [InlineData("order.Title = order.Title!.Trim();", "Order.Title")]
     [InlineData("order.Title = order.Stage = next;", "Order.Title")]
+    [InlineData("order.Link = new HyperlinkValue(\"https://contoso.com\");", "Order.Link")]
+    [InlineData("order.Link = order.Link! with { Description = next };", "Order.Link")]
+    [InlineData("order.Category = null;", "Order.Category")]
+    [InlineData("order.Carriers = [new LookupItemValue(5)];", "Order.Carriers")]
     public async Task Every_form_of_assignment_is_a_change(string change, string property)
     {
         var warnings = await Application.WarningsInAsync($"""
