@@ -55,15 +55,19 @@ internal interface ISharePointGateway
     /// Whether to read the schema as it is in SharePoint now, never one the connection has kept: it may have loaded the List
     /// before its schema changed, for this List Context or for one before it. Otherwise one that it loaded in the last minutes will do.
     /// </param>
+    /// <param name="kept">
+    /// The schema that List Contexts have gone by until now, if any. If the List has the same now, others can go on with what they have loaded of it
+    /// (<see cref="ListSchema.KnownSince"/>). If it does not, or there is none to tell, nobody is handed a connection from before.
+    /// </param>
     /// <param name="cancellationToken">Cancels the load before it is sent.</param>
     /// <returns>The schema; <c>null</c> if the Site gives no List with that id any more, or not to whoever is signed in.</returns>
-    Task<ListSchema?> LoadSchemaAsync(Uri site, ResolvedList list, bool again, CancellationToken cancellationToken);
+    Task<ListSchema?> LoadSchemaAsync(Uri site, ResolvedList list, bool again, ListSchema? kept, CancellationToken cancellationToken);
 
     /// <summary>
     /// The schema that <see cref="LoadSchemaAsync"/> would give without a request, if not asked to read it again: the connection has loaded the List in the last minutes. <c>null</c> if it would
     /// send one. It may be asked for while a request is under way.
     /// </summary>
-    ListSchema? FindSchemaAtHand(Uri site, ResolvedList list);
+    ListSchema? FindSchemaAtHand(Uri site, ResolvedList list, ListSchema? kept);
 
     /// <summary>
     /// The ids of users on a Site, in the order of their names, adding those the Site does not know yet; <c>null</c> for one
@@ -234,6 +238,19 @@ internal sealed record ListSchema(IReadOnlyList<ColumnSchema> Columns)
     public IReadOnlyList<ContentTypeSchema> ContentTypes { get; init; } = [];
 
     /// <summary>
+    /// Since when the List is known to have these columns and content types: right before they were first read so. What a connection loaded of the List before that may have others
+    /// (<see cref="CamlQueryRequest.ColumnsSince"/>).
+    /// </summary>
+    public DateTimeOffset KnownSince { get; init; }
+
+    /// <summary>Whether another schema has the same columns and content types, however many items the List had at the time.</summary>
+    public bool HasSameColumnsAs(ListSchema other) =>
+        Columns.Count == other.Columns.Count && Columns.Zip(other.Columns).All(pair => IsSame(pair.First, pair.Second)) && ContentTypes.SequenceEqual(other.ContentTypes);
+
+    private static bool IsSame(ColumnSchema one, ColumnSchema other) =>
+        one with { Choices = null } == other with { Choices = null } && (one.Choices ?? []).SequenceEqual(other.Choices ?? []);
+
+    /// <summary>
     /// Whether an item of the List can be given the content type with this id: one of the List's own, or the one of the Site
     /// that one of the List's was made from, whose id the List's starts with. Any other id SharePoint takes for the List's
     /// default content type, without an error (verified on a tenant).
@@ -249,12 +266,23 @@ internal sealed record ListSchema(IReadOnlyList<ColumnSchema> Columns)
 /// <summary>A content type of a List: its id there, e.g. <c>0x0100…</c>, and its name.</summary>
 internal sealed record ContentTypeSchema(string Id, string Name);
 
+/// <summary>A request for a page of the items that a CAML view finds.</summary>
+/// <param name="Site">The Site.</param>
+/// <param name="ListId">The List.</param>
+/// <param name="ViewXml">The view.</param>
+/// <param name="PagingInfo">Where the page begins, as the one before it gave it; <c>null</c> for the first.</param>
+/// <param name="AllowIncrementalResults">Whether SharePoint may answer in parts, as a List past the list view threshold takes.</param>
+/// <param name="ColumnsSince">
+/// The <see cref="ListSchema.KnownSince"/> of the schema that the query was planned by. PnP.Core reads the items by the columns of the List as the connection has loaded it, and one that was
+/// open before then has the columns from before.
+/// </param>
 internal sealed record CamlQueryRequest(
     Uri Site,
     Guid ListId,
     string ViewXml,
     string? PagingInfo,
-    bool AllowIncrementalResults);
+    bool AllowIncrementalResults,
+    DateTimeOffset ColumnsSince);
 
 /// <summary>One list item: its id, and its column values as PnP.Core-typed values keyed by internal name.</summary>
 internal sealed record SharePointRow(int Id, IReadOnlyDictionary<string, object?> Values)

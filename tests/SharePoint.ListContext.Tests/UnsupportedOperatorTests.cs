@@ -66,7 +66,14 @@ public sealed class UnsupportedOperatorTests
                 ("Include(o => o.Customer)", ["orders.Join(context.Customers, o => o.CustomerId, c => c.Id, (o, c) => new { o.Id, c.City })",
                     "orders.Join(context.Customers, o => o.Stage, c => c.City, (o, c) => o, StringComparer.Ordinal)",
                     "await orders.Join(new[] { 1, 2 }, o => o.Id, id => id, (o, id) => o).ToListAsync()",
-                    "from o in orders join c in context.Customers on o.CustomerId equals c.Id select new { o.Id, c.City }"]),
+                    "from o in orders join c in context.Customers on o.CustomerId equals c.Id select new { o.Id, c.City }",
+                    "await orders.LeftJoin(context.Customers, o => o.CustomerId, c => (int?)c.Id, (o, c) => new { o.Stage, c!.City }).ToListAsync()",
+                    "orders.LeftJoin(context.Customers, o => o.Stage, c => c.City, (o, c) => o, StringComparer.Ordinal)",
+                    "await orders.RightJoin(context.Customers, o => o.CustomerId, c => (int?)c.Id, (o, c) => new { o!.Stage, c.City }).ToListAsync()",
+                    "orders.RightJoin(context.Customers, o => o.Stage, c => c.City, (o, c) => c, StringComparer.Ordinal)",
+                    "await orders.GroupJoin(context.Customers, o => o.CustomerId, c => (int?)c.Id, (o, all) => new { o.Stage, Count = all.Count() }).ToListAsync()",
+                    "orders.GroupJoin(context.Customers, o => o.Stage, c => c.City, (o, all) => o, StringComparer.Ordinal)",
+                    "from o in orders join c in context.Customers on o.CustomerId equals c.Id into all from c in all.DefaultIfEmpty() select new { o.Id, c.City }"]),
                 ("Distinct(", ["orders.Distinct()", "orders.Distinct(EqualityComparer<Order>.Default)", "await orders.Select(o => o.Stage).Distinct().ToListAsync()"]),
                 ("Nothing is tracked", ["orders.AsNoTracking()", "await context.Orders.AsNoTracking().Where(o => o.Id > 1).ToListAsync()",
                     "orders.AsNoTrackingWithIdentityResolution()"]),
@@ -169,6 +176,69 @@ public sealed class UnsupportedOperatorTests
         }
     }
 
+    /// <summary>The guides give an application what to write instead, which it may well have as a method of its own, under the name that it knows from Entity Framework.</summary>
+    [Theory]
+    [InlineData("await orders.CountAsync()")]
+    [InlineData("await orders.CountAsync(token)")]
+    [InlineData("await context.Orders.CountAsync(cancellationToken: token)")]
+    [InlineData("await orders.Where(o => o.Total > 1).CountAsync(o => o.Id > 5, token)")]
+    [InlineData("await orders.Select(o => o.Stage).ToHashSetAsync()")]
+    [InlineData("await orders.MaxAsync(o => o.Total, token)")]
+    public void A_method_of_the_applications_own_wins_over_the_error(string call)
+    {
+        const string Own = """
+            using System;
+            using System.Collections.Generic;
+            using System.Linq;
+            using System.Linq.Expressions;
+            using System.Threading;
+            using System.Threading.Tasks;
+            using SharePoint.Lists;
+
+            namespace Contoso.Helpers;
+
+            public static class Own
+            {
+                public static async Task<int> CountAsync<T>(this IListQueryable<T> query, CancellationToken cancellationToken = default) =>
+                    (await query.ToListAsync(cancellationToken)).Count;
+
+                public static Task<int> CountAsync<T>(this IListQueryable<T> query, Expression<Func<T, bool>> predicate, CancellationToken cancellationToken = default) =>
+                    query.Where(predicate).CountAsync(cancellationToken);
+
+                public static async Task<HashSet<T>> ToHashSetAsync<T>(this IListQueryable<T> query, CancellationToken cancellationToken = default) =>
+                    (await query.ToListAsync(cancellationToken)).ToHashSet();
+
+                public static async Task<TResult?> MaxAsync<T, TResult>(this IListQueryable<T> query, Expression<Func<T, TResult>> selector, CancellationToken cancellationToken = default) =>
+                    (await query.Select(selector).ToListAsync(cancellationToken)).Max();
+            }
+            """;
+
+        foreach (var usings in Usings)
+        {
+            Assert.Empty(ErrorsOf($"using Contoso.Helpers; {usings}", $"var result = {call};", Own));
+        }
+    }
+
+    /// <summary>The library's fits a query better than one that takes any <see cref="IQueryable{T}"/>. That is why it is there, and the guide says it.</summary>
+    [Fact]
+    public void A_method_of_the_applications_own_that_takes_an_IQueryable_does_not()
+    {
+        const string Own = """
+            using System.Linq;
+            using System.Threading.Tasks;
+            using SharePoint.Lists;
+
+            namespace Contoso.Helpers;
+
+            public static class Own
+            {
+                public static async Task<int> CountAsync<T>(this IQueryable<T> query) => (await query.AsListQueryable().ToListAsync()).Count;
+            }
+            """;
+
+        Assert.Equal("CS0619", Assert.Single(ErrorsOf("using Contoso.Helpers;", "var result = await orders.CountAsync();", Own)).Id);
+    }
+
     /// <summary>Which of the errors it is depends on the version of the compiler: that of .NET SDK 10.0.404 gives CS0411. With Entity Framework Core, its ToListAsync is taken, which throws when it runs.</summary>
     [Fact]
     public void After_an_operator_that_is_not_common_ToListAsync_does_not_compile()
@@ -204,6 +274,11 @@ public sealed class UnsupportedOperatorTests
         { "Where(o => o.Id > lastId)", q => q.OrderBy(r => r.Id).Skip(50).Take(50) },
         { "GroupBy(", q => q.GroupBy(r => r.Budget) },
         { "Include(o => o.Customer)", q => q.Join(q, r => r.Id, r => r.Budget, (r, _) => r) },
+        { "Include(o => o.Customer)", q => q.GroupJoin(q, r => r.Id, r => r.Budget, (r, _) => r) },
+#if NET10_0_OR_GREATER
+        { "Include(o => o.Customer)", q => q.LeftJoin(q, r => r.Id, r => r.Budget, (r, _) => r) },
+        { "Include(o => o.Customer)", q => q.RightJoin(q, r => r.Id, r => r.Budget, (_, r) => r) },
+#endif
         { "Distinct(", q => q.Select(r => r.Title).Distinct() },
     };
 
@@ -269,7 +344,7 @@ public sealed class UnsupportedOperatorTests
         : call.Contains(".Load", StringComparison.Ordinal) || call.Contains(".ForEach", StringComparison.Ordinal) ? call
         : $"var result = {call}";
 
-    private static IReadOnlyList<Diagnostic> ErrorsOf(string usings, string statements)
+    private static IReadOnlyList<Diagnostic> ErrorsOf(string usings, string statements, params string[] otherFiles)
     {
         var code = $$"""
             using System;
@@ -316,7 +391,7 @@ public sealed class UnsupportedOperatorTests
             """;
         var parse = new CSharpParseOptions(Environment.Version.Major == 8 ? LanguageVersion.CSharp12 : LanguageVersion.Latest);
         var options = new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable);
-        return CSharpCompilation.Create("Application", [CSharpSyntaxTree.ParseText(code, parse)], References, options)
+        return CSharpCompilation.Create("Application", [.. otherFiles.Prepend(code).Select(file => CSharpSyntaxTree.ParseText(file, parse))], References, options)
             .GetDiagnostics()
             .Where(problem => problem.Severity == DiagnosticSeverity.Error)
             .ToList();

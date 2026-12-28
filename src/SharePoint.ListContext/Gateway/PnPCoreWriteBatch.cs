@@ -60,11 +60,12 @@ internal static class PnPCoreWriteBatch
     private static async Task<IReadOnlyList<WriteResponse>> SendOnceAsync(Func<PnPContext> connected, IReadOnlyList<WriteRequest> requests, CancellationToken cancellationToken)
     {
         var batch = await BatchOfAsync(connected, requests).ConfigureAwait(false);
+        using var own = OwnRequestScope.Begin(OwnRequests.ToSend(batch.Requests), cancellationToken);
         using var write = WriteScope.Begin(batch.Requests);
         IReadOnlyList<RestAnswer> answers;
         try
         {
-            answers = await batch.SendAsync().ConfigureAwait(false);
+            answers = await own.SaveAsync(batch.Site, batch.SendAsync, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception) when (cancellationToken.IsCancellationRequested && !write.MayHaveBeenCarriedOut)
         {

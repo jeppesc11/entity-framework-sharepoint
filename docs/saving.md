@@ -362,7 +362,7 @@ tried with which status. Read the item then, and answer `409 Conflict` if it is 
 Every asynchronous method takes a `CancellationToken`. [A query ends at once](querying.md#cancelling-a-query) when it is cancelled. A save waits for the batch that is under way, since
 nobody would know otherwise what came of it, and stops before the next: what was sent by then is saved, and a `SaveChangesException` says which. If nothing was sent yet, it
 throws an `OperationCanceledException`, and nothing is saved. A batch that waits since
-[SharePoint throttles your application](querying.md#when-sharepoint-is-busy) is not under way: SharePoint has done nothing of it, so it is not sent any more.
+[SharePoint throttles your application](querying.md#when-sharepoint-is-busy), or for your user to sign in, is not under way: SharePoint has done nothing of it, so it is not sent any more.
 Give each request a context of its own, as a scoped service is: a second save on one context while the first runs is refused.
 
 What an Entity holds of its columns can be returned as JSON, and received, also a hyperlink, a term and what a lookup shows: [Scaffolding](scaffolding.md#as-json) shows how that

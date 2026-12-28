@@ -115,7 +115,8 @@ public sealed class IdleConnectionsTests
         _connections.GiveBack(other);
         _connections.GiveBack(somebodyElses);
 
-        _connections.Forget(Site);
+        _connections.Forget(Site, _clock.GetUtcNow());
+        _connections.Forget(Site, _clock.GetUtcNow() - TimeSpan.FromMinutes(1)); // Somebody who began earlier found the change later, which brings nothing back.
         Assert.True(idle.Connection.IsDisposed);
         Assert.True(somebodyElses.Connection.IsDisposed);
         Assert.False(used.Connection.IsDisposed);

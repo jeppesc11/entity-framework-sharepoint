@@ -53,7 +53,8 @@ internal static class Engagements
     public const string HubUrl = Portal.HubUrl;
     public static readonly string CustomerSiteUrl = Portal.CustomerSiteUrl(1);
 
-    public static (FakeSharePointGateway Gateway, FakeSharePointGateway.FakeList Engagements, FakeSharePointGateway.FakeList Clients, FakeSharePointGateway.FakeList Ledger) Fake()
+    public static (FakeSharePointGateway Gateway, FakeSharePointGateway.FakeList Engagements, FakeSharePointGateway.FakeList Clients, FakeSharePointGateway.FakeList Ledger) Fake(
+        string language = "English")
     {
         var gateway = new FakeSharePointGateway();
         var clients = gateway.AddList(HubUrl, "Lists/Clients")
@@ -67,6 +68,7 @@ internal static class Engagements
             .Column("Title", FieldType.Text)
             .Column("ClientNumber", FieldType.Text)
             .Column("LedgerNumber", FieldType.Number);
+        clients.AreOneText = engagements.AreOneText = SharePointText.In(language).Equals;
         return (gateway, engagements, clients, ledger);
     }
 

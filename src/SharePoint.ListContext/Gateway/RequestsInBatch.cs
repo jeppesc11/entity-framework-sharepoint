@@ -10,13 +10,26 @@ internal static partial class RequestsInBatch
     /// </summary>
     public static MatchCollection In(string batch) => RequestHead().Matches(batch);
 
+    /// <summary>The body of a request, which stays buffered, so it is sent as it was read.</summary>
+    public static async Task<string> BodyOfAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+        request.Content is { } content ? await content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false) : "";
+
+    /// <summary>Whether a request is a batch of nothing but these.</summary>
+    /// <param name="request">The request, as PnP.Core sends it.</param>
+    /// <param name="own">The requests that the library has added to its batch.</param>
+    /// <param name="cancellationToken">Cancels the reading of the body.</param>
+    public static async Task<bool> IsOfAsync(HttpRequestMessage request, IReadOnlyList<RestRequest> own, CancellationToken cancellationToken) =>
+        request.Method == HttpMethod.Post &&
+        request.RequestUri?.AbsolutePath.EndsWith("/$batch", StringComparison.OrdinalIgnoreCase) == true &&
+        AreAllAmong(await BodyOfAsync(request, cancellationToken).ConfigureAwait(false), own);
+
     /// <summary>
     /// Whether a batch holds nothing but requests of the library's own, in their order. PnP.Core makes several batches of one that is too big, so some may be missing. One in which no
     /// request is found counts as the library's: no version of PnP.Core that has been tried writes such a one, and it is safer guarded than not.
     /// </summary>
     /// <param name="batch">The body of the batch.</param>
     /// <param name="own">The requests that the library has added to its batch.</param>
-    public static bool AreAllAmong(string batch, IReadOnlyList<RestRequest> own)
+    private static bool AreAllAmong(string batch, IReadOnlyList<RestRequest> own)
     {
         var next = 0;
         for (var request = RequestHead().Match(batch); request.Success; request = request.NextMatch())

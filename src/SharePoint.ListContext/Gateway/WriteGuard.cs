@@ -14,21 +14,15 @@ namespace SharePoint.Lists.Gateway;
 /// The application's own code runs in the flow too, such as a sign-in, an HTTP handler and a logger, and what it sends over PnP.Core comes by the same handlers. So a request is the
 /// batch only if it says what the batch does (<see cref="IsForAsync"/>).
 /// </remarks>
-internal sealed partial class WriteScope : IDisposable
+internal sealed partial class WriteScope : FlowMark<WriteScope>, IDisposable
 {
-    private static readonly AsyncLocal<WriteScope?> Latest = new();
-
     private readonly long _begun = Stopwatch.GetTimestamp();
     private int _unrefused;
     private (HttpStatusCode? Refusal, string? RequestId) _before;
-    private volatile bool _ended;
 
     private readonly IReadOnlyList<RestRequest> _requests;
 
     private WriteScope(IReadOnlyList<RestRequest> requests) => _requests = requests;
-
-    /// <summary>The write being sent in this async flow, if any.</summary>
-    public static WriteScope? Current => Latest.Value is { _ended: false } write ? write : null;
 
     /// <summary>How long ago sending the batch began, with every attempt and the waits between them.</summary>
     public TimeSpan Elapsed => Stopwatch.GetElapsedTime(_begun);
@@ -62,15 +56,17 @@ internal sealed partial class WriteScope : IDisposable
 
     /// <summary>Marks the rest of the calling async flow as sending a write batch.</summary>
     /// <param name="requests">The requests of the batch as PnP.Core was given them, in their order.</param>
-    public static WriteScope Begin(IReadOnlyList<RestRequest> requests) => Latest.Value = new WriteScope(requests);
+    public static WriteScope Begin(IReadOnlyList<RestRequest> requests)
+    {
+        var write = new WriteScope(requests);
+        write.Mark();
+        return write;
+    }
 
     /// <summary>
     /// Whether a request in this flow is the batch, and not one of the application's. The object says nothing of that: PnP.Core makes it, and an HTTP handler may send a copy.
     /// </summary>
-    public async Task<bool> IsForAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
-        request.Method == HttpMethod.Post &&
-        request.RequestUri?.AbsolutePath.EndsWith("/$batch", StringComparison.OrdinalIgnoreCase) == true &&
-        RequestsInBatch.AreAllAmong(await BodyOfAsync(request, cancellationToken).ConfigureAwait(false), _requests);
+    public Task<bool> IsForAsync(HttpRequestMessage request, CancellationToken cancellationToken) => RequestsInBatch.IsOfAsync(request, _requests, cancellationToken);
 
     /// <summary>An attempt is about to leave.</summary>
     /// <exception cref="WriteOutcomeUnknownException">The batch was sent before and not refused: it must not be resent.</exception>
@@ -84,7 +80,7 @@ internal sealed partial class WriteScope : IDisposable
                 "SharePoint carried it out is unknown, and it is not resent.");
         }
 
-        if (_requests.Any(sent => VersionsSent.IsVersion(sent.IfMatch)) && !VersionsSent.AreIn(await BodyOfAsync(request, cancellationToken).ConfigureAwait(false), _requests))
+        if (_requests.Any(sent => VersionsSent.IsVersion(sent.IfMatch)) && !VersionsSent.AreIn(await RequestsInBatch.BodyOfAsync(request, cancellationToken).ConfigureAwait(false), _requests))
         {
             IsHeldBack = true;
             throw VersionsSent.Missing(request.RequestUri);
@@ -96,10 +92,6 @@ internal sealed partial class WriteScope : IDisposable
         RequestId = null;
         _unrefused++;
     }
-
-    /// <summary>The body, which stays buffered, so it is sent as it was read.</summary>
-    private static async Task<string> BodyOfAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
-        request.Content is { } content ? await content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false) : "";
 
     /// <summary>SharePoint refused the attempt before doing anything: it may be resent.</summary>
     internal void Refused(HttpStatusCode status)
@@ -137,11 +129,7 @@ internal sealed partial class WriteScope : IDisposable
     [GeneratedRegex(@"^--\S+--\s*\z", RegexOptions.Multiline | RegexOptions.CultureInvariant)]
     private static partial Regex LastLine();
 
-    /// <summary>
-    /// Ends it wherever it has flowed to, and not only here, as <see cref="OwnRequestScope.Dispose"/> does. Otherwise, what the application starts in the meantime would have its own requests
-    /// taken for the batch being sent again, and refused, for as long as it goes on.
-    /// </summary>
-    public void Dispose() => _ended = true;
+    public void Dispose() => End();
 }
 
 /// <summary>

@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Xml.Linq;
 using Microsoft.Extensions.Logging;
+using SharePoint.Lists.Tests.RandomQueries;
 using static SharePoint.Lists.Tests.Engagements;
 
 namespace SharePoint.Lists.Tests;
@@ -139,43 +140,265 @@ public sealed class InMemoryJoinTests
         Assert.Contains("Engagement.Client", error.Message);
     }
 
-    /// <summary>Two ways to write what SharePoint takes for one text, as <c>StatementTests</c> hold on a tenant.</summary>
-    public static TheoryData<string, string> OneKeyWrittenInTwoWays => new()
+    /// <summary>Two ways to write what a Site in a language takes for one text, as <c>TextKeyTests</c> hold on a tenant.</summary>
+    public static TheoryData<string, string, string> OneKeyWrittenInTwoWays
     {
-        { "c-100", "C-100" },
-        { "C-100 ", "C-100" },
-        { "C-100", "C-100  " },
-        { "c-100 ", "C-100" },
-        { "Kærby", "Kaerby" },
-        { "Kaerby", "KÆRBY" },
-        { "Straße 1", "STRASSE 1" },
-        { "STRASSE 1", "Straße 1" },
-    };
+        get
+        {
+            var data = new TheoryData<string, string, string>();
+            foreach (var language in new[] { "English", "Danish" })
+            {
+                data.Add(language, "c-100", "C-100");
+                data.Add(language, "C-100 ", "C-100");
+                data.Add(language, "C-100", "C-100  ");
+                data.Add(language, "c-100 ", "C-100");
+                data.Add(language, "Straße 1", "STRASSE 1");
+                data.Add(language, "STRASSE 1", "Straße 1");
+                data.Add(language, "Cœur 7", "Coeur 7");
+                data.Add(language, "COEUR 7", "Cœur 7");
+                data.Add(language, "ﬁn 7", "fin 7");
+                data.Add(language, "ĳs 7", "IJS 7");
+                data.Add(language, "Σ 7", "ς 7");
+                data.Add(language, "K\u00E1 7", "Ka\u0301 7");
+            }
+
+            data.Add("English", "Kærby", "Kaerby");
+            data.Add("English", "Kaerby", "KÆRBY");
+            data.Add("Danish", "H²O", "H2O");
+            data.Add("Danish", "２", "2");
+            return data;
+        }
+    }
 
     [Theory]
     [MemberData(nameof(OneKeyWrittenInTwoWays))]
-    public async Task The_item_that_SharePoint_finds_by_a_text_key_is_the_one_the_navigation_holds(string referencing, string referenced)
+    public async Task The_item_that_SharePoint_finds_by_a_text_key_is_the_one_the_navigation_holds(string language, string referencing, string referenced)
     {
-        var (gateway, engagements, clients, _) = Fake();
+        var (gateway, engagements, clients, _) = Fake(language);
         engagements.Row(1, ("Title", "E1"), ("ClientNumber", referencing), ("LedgerNumber", null));
         clients.Row(70, ("Title", "Contoso"), ("ClientNumber", referenced), ("Revenue", 1250.5d));
         await using var context = Context(gateway);
 
         var engagement = Assert.Single(await context.Engagements.Where(e => e.Client!.Title == "Contoso").Include(e => e.Client).ToListAsync());
+        var before = gateway.CamlRequests.Count();
         var selected = Assert.Single(await context.Engagements.Select(e => new { e.Client!.Title, e.Client.Revenue }).ToListAsync());
 
         Assert.Equal((referencing, 70, referenced), (engagement.ClientNumber, engagement.Client?.Id, engagement.Client?.ClientNumber));
         Assert.Equal(("Contoso", 1250.5d), (selected.Title, selected.Revenue));
+        Assert.Equal(2, gateway.CamlRequests.Count() - before);
     }
 
-    /// <summary>Nobody knows all that SharePoint takes for one text. That it does so with œ and oe has not been tried.</summary>
+    [Theory]
+    [MemberData(nameof(OneKeyWrittenInTwoWays))]
+    public async Task Both_ways_to_write_a_key_lead_to_the_one_item_of_it_on_one_page_or_on_two(string language, string one, string other)
+    {
+        var (gateway, engagements, clients, _) = Fake(language);
+        engagements
+            .Row(1, ("Title", "E1"), ("ClientNumber", one), ("LedgerNumber", null))
+            .Row(2, ("Title", "E2"), ("ClientNumber", other), ("LedgerNumber", null));
+        clients.Row(70, ("Title", "Contoso"), ("ClientNumber", other), ("Revenue", null));
+        await using var context = Context(gateway);
+        var query = context.Engagements.Include(e => e.Client);
+
+        var together = await query.ToListAsync();
+        engagements.PageSize = 1;
+        var apart = await query.ToListAsync();
+
+        Assert.All([together, apart], result =>
+        {
+            Assert.Equal([70, 70], result.Select(e => e.Client?.Id));
+            Assert.Same(result[0].Client, result[1].Client);
+        });
+    }
+
+    /// <summary>What nobody would call one key is told apart by SharePoint too, or by some Sites. The library does not decide it: it asks for the one key alone.</summary>
+    [Theory]
+    [InlineData("Danish", "Kærby", "Kaerby")]
+    [InlineData("Danish", "Kaerby", "Kærby")]
+    [InlineData("English", "H²O", "H2O")]
+    [InlineData("English", "①", "1")]
+    [InlineData("Danish", "①", "1")]
+    public async Task A_key_that_the_Site_tells_from_the_items_own_leads_to_none(string language, string one, string other)
+    {
+        var (gateway, engagements, clients, _) = Fake(language);
+        engagements
+            .Row(1, ("Title", "E1"), ("ClientNumber", one), ("LedgerNumber", null))
+            .Row(2, ("Title", "E2"), ("ClientNumber", other), ("LedgerNumber", null));
+        clients.Row(70, ("Title", "Contoso"), ("ClientNumber", other), ("Revenue", null));
+        await using var context = Context(gateway);
+        var query = context.Engagements.Include(e => e.Client);
+
+        var together = await query.ToListAsync();
+        engagements.PageSize = 1;
+        var apart = await query.ToListAsync();
+
+        Assert.Equal([null, 70], together.Select(e => e.Client?.Id));
+        Assert.Equal([null, 70], apart.Select(e => e.Client?.Id));
+    }
+
+    /// <summary>SharePoint does not say by which key it found an item, so it is asked once more, for as little as can be.</summary>
+    [Fact]
+    public async Task One_more_request_is_sent_only_for_a_key_that_may_be_another_ones_item()
+    {
+        var (gateway, engagements, clients, _) = Fake();
+        engagements
+            .Row(1, ("Title", "E1"), ("ClientNumber", "Cœur 7"), ("LedgerNumber", null))
+            .Row(2, ("Title", "E2"), ("ClientNumber", "Coeur 7"), ("LedgerNumber", null))
+            .Row(3, ("Title", "E3"), ("ClientNumber", "C-100"), ("LedgerNumber", null))
+            .Row(4, ("Title", "E4"), ("ClientNumber", "C-999"), ("LedgerNumber", null))
+            .Row(5, ("Title", "E5"), ("ClientNumber", "Straße 9"), ("LedgerNumber", null))
+            .Row(6, ("Title", "E6"), ("ClientNumber", "Strasse 9"), ("LedgerNumber", null))
+            .Row(7, ("Title", "E7"), ("ClientNumber", "Kærby"), ("LedgerNumber", null))
+            .Row(8, ("Title", "E8"), ("ClientNumber", "Kaerby"), ("LedgerNumber", null));
+        clients
+            .Row(70, ("Title", "Contoso"), ("ClientNumber", "Coeur 7"), ("Revenue", null))
+            .Row(80, ("Title", "Fabrikam"), ("ClientNumber", "C-100"), ("Revenue", null))
+            .Row(90, ("Title", "Tailspin"), ("ClientNumber", "Kærby"), ("Revenue", null));
+        await using var context = Context(gateway);
+
+        var result = await context.Engagements.Include(e => e.Client).ToListAsync();
+
+        Assert.Equal([70, 70, 80, null, null, null, 90, 90], result.Select(e => e.Client?.Id));
+        Assert.Equal(
+            [["Cœur 7", "Coeur 7", "C-100", "C-999", "Straße 9", "Strasse 9", "Kærby", "Kaerby"], ["Cœur 7", "Kaerby"]],
+            gateway.CamlRequests.Where(r => r.ListId == clients.Id).Select(r => KeysIn(r.ViewXml, "Text")));
+    }
+
+    /// <summary>In one request, it could not be told which of two keys found the item.</summary>
+    [Fact]
+    public async Task Keys_that_may_be_one_are_each_asked_for_alone()
+    {
+        var (gateway, engagements, clients, _) = Fake("Danish");
+        engagements
+            .Row(1, ("Title", "E1"), ("ClientNumber", "Kaerby 2"), ("LedgerNumber", null))
+            .Row(2, ("Title", "E2"), ("ClientNumber", "Kærby 2"), ("LedgerNumber", null))
+            .Row(3, ("Title", "E3"), ("ClientNumber", "Kaerby ²"), ("LedgerNumber", null));
+        clients.Row(70, ("Title", "Contoso"), ("ClientNumber", "Kaerby 2"), ("Revenue", null));
+        await using var context = Context(gateway);
+
+        var result = await context.Engagements.Include(e => e.Client).ToListAsync();
+
+        Assert.Equal([70, null, 70], result.Select(e => e.Client?.Id));
+        Assert.Equal(4, gateway.CamlRequests.Count());
+    }
+
+    /// <summary>The client was found by the key of the first engagement, which has a client of its own, and not by that of the second.</summary>
+    [Fact]
+    public async Task An_item_is_not_given_to_a_key_that_did_not_find_it()
+    {
+        var (gateway, engagements, clients, _) = Fake("Danish");
+        engagements
+            .Row(1, ("Title", "E1"), ("ClientNumber", "Kaerby 2"), ("LedgerNumber", null))
+            .Row(2, ("Title", "E2"), ("ClientNumber", "Kærby 2"), ("LedgerNumber", null));
+        clients
+            .Row(70, ("Title", "Contoso"), ("ClientNumber", "Kaerby 2"), ("Revenue", null))
+            .Row(71, ("Title", "Fabrikam"), ("ClientNumber", "Kaerby ²"), ("Revenue", null));
+        await using var context = Context(gateway);
+
+        var result = await context.Engagements.Include(e => e.Client).ToListAsync();
+
+        Assert.Equal([70, null], result.Select(e => e.Client?.Id));
+    }
+
+    [Theory]
+    [InlineData("English", "Kærby", "Kaerby")]
+    [InlineData("Danish", "Kærby", "Kaerby")]
+    [InlineData("English", "Straße 1", "STRASSE 1")]
+    [InlineData("Danish", "Straße 1", "STRASSE 1")]
+    public async Task Of_two_items_whose_keys_are_written_otherwise_each_is_that_of_the_key_written_like_its_own(string language, string one, string other)
+    {
+        var (gateway, engagements, clients, _) = Fake(language);
+        engagements
+            .Row(1, ("Title", "E1"), ("ClientNumber", one), ("LedgerNumber", null))
+            .Row(2, ("Title", "E2"), ("ClientNumber", other), ("LedgerNumber", null));
+        clients
+            .Row(70, ("Title", "Contoso"), ("ClientNumber", one), ("Revenue", null))
+            .Row(71, ("Title", "Fabrikam"), ("ClientNumber", other), ("Revenue", null));
+        await using var context = Context(gateway);
+        var query = context.Engagements.Include(e => e.Client);
+
+        var together = await query.ToListAsync();
+        engagements.PageSize = 1;
+        var apart = await query.ToListAsync();
+
+        Assert.Equal([70, 71], together.Select(e => e.Client?.Id));
+        Assert.Equal([70, 71], apart.Select(e => e.Client?.Id));
+        Assert.Equal(2 + 4, gateway.CamlRequests.Count());
+    }
+
+    [Theory]
+    [InlineData("C-100", "C-100", "c-100 ")]
+    [InlineData("Cœur 7", "Coeur 7", "COEUR 7 ")]
+    [InlineData("œﬁ", "oefi", "œfi")]
+    public async Task Two_items_that_one_key_leads_to_alike_fail_the_query(string key, string one, string other)
+    {
+        var (gateway, engagements, clients, _) = Fake();
+        engagements.Row(1, ("Title", "E1"), ("ClientNumber", key), ("LedgerNumber", null));
+        clients
+            .Row(70, ("Title", "Contoso"), ("ClientNumber", one), ("Revenue", null))
+            .Row(71, ("Title", "Contoso (copy)"), ("ClientNumber", other), ("Revenue", null));
+        await using var context = Context(gateway);
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.Engagements.Include(e => e.Client).ToListAsync());
+
+        Assert.Contains("items 70 and 71", error.Message);
+        Assert.Contains("differ only in case or in spaces at the end are one key", error.Message);
+        Assert.DoesNotContain(one, error.ToString());
+    }
+
+    /// <summary>Random keys that are written much alike, held against what one key at a time leads to.</summary>
+    [Theory]
+    [InlineData("English")]
+    [InlineData("Danish")]
+    public async Task However_keys_are_written_each_leads_where_it_does_alone(string language)
+    {
+        string[] parts = ["æ", "ae", "AE", "œ", "oe", "2", "²", "ﬁ", "fi", "ß", "ss", "ς", "Σ"];
+        var compares = SharePointText.In(language);
+        var failed = 0;
+        for (var seed = 0; seed < 500; seed++)
+        {
+            var random = new Random(seed);
+            var (gateway, engagements, clients, _) = Fake(language);
+            var referencing = Enumerable.Range(0, 6).Select(_ => Key()).ToList();
+            var referenced = Enumerable.Range(0, random.Next(1, 5)).Select(_ => Key()).ToList();
+            referencing.ForEach(key => engagements.Row(engagements.Rows.Count + 1, ("Title", "E"), ("ClientNumber", key), ("LedgerNumber", null)));
+            referenced.ForEach(key => clients.Row(clients.Rows.Count + 1, ("Title", "C"), ("ClientNumber", key), ("Revenue", null)));
+            engagements.PageSize = random.Next(1, 7);
+            clients.PageSize = random.Next(1, 5);
+            await using var context = Context(gateway);
+            var query = context.Engagements.Include(e => e.Client);
+
+            var expected = referencing.Select(ClientsOf).ToList();
+            if (expected.Exists(found => found.Count > 1))
+            {
+                failed++;
+                Assert.Contains("found more than one item with the same key", (await Assert.ThrowsAsync<InvalidOperationException>(() => query.ToListAsync())).Message);
+                continue;
+            }
+
+            Assert.Equal(expected.Select(found => found.Cast<int?>().SingleOrDefault()), (await query.ToListAsync()).Select(e => e.Client?.Id));
+
+            string Key() => random.Pick(parts) + random.Pick(parts) + (random.Next(4) == 0 ? " " : "");
+
+            List<int> ClientsOf(string key)
+            {
+                var ids = Enumerable.Range(1, referenced.Count).ToList();
+                var alike = ids.FindAll(id => string.Equals(referenced[id - 1].TrimEnd(), key.TrimEnd(), StringComparison.OrdinalIgnoreCase));
+                return alike.Count > 0 ? alike : ids.FindAll(id => compares.Equals(referenced[id - 1], key));
+            }
+        }
+
+        Assert.InRange(failed, 1, 250);
+    }
+
+    /// <summary>Nobody knows all that SharePoint takes for one text. Of ø and oe, it has been tried that it does not.</summary>
     [Fact]
     public async Task An_item_that_SharePoint_finds_though_it_fits_none_of_the_keys_asked_for_fails_the_query_naming_it_but_not_its_key()
     {
         var (gateway, engagements, clients, _) = Fake();
-        engagements.Row(1, ("Title", "E1"), ("ClientNumber", "Cœur 7"), ("LedgerNumber", null));
-        clients.Row(70, ("Title", "Contoso"), ("ClientNumber", "Coeur 7"), ("Revenue", null));
-        clients.AreOneText = (one, other) => one.Replace("œ", "oe") == other.Replace("œ", "oe");
+        engagements.Row(1, ("Title", "E1"), ("ClientNumber", "Bølge 7"), ("LedgerNumber", null));
+        clients.Row(70, ("Title", "Contoso"), ("ClientNumber", "Boelge 7"), ("Revenue", null));
+        clients.AreOneText = (one, other) => one.Replace("ø", "oe") == other.Replace("ø", "oe");
         await using var context = Context(gateway);
 
         var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.Engagements.Include(e => e.Client).ToListAsync());
@@ -183,31 +406,7 @@ public sealed class InMemoryJoinTests
         Assert.Contains("Logical Relationship 'Engagement.Client'", error.Message);
         Assert.Contains($"item 70 of List Lists/Clients on Site {new Uri(HubUrl)}", error.Message);
         Assert.Contains("'ClientNumber'", error.Message);
-        Assert.DoesNotContain("ur 7", error.ToString());
-    }
-
-    /// <summary>
-    /// What the guide to scaffolding says to write a key alike for. SharePoint gives the client, but not by which of the keys it found it, and the client's own is
-    /// among them. So the library cannot tell that the other one led there too.
-    /// </summary>
-    [Fact]
-    public async Task A_key_that_SharePoint_alone_takes_for_the_clients_leads_to_none_if_the_page_has_the_clients_own_too()
-    {
-        var (gateway, engagements, clients, _) = Fake();
-        engagements
-            .Row(1, ("Title", "E1"), ("ClientNumber", "Cœur 7"), ("LedgerNumber", null))
-            .Row(2, ("Title", "E2"), ("ClientNumber", "Coeur 7"), ("LedgerNumber", null));
-        clients.Row(70, ("Title", "Contoso"), ("ClientNumber", "Coeur 7"), ("Revenue", null));
-        clients.AreOneText = (one, other) => one.Replace("œ", "oe") == other.Replace("œ", "oe");
-        await using var context = Context(gateway);
-        var query = context.Engagements.Include(e => e.Client);
-
-        var together = await query.ToListAsync();
-        engagements.PageSize = 1;
-        var apart = await Assert.ThrowsAsync<InvalidOperationException>(() => query.ToListAsync());
-
-        Assert.Equal([null, 70], together.Select(e => e.Client?.Id));
-        Assert.Contains("item 70 of List Lists/Clients", apart.Message);
+        Assert.DoesNotContain("lge 7", error.ToString());
     }
 
     [Fact]
@@ -231,30 +430,9 @@ public sealed class InMemoryJoinTests
         Assert.Contains("items 70 and 71", error.Message);
     }
 
-    [Theory]
-    [MemberData(nameof(OneKeyWrittenInTwoWays))]
-    public async Task One_key_leads_to_one_item_however_it_is_written_and_two_items_that_hold_it_fail_the_query(string one, string other)
-    {
-        var (gateway, engagements, clients, _) = Fake();
-        engagements
-            .Row(1, ("Title", "E1"), ("ClientNumber", one), ("LedgerNumber", null))
-            .Row(2, ("Title", "E2"), ("ClientNumber", other), ("LedgerNumber", null));
-        clients.Row(70, ("Title", "Contoso"), ("ClientNumber", other), ("Revenue", null));
-        await using var context = Context(gateway);
-
-        var result = await context.Engagements.Include(e => e.Client).ToListAsync();
-        clients.Row(71, ("Title", "Contoso (copy)"), ("ClientNumber", one), ("Revenue", null));
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.Engagements.Include(e => e.Client).ToListAsync());
-
-        Assert.Equal(70, result[0].Client?.Id);
-        Assert.Same(result[0].Client, result[1].Client);
-        Assert.Contains("items 70 and 71", error.Message);
-        Assert.Contains("differ only in case, spaces at the end, æ for ae and ß for ss are one key", error.Message);
-    }
-
     /// <summary>
-    /// Nobody has tried whether SharePoint takes two ways to write a key for one text everywhere, as in an indexed column or on a Site in another language.
-    /// Where it does not, an engagement whose key is written just like the client's must not lose it because another one writes it differently.
+    /// English and Danish Sites disregard spaces at the end, and nobody has tried the others. Should one not, an engagement whose key is
+    /// written just like the client's must not lose it because another one writes it differently.
     /// </summary>
     [Fact]
     public async Task Each_way_a_key_is_written_is_asked_for_in_case_SharePoint_tells_them_apart()

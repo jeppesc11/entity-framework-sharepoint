@@ -33,15 +33,16 @@ internal static class PnPCoreListResolution
         foreach (var kind in lists.GroupBy(l => l.Kind))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            resolved.AddRange(await ResolveInOneBatchAsync(site, kind.ToList(), properties).ConfigureAwait(false));
+            resolved.AddRange(await ResolveInOneBatchAsync(site, kind.ToList(), properties, cancellationToken).ConfigureAwait(false));
         }
 
         return resolved;
     }
 
     private static async Task<IReadOnlyList<(ResolvedList Resolved, IList List)>> ResolveInOneBatchAsync(
-        PnPContext site, IReadOnlyList<ListIdentity> lists, Expression<Func<IList, object>>[] properties)
+        PnPContext site, IReadOnlyList<ListIdentity> lists, Expression<Func<IList, object>>[] properties, CancellationToken cancellationToken)
     {
+        using var own = OwnRequestScope.Begin(OwnRequests.ToSend(lists.Select(list => RequestFor(site.Uri, list)).ToList()), cancellationToken);
         var batch = site.NewBatch();
         var requested = new List<(ListIdentity Identity, IList List, Guid Request)>(lists.Count);
         foreach (var identity in lists)
@@ -62,7 +63,7 @@ internal static class PnPCoreListResolution
         HashSet<Guid> refused;
         try
         {
-            var results = await site.ExecuteAsync(batch, throwOnError: false).ConfigureAwait(false);
+            var results = await own.AskAsync(site, () => site.ExecuteAsync(batch, throwOnError: false), cancellationToken).ConfigureAwait(false);
             if (results.FirstOrDefault(r => r.Error is not null && !IsOfOneList(r.StatusCode)) is { } failure)
             {
                 throw new InvalidOperationException(
@@ -99,6 +100,12 @@ internal static class PnPCoreListResolution
         InvalidOperationException Unanswered(int count, Exception? readingError = null) =>
             new($"Resolving the Lists of Site {site.Uri} failed: SharePoint's answer about {count} of {lists.Count} Lists is missing: {SharePointAnswerMissingException.Explanation}", readingError);
     }
+
+    /// <summary>The request that PnP.Core sends for a List, up to what it is loaded with.</summary>
+    private static RestRequest RequestFor(Uri site, ListIdentity list) =>
+        new(HttpMethod.Get,
+            list.Kind == ListIdentityKind.Url ? $"_api/web/getlist('{ServerRelativeUrl(site, list.Name)}')" : $"_api/web/lists/getbytitle('{Encoded(list.Name)}')",
+            Json: null, IfMatch: null);
 
     /// <summary>
     /// Whether the status of a request for a List is about that List alone: the Site has none, or whoever is signed in may not see it. Which of the two SharePoint says of a List that a user

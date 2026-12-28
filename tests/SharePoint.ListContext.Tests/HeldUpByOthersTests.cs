@@ -101,6 +101,32 @@ public sealed class HeldUpByOthersTests
         Assert.Empty(sharePoint.Sent);
     }
 
+    /// <summary>Nothing of a save has left while its user signs in, so it can be let go. It must not be sent after that: whoever saves again would add the note twice.</summary>
+    [Fact]
+    public async Task A_save_that_was_cancelled_while_its_user_signed_in_is_sent_by_the_next_save_alone()
+    {
+        var signsIn = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource? isAsked = null;
+        await using var sharePoint = SigningIn(() => isAsked?.TrySetResult() == true ? signsIn.Task : Task.CompletedTask);
+        await using var context = sharePoint.CreateListContext();
+        await context.Notes.ToListAsync();
+        sharePoint.Sent.Clear();
+        context.Notes.Add(new Note { Title = "A" });
+        using var cancellation = new CancellationTokenSource();
+        isAsked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var save = context.SaveChangesAsync(cancellation.Token);
+        await isAsked.Task.WaitAsync(Patience);
+        await cancellation.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => save.WaitAsync(Patience));
+
+        signsIn.SetResult();
+        await Task.Delay(200);
+        Assert.Empty(sharePoint.Sent);
+
+        Assert.Equal(1, await context.SaveChangesAsync().WaitAsync(Patience));
+        Assert.Equal(["_api/$batch"], sharePoint.Sent);
+    }
+
     /// <summary>One provider may sign in each user of an application, as one does that asks <c>IHttpContextAccessor</c> who that is.</summary>
     [Theory]
     [InlineData(false)]

@@ -77,17 +77,15 @@ internal static class PnPContextTemplates
         IPnPContextFactory factory, IAuthenticationProvider? provider, Uri site, PnPCoreMetadataScope scope, CancellationToken nobodyWaits)
     {
         return provider is null
-            ? OpenAsync(() => OpenAsItSignsInAsync(factory, site), nobodyWaits)
+            ? OpenAsync(site, () => OpenAsItSignsInAsync(factory, site), nobodyWaits)
             : Templates.GetValue(scope, _ => new SiteTemplates<PnPContext>(Lifetime, scope.LongestWait, scope.Clock))
-                .CopyAsync(site, provider, gone => OpenAsync(() => factory.CreateAsync(site, provider), gone), template => template.CloneAsync(), nobodyWaits);
+                .CopyAsync(site, provider, gone => OpenAsync(site, () => factory.CreateAsync(site, provider), gone), template => template.CloneAsync(), nobodyWaits);
 
-        static async Task<PnPContext> OpenAsync(Func<Task<PnPContext>> open, CancellationToken nobodyWaits)
+        static async Task<PnPContext> OpenAsync(Uri site, Func<Task<PnPContext>> open, CancellationToken nobodyWaits)
         {
-            nobodyWaits.ThrowIfCancellationRequested();
-
             // Without the token, or the second of its two requests would not be sent once nobody waits for the first.
-            using var own = OwnRequestScope.Begin(CancellationToken.None);
-            return await own.UnlessGivenUpAsync(open(), nobodyWaits).ConfigureAwait(false);
+            using var own = OwnRequestScope.Begin(OwnRequests.ToOpen(site), CancellationToken.None);
+            return await own.AskAsync(null, open, nobodyWaits).ConfigureAwait(false);
         }
     }
 

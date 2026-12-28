@@ -125,8 +125,8 @@ public sealed class ThrottledTests
     }
 
     /// <summary>
-    /// SharePoint tells with an answer how much is left of what it allows the application. When that is little, PnP.Core holds the next requests back by itself, so as not to be
-    /// refused. SharePoint has not been asked anything then, so it is not slow to answer.
+    /// An answer may tell how much is left of what the application may send. When that is little, PnP.Core holds the next requests back by itself, so as not to be
+    /// refused. SharePoint has not been asked anything then, so it is not slow to answer. Microsoft writes that SharePoint Online itself does not tell it.
     /// </summary>
     [Fact]
     public async Task A_query_that_PnP_Core_holds_back_since_the_application_has_used_nearly_all_it_may_throws_that_SharePoint_throttles_too()
@@ -138,6 +138,55 @@ public sealed class ThrottledTests
         var error = await Assert.ThrowsAsync<ThrottledException>(() => context.Notes.ToListAsync());
 
         Assert.Null(error.RetryAfter);
+        Assert.Empty(sharePoint.Sent);
+    }
+
+    /// <summary>The guide to signing in as each user says so. SharePoint has a limit for each user too, but its answer does not say that it was that one.</summary>
+    [Fact]
+    public async Task When_SharePoint_throttles_one_user_the_queries_of_another_wait_too()
+    {
+        await using var sharePoint = TimeLimitTests.WithALimitOf(seconds: 1);
+        var user = "Ann";
+        sharePoint.User = () => user;
+        await using var ann = await TimeLimitTests.OpenAsync(sharePoint);
+        await using var bo = await TimeLimitTests.OpenAsync(sharePoint);
+        sharePoint.Refuses = _ => user == "Ann" ? (HttpStatusCode.TooManyRequests, TimeSpan.FromSeconds(60)) : null;
+        await Assert.ThrowsAsync<ThrottledException>(() => ann.Notes.ToListAsync());
+        sharePoint.Sent.Clear();
+
+        user = "Bo";
+        await Assert.ThrowsAsync<ThrottledException>(() => bo.Notes.ToListAsync());
+
+        Assert.Empty(sharePoint.Sent);
+    }
+
+    /// <summary>
+    /// Such as one that waits for a token or a lock of its own. No host has asked for anything then, and whoever sets a longer limit looks in the wrong place. One that is on
+    /// all clients of the application sits around PnP.Core's retry handler, and one on PnP.Core's client inside it.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_query_that_a_handler_of_the_applications_own_holds_back_throws_a_TimeoutException_that_says_so(bool isAround)
+    {
+        var waits = false;
+        await using var sharePoint = TimeLimitTests.WithALimitOf(seconds: 1, services =>
+        {
+            if (isAround)
+            {
+                services.ConfigureHttpClientDefaults(client => client.AddHttpMessageHandler(() => new WaitsForSomethingElse(() => waits)));
+            }
+            else
+            {
+                services.AddHttpClient(nameof(SharePointRestClient)).AddHttpMessageHandler(() => new WaitsForSomethingElse(() => waits));
+            }
+        });
+        await using var context = await TimeLimitTests.OpenAsync(sharePoint);
+        waits = true;
+
+        var error = await Assert.ThrowsAsync<TimeoutException>(() => context.Notes.ToListAsync());
+
+        Assert.Contains("An HTTP handler that the application has added to PnP.Core's client did not pass it on.", error.Message);
         Assert.Empty(sharePoint.Sent);
     }
 
@@ -216,6 +265,25 @@ public sealed class ThrottledTests
         Assert.Equal("A", Assert.Single(await next.Notes.ToListAsync()).Title);
     }
 
+    /// <summary>The library knows its own requests by what they ask for, which PnP.Core writes in its own way.</summary>
+    [Fact]
+    public async Task Whatever_characters_a_List_or_a_filter_has_its_requests_throw_the_same()
+    {
+        const string odd = "A b's #1 & <æ> \"50%\"?\r\n\t\U0001F600";
+        await using var sharePoint = TimeLimitTests.WithALimitOf(seconds: 100);
+        await using var context = await TimeLimitTests.OpenAsync(sharePoint);
+        var gateway = sharePoint.CreateGateway();
+        using var connection = await gateway.ConnectAsync(HttpSharePoint.Site, CancellationToken.None);
+        sharePoint.Refuses = _ => (HttpStatusCode.TooManyRequests, null);
+
+        ListIdentity[] lists = [ListIdentity.Url(odd.Replace("%", "%25", StringComparison.Ordinal)), ListIdentity.Url("Lists/Notes"), ListIdentity.Title(odd), ListIdentity.Title("Notes")];
+        await Assert.ThrowsAsync<ThrottledException>(() => gateway.ResolveListsAsync(HttpSharePoint.Site, [lists[0]], CancellationToken.None));
+        await Assert.ThrowsAsync<ThrottledException>(() => gateway.ResolveListsAsync(HttpSharePoint.Site, lists[..2], CancellationToken.None));
+        await Assert.ThrowsAsync<ThrottledException>(() => gateway.ResolveListsAsync(HttpSharePoint.Site, [lists[2]], CancellationToken.None));
+        await Assert.ThrowsAsync<ThrottledException>(() => gateway.ResolveListsAsync(HttpSharePoint.Site, lists[2..], CancellationToken.None));
+        await Assert.ThrowsAsync<ThrottledException>(() => context.Notes.Where(note => note.Title == odd).ToListAsync());
+    }
+
     [Fact]
     public async Task Looking_up_users_throws_the_same_as_a_query()
     {
@@ -260,6 +328,15 @@ public sealed class ThrottledTests
     }
 
     /// <summary>With the answers to queries only, so that the Site can be opened.</summary>
+    private sealed class WaitsForSomethingElse(Func<bool> waits) : DelegatingHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            await Task.Delay(waits() ? Timeout.Infinite : 0, cancellationToken);
+            return await base.SendAsync(request, cancellationToken);
+        }
+    }
+
     private sealed class TellsThatLittleIsLeft : DelegatingHandler
     {
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)

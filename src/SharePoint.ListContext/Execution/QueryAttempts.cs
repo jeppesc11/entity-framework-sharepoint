@@ -1,4 +1,5 @@
 using SharePoint.Lists.Gateway;
+using SharePoint.Lists.Metadata;
 using SharePoint.Lists.Modeling;
 using SharePoint.Lists.Querying;
 
@@ -32,7 +33,7 @@ internal sealed class QueryAttempts<TEntity>(LogicalQuery query, ListContext con
         {
             return await NextAsync().ConfigureAwait(false);
         }
-        catch (Exception error) when (!cancellationToken.Caused(error) && (_run?.Refused is not null || _lists?.IsAnyInDoubt == true))
+        catch (Exception error) when (!cancellationToken.Caused(error) && MayBeForAListMadeAgain(error))
         {
             var found = await _lists!.LookAgainAsync(cancellationToken).ConfigureAwait(false);
             if (found?.MadeAgain is not { } madeAgain)
@@ -57,23 +58,33 @@ internal sealed class QueryAttempts<TEntity>(LogicalQuery query, ListContext con
 
     public ValueTask DisposeAsync() => _attempt?.DisposeAsync() ?? ValueTask.CompletedTask;
 
+    private bool MayBeForAListMadeAgain(Exception error)
+    {
+        if (error.InnerException is ListGoneException gone)
+        {
+            _lists?.Uses(gone.Entity, gone.Id);
+        }
+
+        return _run?.Refused is not null || _lists?.IsAnyInDoubt == true;
+    }
+
     private async ValueTask<bool> NextAsync()
     {
         _lists ??= new QueryLists(query, context.Metadata);
         _attempt ??= QueryExecutor.StreamAsync<TEntity>(query, context, sentBefore: Plan?.Requests ?? 0, Ended, cancellationToken).GetAsyncEnumerator(cancellationToken);
         var isThere = await _attempt.MoveNextAsync().ConfigureAwait(false);
-        if (isThere && !_hasGiven)
-        {
-            _hasGiven = true;
-            _lists.Note();
-        }
-
+        _hasGiven |= isThere;
         return isThere;
     }
 
     private void Ended(QueryRun run)
     {
         _run = run;
+        foreach (var (entity, id) in run.Lists)
+        {
+            _lists?.Uses(entity, id);
+        }
+
         Plan = run.Executed();
     }
 

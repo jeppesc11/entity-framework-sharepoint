@@ -36,6 +36,9 @@ internal sealed class PnPCoreSite(PnPContext context, TimeProvider clock) : IDis
 
     public PnPContext Context { get; } = context;
 
+    /// <summary>Whether PnP.Core was left with something to send while it had somebody sign in. It may go on with that at any time, so nobody else may use the Site over this.</summary>
+    public bool IsLeftBehind => OwnRequestScope.HasLeftBehind(Context);
+
     /// <summary>
     /// SharePoint's id of the Site's time zone. PnP.Core reads a Web's regional settings when it opens a context, and copies them to its clones. They are taken from there before anybody else
     /// has the context: PnP.Core writes what it loads later to the same dictionary, which no two threads may use at a time.
@@ -47,25 +50,30 @@ internal sealed class PnPCoreSite(PnPContext context, TimeProvider clock) : IDis
     /// them would yield an empty schema, which the metadata cache would keep. One without them is loaded again by id when first used.
     /// It takes the place of the one that was loaded before it, whose columns may have changed since.
     /// </summary>
-    public void Loaded(IList list)
+    /// <param name="list">The list.</param>
+    /// <param name="askedAt">When it was asked for.</param>
+    public void Loaded(IList list, DateTimeOffset askedAt)
     {
         if (list.IsPropertyAvailable(l => l.Fields) && list.Fields.Requested &&
             list.IsPropertyAvailable(l => l.ContentTypes) && list.ContentTypes.Requested)
         {
-            _lists[list.Id] = LoadedNow(list);
+            _lists[list.Id] = LoadedList.Of(list, askedAt);
         }
     }
 
-    /// <summary>Whether the list is loaded. The context then returns it as it was at the time, also if it is asked for again.</summary>
-    public bool Has(Guid id) => _lists.ContainsKey(id);
+    /// <summary>When the list was asked for that is loaded, if one is. The context returns it as it was at the time, also if it is asked for again.</summary>
+    public DateTimeOffset? LoadedAt(Guid id) => _lists.TryGetValue(id, out var loaded) ? loaded.AskedAt : null;
 
-    /// <summary>The schema of the list as it was loaded; <c>null</c> if it is not. It may be asked for while a request is under way, since nothing of PnP.Core's is read for it.</summary>
+    /// <summary>
+    /// The schema of the list as it was loaded, known since it was asked for; <c>null</c> if it is not. It may be asked for while a request is under way, since nothing of PnP.Core's is read
+    /// for it.
+    /// </summary>
     public ListSchema? SchemaOf(Guid id) => _lists.TryGetValue(id, out var loaded) ? loaded.Schema : null;
 
     /// <summary>
     /// Whether the list was loaded so long ago that no other List Context would be handed it any more. One that stays open all day has it still, with the columns it had then.
     /// </summary>
-    public bool HasOutdated(Guid id) => _lists.TryGetValue(id, out var loaded) && clock.GetUtcNow() - loaded.At >= PnPContextTemplates.Lifetime;
+    public bool HasOutdated(Guid id) => LoadedAt(id) is { } at && clock.GetUtcNow() - at >= PnPContextTemplates.Lifetime;
 
     /// <summary>The list, which is loaded first if it is not yet; <c>null</c> if the Site gives none with this id.</summary>
     /// <exception cref="SharePointAnswerMissingException">The answer does not tell whether it does.</exception>
@@ -77,19 +85,19 @@ internal sealed class PnPCoreSite(PnPContext context, TimeProvider clock) : IDis
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        return await LoadAsync(id).ConfigureAwait(false) is { } list ? _lists.GetOrAdd(id, LoadedNow(list)).List : null;
+        var askedAt = clock.GetUtcNow();
+        return await LoadAsync(id, cancellationToken).ConfigureAwait(false) is { } list ? _lists.GetOrAdd(id, LoadedList.Of(list, askedAt)).List : null;
     }
 
-    private LoadedList LoadedNow(IList list) => new(list, PnPCoreSharePointGateway.SchemaOf(list), clock.GetUtcNow());
-
     /// <summary>Loads a list; <c>null</c> if the Site has none with this id.</summary>
-    private async Task<IList?> LoadAsync(Guid id)
+    private async Task<IList?> LoadAsync(Guid id, CancellationToken cancellationToken)
     {
+        using var own = OwnRequestScope.Begin(OwnRequests.ToLoad(id), cancellationToken);
         using var answer = ListAnswerScope.Begin();
         try
         {
-            var list = await Context.Web.Lists.GetByIdAsync(id, ListProperties).ConfigureAwait(false);
-            return list is null && answer.LacksResult ? throw new SharePointAnswerMissingException() : list;
+            var list = await own.AskAsync(Context, () => Context.Web.Lists.GetByIdAsync(id, ListProperties), cancellationToken).ConfigureAwait(false);
+            return list is null && answer.HasResult is not true ? throw new SharePointAnswerMissingException() : list;
         }
         catch (Exception error)
         {
@@ -114,6 +122,10 @@ internal sealed class PnPCoreSite(PnPContext context, TimeProvider clock) : IDis
 
     public void Dispose() => Context.Dispose();
 
-    /// <summary>A list, its schema, and when it was loaded.</summary>
-    private sealed record LoadedList(IList List, ListSchema Schema, DateTimeOffset At);
+    /// <summary>A list, when it was asked for, and its schema, which has every change that was made before that.</summary>
+    private sealed record LoadedList(IList List, DateTimeOffset AskedAt, ListSchema Schema)
+    {
+        /// <summary>One that has just come, which nobody else uses yet.</summary>
+        public static LoadedList Of(IList list, DateTimeOffset askedAt) => new(list, askedAt, PnPCoreSharePointGateway.SchemaOf(list) with { KnownSince = askedAt });
+    }
 }

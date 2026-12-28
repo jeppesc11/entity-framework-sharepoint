@@ -35,15 +35,15 @@ internal sealed class SiteConnections(Func<ISharePointGateway> create) : IShareP
     public Task<IReadOnlyList<ResolvedList>> ResolveListsAsync(Uri site, IReadOnlyList<ListIdentity> lists, CancellationToken cancellationToken) =>
         MetadataAsync(site, over => over.ResolveListsAsync(site, lists, cancellationToken), cancellationToken);
 
-    public async Task<ListSchema?> LoadSchemaAsync(Uri site, ResolvedList list, bool again, CancellationToken cancellationToken)
+    public async Task<ListSchema?> LoadSchemaAsync(Uri site, ResolvedList list, bool again, ListSchema? kept, CancellationToken cancellationToken)
     {
         await EnsureConnectedAsync(site, cancellationToken).ConfigureAwait(false);
-        return !again && FindSchemaAtHand(site, list) is { } atHand
+        return !again && FindSchemaAtHand(site, list, kept) is { } atHand
             ? atHand
-            : await MetadataAsync(site, over => over.LoadSchemaAsync(site, list, again, cancellationToken), cancellationToken).ConfigureAwait(false);
+            : await MetadataAsync(site, over => over.LoadSchemaAsync(site, list, again, kept, cancellationToken), cancellationToken).ConfigureAwait(false);
     }
 
-    public ListSchema? FindSchemaAtHand(Uri site, ResolvedList list) => _gateway.FindSchemaAtHand(site, list);
+    public ListSchema? FindSchemaAtHand(Uri site, ResolvedList list, ListSchema? kept) => _gateway.FindSchemaAtHand(site, list, kept);
 
     public void Forget(Uri site) => _gateway.Forget(site);
 

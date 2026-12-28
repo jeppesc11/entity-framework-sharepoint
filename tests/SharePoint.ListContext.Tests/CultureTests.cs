@@ -103,6 +103,31 @@ public sealed class CultureTests
         Assert.Equal([("handler", "", "da-DK"), ("logger", "", "da-DK"), ("sign-in", "", "da-DK")], seen.Distinct().Order());
     }
 
+    /// <summary>The guide to signing in says so. .NET gives a culture along to what is started in it, and has nothing that ends it there.</summary>
+    [Fact]
+    public async Task What_a_sign_in_of_the_applications_starts_keeps_the_invariant_culture_after_the_query()
+    {
+        CultureInfo.CurrentCulture = new CultureInfo("sv-SE");
+        await using var sharePoint = Serving();
+        var queried = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task<string>? writes = null;
+        sharePoint.User = () =>
+        {
+            writes ??= Task.Run(async () =>
+            {
+                await queried.Task;
+                return $"{2.5}";
+            });
+            return "app";
+        };
+        await using var context = sharePoint.CreateListContext();
+        await context.Notes.ToListAsync();
+
+        queried.SetResult();
+
+        Assert.Equal("2.5", await writes!);
+    }
+
     [Fact]
     public async Task All_other_code_of_the_application_keeps_its_culture()
     {

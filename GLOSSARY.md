@@ -43,7 +43,7 @@ A Relationship backed by a SharePoint lookup column. Both Lists are on the same 
 _Avoid_: Lookup join
 
 **Logical Relationship**:
-A Relationship declared only in the model, by matching a column value on one List to a unique column value on another. It needs no lookup column and may span Sites. Two texts match if SharePoint takes them for one: it disregards case and spaces at the end, and does not tell `æ` from `ae`, or `ß` from `ss`.
+A Relationship declared only in the model, by matching a column value on one List to a unique column value on another. It needs no lookup column and may span Sites. Two texts match if the Site of the other List takes them for one: it disregards case and spaces at the end, and more by its language, as an English one takes `æ` for `ae` and a Danish one does not.
 _Avoid_: Virtual relationship, soft key, cross-site lookup
 
 **Referencing List**:
@@ -101,7 +101,7 @@ SharePoint's limit of 12 columns that it looks up for one query. It looks up a l
 _Avoid_: Lookup limit, list view lookup threshold
 
 **Throttle Gate**:
-What makes every SharePoint request of the application wait once SharePoint has throttled one of them: when a response carries `Retry-After`, every later request to that host waits until then, not only the request being retried. SharePoint throttles an app, not a request, and each request sent while throttled extends the throttling. `AddListContext` puts it inside PnP.Core's retry handler, so it covers the application's own PnP.Core requests too. It logs a warning for each wait, and the activity of a query or a save has the time that its own requests waited, also for the next try of one that was throttled itself. The waiting counts in the time that a request gets, and a query that is given up for it throws a `ThrottledException`. One that is cancelled while it waits is not sent.
+What makes every SharePoint request of the application wait once SharePoint has throttled one of them: when a response carries `Retry-After`, every later request to that host waits until then, not only the request being retried. SharePoint throttles an app, not a request, and each request sent while throttled extends the throttling. By Microsoft's documentation it may throttle a single user too. Its answer does not say which, so then the requests of all users wait. `AddListContext` puts it inside PnP.Core's retry handler, so it covers the application's own PnP.Core requests too. It logs a warning for each wait, and the activity of a query or a save has the time that its own requests waited, also for the next try of one that was throttled itself. The waiting counts in the time that a request gets, and a query that is given up for it throws a `ThrottledException`. One that is cancelled while it waits is not sent.
 _Avoid_: Rate limiter, circuit breaker
 
 ## Writing

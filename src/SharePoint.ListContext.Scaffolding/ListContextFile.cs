@@ -78,10 +78,11 @@ internal static partial class ListContextFile
     public static IReadOnlyList<EarlierEntity> Read(string file)
     {
         var context = Class().Match(file).Groups["name"].Value;
+        var sites = Binding().Matches(file).ToLookup(binding => TextIn(binding, "siteRole"), binding => TextIn(binding, "site"));
         var sets = Set().Matches(file).ToLookup(set => set.Groups["entity"].Value, set => set.Groups["name"].Value);
         return Mapping().Matches(file)
             .Where(mapping => sets.Contains(mapping.Groups["entity"].Value))
-            .Select(mapping => EntityOf(mapping, context, sets[mapping.Groups["entity"].Value].First()))
+            .Select(mapping => EntityOf(mapping, context, sets[mapping.Groups["entity"].Value].First(), sites[TextIn(mapping, "siteRole")].FirstOrDefault()))
             .ToList();
     }
 
@@ -91,9 +92,9 @@ internal static partial class ListContextFile
     /// </summary>
     public static string AddressOf(string url) => Uri.UnescapeDataString(url) == url ? url : url.Replace("%", "%25", StringComparison.Ordinal);
 
-    private static EarlierEntity EntityOf(Match mapping, string context, string set)
+    private static EarlierEntity EntityOf(Match mapping, string context, string set, string? site)
     {
-        return new EarlierEntity(context, mapping.Groups["entity"].Value, set, TextsOf("siteRole").Single(), TextsOf("list").Single(),
+        return new EarlierEntity(context, mapping.Groups["entity"].Value, set, TextIn(mapping, "siteRole"), site, TextIn(mapping, "list"),
         [
             .. NamesOf("property").Zip(TextsOf("column"), (name, column) => new EarlierProperty(name, column, HoldsIds: false)),
             .. NamesOf("navigation").Zip(TextsOf("lookup"), (name, column) => new EarlierProperty(name, column, HoldsIds: false)),
@@ -105,11 +106,19 @@ internal static partial class ListContextFile
         IEnumerable<string> TextsOf(string group) => NamesOf(group).Select(CSharpText.TextOf);
     }
 
+    private static string TextIn(Match match, string group) => CSharpText.TextOf(match.Groups[group].Value);
+
     [GeneratedRegex($@"^public partial class (?<name>{CSharpText.NamePattern})\(ListContextOptions ", RegexOptions.Multiline | RegexOptions.CultureInvariant)]
     private static partial Regex Class();
 
     [GeneratedRegex($@"^\s*public ListSet<(?<entity>{CSharpText.NamePattern})> (?<name>{CSharpText.NamePattern}) ", RegexOptions.Multiline | RegexOptions.CultureInvariant)]
     private static partial Regex Set();
+
+    /// <summary>What <see cref="AppendSites"/> writes for each Site Role.</summary>
+    [GeneratedRegex(
+        $@"^\s*options\.BindSiteRole\((?<siteRole>{CSharpText.LiteralPattern}), new Uri\((?<site>{CSharpText.LiteralPattern})\)\);",
+        RegexOptions.Multiline | RegexOptions.CultureInvariant)]
+    private static partial Regex Binding();
 
     /// <summary>What <see cref="AppendMapping"/> writes. A line that says anything else is passed over, since another version may have written it.</summary>
     [GeneratedRegex(

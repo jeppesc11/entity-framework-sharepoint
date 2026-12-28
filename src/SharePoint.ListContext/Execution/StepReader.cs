@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using PnP.Core;
 using SharePoint.Lists.Gateway;
+using SharePoint.Lists.Metadata;
 using SharePoint.Lists.Modeling;
 using SharePoint.Lists.Planning;
 using SharePoint.Lists.Querying;
@@ -14,9 +15,9 @@ namespace SharePoint.Lists.Execution;
 /// </summary>
 /// <param name="gateway">The gateway to SharePoint.</param>
 /// <param name="step">The step.</param>
-/// <param name="listId">The id of the step's List on its Site.</param>
+/// <param name="list">The step's List on its Site.</param>
 /// <param name="sent">Where every chunk and request sent is counted.</param>
-internal sealed class StepReader(ISharePointGateway gateway, QueryPlanStep step, Guid listId, Sent sent)
+internal sealed class StepReader(ISharePointGateway gateway, QueryPlanStep step, ListMetadata list, Sent sent)
 {
     /// <summary>The ids of the items returned so far, for a step whose requests may each give the same one; <c>null</c> for any other.</summary>
     private readonly HashSet<int>? _returned = step.MayRepeatItems ? [] : null;
@@ -132,7 +133,7 @@ internal sealed class StepReader(ISharePointGateway gateway, QueryPlanStep step,
         try
         {
             return await gateway.ExecuteCamlQueryAsync(
-                new CamlQueryRequest(step.Site, listId, caml, pagingInfo, step.AllowIncrementalResults),
+                new CamlQueryRequest(step.Site, list.List.Id, caml, pagingInfo, step.AllowIncrementalResults, list.Schema.KnownSince),
                 cancellationToken).ConfigureAwait(false);
         }
         catch (SharePointThresholdException threshold)

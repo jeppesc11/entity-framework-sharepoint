@@ -249,6 +249,33 @@ public sealed class MissingAnswerTests
         Assert.Equal("A", Assert.Single(await context.Notes.ToListAsync()).Title);
     }
 
+    /// <summary>With one left out, which is <c>null</c> here, PnP.Core has the answer about the next user as that about the first.</summary>
+    [Theory]
+    [InlineData("", false)]
+    [InlineData("{}", false)]
+    [InlineData("--batchresponse_1--\r\n", false)]
+    [InlineData("<html><body>Please sign in</body></html>", false)]
+    [InlineData("", true)]
+    [InlineData("{}", true)]
+    [InlineData("null", true)]
+    [InlineData("""{"Id":"12"}""", true)]
+    [InlineData("<html><body>Please sign in</body></html>", true)]
+    [InlineData(null, true)]
+    public async Task Looking_up_users_says_so_when_an_answer_is_missing_and_gives_nobody_the_id_of_another(string? body, bool isAboutOne)
+    {
+        await using var sharePoint = ReusedConnectionTests.Serving(HttpSharePoint.ForListContexts());
+        await using var context = await TimeLimitTests.OpenAsync(sharePoint);
+        static bool IsAnn(HttpSharePoint.BatchedRequest request) => request.Body.Contains("ann@", StringComparison.Ordinal);
+        sharePoint.Answer = request => (HttpStatusCode.OK, isAboutOne && IsAnn(request) ? body ?? "" : """{"Id":12}""");
+        sharePoint.LeavesOut = request => body is null && IsAnn(request);
+        sharePoint.ComesInstead = url => !isAboutOne && url == Batches ? body : null;
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.EnsureUsersAsync("CustomerSite", ["ann@contoso.com", "bo@contoso.com"]));
+
+        Assert.StartsWith("Looking up users on Site https://contoso.sharepoint.com/sites/a failed: SharePoint's answer is missing", error.Message);
+        Assert.DoesNotContain("ann@", error.ToString());
+    }
+
     private static string ListsAreUnanswered(int count, int of) =>
         $"Resolving the Lists of Site https://contoso.sharepoint.com/sites/a failed: SharePoint's answer about {count} of {of} Lists is missing";
 

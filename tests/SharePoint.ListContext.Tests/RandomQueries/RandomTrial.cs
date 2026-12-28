@@ -111,7 +111,7 @@ internal sealed class RandomTrial : IAsyncDisposable
     {
         var (asked, meant) = Filtered<T>();
         var (orderings, included) = (_query.Orderings(_root), Paths());
-        (asked, meant) = (asked.By(orderings), meant.By(orderings, IdOf));
+        (asked, meant) = (asked.By(orderings), meant.By(orderings, IdOf, _items.Language));
         if (_random.Next(3) == 0)
         {
             var most = _random.Next(6);

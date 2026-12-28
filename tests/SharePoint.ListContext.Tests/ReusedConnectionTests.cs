@@ -150,15 +150,17 @@ public sealed class ReusedConnectionTests
         foreach (var gateway in new[] { sharePoint.CreateGateway(), sharePoint.CreateGateway() })
         {
             await gateway.ConnectAsync(HttpSharePoint.Site, CancellationToken.None);
-            await gateway.LoadSchemaAsync(HttpSharePoint.Site, notes, again: false, CancellationToken.None);
+            await gateway.LoadSchemaAsync(HttpSharePoint.Site, notes, again: false, kept: null, CancellationToken.None);
         }
 
         Assert.Equal([LoadsAList, LoadsAList], sharePoint.Sent);
     }
 
-    /// <summary>What was loaded before has the columns as they were, whether it is idle or the List Context has loaded it itself.</summary>
-    [Fact]
-    public async Task A_List_whose_schema_is_read_again_is_loaded_again_and_nobody_gets_it_as_it_was()
+    /// <summary>What was loaded before has the columns as they were, whether it is idle or the List Context has loaded it itself. If they are the same, it is as good as before.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_List_whose_schema_is_read_again_is_loaded_again_and_nobody_gets_it_as_it_was_if_that_was_another(bool hasChanged)
     {
         await using var sharePoint = Serving(HttpSharePoint.ForListContexts());
         var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
@@ -166,6 +168,10 @@ public sealed class ReusedConnectionTests
         await context.Notes.ToListAsync();
         await ReadAsync(sharePoint, clock);
         sharePoint.Sent.Clear();
+        if (hasChanged)
+        {
+            GiveNotes(sharePoint, new("Title", FieldType.Text) { Required = true }, new("Amount", FieldType.Number));
+        }
 
         clock.Advance(ListContextOptions.DefaultSchemaLifetime);
         await context.Notes.ToListAsync();
@@ -173,11 +179,66 @@ public sealed class ReusedConnectionTests
         await context.DisposeAsync();
         sharePoint.Sent.Clear();
 
-        // The next one gets what was loaded then. There is nothing for the one after it, though a connection has been idle since before.
+        // The next one gets what was loaded then. For the one after it there is only a connection that has been idle since before.
         await using var next = sharePoint.CreateListContext(options => options.UseClock(clock));
         await next.Notes.ToListAsync();
         await ReadAsync(sharePoint, clock);
-        Assert.Equal([Asks, LoadsAList, Asks], sharePoint.Sent);
+        Assert.Equal(hasChanged ? [Asks, LoadsAList, Asks] : [Asks, Asks], sharePoint.Sent);
+    }
+
+    /// <summary>He may read their ids, and no more. The Lists that others have loaded are as good as before he asked.</summary>
+    [Fact]
+    public async Task One_who_is_refused_the_columns_of_a_List_costs_nobody_else_a_request()
+    {
+        await using var sharePoint = Serving(HttpSharePoint.ForListContexts());
+        await using var ann = sharePoint.CreateListContext();
+        await ann.Notes.ToListAsync(); // The ids of both Lists are known now. She stays, so the next has a connection of its own.
+        await ReadAsync(sharePoint);
+        sharePoint.Refuses = url => url == LoadsAList && sharePoint.QueryStrings.Last().Contains($"{CommentsId}", StringComparison.Ordinal) ? (HttpStatusCode.Forbidden, null) : null;
+        for (var i = 0; i < 3; i++)
+        {
+            await using (var bo = sharePoint.CreateListContext())
+            {
+                await Assert.ThrowsAnyAsync<Exception>(() => bo.Comments.ToListAsync());
+            }
+
+            sharePoint.Sent.Clear();
+            await ReadAsync(sharePoint);
+            Assert.Equal([Asks], sharePoint.Sent);
+        }
+    }
+
+    /// <summary>The library reads the columns again before it refuses what a user has typed, since they may have changed.</summary>
+    [Fact]
+    public async Task A_value_that_is_refused_costs_nobody_else_a_request()
+    {
+        await using var sharePoint = Serving(HttpSharePoint.ForListContexts());
+        GiveNotes(sharePoint, new("Title", FieldType.Choice) { Choices = ["A"] }, new("Amount", FieldType.Number));
+        await ReadFourAtOnceAsync();
+
+        await using (var context = sharePoint.CreateListContext())
+        {
+            context.Notes.Add(new Note { Title = "Draft" });
+            await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
+        }
+
+        sharePoint.Sent.Clear();
+        await ReadFourAtOnceAsync();
+        Assert.Equal([Asks, Asks, Asks, Asks], sharePoint.Sent);
+
+        async Task ReadFourAtOnceAsync()
+        {
+            var contexts = Enumerable.Range(0, 4).Select(_ => sharePoint.CreateListContext()).ToList();
+            foreach (var context in contexts)
+            {
+                await context.Notes.ToListAsync();
+            }
+
+            foreach (var context in contexts)
+            {
+                await context.DisposeAsync();
+            }
+        }
     }
 
     /// <summary>
@@ -196,7 +257,7 @@ public sealed class ReusedConnectionTests
         GiveNotes(sharePoint, new("Title", FieldType.Text), new("Amount", FieldType.Number), new("Added", FieldType.Text));
         var found = await gateway.ResolveListsAsync(HttpSharePoint.Site, lists, CancellationToken.None);
         sharePoint.Sent.Clear();
-        var schema = await gateway.LoadSchemaAsync(HttpSharePoint.Site, found[0], again: false, CancellationToken.None);
+        var schema = await gateway.LoadSchemaAsync(HttpSharePoint.Site, found[0], again: false, kept: null, CancellationToken.None);
 
         Assert.Equal(["Title", "Amount", "Added"], schema!.Columns.Select(column => column.InternalName));
         Assert.Empty(sharePoint.Sent);

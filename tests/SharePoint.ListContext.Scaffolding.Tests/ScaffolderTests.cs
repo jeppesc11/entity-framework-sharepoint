@@ -30,6 +30,17 @@ public sealed class ScaffolderTests
         Assert.Equal(first.Files[0], again.Files[1]);
     }
 
+    /// <summary>The tool tells it from the command alone.</summary>
+    [Fact]
+    public async Task A_List_that_is_named_twice_is_refused()
+    {
+        var hub = Site("Hub") with { Lists = [new RequestedList("Lists/Orders", null), new RequestedList("lists/orders", "Order")] };
+
+        var error = await Assert.ThrowsAsync<ScaffoldingException>(() => new Scaffolder(new StubReader()).ScaffoldAsync([hub], Options));
+
+        Assert.StartsWith("List Lists/Orders on Site https://contoso.sharepoint.com/sites/hub is named by more than one", Assert.Single(error.Problems));
+    }
+
     [Fact]
     public async Task Two_Sites_in_one_Site_Role_are_refused()
     {
