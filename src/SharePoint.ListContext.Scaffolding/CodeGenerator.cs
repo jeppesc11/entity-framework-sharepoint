@@ -150,8 +150,8 @@ internal static class CodeGenerator
     }
 
     /// <summary>
-    /// The warning about a List that requires approval. Microsoft writes that those who may manage it see the items that are not approved too, and an application that signs in
-    /// as itself often may. What SharePoint gives one is not verified on a tenant yet, so the warning says that it may.
+    /// The warning about a List that requires approval. An application with full control gets the items that are not approved too (verified on a tenant).
+    /// What one with fewer permissions gets has not been tried, so the warning says that it may.
     /// </summary>
     private static string NotApproved(ScaffoldedEntity entity, ScaffoldedProperty status) =>
         $"List {entity.List.Schema.Url} in Site Role {entity.List.SiteRole} requires approval, and queries may return items that are not approved. " +

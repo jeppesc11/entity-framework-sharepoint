@@ -28,14 +28,14 @@ public sealed class TrimmedApplicationTests
             AssertSaysWhatToDo(trimmed?.Message, trimmed?.Url);
             AssertSaysWhatToDo(native?.Message, native?.Url);
         });
-        Assert.Contains("\n## In a trimmed application\n", Guides.Prose(Guides.SigningIn));
+        Assert.Contains("\n## In a trimmed application\n", Guides.Prose(Guides.Production));
     }
 
     private static void AssertSaysWhatToDo(string? message, string? url)
     {
         Assert.Contains("TrimMode to partial", message);
         Assert.Contains("JsonSerializerIsReflectionEnabledByDefault to true", message);
-        Assert.EndsWith($"/{Guides.SigningIn}#in-a-trimmed-application", url, StringComparison.Ordinal);
+        Assert.EndsWith($"/{Guides.Production}#in-a-trimmed-application", url, StringComparison.Ordinal);
     }
 
     // It takes half a minute, and trimming is the same on every framework that the library is built for.
@@ -109,7 +109,7 @@ public sealed class TrimmedApplicationTests
         try
         {
             await File.WriteAllTextAsync(Path.Combine(folder, "Program.cs"), Application);
-            await File.WriteAllTextAsync(Path.Combine(folder, "Trimmed.csproj"), ProjectWith(Assert.Single(Guides.Samples(Guides.SigningIn, "xml"))));
+            await File.WriteAllTextAsync(Path.Combine(folder, "Trimmed.csproj"), ProjectWith(Assert.Single(Guides.Samples(Guides.Production, "xml"))));
 
             var published = await RunAsync("dotnet", "publish", Path.Combine(folder, "Trimmed.csproj"), "--output", Path.Combine(folder, "published"));
 

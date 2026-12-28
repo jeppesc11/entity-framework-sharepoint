@@ -257,7 +257,7 @@ public sealed partial class DocumentationTests : IDisposable
     [Theory]
     [InlineData("var orders =", "people work with it there", "A database is better if")]
     [InlineData("dotnet listcontext scaffold", $"`{Guides.ClientIdVariable}`", "an administrator may have to consent", "`Sales` is what the model calls the Site")]
-    [InlineData("AddPnPCore", "is for your own machine", "On a server", "(docs/sign-in.md#with-a-certificate)")]
+    [InlineData("AddPnPCore", "is for your own machine", "On a server", "for a console application", "(docs/sign-in.md#with-a-certificate)")]
     public void The_README_says_right_before_a_sample_what_to_know_first(string sample, params string[] said)
     {
         var before = Guides.Before(Guides.Readme, sample);
@@ -402,6 +402,18 @@ public sealed partial class DocumentationTests : IDisposable
         Assert.Contains("`Sites.FullControl.All`", Guides.Before(Guides.SigningIn, "Grant-PnPEntraIDAppSitePermission"));
         Assert.DoesNotContain(commands, command => command.Contains("Sites.ReadWrite.All", StringComparison.Ordinal));
     }
+
+    /// <summary>Whoever asks an administrator for an app registration needs the table of permissions, and few of them more than one tenant or another cloud.</summary>
+    [Fact]
+    public void The_guide_to_signing_in_has_what_everybody_needs_before_what_few_do() =>
+        Assert.Equal(
+            ["in-the-browser", "with-a-certificate", "which-permission", "more-settings"],
+            Anchors(Guides.SigningIn).Where(anchor => anchor is not ("signing-in" or "a-certificate-from-somewhere-else")).Take(4));
+
+    /// <summary>The guide to signing in warns against such an app registration. The Playground's cannot do with less, since it makes Sites.</summary>
+    [Fact]
+    public void The_Playground_says_that_its_app_registration_asks_for_more_than_the_library_needs() =>
+        Assert.Contains("asks for full control of every Site", Guides.Text($"{Guides.Playground}/README.md"), StringComparison.Ordinal);
 
     /// <summary>The Playground is no part of the solution's tests, so this goes by its text.</summary>
     [Fact]
@@ -862,6 +874,36 @@ public sealed partial class DocumentationTests : IDisposable
         var table = Guides.Text(Guides.Scaffolding).Split('\n').Where(line => line.StartsWith("| `--", StringComparison.Ordinal)).Select(row => row.Split('|')[1]);
 
         Assert.Equal(OptionsIn(ScaffoldArguments.Usage), table.SelectMany(OptionsIn).Order(StringComparer.Ordinal));
+    }
+
+    /// <summary>Whoever writes the classes by hand has only the guides to learn from, and what the tool writes for another List.</summary>
+    [Fact]
+    public async Task Every_way_to_map_a_List_and_to_set_a_List_Context_is_in_a_guide_and_that_of_a_lookup_with_several_values_as_the_tool_writes_it()
+    {
+        Type[] types = [typeof(EntityTypeBuilder<>), typeof(ReferenceNavigationBuilder<,>), typeof(CollectionNavigationBuilder<,>), typeof(ListContextOptions)];
+        var names = types.SelectMany(type => type.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)).Select(method => method.Name).Distinct();
+        var guides = string.Concat(Guides.All.Select(Guides.Text));
+
+        Assert.All(names, name => Assert.Matches($@"\b{name}\b", guides));
+
+        const string OfShipments = ".HasMany(e => e.Orders).ViaLookup(\"Orders\", e => e.OrdersIds)";
+        var (files, _) = await ScaffoldAsync(Guides.Commands(Guides.Scaffolding).First());
+        Assert.Contains(OfShipments, files.Single(file => file.Name == "SalesContext.cs").Content);
+        Assert.Contains($"`{OfShipments}`", Guides.Prose(Guides.Scaffolding));
+    }
+
+    /// <summary>What somebody who knows Entity Framework Core types, and looks for when it is not there.</summary>
+    [Theory]
+    [InlineData("ToQueryString", nameof(ListQueryableExtensions.ToQueryPlanAsync))]
+    [InlineData("LogTo", "SharePoint.Lists.Query")]
+    [InlineData("ExecuteUpdateAsync", nameof(ListSet<object>.UpdateRange))]
+    [InlineData("Attach", nameof(ListSet<object>.Update))]
+    [InlineData("IDbContextFactory<T>", "IListContextFactory<SalesContext>")]
+    public void The_guide_for_those_who_know_Entity_Framework_Core_has_a_row_that_leads_from_its_name_to_the_librarys(string theirs, string ours)
+    {
+        var rows = Guides.Text("docs/entity-framework.md").Split('\n').Where(line => line.StartsWith("| ", StringComparison.Ordinal)).Select(row => row.Split('|'));
+
+        Assert.Contains(ours, Assert.Single(rows, row => row[1].Contains($"`{theirs}`", StringComparison.Ordinal))[2]);
     }
 
     /// <summary>It stands beside the same task done with PnP.Core. <see cref="Guides.SamplesUsing"/> counts on it too.</summary>

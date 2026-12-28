@@ -116,7 +116,6 @@ public sealed class FileTests(CrossSites sites, ITestOutputHelper output) : IAsy
     }
 
     /// <summary>Checked out by the app itself. <c>TwoUsersTests</c> has somebody else check a file out.</summary>
-    /// <remarks>Not verified on a tenant yet: that the app can go on changing a file that it has checked out itself is a guess, and the guide says that this has not been tried.</remarks>
     [TenantFact]
     public async Task A_file_that_the_app_has_checked_out_itself_is_updated()
     {
@@ -189,11 +188,6 @@ public sealed class FileTests(CrossSites sites, ITestOutputHelper output) : IAsy
     }
 
     /// <summary>What the guide to saving says of removing a folder or a document set.</summary>
-    /// <remarks>
-    /// Not verified on a tenant yet. That the file goes along, and comes back, is what Microsoft writes, though not of an item that is removed by its id. That SharePoint's answer to
-    /// a query tells a folder from a file is what PnP.Core counts on. That a change of the file leaves the folder's version alone, and that the file has no entry of its own in the
-    /// recycle bin, are guesses. Until this has run, the guide says that it has not been tried.
-    /// </remarks>
     [TenantTheory]
     [InlineData("removed-set", true)]
     [InlineData("removed-folder", false)]
@@ -241,7 +235,7 @@ public sealed class FileTests(CrossSites sites, ITestOutputHelper output) : IAsy
         Assert.Empty(await ThereAsync());
         Assert.Empty(await InRecycleBinAsync());
 
-        // Last, since it is a guess: the file had no entry of its own.
+        // The file had no entry of its own.
         Assert.Equal([$"{name}: Folder"], inBin);
 
         async Task<IEnumerable<string?>> ThereAsync() =>

@@ -22,7 +22,7 @@ public sealed class ItEventsContext(ListContextOptions options) : ListContext(op
 [Collection(CrossSitesCollection.Name)]
 public sealed class RecurringEventTests(CrossSites sites, ITestOutputHelper output) : IAsyncLifetime
 {
-    /// <summary>The events of this month, each date of one that recurs by itself if SharePoint gives them.</summary>
+    /// <summary>The events of this month. It asks for each date of one that recurs, and SharePoint gives the series.</summary>
     private const string ThisMonth = """
         <View>
           <Query>
@@ -64,12 +64,11 @@ public sealed class RecurringEventTests(CrossSites sites, ITestOutputHelper outp
 
         var rows = (await calendar.LoadItemsByCamlQueryViaCsomAsync(new CamlQueryOptions { ViewXml = ThisMonth })).Items.ToList();
         output.WriteLine($"SharePoint gave {rows.Count} rows.");
-        Assert.NotEmpty(rows);
-        Assert.All(rows, row => Assert.Equal((1, true), (row.Id, row["fRecurrence"])));
+        var series = Assert.Single(rows);
+        Assert.Equal((1, true), (series.Id, series["fRecurrence"]));
 
         await using var context = _tenant.Context<ItEventsContext>();
-        var ids = rows.Select(row => row.Id).ToList();
-        Assert.Equal("Stand-up", Assert.Single(await context.Events.Where(e => ids.Contains(e.Id)).ToListAsync()).Title);
+        Assert.Equal("Stand-up", Assert.Single(await context.Events.Where(e => e.Id == series.Id).ToListAsync()).Title);
         Assert.Single(await context.Events.ToListAsync());
     }
 }
