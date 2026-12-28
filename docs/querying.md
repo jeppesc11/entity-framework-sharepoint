@@ -11,7 +11,7 @@ be lifted one day.
 | Limit | Whose | What happens there | Instead |
 |---|---|---|---|
 | One request looks through at most 5,000 items | SharePoint | More requests. An order other than by the id or one indexed column throws a `ListViewThresholdException` | [A condition on an indexed column](#large-lists) |
-| A query has some hundreds of conditions | SharePoint | More than 500 are refused, and fewer if SharePoint does | [`Contains` on a list](#many-conditions) |
+| A query has at most 500 conditions | Library | More are refused, since SharePoint refuses them somewhere above 1,000 | [`Contains` on a list](#many-conditions) |
 | `Contains` takes 500 values in one condition | SharePoint | A request for each 500 ids. On a lookup with several values, an order is refused | [Order in memory](#items-by-id) |
 | A query looks up 12 columns | SharePoint | More requests for what is only read. Too many `Include`s are refused | [Fewer of them](#related-items) |
 | No order by a related column, several values, several lines of text, or the id of a lookup or a person | SharePoint | Refused | [Order in memory](#ordering) |
@@ -190,7 +190,7 @@ var untouched = await context.Orders.Where(o => !leftOut.Contains(o.Stage)).ToLi
 
 ### Many conditions
 
-SharePoint has answered a query with 150 times `!=` on a text, and refused one with 300. What counts is what is sent:
+A query has at most 500 conditions, however they are joined. SharePoint has answered 1,000, and refused 1,500. What counts is what is sent:
 
 - Each comparison is a condition. `!=` is two on most columns, as it asks for the items where the column is empty too. On the id it is one.
 - `!leftOut.Contains(o.Stage)` is `!=` for each value, so it is four conditions above.

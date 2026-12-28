@@ -7,15 +7,18 @@ using SharePoint.Lists.Querying;
 namespace SharePoint.Lists.Planning;
 
 /// <summary>
-/// Refuses a query with more conditions than SharePoint takes, and says of one that SharePoint refused that it may have been. How many it takes, it does not document:
-/// between 150 and 300 <c>!=</c> on a text (tried on a tenant), each of which is two, and nobody is known to have been answered with more than <see cref="Most"/>.
+/// Refuses a query with more conditions than SharePoint takes, and says of one that SharePoint refused that it may have been. How many it takes, it does not document. On a
+/// tenant it answered 1,000 that compare with a value, if they were not nested too deep (<see cref="CamlWhere.NotTooDeep"/>), and refused 1,500. What <c>In</c>s hold counts too:
+/// it answered <see cref="Most"/> conditions beside 1,500 values, and refused 1,000 beside them.
 /// </summary>
 internal static class ConditionLimit
 {
     /// <summary>The most conditions that a query is sent with.</summary>
     public const int Most = 500;
 
-    /// <summary>The most conditions that SharePoint is known to take in any query, so that an error to one with more may come of them.</summary>
+    /// <summary>
+    /// The most conditions that SharePoint takes in any query, so that an error to one with more may come of them: those joined by And and by Or in turn are nested deep all the same.
+    /// </summary>
     private const int Few = 100;
 
     /// <summary>What to write instead of many conditions, to end an error with.</summary>
@@ -80,6 +83,6 @@ internal static class ConditionLimit
     public static NotSupportedException Passed(EntityModel entity, int conditions) => Passed(entity, conditions, Instead);
 
     private static NotSupportedException Passed(EntityModel entity, int conditions, string instead) =>
-        new($"The filter on Entity '{entity.Name}' has {conditions} conditions. SharePoint takes only some hundreds in one query, so one with more than {Most} is not sent. " +
+        new($"The filter on Entity '{entity.Name}' has {conditions} conditions. SharePoint takes a limited number in one query, so one with more than {Most} is not sent. " +
             instead);
 }

@@ -451,7 +451,7 @@ public sealed partial class DocumentationTests : IDisposable
     /// </summary>
     private static readonly IReadOnlyDictionary<string, string> PastTheLimits = new Dictionary<string, string>
     {
-        ["some hundreds of conditions"] = """var words = Enumerable.Range(1, 501).Select(i => $"{i}").ToList(); await context.Orders.Where(o => words.Any(w => o.Title!.Contains(w))).ToListAsync();""",
+        ["at most 500 conditions"] = """var words = Enumerable.Range(1, 501).Select(i => $"{i}").ToList(); await context.Orders.Where(o => words.Any(w => o.Title!.Contains(w))).ToListAsync();""",
         ["500 values in one condition"] = "var ids = Enumerable.Range(1, 501).ToList(); await context.Shipments.Where(s => s.OrdersIds!.Any(id => ids.Contains(id))).OrderBy(s => s.Title).ToListAsync();",
         ["No order by a related column"] = "await context.Orders.OrderBy(o => o.Customer!.City).ToListAsync();",
         ["go before `Take`"] = """await context.Orders.Take(5).Where(o => o.Stage == "Planned").ToListAsync();""",

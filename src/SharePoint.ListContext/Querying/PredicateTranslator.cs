@@ -406,8 +406,7 @@ internal sealed partial class PredicateTranslator
     }
 
     /// <summary>
-    /// The condition that a column holds none of some values, as CAML cannot negate an <c>In</c>: what a <c>Where</c> with <c>!=</c> for each comes to, nested alike,
-    /// which is how SharePoint is known to take many of them (tried on a tenant).
+    /// The condition that a column holds none of some values, as CAML cannot negate an <c>In</c>: what a <c>Where</c> with <c>!=</c> for each comes to.
     /// </summary>
     private Filter NoneOf(FilterColumn column, IEnumerable<object?> values, Expression expression) =>
         values.Aggregate(
