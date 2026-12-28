@@ -23,7 +23,7 @@ own may be lifted one day.
 | No `Join`, `GroupBy`, `Count`, `Skip` and the like | SharePoint | Does not compile, or is refused | [What does the same](#instead-of-the-linq-methods-join-groupby-count-and-skip) |
 | A filter compares a column as it is with a value: no `EndsWith`, `!` before `Contains` or `StartsWith` on text, other column, or number of values | SharePoint | Refused | [A condition that it takes](#filters) |
 | A date in a filter says whether it is UTC or local | Library | Refused, as `new DateTime(2026, 12, 31)` is | [Say which](#dates) |
-| No query carries half an emoji, or a control character other than a tab or a line break | SharePoint | Refused | [Take it out](#filters) |
+| No query carries half an emoji, or a control character other than a tab or a line break, nor a `\r` in a text of white space alone | SharePoint | Refused | [Take it out](#filters) |
 | Across a relationship of your own, no filter finds the items without a related one | SharePoint | Refused | [Look for `null` in memory](#related-items) |
 | An application uses so many resource units a minute, and a day | SharePoint | Its requests wait | [Send less](production.md#what-requests-cost) |
 | One `Select`, with `Where` and `OrderBy` before it | Library | Refused | [Make everything in one](#what-a-query-can-do) |
@@ -176,6 +176,9 @@ Call `AsListQueryable()` on the query first, or declare it as an `IListQueryable
   `ss`, or `œ` from `oe`. The rest depends on the language of the Site: an English one finds `Kærby` by `Kaerby`, and a Danish one does not. In memory they all differ, so group
   by a text with `StringComparer.OrdinalIgnoreCase`.
 - Every text contains the empty one, as in C#: `o.Title!.Contains("")` finds the orders that have a title.
+- White space counts too: `o.Title!.Contains(" ")` finds `red chairs`. A text of spaces or tabs alone SharePoint gives back as `null`, so `o.Title == " "` finds nothing.
+- A line break is looked for as it is. A text of several lines from a form in a browser has `\r\n`, and does not find one that was saved with `\n`. Look for one line at a time to
+  find both.
 - `string.IsNullOrEmpty(o.Title)` works, and `!` before it. `string.IsNullOrWhiteSpace` is refused, since CAML has nothing for a text of spaces alone.
 - A text that was cut after 20 characters may end in half an emoji. The error names the property and the character, such as
   `U+D83D`, and not the text. So it is with other characters that no query can carry, such as the line break `U+000B` that Word makes. A save carries that one, but no half emoji.

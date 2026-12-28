@@ -120,6 +120,9 @@ internal sealed class SimulatedView
             "Leq" => held is not null && Compare(held, values.Single()) <= 0,
             "Gt" => held is not null && Compare(held, values.Single()) > 0,
             "Geq" => held is not null && Compare(held, values.Single()) >= 0,
+
+            // No text has an empty one in it, and a value of white space that is not CDATA is one: as here, the XML reader passes over it.
+            "BeginsWith" or "Contains" when values.Single().Value.Length == 0 => throw Refused(condition),
             "BeginsWith" => held is string text && text.StartsWith(values.Single().Value, StringComparison.OrdinalIgnoreCase),
             "Contains" => held is string text && text.Contains(values.Single().Value, StringComparison.OrdinalIgnoreCase),
             _ => throw Refused(condition),

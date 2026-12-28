@@ -1,3 +1,5 @@
+using System.Text;
+using System.Xml;
 using System.Xml.Linq;
 using SharePoint.Lists.Querying;
 
@@ -36,12 +38,27 @@ internal static class CamlView
         IReadOnlyList<ServerJoin>? joins = null,
         IReadOnlyList<Ordering>? orderings = null,
         int? take = null) =>
-        new XElement("View",
+        TextOf(new XElement("View",
             scope,
             Query(CamlWhere.NotTooDeep(CamlWhere.Both(filter is null ? null : CamlWhere.Condition(filter, areKeysOfSeveral), keys)), orderings ?? []),
             ViewFields(fields, filter),
             CamlJoins.Render(joins ?? []),
-            CamlPaging.RowLimit(take)).ToString(SaveOptions.DisableFormatting);
+            CamlPaging.RowLimit(take)));
+
+    /// <summary>
+    /// A view as it is sent. XML reads a <c>\r</c> as <c>\n</c> unless it is written as <c>&amp;#xD;</c>, and SharePoint then finds an item with a line break of Windows
+    /// only for that (verified on a tenant).
+    /// </summary>
+    public static string TextOf(XElement view)
+    {
+        var text = new StringBuilder();
+        using (var writer = XmlWriter.Create(text, new XmlWriterSettings { OmitXmlDeclaration = true, NewLineHandling = NewLineHandling.Entitize }))
+        {
+            view.WriteTo(writer);
+        }
+
+        return text.ToString();
+    }
 
     /// <summary>A reference to a field of the List, or to a projected one.</summary>
     /// <param name="name">Its internal name.</param>

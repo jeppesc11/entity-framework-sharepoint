@@ -136,8 +136,8 @@ public sealed class StatementTests(CrossSites sites, ITestOutputHelper output) :
         await FindsAsReadAsync(s => s.Remark != null && s.Remark.StartsWith(""));
         Assert.Equal(["remark filled"], (await remarks.Where(s => s.Remark!.Contains("")).ToListAsync()).Select(s => s.Title));
 
-        // Whether SharePoint looks for a space, as C# does, nobody has tried.
-        output.WriteLine($"Texts with a space in them: {(await remarks.Where(s => s.Title!.Contains(" ")).ToListAsync()).Count} of {all.Count}");
+        // Each title has a space in it.
+        Assert.Equal(all.Count, (await remarks.Where(s => s.Title!.Contains(" ")).ToListAsync()).Count);
 
         // The library reads a calculated text of no characters as null, as SharePoint finds it.
         Assert.Equal(all.Select(s => s.Remark), all.Select(s => s.Echo));
@@ -151,6 +151,33 @@ public sealed class StatementTests(CrossSites sites, ITestOutputHelper output) :
 
         async Task FindsAsReadAsync(Expression<Func<ItStatement, bool>> condition) =>
             Assert.Equal(all.Where(condition.Compile()).Select(s => s.Title).Order(), (await remarks.Where(condition).ToListAsync()).Select(s => s.Title).Order());
+    }
+
+    [TenantFact]
+    public async Task A_text_with_white_space_in_it_is_found_as_it_is_read()
+    {
+        await using var context = Context();
+        string[] remarks = ["a\r\nb", "a\nb", "a\rb", "x y", " x", "xy", "  ", "\t"];
+        await AddAsync(context, remarks.Select((remark, i) => new ItStatement { Title = $"white space {i}", Remark = remark }));
+
+        var some = context.Statements.Where(s => s.Title!.StartsWith("white space"));
+        var all = await some.ToListAsync();
+        Assert.Equal([.. remarks[..^2], null, null], all.OrderBy(s => s.Title, StringComparer.Ordinal).Select(s => s.Remark));
+        foreach (var text in new[] { "a\r\nb", "a\nb", "a\rb", " ", "\n", " x" })
+        {
+            await FindsAsReadAsync(s => s.Remark != null && s.Remark.Contains(text));
+            await FindsAsReadAsync(s => s.Remark != null && s.Remark.StartsWith(text));
+        }
+
+        foreach (var text in new[] { "a\r\nb", "a\nb", "a\rb", " ", "\t" })
+        {
+            await FindsAsReadAsync(s => s.Remark == text);
+            await FindsAsReadAsync(s => s.Remark != text);
+            await FindsAsReadAsync(s => new[] { text, "xy" }.Contains(s.Remark));
+        }
+
+        async Task FindsAsReadAsync(Expression<Func<ItStatement, bool>> condition) =>
+            Assert.Equal(all.Where(condition.Compile()).Select(s => s.Title).Order(), (await some.Where(condition).ToListAsync()).Select(s => s.Title).Order());
     }
 
     [TenantFact]

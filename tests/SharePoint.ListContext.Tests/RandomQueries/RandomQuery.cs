@@ -463,6 +463,11 @@ internal sealed class RandomQuery(ListModel model, RandomItems items, Random ran
         }
 
         var held = Enumerable.Range(0, random.Next(1, 5)).Select(_ => property.GetValue(random.Pick(items.Of(entity)))).ToArray();
+        if (property.PropertyType == typeof(string) && random.Next(12) == 0)
+        {
+            held[0] = random.Pick(Blank);
+        }
+
         if (random.Next(4) == 0)
         {
             var isOneOf = OneOf(held, value);
@@ -474,7 +479,7 @@ internal sealed class RandomQuery(ListModel model, RandomItems items, Random ran
         return held[0] switch
         {
             null => WithNull(value),
-            string text when random.Next(2) == 0 => WithPart(value, text),
+            string text when random.Next(2) == 0 => WithPart(value, Blank.Contains(text) || random.Next(12) == 0 ? " " : text),
 
             // C# compares enums by their numbers.
             Enum choice => Compared(
@@ -490,8 +495,16 @@ internal sealed class RandomQuery(ListModel model, RandomItems items, Random ran
 
     private BinaryExpression WithNull(Expression value) => Compared(random.Pick(Equalities), value, Expression.Constant(null, value.Type));
 
+    /// <summary>Texts of white space that no item is read as, but that a search box may hold.</summary>
+    private static readonly string[] Blank = [" ", " \t"];
+
     private MethodCallExpression WithPart(Expression text, string held)
     {
+        if (held == " ")
+        {
+            return Expression.Call(text, random.Next(4) == 0 ? nameof(string.StartsWith) : nameof(string.Contains), null, Expression.Constant(held));
+        }
+
         held = held.TrimEnd(); // Or the part may be nothing but spaces, and then nothing at all.
         var at = random.Next(1, held.Length);
         return random.Next(2) == 0

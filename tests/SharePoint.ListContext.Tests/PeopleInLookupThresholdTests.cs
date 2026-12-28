@@ -42,7 +42,7 @@ public sealed class PeopleInLookupThresholdTests
             model.Entity<Matter>().ToList("Lists/Matters").InSiteRole("CustomerSite").HasColumnName(m => m.P2Named, "P2");
     }
 
-    private static (FakeSharePointGateway Gateway, MattersContext Context) Fake(FieldType people)
+    internal static (FakeSharePointGateway Gateway, MattersContext Context) Fake(FieldType people)
     {
         var gateway = new FakeSharePointGateway();
         var list = gateway.AddList(SiteUrl, "Lists/Matters").Column("Title", FieldType.Text);

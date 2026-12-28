@@ -173,8 +173,13 @@ internal static class CamlWhere
                 Instants.TextOf(InstantOf(value))),
             _ => new XElement("Value",
                 new XAttribute("Type", column.Kind.ToString()),
-                Convert.ToString(value, CultureInfo.InvariantCulture)),
+                value is string text ? Text(text) : Convert.ToString(value, CultureInfo.InvariantCulture)),
         };
+
+    /// <summary>
+    /// A text as a value has it. One of white space alone goes as CDATA: SharePoint's XML reader passes over any other, and takes the value for an empty one (verified on a tenant).
+    /// </summary>
+    private static XText Text(string text) => UnsendableText.IsWhiteSpace(text) ? new XCData(text) : new XText(text);
 
     /// <summary>The instant a value names. A <see cref="DateTimeKind.Unspecified"/> one names none, and was refused when the filter was translated.</summary>
     private static DateTime InstantOf(object value) =>
