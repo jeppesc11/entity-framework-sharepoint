@@ -123,6 +123,28 @@ public sealed class ReusedConnectionTests
     }
 
     /// <summary>
+    /// As by a List Context that validated its model long before its first query, which looks for the ids of the Lists. The columns that come with those count, and
+    /// not the ones that the connection has had since then.
+    /// </summary>
+    [Fact]
+    public async Task A_List_that_is_found_again_over_a_connection_has_the_columns_that_it_has_by_then()
+    {
+        await using var sharePoint = Serving(HttpSharePoint.ForListContexts());
+        var gateway = sharePoint.CreateGateway();
+        await gateway.ConnectAsync(HttpSharePoint.Site, CancellationToken.None);
+        ListIdentity[] lists = [ListIdentity.Url("Lists/Notes"), ListIdentity.Url("Lists/NoteComments")];
+        await gateway.ResolveListsAsync(HttpSharePoint.Site, lists, CancellationToken.None);
+
+        GiveNotes(sharePoint, new("Title", FieldType.Text), new("Amount", FieldType.Number), new("Added", FieldType.Text));
+        var found = await gateway.ResolveListsAsync(HttpSharePoint.Site, lists, CancellationToken.None);
+        sharePoint.Sent.Clear();
+        var schema = await gateway.LoadSchemaAsync(HttpSharePoint.Site, found[0], again: false, CancellationToken.None);
+
+        Assert.Equal(["Title", "Amount", "Added"], schema.Columns.Select(column => column.InternalName));
+        Assert.Empty(sharePoint.Sent);
+    }
+
+    /// <summary>
     /// A web API may read and save as the user who calls it, such as with PnP.Core's <c>OnBehalfOfAuthenticationProvider</c>. All sign in by that one, which
     /// asks for each request whose it is, and so whoever opened the connection must not matter.
     /// </summary>
@@ -223,14 +245,20 @@ public sealed class ReusedConnectionTests
     /// <summary>Gives it the Lists of <see cref="NotesContext"/>, and a note that every query finds.</summary>
     internal static HttpSharePoint Serving(HttpSharePoint sharePoint)
     {
-        var notes = HttpSharePoint.ListOf(NotesId, new("Title", FieldType.Text), new("Amount", FieldType.Number));
-        var comments = HttpSharePoint.ListOf(Guid.NewGuid(), new("Title", FieldType.Text), new("CommentNote", FieldType.Lookup));
         sharePoint.Items = """{"_ObjectType_":"SP.ListItem","Id":1,"Title":"A","Amount":2.5}""";
+        GiveNotes(sharePoint, new("Title", FieldType.Text), new("Amount", FieldType.Number));
+        return sharePoint;
+    }
+
+    /// <summary>The columns that the List of notes has from now on.</summary>
+    internal static void GiveNotes(HttpSharePoint sharePoint, params ColumnSchema[] columns)
+    {
+        var notes = HttpSharePoint.ListOf(NotesId, columns);
+        var comments = HttpSharePoint.ListOf(Guid.NewGuid(), new("Title", FieldType.Text), new("CommentNote", FieldType.Lookup));
         sharePoint.Answer = request => request.Method == "POST"
             ? (HttpStatusCode.Created, """{"odata.etag":"\"1\"","Id":2}""")
             : (HttpStatusCode.OK, request.Url.Contains("NoteComments", StringComparison.Ordinal) ? comments : notes);
         sharePoint.AnswerAlone = path => path.EndsWith(LoadsAList, StringComparison.Ordinal) ? (HttpStatusCode.OK, $$"""{"value":[{{notes}}]}""") : null;
-        return sharePoint;
     }
 
     private static async Task ReadAsync(HttpSharePoint sharePoint, TimeProvider? clock = null, Uri? site = null)

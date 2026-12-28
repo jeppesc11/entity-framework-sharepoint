@@ -29,14 +29,14 @@ namespace SharePoint.Lists.Gateway;
 /// for as long again (<see cref="IdleConnections{T}"/>). The values a
 /// template copies (Web and Site ids, the Site's URL casing, regional settings) change only when the Site is recreated,
 /// which also invalidates the list ids in the metadata cache; PnP.Core reads regional settings only to write items. A
-/// replaced template is left to the garbage collector: <see cref="PnPContext.Dispose()"/> frees nothing.
+/// template that is replaced or dropped is left to the garbage collector: <see cref="PnPContext.Dispose()"/> frees nothing.
 /// </para>
 /// </remarks>
 internal static class PnPContextTemplates
 {
     public static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(2);
 
-    private static readonly ConditionalWeakTable<PnPCoreMetadataScope, ConditionalWeakTable<IAuthenticationProvider, SiteTemplates<PnPContext>>> Templates = new();
+    private static readonly ConditionalWeakTable<PnPCoreMetadataScope, SiteTemplates<PnPContext>> Templates = new();
 
     /// <summary>
     /// The authentication provider that every context <c>factory.CreateAsync(site)</c> opens signs in with, or <c>null</c> if that is not known: a factory of the
@@ -68,7 +68,7 @@ internal static class PnPContextTemplates
             return factory.CreateAsync(site);
         }
 
-        return Templates.GetOrCreateValue(scope).GetValue(provider, _ => new SiteTemplates<PnPContext>(Lifetime, TimeProvider.System))
-            .CopyAsync(site, () => factory.CreateAsync(site, provider), template => template.CloneAsync(), CancellationToken.None);
+        return Templates.GetValue(scope, _ => new SiteTemplates<PnPContext>(Lifetime, scope.Clock))
+            .CopyAsync(site, provider, () => factory.CreateAsync(site, provider), template => template.CloneAsync(), CancellationToken.None);
     }
 }

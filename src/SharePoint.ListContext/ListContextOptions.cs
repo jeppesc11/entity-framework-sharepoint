@@ -52,8 +52,9 @@ public sealed class ListContextOptions
     /// reading it from SharePoint again: 10 minutes unless set. Each Site has the schemas of its own Lists. They are kept for the
     /// process and shared by the List Contexts on the Site, so reading them again costs one request per List and Site each time. A
     /// change made to a List in SharePoint is seen after at most this long; a save about to refuse a value because of the schema,
-    /// and a query or save about to refuse a column that is missing from it, read it again first, whatever its age.
-    /// <see cref="TimeSpan.MaxValue"/> keeps schemas for the life of the process.
+    /// and a query or save about to refuse a column that is missing from it, read it again first, whatever its age. A schema that
+    /// is too old is dropped when another is read, so those of Sites that are no longer used do not stay in memory.
+    /// <see cref="TimeSpan.MaxValue"/> keeps them all for the life of the process.
     /// </summary>
     /// <param name="lifetime">How long; more than zero.</param>
     public ListContextOptions KeepListSchemasFor(TimeSpan lifetime)
