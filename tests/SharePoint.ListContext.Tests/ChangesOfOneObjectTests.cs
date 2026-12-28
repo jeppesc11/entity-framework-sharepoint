@@ -486,6 +486,81 @@ public sealed class ChangesOfOneObjectTests
         return (gateway, list, new OrdersContext(new ListContextOptions().BindSiteRole("CustomerSite", new Uri(SiteUrl)).UseGateway(gateway)));
     }
 
+    /// <summary>The id is read when the save runs, like all that an object holds, so one change would be left, for the last of the items, and nobody told of the others.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task One_object_registered_as_several_items_is_refused_and_a_new_object_for_each_is_saved(bool overwrite)
+    {
+        var (gateway, list, context) = Fake();
+        await using var _1 = context;
+        var one = new Order { Stage = "Closed" };
+        foreach (var id in new[] { 5, 6, 7 })
+        {
+            one.Id = id;
+            context.Orders.Update(one, o => o.Stage, overwrite);
+        }
+
+        var error = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
+
+        Assert.Contains(
+            "registered for one object. It had the id 5 at the first and the id 6 at the second, and one object is one item, so make a new object for each item. " +
+            "One save makes one change per item. DiscardPendingChange(entity) drops all that is registered for the object: call it, ",
+            error.Message);
+        Assert.Empty(gateway.WriteBatches);
+
+        context.DiscardPendingChange(one);
+        context.Orders.UpdateRange(new[] { 5, 6, 7 }.Select(id => new Order { Id = id, Stage = "Closed" }), o => o.Stage, overwrite: true);
+        Assert.Equal(3, await context.SaveChangesAsync());
+        Assert.All(list.Rows, row => Assert.Equal("Closed", row.Values["Stage"]));
+    }
+
+    /// <summary>The Remove is of an item that is there, and not of the one that the Add would have made.</summary>
+    [Fact]
+    public async Task Remove_takes_back_no_Add_of_an_object_that_has_been_given_an_id_since()
+    {
+        var (gateway, _, context) = Fake();
+        await using var _1 = context;
+        var order = new Order { Title = "Benches" };
+        context.Orders.Add(order);
+        order.Id = 5;
+        context.Orders.Remove(order);
+
+        var error = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
+
+        Assert.Contains("It had no id at the first and the id 5 at the second", error.Message);
+        Assert.Empty(gateway.WriteBatches);
+    }
+
+    /// <summary>An Update without an id is for no item yet, so nothing is in doubt once it has one. The save under way gives the object of an Add its id.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Two_Updates_are_one_also_if_the_object_got_its_id_between_them(bool fromASave)
+    {
+        var (gateway, list, context) = Fake();
+        await using var _1 = context;
+        var order = new Order { Title = "Benches", Stage = "Closed" };
+        if (fromASave)
+        {
+            context.Orders.Add(order, o => o.Title);
+            gateway.OnWriteBatch = _ => context.Orders.Update(order, o => o.Title);
+            await context.SaveChangesAsync();
+            gateway.OnWriteBatch = null;
+        }
+        else
+        {
+            context.Orders.Update(order, o => o.Title, overwrite: true);
+            order.Id = 5;
+        }
+
+        context.Orders.Update(order, o => o.Stage, overwrite: !fromASave);
+
+        Assert.Equal(1, await context.SaveChangesAsync());
+        Assert.Equal("""{"Title":"Benches","Stage":"Closed"}""", Sent(gateway).Last().Body);
+        Assert.Equal(("Benches", "Closed"), (list.Rows[fromASave ? 3 : 0].Values["Title"], list.Rows[fromASave ? 3 : 0].Values["Stage"]));
+    }
+
     /// <summary>Two orders that hold the same are equal, as two of a record are.</summary>
     public class Order
     {

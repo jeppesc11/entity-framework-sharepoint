@@ -371,7 +371,7 @@ A context knows the version of every item that it read or added. For any other o
 has its version, as above, or you overwrite on purpose.
 
 An object stays the item that it was read or saved as. If you give it another `Id`, an update is refused, as Entity Framework refuses to change a key: make a new object for
-another item.
+another item. So it is with an overwrite or a remove if you use one object for several items, and give it another `Id` before each: only the last would be left.
 
 It also stays an item of the List that it was read from. If that List was deleted and made again since, or another List has the title that your model names, the same `Id` may be somebody
 else's item there. So an update or a remove is refused, also with `overwrite: true`: read the item again. **An object from a form cannot be told apart**: it is saved to the item that has its

@@ -238,9 +238,10 @@ internal static class InvalidChanges
                "DiscardPendingChange(entity) drops all that is registered for the object: call it, and then register the one change that should be made")
             : ("two objects",
                "Keep the one that should be made, and drop the other: call DiscardPendingChange(entity) with the object it is registered for");
+        var why = ReferenceEquals(first.Entity, second.Entity) && first.WhyApart(second) is { } reason ? $"{reason}. " : "";
         return new InvalidChangeException(second.Entity, propertyName: null,
             $"Cannot save two changes for {item} in List {model.List} on Site {site} in one SaveChangesAsync: {first.Noun} and {second.Noun}, " +
-            $"registered for {registeredFor}. One save makes one change per item. {whatToDo}. Nothing was sent.");
+            $"registered for {registeredFor}. {why}One save makes one change per item. {whatToDo}. Nothing was sent.");
     }
 
     /// <summary>SharePoint gives a new item its id: an Entity that already has one names an item that exists, or another List's.</summary>

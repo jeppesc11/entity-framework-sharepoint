@@ -35,20 +35,35 @@ internal sealed class PendingChange(ChangeKind kind, object entity, EntityModel 
     /// </summary>
     public bool OutcomeUnknown { get; set; }
 
+    /// <summary>The id that the Entity had when the change was registered, or the later of two that are one; <c>null</c> if it had none.</summary>
+    private int? RegisteredId { get; init; } = model.IdOf(entity) is > 0 and var id ? id : null;
+
     /// <summary>
     /// This Update and a later one of the same Entity instance as one change, which writes the columns of both; <c>null</c> if they are two. They are if only one
-    /// overwrites, if they are for two Lists, since the instance is registered as two Entities, or if SharePoint may have carried out this one.
+    /// overwrites, if they are for two Lists, since the instance is registered as two Entities, if it named another item then, or if SharePoint may have carried out this one.
     /// </summary>
     public PendingChange? And(PendingChange later) =>
         Kind == ChangeKind.Update && later.Kind == ChangeKind.Update && !OutcomeUnknown && Model == later.Model && Overwrites == later.Overwrites
-            ? new PendingChange(Kind, Entity, Model, Columns.And(later.Columns)) { Overwrites = Overwrites }
+            && (RegisteredId is null || RegisteredId == later.RegisteredId)
+            ? new PendingChange(Kind, Entity, Model, Columns.And(later.Columns)) { Overwrites = Overwrites, RegisteredId = later.RegisteredId }
             : null;
 
     /// <summary>
-    /// Whether this is a Remove that takes back an earlier Add of the same Entity instance: not if that is for another List, nor if SharePoint may have carried it out.
+    /// Whether this is a Remove that takes back an earlier Add of the same Entity instance: not if that is for another List, nor if SharePoint may have carried it out, nor if the
+    /// instance has got an id since, as the Remove is of the item with that.
     /// </summary>
     public bool TakesBack(PendingChange earlier) =>
-        Kind is ChangeKind.Recycle or ChangeKind.Delete && earlier.Kind == ChangeKind.Add && !earlier.OutcomeUnknown && Model == earlier.Model;
+        Kind is ChangeKind.Recycle or ChangeKind.Delete && earlier.Kind == ChangeKind.Add && !earlier.OutcomeUnknown && Model == earlier.Model && RegisteredId == earlier.RegisteredId;
+
+    /// <summary>Why this change and a later one of the same Entity instance are two, though they are of kinds that are one otherwise, and what to do; <c>null</c> for no such reason.</summary>
+    public string? WhyApart(PendingChange later)
+    {
+        return RegisteredId == later.RegisteredId
+            ? null
+            : $"It had {IdOf(this)} at the first and {IdOf(later)} at the second, and one object is one item, so make a new object for each item";
+
+        static string IdOf(PendingChange change) => change.RegisteredId is { } id ? $"the id {id}" : "no id";
+    }
 
     /// <summary>The id of the item the change is for; <c>null</c> for an Add, whose item has none before it is made.</summary>
     public int? ItemId => Kind != ChangeKind.Add && Model.IdOf(Entity) is > 0 and var id ? id : null;

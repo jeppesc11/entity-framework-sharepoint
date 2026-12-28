@@ -211,7 +211,7 @@ public abstract class ListContext : IDisposable, IAsyncDisposable
     /// </para>
     /// <para>
     /// A save makes one change for each item. Two Updates of one object are one, made where the first was registered, which
-    /// writes the columns of both. A <see cref="ListSet{TEntity}.Remove(TEntity, bool)"/> takes back an Add of the object that is not saved yet.
+    /// writes the columns of both. Not if it has got another <c>Id</c> in between: one object is one item. A <see cref="ListSet{TEntity}.Remove(TEntity, bool)"/> takes back an Add of the object that is not saved yet.
     /// A change that a save did not save is still registered, so an Update after one that failed is one change with it too. Any
     /// other two changes for one item are refused.
     /// </para>
