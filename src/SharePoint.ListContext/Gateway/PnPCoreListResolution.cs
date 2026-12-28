@@ -64,7 +64,7 @@ internal static class PnPCoreListResolution
             if (results.FirstOrDefault(r => r.Error is not null && !IsOfOneList(r.StatusCode)) is { } failure)
             {
                 throw new InvalidOperationException(
-                    $"Resolving the Lists of Site {site.Uri} failed with HTTP {(int)failure.StatusCode}: {failure.Error!.Message}");
+                    $"Resolving the Lists of Site {site.Uri} failed with HTTP {SharePointAnswer.Of(failure)}.");
             }
         }
         catch (SharePointRestServiceException error) when (lists.Count == 1 && error.Error is SharePointRestError refused && IsOfOneList((HttpStatusCode)refused.HttpResponseCode))

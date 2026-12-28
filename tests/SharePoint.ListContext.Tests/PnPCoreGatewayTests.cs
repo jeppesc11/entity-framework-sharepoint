@@ -72,7 +72,8 @@ public sealed class PnPCoreGatewayTests
         var responses = await sharePoint.Gateway.SendWriteBatchAsync(HttpSharePoint.Site, OneOfEach, CancellationToken.None);
 
         var refused = Assert.IsType<WriteResponse.Failed>(responses[1]);
-        Assert.Equal($"412 -1, Microsoft.SharePoint.Client.ClientServiceException, request id {HttpSharePoint.RequestId}: The versions do not match.", refused.Error.ToString());
+        Assert.Equal($"412 -1, Microsoft.SharePoint.Client.ClientServiceException, request id {HttpSharePoint.RequestId}", refused.Error.ToString());
+        Assert.Equal("The versions do not match.", refused.Error.Message);
         Assert.Equal(OneOfEach.Length - 1, responses.OfType<WriteResponse.Succeeded>().Count());
     }
 
@@ -293,7 +294,7 @@ public sealed class PnPCoreGatewayTests
     }
 
     [Fact]
-    public async Task Looking_up_users_fails_with_SharePoints_error_when_it_is_not_that_there_is_no_such_user()
+    public async Task Looking_up_users_fails_with_SharePoints_status_and_code_when_it_is_not_that_there_is_no_such_user()
     {
         await using var sharePoint = await HttpSharePoint.ConnectAsync();
         sharePoint.Answer = _ => (HttpStatusCode.Forbidden, HttpSharePoint.Error("-2147024891, System.UnauthorizedAccessException", "Access denied."));
@@ -301,7 +302,7 @@ public sealed class PnPCoreGatewayTests
         var error = await Assert.ThrowsAsync<InvalidOperationException>(
             () => sharePoint.Gateway.EnsureUsersAsync(HttpSharePoint.Site, ["ann@contoso.com"], CancellationToken.None));
 
-        Assert.Equal($"SharePoint refused to look up users on Site {HttpSharePoint.Site}, with status 403: Access denied.", error.Message);
+        Assert.Equal($"SharePoint refused to look up users on Site {HttpSharePoint.Site}, with status 403 -2147024891, System.UnauthorizedAccessException, request id {HttpSharePoint.RequestId}.", error.Message);
     }
 
     /// <summary>That SharePoint throttles is told to one who waits in vain, and not to one who has gone.</summary>

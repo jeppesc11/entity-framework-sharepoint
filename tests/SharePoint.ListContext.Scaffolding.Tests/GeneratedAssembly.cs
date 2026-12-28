@@ -12,6 +12,17 @@ namespace SharePoint.Lists.Scaffolding.Tests;
 /// </summary>
 public sealed class GeneratedAssembly
 {
+    /// <summary>
+    /// What <c>Directory.Build.props</c> lets through as well when the tests get another version of PnP.Core than the library's: members that it has made obsolete. The guides' samples are
+    /// for the library's own version too, where they have to be set.
+    /// </summary>
+    private static readonly KeyValuePair<string, ReportDiagnostic>[] ObsoleteInAnotherPnPCore =
+#if ANOTHER_PNP_CORE
+        [new("CS0612", ReportDiagnostic.Suppress), new("CS0618", ReportDiagnostic.Suppress)];
+#else
+        [];
+#endif
+
     private readonly Assembly _assembly;
 
     private GeneratedAssembly(Assembly assembly) => _assembly = assembly;
@@ -41,7 +52,7 @@ public sealed class GeneratedAssembly
                 .WithWarningLevel(9999)
 
                 // The .NET SDK turns these off for every project: a reference in a newer version than another reference asks for.
-                .WithSpecificDiagnosticOptions([new("CS1701", ReportDiagnostic.Suppress), new("CS1702", ReportDiagnostic.Suppress)]));
+                .WithSpecificDiagnosticOptions([new("CS1701", ReportDiagnostic.Suppress), new("CS1702", ReportDiagnostic.Suppress), .. ObsoleteInAnotherPnPCore]));
 
         using var image = new MemoryStream();
         using var documentation = new MemoryStream();

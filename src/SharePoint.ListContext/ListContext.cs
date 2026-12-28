@@ -245,17 +245,19 @@ public abstract class ListContext : IDisposable, IAsyncDisposable
     /// Not every change succeeded. <see cref="SaveChangesException.Changes"/> gives every change of the save with its outcome. If something kept the save from reaching one of its
     /// Sites before it had sent anything, such as a refusal or a sign-in that failed, they are all <see cref="ChangeOutcome.NotSent"/>.
     /// </exception>
+    /// <exception cref="InvalidChangeException">
+    /// A change is wrong, and the application can correct it, with another value or by registering it in another way; nothing was sent. The model alone tells of some: an Add of an Entity
+    /// whose <c>Id</c> is set, or an Update or a Remove of one without; two changes for one item that are not one; an Update's or permanent delete's Item Version that is unknown; an
+    /// <c>Id</c> that was changed after its Entity was read or saved; an Update of every column of an Entity that was read only partly; a folder or a document set to be deleted permanently without
+    /// <c>recursive: true</c>; a navigation that points at another item than the id or key property the change writes (navigations are never saved; one that agrees, or is null, is
+    /// ignored); an Add whose lookup navigation has no id property to be written from; or an Update naming a system column. The List's schema tells of the others: a required column left
+    /// empty, a value not among a Choice column's choices, a content type that the List does not have, an id of 0 or less for a lookup or a person, a value that no column holds or
+    /// that could be meant in several ways, a value for an Optional Column that the Site lacks, or an Update naming a read-only column. The exception has the Entity and the property. Rules SharePoint owns,
+    /// such as unique columns, lengths and column validation, are left to it: a change it refuses is reported on its own in a <see cref="SaveChangesException"/>.
+    /// </exception>
     /// <exception cref="InvalidOperationException">
-    /// A save of this List Context is already running; or a change cannot be written, e.g. its Entity maps a column type the
-    /// library does not write, an Update's or permanent delete's Item Version is unknown, its Entity's <c>Id</c> was changed after it was read or saved, a folder or a document set is
-    /// to be deleted permanently without <c>recursive: true</c>, or a queued change has an Unknown Outcome not yet resolved; or the model alone tells it is wrong: an Add of an Entity whose <c>Id</c> is set, two
-    /// changes for one item that are not one, a navigation that points at another item than the id or key
-    /// property the change writes (navigations are never saved; one that agrees, or is null, is ignored), an Add whose
-    /// lookup navigation has no id property to be written from, or an Update naming a system column; or, once the List's
-    /// schema is read, a column that the List lacks, an Update naming a read-only column, a value not among a Choice column's
-    /// choices, an id of 0 or less for a lookup or a person, or a required column left empty. The message names the Entity, the item
-    /// and the property, and the column where there is one; nothing was sent. Rules SharePoint owns, such as unique columns, lengths and
-    /// column validation, are left to it: a change it refuses is reported on its own in a <see cref="SaveChangesException"/>.
+    /// Something is wrong that no value corrects; nothing was sent. A save of this List Context is already running, a queued change has an Unknown Outcome not yet resolved, the Site
+    /// lacks the List, or the model does not fit it: it lacks a column, or has it as a type that the library does not write or the property does not hold, or it requires one that the Entity has no property for.
     /// </exception>
     public virtual async Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
     {

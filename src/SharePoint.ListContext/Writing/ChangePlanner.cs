@@ -14,7 +14,7 @@ internal sealed class PlannedChange(PendingChange change, Uri site, WriteRequest
     public IReadOnlyList<WrittenColumn> Written { get; } = written;
 
     /// <summary>What happened to the change, as the developer is told.</summary>
-    public ChangeResult Result(ChangeOutcome outcome, SharePointError? error = null) => Change.Result(Site, outcome, error);
+    public ChangeResult Result(ChangeOutcome outcome, SharePointError? error = null, int? itemId = null) => Change.Result(Site, outcome, error, itemId);
 }
 
 /// <summary>
@@ -24,7 +24,8 @@ internal sealed class PlannedChange(PendingChange change, Uri site, WriteRequest
 /// </summary>
 internal static class ChangePlanner
 {
-    /// <exception cref="InvalidOperationException">A change cannot be written; the message names it.</exception>
+    /// <exception cref="InvalidChangeException">A change is wrong, and the application can correct it.</exception>
+    /// <exception cref="InvalidOperationException">A change cannot be written, whatever it holds; the message names it.</exception>
     /// <exception cref="WriteBatchNotSentException">Something kept the save from reaching a Site, so it sends nothing to any.</exception>
     public static async Task<IReadOnlyList<PlannedChange>> PlanAsync(ListContext context, IReadOnlyList<PendingChange> queue, CancellationToken cancellationToken)
     {
@@ -119,7 +120,7 @@ internal static class ChangePlanner
     }
 
     /// <summary>The item an Update, recycle or permanent delete writes to.</summary>
-    /// <exception cref="InvalidOperationException">The Entity has no <c>Id</c>.</exception>
+    /// <exception cref="InvalidChangeException">The Entity has no <c>Id</c>.</exception>
     private static int ItemIdOf(PendingChange change, Uri site)
     {
         var model = change.Model;
@@ -129,7 +130,7 @@ internal static class ChangePlanner
             return itemId;
         }
 
-        throw new InvalidOperationException(
+        throw new InvalidChangeException(change.Entity, model.IdProperty.Name,
             $"Cannot {change.Kind.Verb()} {model.Name} in List {model.List} on Site {site}: its {model.IdProperty.Name} is {itemId}, so it names no item. " +
             (change.Kind == ChangeKind.Update
                 ? "Add it to create the item, or update an Entity read from the List. "
@@ -138,7 +139,7 @@ internal static class ChangePlanner
     }
 
     /// <summary>The Item Version of the item an Update or permanent delete is for, sent as <c>If-Match</c>.</summary>
-    /// <exception cref="InvalidOperationException">
+    /// <exception cref="InvalidChangeException">
     /// It is unknown, or the Entity is another item, or was read only partly and the Update sends it whole.
     /// </exception>
     private static ItemVersion VersionOf(ListContext context, PendingChange change, int itemId, Uri site)
@@ -146,19 +147,19 @@ internal static class ChangePlanner
         var model = change.Model;
         if (context.ItemVersions.KnownAs(change.Entity) is { } known && known != itemId)
         {
-            throw change.Refused(site,
+            throw change.Refused(site, model.IdProperty.Name,
                 $"this List Context read or saved the object as item {known}, and '{model.Name}.{model.IdProperty.Name}' has been changed since. An object " +
                 $"stays the item it is, and its Item Version says nothing of another. To {change.Kind.Verb()} item {itemId}, read it, or make a new object for it.");
         }
 
         if (context.ItemVersions.Find(model, change.Entity) is not { } version)
         {
-            throw change.Refused(site, UnknownVersion(change));
+            throw change.Refused(site, model.VersionProperty?.Name, UnknownVersion(change));
         }
 
         if (change.Kind == ChangeKind.Update && change.Columns.IsWhole && context.ItemVersions.WasReadPartly(change.Entity))
         {
-            throw change.Refused(site,
+            throw change.Refused(site, propertyName: null,
                 "this List Context knows it only partly, from a Select that reads, or an Add that wrote, only some of its columns, so an Update of every " +
                 "column would overwrite the others with what the instance holds instead. Name the columns to send, e.g. " +
                 $"Update(entity, e => new {{ e.{(model.Columns.Count > 0 ? model.Columns[0].Property.Name : model.IdProperty.Name)} }}), " +
@@ -173,7 +174,7 @@ internal static class ChangePlanner
     /// The Item Version it is sent with is that of the folder alone, so SharePoint would delete files that somebody has changed since.
     /// </summary>
     private static InvalidOperationException FilesLost(PendingChange change, Uri site) =>
-        change.Refused(site,
+        change.Refused(site, propertyName: null,
             "it is a folder or a document set, so all its files would be lost with it, and none of them would be in the recycle bin. The change stays registered, so call " +
             "DiscardPendingChange(entity) first. Then Remove(entity, permanently: true, recursive: true) deletes it with all that is in it, and Remove(entity) moves all of " +
             "that to the recycle bin instead.");
@@ -227,7 +228,7 @@ internal static class ChangePlanner
         return ItemPayload.Of(change, context.ItemVersions, latest, site, zone) switch
         {
             Payload.Written written => written,
-            Payload.Refused refused => throw change.Refused(refused.Reason),
+            Payload.Refused refused => throw change.Refused(refused.Why),
             _ => throw new UnreachableException(),
         };
     }

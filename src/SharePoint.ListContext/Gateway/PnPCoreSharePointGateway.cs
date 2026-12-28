@@ -159,8 +159,9 @@ internal sealed class PnPCoreSharePointGateway(Func<IPnPContextFactory> contextF
         list.Items.Clear();
         ICamlQueryCsomResult result;
 
-        // Without it PnP.Core loses the terms of a multi-value managed metadata column.
-        using var terms = list.Fields.AsRequested().Any(f => f.TypeAsString == ColumnSchema.MultiTaxonomyType) ? TermCollectionScope.Begin() : null;
+        // Without it PnP.Core loses the terms of a multi-value managed metadata column, and takes some texts for dates.
+        var texts = list.Fields.AsRequested().Where(TypedTexts.IsIn).Select(column => column.InternalName).ToHashSet(StringComparer.Ordinal);
+        using var answer = QueryAnswerScope.Begin(list.Fields.AsRequested().Any(f => f.TypeAsString == ColumnSchema.MultiTaxonomyType), texts);
         try
         {
             result = await list.LoadItemsByCamlQueryViaCsomAsync(new CamlQueryOptions
@@ -177,7 +178,7 @@ internal sealed class PnPCoreSharePointGateway(Func<IPnPContextFactory> contextF
             throw refusal;
         }
 
-        var rows = result.Items.Select(item => new SharePointRow(item.Id, Snapshot(item.Values)) { IsFolder = IsFolder(item) }).ToList();
+        var rows = result.Items.Select(item => new SharePointRow(item.Id, Snapshot(item.Values, texts)) { IsFolder = IsFolder(item) }).ToList();
         list.Items.Clear();
         await open.LetGoOfAnswersAsync().ConfigureAwait(false);
         return new CamlQueryPage(rows, result.PagingInfo);
@@ -200,12 +201,14 @@ internal sealed class PnPCoreSharePointGateway(Func<IPnPContextFactory> contextF
     /// item carries about a dozen columns SharePoint adds to those the view asks for, so a growing copy would be
     /// reallocated several times per item.
     /// </summary>
-    private static Dictionary<string, object?> Snapshot(Dictionary<string, object> values)
+    /// <param name="values">The item's values.</param>
+    /// <param name="texts">The columns that hold one text.</param>
+    private static Dictionary<string, object?> Snapshot(Dictionary<string, object> values, HashSet<string> texts)
     {
         var snapshot = new Dictionary<string, object?>(values.Count, StringComparer.OrdinalIgnoreCase);
         foreach (var (key, value) in values)
         {
-            snapshot[key] = ContentTypeIdOf(value) ?? value;
+            snapshot[key] = ContentTypeIdOf(value) ?? (texts.Contains(key) ? TypedTexts.In(value) : null) ?? value;
         }
 
         return snapshot;

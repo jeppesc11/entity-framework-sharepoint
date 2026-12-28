@@ -82,6 +82,6 @@ public sealed class ContentTypeTests(CrossSites sites, ITestOutputHelper output)
         Assert.Equal((item, incident), (changed.ContentTypeId, changed.Parent!.ContentTypeId));
 
         context.Cases.Add(new ItCase { Title = "unknown", ContentTypeId = "0x0100FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF" });
-        Assert.Contains($"ItIncident ({incident})", (await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync())).Message);
+        Assert.Contains($"ItIncident ({incident})", (await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync())).Message);
     }
 }

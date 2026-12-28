@@ -8,11 +8,11 @@ namespace SharePoint.Lists.Execution;
 /// Fills a Logical Relationship's navigation on the referencing items a page reached: the query's items, an
 /// In-Memory Join's, or the navigation Entities of a Server Join from either. The referencing keys no earlier page
 /// looked up are fetched from the Referenced List in chunks, and each item gets the referenced item holding its key,
-/// or <c>null</c> if none does. Keys are compared as values of the key property, so a Number column's double matches
+/// or <c>null</c> if none does or no request can carry the key. Keys are compared as values of the key property, so a Number column's double matches
 /// an int key, and text as SharePoint compares it (<see cref="KeyComparer.AsSharePoint"/>). Two items holding one key fail the query
 /// rather than letting an arbitrary one win, and so does one holding none of the keys asked for, rather than be lost.
 /// </summary>
-internal sealed class LogicalJoinFiller(KeyedStep step, LogicalJoin join, StepReader reader, Materializer materializer)
+internal sealed class LogicalJoinFiller(KeyedStep step, LogicalJoin join, StepReader reader, Materializer materializer, UnsendableKeys unsendable)
     : NavigationFiller(step, reader)
 {
     /// <summary>
@@ -25,7 +25,8 @@ internal sealed class LogicalJoinFiller(KeyedStep step, LogicalJoin join, StepRe
     {
         var relationship = join.Relationship;
         var referencing = page.ReachedBy(join.Referencing).Distinct()
-            .Select(item => (Item: item, Key: relationship.ReferencingKey.ValueOf(item.Instance)))
+            .Select(item => (Item: item, Key: unsendable.LeaveOut(
+                relationship.ReferencingKey.ValueOf(item.Instance), relationship.Referencing, item.Id, relationship.ReferencingKey.ColumnName)))
             .ToList();
         var pending = referencing
             .Select(reference => reference.Key)
@@ -64,7 +65,7 @@ internal sealed class LogicalJoinFiller(KeyedStep step, LogicalJoin join, StepRe
 
             if (!holders.TryAdd(key, row) && holders[key].Id != row.Id)
             {
-                throw SharedKey(key, holders[key], row);
+                throw SharedKey(holders[key], row);
             }
         }
 
@@ -85,11 +86,11 @@ internal sealed class LogicalJoinFiller(KeyedStep step, LogicalJoin join, StepRe
             $"So it cannot be told which {join.Relationship.Referencing.Name} items point at this one. Write the key the same way in both Lists.");
     }
 
-    private InvalidOperationException SharedKey(object key, SharePointRow first, SharePointRow second)
+    private InvalidOperationException SharedKey(SharePointRow first, SharePointRow second)
     {
         var (related, referencedKey) = (Step.Entity, join.Relationship.ReferencedKey);
         return new InvalidOperationException(
-            $"Logical Relationship '{join.Relationship}' found more than one item with key '{key}' in List {related.List} on Site {Step.Site} " +
+            $"Logical Relationship '{join.Relationship}' found more than one item with the same key in List {related.List} on Site {Step.Site} " +
             $"(Site Role {related.SiteRole}): items {first.Id} and {second.Id} both hold it in column '{referencedKey.ColumnName}'. " +
             $"The referenced key '{related.Name}.{referencedKey.Property.Name}' must be unique on the Referenced List, and texts that differ only in " +
             $"{KeyComparer.Disregarded} are one key, as they are to SharePoint; " +

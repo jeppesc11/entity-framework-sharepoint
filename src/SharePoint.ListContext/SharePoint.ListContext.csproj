@@ -10,7 +10,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="PnP.Core" Version="1.18.0" />
+    <PackageReference Include="PnP.Core" Version="$(PnPCoreVersion)" />
   </ItemGroup>
 
   <!--

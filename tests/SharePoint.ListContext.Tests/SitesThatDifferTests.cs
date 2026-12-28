@@ -48,29 +48,34 @@ public sealed class SitesThatDifferTests
         }
     }
 
-    /// <summary>What only this Site's List is like, an order that cannot be saved there for it, and why not.</summary>
-    private static readonly Dictionary<string, (Action<FakeList> Make, Func<Order> Order, string Why)> Refused = new()
+    /// <summary>What only this Site's List is like, an order that cannot be saved there for it, why not, and the property that another value would correct, if one does.</summary>
+    private static readonly Dictionary<string, (Action<FakeList> Make, Func<Order> Order, string Why, string? Property)> Refused = new()
     {
         ["a choice is not there"] = (
             orders => Replace(orders, new("Stage", FieldType.Choice) { Choices = ["Planned", "Closed"] }),
             () => new Order { Title = "Chairs", Stage = "In progress" },
-            "holds 'In progress', which is not among the choices of Choice column 'Stage': Planned, Closed"),
+            "holds a value that is not among the choices of Choice column 'Stage': Planned, Closed",
+            nameof(Order.Stage)),
         ["a content type is not there"] = (
             orders => orders.ContentTypes.RemoveAll(type => type.Id == Rush),
             () => new Order { Title = "Chairs", ContentTypeId = Rush },
-            $"holds '{Rush}', which is no content type of the List"),
+            $"holds '{Rush}', which is no content type of the List",
+            nameof(Order.ContentTypeId)),
         ["a column of the class is required"] = (
             orders => Replace(orders, new("Total", FieldType.Number) { Required = true }),
             () => new Order { Title = "Chairs" },
-            "leaves required column 'Total' empty"),
+            "leaves required column 'Total' empty",
+            nameof(Order.Total)),
         ["a column that the class does not have is required"] = (
             orders => orders.Column("Approver", FieldType.Text, required: true),
             () => new Order { Title = "Chairs" },
-            "required column 'Approver' is left empty, since Order maps no property to it"),
+            "required column 'Approver' is left empty, since Order maps no property to it",
+            null),
         ["a column has the name that the id of a lookup is written by"] = (
             orders => orders.Column("CustomerId", FieldType.Number),
             () => new Order { Title = "Chairs", CustomerId = 1 },
-            "writes column 'Customer' by id, which SharePoint's REST API calls 'CustomerId'"),
+            "writes column 'Customer' by id, which SharePoint's REST API calls 'CustomerId'",
+            null),
     };
 
     public static TheoryData<string, bool> RefusedInBothOrders()
@@ -89,7 +94,7 @@ public sealed class SitesThatDifferTests
     [MemberData(nameof(RefusedInBothOrders))]
     public async Task A_save_is_refused_for_what_only_this_Site_lacks_or_requires(string here, bool otherSiteIsReadFirst)
     {
-        var (make, order, why) = Refused[here];
+        var (make, order, why, property) = Refused[here];
         AddLists(There);
         make(AddLists(Here));
         if (otherSiteIsReadFirst)
@@ -100,8 +105,10 @@ public sealed class SitesThatDifferTests
 
         await using var context = On(Here);
         context.Orders.Add(order());
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+        var error = await Assert.ThrowsAnyAsync<InvalidOperationException>(() => context.SaveChangesAsync());
 
+        Assert.Equal(property is null ? typeof(InvalidOperationException) : typeof(InvalidChangeException), error.GetType());
+        Assert.Equal(property, (error as InvalidChangeException)?.PropertyName);
         Assert.Contains(why, error.Message);
         Assert.Contains(Here, error.Message);
         Assert.Empty(_gateway.WriteBatches);

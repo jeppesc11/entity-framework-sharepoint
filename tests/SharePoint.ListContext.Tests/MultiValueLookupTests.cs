@@ -692,6 +692,7 @@ public sealed class MultiValueLookupTests
 
         Assert.Contains("501", error.Message);
         Assert.Contains("more than the 500 one request carries", error.Message);
-        Assert.Contains("remove OrderBy", error.Message);
+        Assert.Contains("remove OrderBy and order the items in memory", error.Message);
+        Assert.DoesNotContain("ids.Contains", error.Message);
     }
 }

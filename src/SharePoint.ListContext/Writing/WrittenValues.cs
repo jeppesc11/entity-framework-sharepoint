@@ -1,4 +1,3 @@
-using System.Globalization;
 using PnP.Core.Model.SharePoint;
 using SharePoint.Lists.Gateway;
 using SharePoint.Lists.Modeling;
@@ -19,31 +18,34 @@ internal static class WrittenValues
     public static IReadOnlyList<WrittenColumn> ColumnsOf(PendingChange change, ItemVersions versions, ListSchema schema) =>
         change.Columns.Of(change.Model, schema).Where(c => !IsLeftOut(change, c, schema) && !IsAsRead(change, c, versions)).ToList();
 
-    /// <summary>Why the change is refused; <c>null</c> if it is not.</summary>
+    /// <summary>Why the change is refused, as a whole message; <c>null</c> if it is not.</summary>
     /// <param name="change">The Add or Update.</param>
     /// <param name="columns">The columns it writes.</param>
     /// <param name="schema">Its List's schema.</param>
     /// <param name="site">The Site its List is written on.</param>
-    public static string? WhyRefused(PendingChange change, IReadOnlyList<WrittenColumn> columns, ListSchema schema, Uri site)
+    public static Refusal? WhyRefused(PendingChange change, IReadOnlyList<WrittenColumn> columns, ListSchema schema, Uri site)
     {
-        var reason = columns.Select(column => WhyRefused(change, column, schema, site)).FirstOrDefault(r => r is not null)
+        var refusal = columns.Select(column => WhyRefused(change, column, schema, site)).FirstOrDefault(r => r is not null)
             ?? RequiredColumnLeftEmpty(change, columns, schema);
-        return reason is null ? null : change.Refusal(site, reason);
+        return refusal is null ? null : refusal with { Reason = change.MessageOf(site, refusal.Reason) };
     }
 
     /// <summary>What is wrong with one column, by the first rule that finds anything; <c>null</c> if none does.</summary>
-    private static string? WhyRefused(PendingChange change, WrittenColumn column, ListSchema schema, Uri site)
+    private static Refusal? WhyRefused(PendingChange change, WrittenColumn column, ListSchema schema, Uri site)
     {
         var found = schema.FindColumn(column.ColumnName);
-        return LackingColumn(change, column, schema)
-            ?? ReadOnlyColumn(change, column, found)
-            ?? NamedLikeAnother(change, column, schema)
-            ?? NoContentTypeOfTheList(change, column, schema, found)
-            ?? NoDay(change, column, found, site)
-            ?? NoId(change, column, found)
-            ?? NobodyKnown(change, column)
-            ?? Unsendable(change, column)
-            ?? NoChoiceOfTheColumn(change, column, found);
+        return OfChange(LackingColumn(change, column, schema) ?? ReadOnlyColumn(change, column, found))
+            ?? OfModel(NamedLikeAnother(change, column, schema))
+            ?? OfChange(NoContentTypeOfTheList(change, column, schema, found))
+            ?? OfModel(NoDay(change, column, found, site))
+            ?? OfChange(
+                NoId(change, column, found)
+                ?? NobodyKnown(change, column)
+                ?? Unsendable(change, column)
+                ?? NoChoiceOfTheColumn(change, column, found));
+
+        Refusal? OfChange(string? reason) => reason is null ? null : new Refusal.OfChange(reason, column.Property.Name);
+        static Refusal? OfModel(string? reason) => reason is null ? null : new Refusal.OfModel(reason);
     }
 
     /// <summary>
@@ -207,9 +209,7 @@ internal static class WrittenValues
                 "Give it Kind Utc or Local, e.g. with DateTime.SpecifyKind, or read it from a ListContext, which gives Utc",
             double number when !double.IsFinite(number) => "it is not a finite number, which no column holds",
             float number when !float.IsFinite(number) => "it is not a finite number, which no column holds",
-            Enum choice when !Enum.IsDefined(choice.GetType(), choice) =>
-                $"it is the value {Convert.ToInt64(choice, CultureInfo.InvariantCulture).ToString(CultureInfo.InvariantCulture)}, " +
-                $"which names no member of {choice.GetType().Name}, so it is no choice",
+            Enum choice when !Enum.IsDefined(choice.GetType(), choice) => $"it is a number that names no member of {choice.GetType().Name}, so it is no choice",
             HyperlinkValue link when string.IsNullOrWhiteSpace(link.Url) => $"it is a hyperlink without an address. {setToNull}",
             TermValue term when term.TermId == Guid.Empty => $"it is a term without an id, by which a term is saved. {setToNull}",
             _ => null,
@@ -235,11 +235,13 @@ internal static class WrittenValues
             IEnumerable<string> texts => texts,
             _ => [],
         };
-        return values.FirstOrDefault(v => !string.IsNullOrEmpty(v) && !choices.Contains(v, StringComparer.Ordinal)) is not { } value
+        return values.All(v => string.IsNullOrEmpty(v) || choices.Contains(v, StringComparer.Ordinal))
             ? null
-            : $"property '{change.Model.Name}.{column.Property.Name}' holds '{value}', which is not among the choices of {found.Type} " +
-              $"column '{column.ColumnName}': {string.Join(", ", choices)}. SharePoint's REST API would store it as it is. Write one of the " +
-              "choices, or let the column take fill-in choices.";
+            : $"property '{change.Model.Name}.{column.Property.Name}' holds a value that is not among the choices of {found.Type} " +
+              $"column '{column.ColumnName}': {string.Join(", ", choices)}. SharePoint's REST API would store it as it is. Write one of the choices, " +
+              (change.Kind == ChangeKind.Update
+                  ? "let the column take fill-in choices, or name the columns that the Update writes, without this one."
+                  : "or let the column take fill-in choices.");
     }
 
     /// <summary>
@@ -248,38 +250,44 @@ internal static class WrittenValues
     /// SharePoint fills it with the column's default value; an Update only those it writes. A hidden column, or one SharePoint
     /// sets itself, is left to SharePoint.
     /// </summary>
-    private static string? RequiredColumnLeftEmpty(PendingChange change, IReadOnlyList<WrittenColumn> columns, ListSchema schema)
+    private static Refusal? RequiredColumnLeftEmpty(PendingChange change, IReadOnlyList<WrittenColumn> columns, ListSchema schema)
     {
         foreach (var required in schema.Columns.Where(c => c is { Required: true, Hidden: false, IsWritable: true }))
         {
             var column = columns.FirstOrDefault(c => string.Equals(c.ColumnName, required.InternalName, StringComparison.Ordinal));
             if (column is null && change.Kind == ChangeKind.Add && required.DefaultValue is null)
             {
-                return $"required column '{required.InternalName}' is left empty, since {WhyNotWritten(change, required)}" +
-                    ". SharePoint's REST API would add the item without it, as the column has no default value. " +
-                    (change.Columns.IsWhole ? "Map a property to the column that can be written, and give it a value." : "Name it, and give it a value.");
+                return NotWritten(change, required);
             }
 
             if (column is not null && IsEmpty(column.Property.GetValue(change.Entity)))
             {
-                return $"property '{change.Model.Name}.{column.Property.Name}' leaves required column '{required.InternalName}' empty. SharePoint's " +
+                return new Refusal.OfChange(
+                    $"property '{change.Model.Name}.{column.Property.Name}' leaves required column '{required.InternalName}' empty. SharePoint's " +
                     "REST API would store the item without a value. Give it a value" +
-                    (change.Kind == ChangeKind.Update ? ", or leave it out of the columns the Update names." : ".");
+                    (change.Kind == ChangeKind.Update ? ", or leave it out of the columns the Update names." : "."),
+                    column.Property.Name);
             }
         }
 
         return null;
     }
 
-    /// <summary>Why an Add does not write a column.</summary>
-    private static string WhyNotWritten(PendingChange change, ColumnSchema column)
+    /// <summary>The refusal of an Add that does not write a required column: it can name the column, but only if the model has a property that is written to it.</summary>
+    private static Refusal NotWritten(PendingChange change, ColumnSchema required)
     {
-        if (change.Model.ReadOnlyColumns.Contains(column.InternalName))
+        var model = change.Model;
+        if (WrittenColumns.Writable(model).FirstOrDefault(c => c.ColumnName == required.InternalName) is { Property.Name: var property })
         {
-            return "the model marks it read-only with HasReadOnlyColumn";
+            return new Refusal.OfChange(Because("it is not among the columns the Add names") + "Name it, and give it a value.", property);
         }
 
-        return change.Columns.IsWhole ? $"{change.Model.Name} maps no property to it" : "it is not among the columns the Add names";
+        return new Refusal.OfModel(
+            Because(model.ReadOnlyColumns.Contains(required.InternalName) ? "the model marks it read-only with HasReadOnlyColumn" : $"{model.Name} maps no property to it") +
+            "Map a property to the column that can be written, and give it a value.");
+
+        string Because(string reason) =>
+            $"required column '{required.InternalName}' is left empty, since {reason}. SharePoint's REST API would add the item without it, as the column has no default value. ";
     }
 
     /// <summary>

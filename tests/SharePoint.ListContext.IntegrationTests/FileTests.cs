@@ -183,7 +183,7 @@ public sealed class FileTests(CrossSites sites, ITestOutputHelper output) : IAsy
         var folder = await context.Files.SingleAsync(f => f.FileName == name);
 
         context.Files.Remove(folder, permanently: true);
-        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+        var refused = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
         Assert.Contains($"ItUntoldFile item {folder.Id} in List Shared Documents", refused.Message);
         Assert.Contains("it is a folder or a document set", refused.Message);
         Assert.Equal([name, file], await ThereAsync());

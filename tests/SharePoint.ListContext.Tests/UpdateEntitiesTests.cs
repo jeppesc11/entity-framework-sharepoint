@@ -97,7 +97,7 @@ public sealed class UpdateEntitiesTests
         context.Notes.Add(new Note { Title = "Would be sent first" });
         context.Notes.Update(new Note { Id = 4, Title = "Never read" });
 
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+        var error = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
 
         Assert.Contains("Note", error.Message);
         Assert.Contains("item 4", error.Message);
@@ -115,7 +115,7 @@ public sealed class UpdateEntitiesTests
         await using var context = Notes.Context(gateway);
         context.Notes.Update(new Note { Title = "Not added yet" });
 
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+        var error = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
 
         Assert.Contains("Note", error.Message);
         Assert.Contains("Id", error.Message);

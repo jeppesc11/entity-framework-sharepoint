@@ -198,11 +198,49 @@ internal static class QueryTranslator
         var relationship = NavigationOf(entity, selector)
             ?? throw new NotSupportedException(
                 $"'{selector}' in '{call.Method.Name}' on Entity '{entity.Name}' is not a navigation property of '{entity.Name}'. " +
+                (InsteadOfIncluding(entity, call.Method.Name, selector) ??
                 $"{call.Method.Name} a navigation declared with HasOne(...).ViaLookup(...), HasOne(...).ViaKey(...) or HasMany(...).ViaLookup(...), " +
-                "e.g. Include(e => e.Customer).");
+                "e.g. Include(e => e.Customer)."));
 
         IReadOnlyList<Relationship> path = [.. parentPath, relationship];
         return (source with { Includes = WithPath(source.Includes, path) }, path);
+    }
+
+    /// <summary>
+    /// What to write instead of an <c>Include</c> of more than a navigation, as Entity Framework has it: of several one after another, or of some of the items of one.
+    /// <c>null</c> for a selector of anything else.
+    /// </summary>
+    private static string? InsteadOfIncluding(EntityModel entity, string @operator, LambdaExpression selector)
+    {
+        var (item, body) = (selector.Parameters[0], selector.Body);
+        while (body is MethodCallExpression { Arguments: [var source, ..] })
+        {
+            body = source;
+        }
+
+        if (MemberPath.From(MemberPath.WithoutCasts(body), item) is not { Count: > 0 } members)
+        {
+            return null;
+        }
+
+        var (includes, from, name) = (new List<string>(), entity, item.Name);
+        foreach (var member in members)
+        {
+            if (from.FindRelationship(member.Name) is not { } relationship)
+            {
+                return null;
+            }
+
+            var (method, notNull) = includes.Count == 0 ? (@operator, "") : (nameof(QueryMarkers.ThenInclude), "!");
+            includes.Add($"{method}({name} => {name}{notNull}.{member.Name})");
+            (from, name) = (relationship.Referenced, relationship.Referenced.Name[..1].ToLowerInvariant());
+        }
+
+        var all = string.Join(".", includes);
+        return body == selector.Body
+            ? $"Include one after another: {all}."
+            : $"Include them all, with {all}, or filter them in a Select, as in " +
+              $"Select({item.Name} => new {{ {members[^1].Name} = {item.Name}.{string.Join("!.", members.Select(m => m.Name))}!.Where(...).ToList() }}).";
     }
 
     /// <summary>The query an <c>Include</c> or <c>ThenInclude</c> adds to, and the path it continues, which is empty for an <c>Include</c>.</summary>
@@ -270,13 +308,16 @@ internal static class QueryTranslator
         new($"The LINQ operator '{@operator}' after 'Select' on Entity '{source.Root.Name}' cannot be translated to a SharePoint query, " +
             $"because it would work on the projected values rather than on the List's items. Move '{@operator}' before 'Select'.");
 
+    /// <summary>What to do instead of an ordering that SharePoint does not have.</summary>
+    private const string InMemory = "Order the items in memory once the query has run, e.g. (await query.ToListAsync()).OrderBy(...).";
+
     private static Ordering OrderingOf(LogicalQuery source, MethodCallExpression call)
     {
         var keySelector = (LambdaExpression)StripQuotes(call.Arguments[1]);
         var column = ColumnOf(source.Root, keySelector)
             ?? throw new NotSupportedException(
-                $"The key '{keySelector}' of '{call.Method.Name}' on Entity '{source.Root.Name}' cannot be translated to a SharePoint query. " +
-                "Order by a mapped property of the Entity.");
+                $"The key '{keySelector}' of '{call.Method.Name}' on Entity '{source.Root.Name}' cannot be translated to a SharePoint query, " +
+                $"which orders only by columns of the List itself, and not by the id that a lookup holds. {InMemory}");
 
         var descending = call.Method.Name is nameof(Queryable.OrderByDescending) or nameof(Queryable.ThenByDescending);
         return new Ordering(column, descending);
@@ -360,7 +401,7 @@ internal static class QueryTranslator
     /// <param name="why">Why it cannot be ordered by, to end the sentence.</param>
     private static NotSupportedException Unorderable(EntityModel entity, ColumnMapping column, string what, string why) =>
         new($"Ordering by '{entity.Name}.{column.Property.Name}'{what} cannot be translated to a SharePoint query{why}. " +
-            "Order the items in memory once the query has run, e.g. (await query.ToListAsync()).OrderBy(...).");
+            InMemory);
 
     private static T Evaluate<T>(Expression expression) =>
         expression is ConstantExpression { Value: T value }

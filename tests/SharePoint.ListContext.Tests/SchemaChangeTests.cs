@@ -58,9 +58,9 @@ public sealed class SchemaChangeTests
         var bad = new Item { Title = "Bad", Stage = "Bogus" };
         context.Items.Add(bad);
 
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+        var error = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
 
-        Assert.Contains("'Bogus'", error.Message);
+        Assert.Contains("holds a value that is not among the choices of Choice column 'Stage'", error.Message);
         Assert.Empty(_gateway.WriteBatches);
         Assert.Equal(2, _gateway.SchemaRequests.Count());
     }
@@ -134,7 +134,7 @@ public sealed class SchemaChangeTests
         Assert.Equal(new Uri(OtherSite), _gateway.SchemaRequests.Last().Site);
 
         first.Items.Add(new Item { Stage = "Active" });
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => first.SaveChangesAsync());
+        var error = await Assert.ThrowsAsync<InvalidChangeException>(() => first.SaveChangesAsync());
         Assert.Contains("required column 'Title'", error.Message);
         Assert.Contains(FirstSite, error.Message);
     }
@@ -175,7 +175,7 @@ public sealed class SchemaChangeTests
 
         _clock.Advance(TimeSpan.FromSeconds(1));
         context.Items.Add(new Item { Stage = "Active" });
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+        var error = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
         Assert.Contains("required column 'Title'", error.Message);
         Assert.Single(_gateway.WriteBatches);
     }
@@ -195,8 +195,8 @@ public sealed class SchemaChangeTests
         await other.Items.ToListAsync();
         open.Items.Add(new Item { Title = "Old choice", Stage = "Active" });
 
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => open.SaveChangesAsync());
-        Assert.Contains("'Active'", error.Message);
+        var error = await Assert.ThrowsAsync<InvalidChangeException>(() => open.SaveChangesAsync());
+        Assert.Contains("holds a value that is not among the choices of Choice column 'Stage': Planned.", error.Message);
         Assert.Empty(_gateway.WriteBatches);
     }
 

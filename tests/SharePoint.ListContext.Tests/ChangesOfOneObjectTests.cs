@@ -118,7 +118,7 @@ public sealed class ChangesOfOneObjectTests
         foreach (var updates in new[] { whole + naming, naming + whole })
         {
             updates();
-            var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+            var error = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
 
             Assert.Contains($"'Order.{named}' {refusal}", error.Message);
             Assert.EndsWith(HowToReplaceIt, error.Message);
@@ -144,10 +144,10 @@ public sealed class ChangesOfOneObjectTests
         await context.SaveChangesAsync();
         order.Stage = "Planned";
         context.Orders.Update(order);
-        await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+        await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
 
         context.Orders.Update(order, o => o.Stage);
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+        var error = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
 
         Assert.Contains("Name the columns to send", error.Message);
         Assert.EndsWith(HowToReplaceIt, error.Message);
@@ -344,7 +344,7 @@ public sealed class ChangesOfOneObjectTests
         context.Orders.Add(order);
         context.Orders.Remove(order);
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+        await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
         Assert.Equal(requests, gateway.Requests.Count);
     }
 
@@ -398,11 +398,11 @@ public sealed class ChangesOfOneObjectTests
 
         context.Orders.Update(read, o => o.Stage);
         context.Rushed.Update(read, o => o.Stage);
-        var updates = await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+        var updates = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
         context.DiscardPendingChange(read);
         context.Orders.Add(added);
         context.Rushed.Remove(added);
-        var addAndRemove = await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+        var addAndRemove = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
 
         Assert.Contains("Update of Order and Update of RushedOrder, registered for one object", updates.Message);
         Assert.Contains("Add of Order and Recycle of RushedOrder, registered for one object", addAndRemove.Message);

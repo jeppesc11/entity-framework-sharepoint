@@ -64,6 +64,7 @@ public sealed partial class DocumentationTests : IDisposable
                 "changed by somebody else" => Refused(new SharePointError(412, null, "The version is another.")),
                 "deleted" => Refused(new SharePointError(404, "-2130575338", "Item does not exist.")),
                 "throttled" => new SaveChangesException([Change(ChangeOutcome.NotSent)], new ThrottledException(TimeSpan.FromSeconds(30))),
+                "with a stage that is not there" => new InvalidChangeException(new Order { Id = 5 }, nameof(Order.Stage), "No such stage."),
                 "over the threshold" => new ListViewThresholdException("Lists/Orders", Site),
                 _ => null,
             };
@@ -193,6 +194,29 @@ public sealed partial class DocumentationTests : IDisposable
         Assert.All(lines, line => Assert.InRange(line.Length, 0, 180));
     }
 
+    /// <summary>Whoever chooses the library reads it first, so it stays half a page.</summary>
+    [Fact]
+    public void What_you_can_count_on_is_said_in_at_most_30_lines_that_the_README_leads_to()
+    {
+        var lines = Guides.Text(Guides.Maintenance).TrimEnd('\n').Split('\n');
+
+        Assert.InRange(lines.Length, 1, 30);
+        Assert.Contains($"]({Guides.Maintenance})", Guides.Text(Guides.Readme));
+    }
+
+    [Theory]
+    [InlineData(Guides.Readme)]
+    [InlineData(Guides.Maintenance)]
+    public void The_versions_of_dotnet_that_are_named_are_those_that_the_library_is_built_for(string document)
+    {
+        var project = XDocument.Load(Path.Combine(Guides.Repository, "src", "SharePoint.ListContext", "SharePoint.ListContext.csproj"));
+        var builtFor = project.Descendants("TargetFrameworks").Single().Value.Split(';').Select(framework => framework.Replace("net", ".NET ").Replace(".0", ""));
+
+        var named = DotnetVersion().Matches(Guides.Prose(document)).Select(m => m.Value).Distinct();
+
+        Assert.Equal(builtFor.Order(StringComparer.Ordinal), named.Order(StringComparer.Ordinal));
+    }
+
     /// <summary>
     /// Whoever knows Entity Framework leaves the <c>Update</c> out, and no error follows. So it is said before anybody has read, or copied, more than the first sample.
     /// </summary>
@@ -236,8 +260,21 @@ public sealed partial class DocumentationTests : IDisposable
         await samples.RunAsync(samples.StatementsWith("AddPnPCore"), factory, application);
 
         using var host = application.Build();
-        Assert.True(host.Services.GetRequiredService<IOptions<PnPGlobalSettingsOptions>>().Value.DisableTelemetry);
+        Assert.True(!PnPCoreCanSendUsageData || host.Services.GetRequiredService<IOptions<PnPGlobalSettingsOptions>>().Value.DisableTelemetry);
         Assert.Equal("NONISV|Contoso|Sales/1.0", host.Services.GetRequiredService<SharePointRestClient>().Client.DefaultRequestHeaders.UserAgent.ToString());
+    }
+
+    /// <summary>It sends them with Application Insights, which it does not have any more from 1.20 on.</summary>
+    private static bool PnPCoreCanSendUsageData => typeof(PnPContext).Assembly.GetReferencedAssemblies().Any(assembly => assembly.Name == "Microsoft.ApplicationInsights");
+
+    /// <summary>The version that sends none is the one that makes the setting obsolete.</summary>
+    [Fact]
+    public void The_guide_to_signing_in_says_from_which_version_on_PnP_Core_sends_no_usage_data()
+    {
+        var setting = typeof(PnPGlobalSettingsOptions).GetProperty("DisableTelemetry");
+
+        Assert.Equal(PnPCoreCanSendUsageData, setting is not null && setting.GetCustomAttribute<ObsoleteAttribute>() is null);
+        Assert.Contains("From PnP.Core 1.20 on it does nothing", Guides.Prose(Guides.SigningIn), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -401,7 +438,8 @@ public sealed partial class DocumentationTests : IDisposable
         Assert.Equal("Closed", (await editor.LoadAsync(5)).Stage);
 
         dynamic withoutVersion = Activator.CreateInstance(assembly.Type("Contoso.Sales.OrderForm"), 5, null, "Planned", null)!;
-        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => (Task<bool>)editor.SaveAsync(withoutVersion));
+        var refused = await Assert.ThrowsAsync<InvalidChangeException>(() => (Task<bool>)editor.SaveAsync(withoutVersion));
+        Assert.Equal("Version", refused.PropertyName);
         Assert.Contains("'Order.Version' is null", refused.Message);
         Assert.Equal("Closed", (await editor.LoadAsync(5)).Stage);
 
@@ -422,6 +460,7 @@ public sealed partial class DocumentationTests : IDisposable
         Assert.True(await SaveAsync("saved"));
         Assert.False(await SaveAsync("changed by somebody else"));
         Assert.Equal(404, Assert.Single((await Assert.ThrowsAsync<SaveChangesException>(() => SaveAsync("deleted"))).Changes).Error!.StatusCode);
+        Assert.Equal("Stage", (await Assert.ThrowsAsync<InvalidChangeException>(() => SaveAsync("with a stage that is not there"))).PropertyName);
         Assert.IsType<ThrottledException>((await Assert.ThrowsAsync<SaveChangesException>(() => SaveAsync("throttled"))).InnerException);
         Assert.Equal("Lists/Orders", (await Assert.ThrowsAsync<ListViewThresholdException>(() => SaveAsync("over the threshold"))).List);
     }
@@ -445,6 +484,11 @@ public sealed partial class DocumentationTests : IDisposable
 
         Assert.Equal(OptionsIn(ScaffoldArguments.Usage), table.SelectMany(OptionsIn).Order(StringComparer.Ordinal));
     }
+
+    /// <summary>It stands beside the same task done with PnP.Core. <see cref="Guides.SamplesUsing"/> counts on it too.</summary>
+    [Fact]
+    public void The_guide_to_alternatives_has_the_first_example_of_the_README_as_it_stands() =>
+        Assert.Contains(Guides.Samples(Guides.Readme, "csharp").First(), Guides.Samples(Guides.Alternatives, "csharp"));
 
     [Fact]
     public void Every_link_to_a_file_or_a_heading_in_the_repository_leads_there()
@@ -567,6 +611,9 @@ public sealed partial class DocumentationTests : IDisposable
         Heading().Matches(Guides.Prose(document)).Select(m => Punctuation().Replace(m.Groups[1].Value.ToLowerInvariant(), "").Replace(' ', '-'));
 
     /// <summary>The List Context's section of a settings file, without the comma after it.</summary>
+    [GeneratedRegex(@"\.NET \d+")]
+    private static partial Regex DotnetVersion();
+
     [GeneratedRegex(@"^  ""SalesContext"": \{$.*?^  \}", RegexOptions.Multiline | RegexOptions.Singleline)]
     private static partial Regex Section();
 

@@ -139,7 +139,7 @@ public sealed class VersionPropertyTests
                  })
         {
             change();
-            var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+            var error = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
 
             Assert.Contains("VersionedTask item 1 in List Lists/Tasks", error.Message);
             Assert.Contains($"its Item Version is unknown, as 'VersionedTask.Version' is {(version is null ? "null" : $"{version}")}", error.Message); // A number as the caller writes it.
@@ -164,7 +164,7 @@ public sealed class VersionPropertyTests
         Assert.Equal(0, task.Version);
 
         context.Tasks.Update(task, t => t.Title);
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+        var error = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
         Assert.Contains("its Item Version is unknown, as 'NumberedTask.Version' is 0", error.Message);
     }
 
@@ -223,7 +223,7 @@ public sealed class VersionPropertyTests
         };
 
         tasks.Update(task);
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+        var error = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
 
         Assert.Contains("knows it only partly, from a Select", error.Message);
         Assert.Empty(gateway.WriteBatches);

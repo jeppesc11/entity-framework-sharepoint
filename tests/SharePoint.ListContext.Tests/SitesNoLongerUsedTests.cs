@@ -85,8 +85,8 @@ public sealed class SitesNoLongerUsedTests
         await ReadAsync(sharePoint, site: 1);
         open.Notes.Add(new Note { Title = "Draft" });
 
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => open.SaveChangesAsync());
-        Assert.Contains("'Draft', which is not among the choices", error.Message);
+        var error = await Assert.ThrowsAsync<InvalidChangeException>(() => open.SaveChangesAsync());
+        Assert.Contains("'Note.Title' holds a value that is not among the choices of Choice column 'Title': Idea.", error.Message);
     }
 
     private HttpSharePoint Serving() =>

@@ -122,13 +122,15 @@ await context.SaveChangesAsync();
 
 There are no transactions, and a change can be refused in two places.
 
-**The library refuses what it can see is wrong, before anything is sent.** `SaveChangesAsync` then throws an `InvalidOperationException` that names the property, and *nothing* is
-saved, the good changes neither. That goes for:
+**The library refuses what it can see is wrong, before anything is sent.** `SaveChangesAsync` then throws an `InvalidChangeException`, and *nothing* is
+saved, the good changes neither. Its `Entity` is the object that you registered, its `PropertyName` the property that is wrong, such as `Stage`, and its message says what to
+do. That goes for:
 
 - a required column that is left empty
-- a choice that the column does not have, in exactly those letters
+- a choice that the column does not have, in exactly those letters. If an order got its choice before that was taken off the column, name the columns to update, without that one
 - a `DateTime` that does not say whether it is UTC or local
 - an item whose [version is not known](#items-that-this-context-did-not-read)
+- an `Add` of an object that has an `Id`, and an update or a remove of one that has none
 - an update of an object whose `Id` you [changed after it was read](#items-that-this-context-did-not-read)
 - a `Customer` that is not the one `CustomerId` names
 - an id of 0 or less for a customer or a person: a new customer's `Id` is 0 until [it is saved](#related-items), and an `int` of your own is 0 until you set it
@@ -136,6 +138,17 @@ saved, the good changes neither. That goes for:
 - a folder or a document set that you delete for good, unless you [say that you mean it](#a-folder-or-a-document-set)
 - two changes to one item that are not [one change](#many-at-once): an update and a remove, for example, changes of two objects with the same `Id`, or two updates of which only
   one has `overwrite: true`
+- an `Update(order)` without columns, if a `Select` read only some of the order's
+
+`PropertyName` is `null` for the last two and for the folder, where no property is wrong. If the version is not known, it is the [property that you have for it](#an-edit-form), or
+`null` if you have none.
+
+**No message of the library quotes what an item holds**, since your application may log it: a key can be somebody's e-mail address. It names the property, the column and the id of the
+item, and you find the value there.
+
+**What no value can correct is an `InvalidOperationException` of another kind**: a context that is not set up, a save that is running already, a change whose
+[outcome is unknown](#when-no-answer-arrives), and a column that the List lacks, that the library does not write, or that the List requires and your class does not have. An
+`InvalidChangeException` is an `InvalidOperationException` too, so a `catch` of that gets both.
 
 **SharePoint refuses the rest**, such as a text that is too long, a value that has to be unique, or an item that somebody else changed or removed. The other changes are saved
 all the same, and a `SaveChangesException` says what happened to each:
@@ -150,7 +163,7 @@ catch (SaveChangesException failure)
     foreach (var change in failure.Changes.Where(c => c.Outcome != ChangeOutcome.Succeeded))
     {
         var title = change.Entity is Order order ? order.Title : null; // The object that you registered.
-        Console.WriteLine($"{title}: {change}");
+        Console.WriteLine($"{title}: {change} {change.Error?.Message}");
     }
 }
 ```
@@ -161,6 +174,9 @@ catch (SaveChangesException failure)
 | `Failed` | SharePoint refused it. `Error` has its `StatusCode`, `Code` and `Message`, and the `RequestId` by which Microsoft's support can find it. `IsVersionConflict` tells whether it was because someone else changed the item. |
 | `NotSent` | It was never sent: a Site of the save could not be opened, a batch before it got no answer, SharePoint throttles your application, or the save was cancelled. |
 | `Unknown` | [SharePoint's answer never arrived, or does not tell](#when-no-answer-arrives), so nobody knows whether it made the change. |
+
+**`Error.Message` has SharePoint's own words, which may quote the values that you save.** So the message of the `SaveChangesException` does not have them, nor does the text of a
+change, as `change.ToString()` gives it: they have the id of the item, and SharePoint's status and code. Print `Error.Message` on its own, as above, where such values may go.
 
 Either way, what was not saved stays registered, and the next save tries it again. Correct it, drop it with `context.DiscardPendingChange(entity)`, or go on with a new context.
 If you update the object again, that is one change with the update that is still registered. `DiscardPendingChange` drops all that is registered for the object: to keep one of
@@ -264,7 +280,7 @@ public sealed class OrderEditor(IListContextFactory<SalesContext> contexts)
 - Check `IsVersionConflict`, not just that the change failed: it also fails if, for example, the order was deleted. That is not a conflict, and the exception goes on.
 - After a save, `order.Version` is the new version. Give it back to the form if that stays open, or the next save from it is refused.
 - You can also read the order again, and change that object. Then set its `Version` to the form's: that is what counts, not the version it was just read with. If the form
-  comes back without one, the save is refused either way.
+  comes back without one, the save is refused either way, and the `PropertyName` of the `InvalidChangeException` is `Version`.
 - A date from a form mostly does not say which time zone it is in, and is refused. Convert it from your user's to UTC first.
 
 ### In a web API
@@ -276,7 +292,10 @@ answers a client expects:
 |---|---|
 | A change with `IsVersionConflict` | `412 Precondition Failed` |
 | A change whose `Error.StatusCode` is `404`, or `400` for a `Remove` | `404 Not Found`: the item is not there |
-| An `InvalidOperationException` | `400 Bad Request`, if the values came from the client |
+| An `InvalidChangeException` whose `PropertyName` is one that the client is to send, also if it left it out, as it may the `Version` | `400 Bad Request` |
+| Any other `InvalidOperationException`, also an `InvalidChangeException` | `500 Internal Server Error`: the client can do nothing about it |
+
+The messages of these exceptions are for you, and not for the client: they name the List and its Site.
 
 A `400` for a `Remove` is no proof that the item is gone if a lookup with [*Restrict delete*](#when-a-customer-is-removed) may point at it. SharePoint refuses that too, and nobody has
 tried with which status. Read the item then, and answer `409 Conflict` if it is there.
@@ -337,6 +356,7 @@ themselves, and no save sends anything until you have dealt with them:
 3. If it was not made, make it again, for an update on the object that you just read.
 
 The `InnerException` of the `SaveChangesException` says why there was no answer, and after how many seconds if [a time limit](querying.md#when-sharepoint-is-busy) ended the request.
+Before you set a shorter one, read [what to do with little time](querying.md#with-little-time).
 
 Some answers do not tell either, and the `InnerException` says what came:
 
@@ -377,7 +397,7 @@ Update of Order item 1 to List Lists/Orders: Unknown, HttpRequestException
 | `Debug` | Every batch, and every change with its outcome |
 
 - If SharePoint answered, its status, its code and the id of the request are there. The changes of one batch are sent in one request, so they have the same id.
-- **No line has a value that you save**, at any level. SharePoint's message and that of an exception may quote one, so they are not there: of an exception, the log has the type.
+- **No line has a value that you save**, at any level. SharePoint's message and that of an exception of PnP.Core may quote one, so they are not there: of an exception, the log has the type.
 - A save that [the library refuses](#what-is-refused) logs nothing. The exception says why.
 
 ## People

@@ -18,7 +18,7 @@ public sealed class RefuseInvalidChangesTests
         context.Notes.Add(new Note { Title = "Valid" });
         context.Notes.Add(copy);
 
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+        var error = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
 
         Assert.Contains("'Note.Id'", error.Message);
         Assert.Contains("is 7", error.Message);
@@ -57,7 +57,7 @@ public sealed class RefuseInvalidChangesTests
             Register(context, note, second);
             context.Notes.Add(new Note { Title = "Another" });
 
-            var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+            var error = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
 
             Assert.Contains($"two changes for {(kept == "Add" ? "the same new Note" : "Note item 3")} in List Lists/Notes on Site {Notes.CustomerSiteUrl}", error.Message);
             Assert.Contains(
@@ -90,7 +90,7 @@ public sealed class RefuseInvalidChangesTests
             Register(context, one, first);
             Register(context, other, second);
 
-            var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+            var error = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
 
             Assert.Contains($"two changes for Note item 3 in List Lists/Notes on Site {Notes.CustomerSiteUrl}", error.Message);
             Assert.Contains(
@@ -154,7 +154,7 @@ public sealed class RefuseInvalidChangesTests
         context.Notes.Update(note);
         context.Comments.Remove(new NoteComment { Id = 3 });
         context.Notes.Remove(sameItem);
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+        var error = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
 
         Assert.Contains("Note item 3", error.Message);
         Assert.Contains("Update", error.Message);
@@ -206,7 +206,7 @@ public sealed class RefuseInvalidChangesTests
             nameof(AuditedNote.EditorId) => n => n.EditorId,
             _ => n => n.ItemNumber,
         });
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+        var error = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
 
         Assert.Contains($"'AuditedNote.{property}'", error.Message);
         Assert.Contains($"system column '{column}'", error.Message);
@@ -238,7 +238,7 @@ public sealed class RefuseInvalidChangesTests
         await using var context = Catalog.Context(gateway);
         context.Products.Add(new Product { Title = "Desk", SupplierId = 2, Supplier = new Supplier { Id = 3 } });
 
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+        var error = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
 
         Assert.Contains("a new Product", error.Message);
         Assert.Contains("'Product.Supplier'", error.Message);
@@ -277,7 +277,7 @@ public sealed class RefuseInvalidChangesTests
         }
 
         context.Products.Update(product);
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+        var error = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
 
         Assert.Contains("Product item 8", error.Message);
         Assert.Contains(lookup == "a navigation to other items" ? "'Product.CategoryIds'" : "'Product.SupplierId'", error.Message);
@@ -299,7 +299,7 @@ public sealed class RefuseInvalidChangesTests
             ? new Product { Title = "Desk", SupplierId = supplier.Id, Supplier = supplier }
             : new Product { Title = "Desk", CategoryIds = [1, category.Id], Categories = [new ProductCategory { Id = 1 }, category] });
 
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+        var error = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
 
         Assert.Contains(
             lookup == "lookup"
@@ -326,7 +326,7 @@ public sealed class RefuseInvalidChangesTests
             : new UnkeyedProduct { Title = "Chair", Categories = [new ProductCategory { Id = 1 }] };
         context.Products.Add(product);
 
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+        var error = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
 
         Assert.Contains("a new UnkeyedProduct", error.Message);
         Assert.Contains(lookup == "lookup" ? "'UnkeyedProduct.Supplier'" : "'UnkeyedProduct.Categories'", error.Message);
@@ -385,13 +385,12 @@ public sealed class RefuseInvalidChangesTests
         await using var context = Engagements.Context(gateway);
         context.Engagements.Add(new Engagement { Title = "Audit", ClientNumber = "C-001", Client = new HubClient { Id = 2, ClientNumber = "C-002" } });
 
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+        var error = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
 
         Assert.Contains("a new Engagement", error.Message);
         Assert.Contains("'Engagement.Client'", error.Message);
         Assert.Contains("'Engagement.ClientNumber'", error.Message);
-        Assert.Contains("C-001", error.Message);
-        Assert.Contains("C-002", error.Message);
+        Assert.Contains("points at HubClient item 2", error.Message);
         Assert.Empty(gateway.Requests);
     }
 
@@ -408,7 +407,7 @@ public sealed class RefuseInvalidChangesTests
             .UseGateway(gateway));
         context.Contracts.Add(new Contract { Title = "Support", ClientId = clientId, Client = new HubClient { Title = "Not yet added" } });
 
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+        var error = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
 
         Assert.Contains("'Contract.Client'", error.Message);
         Assert.Contains("not yet added", error.Message);

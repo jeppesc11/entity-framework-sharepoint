@@ -31,7 +31,7 @@ public sealed class SchemaChangeTests(CrossSites sites, ITestOutputHelper output
         // Title is required and Closed is no choice yet: refused, by the List as it is.
         var untitled = new ItRule { Stage = "Planned" };
         context.Rules.Add(untitled);
-        Assert.Contains("required column 'Title'", (await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync())).Message);
+        Assert.Contains("required column 'Title'", (await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync())).Message);
 
         // The owner makes Title optional and adds the choice: the same List Context saves both at once.
         await SetRequiredAsync(required: false);
@@ -47,7 +47,7 @@ public sealed class SchemaChangeTests(CrossSites sites, ITestOutputHelper output
         await SetRequiredAsync(required: true);
         await Task.Delay(TimeSpan.FromSeconds(21));
         context.Rules.Add(new ItRule { Stage = "Planned" });
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+        var error = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
         Assert.Contains("required column 'Title'", error.Message);
 
         async Task SetRequiredAsync(bool required)

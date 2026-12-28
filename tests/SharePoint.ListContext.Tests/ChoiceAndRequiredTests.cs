@@ -31,7 +31,7 @@ public sealed class ChoiceAndRequiredTests
             default: context.Items.Add(new LooseTypedItem { Title = "Bad", Tags = ["Red", "Bogus"] }); break;
         }
 
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => value == "enum" ? typed.SaveChangesAsync() : context.SaveChangesAsync());
+        var error = await Assert.ThrowsAsync<InvalidChangeException>(() => value == "enum" ? typed.SaveChangesAsync() : context.SaveChangesAsync());
 
         var (entity, property, column) = value switch
         {
@@ -42,7 +42,7 @@ public sealed class ChoiceAndRequiredTests
         Assert.Contains($"a new {entity}", error.Message);
         Assert.Contains($"'{entity}.{property}'", error.Message);
         Assert.Contains(column, error.Message);
-        Assert.Contains(value == "enum" ? "'Closed'" : "'Bogus'", error.Message);
+        Assert.DoesNotContain("Bogus", error.Message);
         Assert.Contains(value == "enum" ? "Planned, Active" : value == "text" ? "Planned, Active, Closed" : "Red, Green, Blue", error.Message);
         Assert.Contains("Lists/Typed", error.Message);
         Assert.Contains(Typed.CustomerSiteUrl, error.Message);
@@ -71,9 +71,9 @@ public sealed class ChoiceAndRequiredTests
         var read = Assert.Single(await context.Items.ToListAsync());
 
         context.Items.Update(read, i => i.Stage);
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+        var error = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
         Assert.Contains("LooseTypedItem item 4", error.Message);
-        Assert.Contains("'Stored elsewhere'", error.Message);
+        Assert.Contains("Choice column 'Stage'", error.Message);
         Assert.Empty(gateway.WriteBatches);
 
         Assert.True(context.DiscardPendingChange(read));
@@ -102,7 +102,7 @@ public sealed class ChoiceAndRequiredTests
 
         context.Tickets.Add(Tickets.Valid());
         context.Tickets.Add(ticket);
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+        var error = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
 
         var (property, column) = empty switch
         {
@@ -166,7 +166,7 @@ public sealed class ChoiceAndRequiredTests
         untitled.Title = null;
         context.Tickets.Add(untitled);
 
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+        var error = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
         Assert.Contains("required column 'Title'", error.Message);
         Assert.Empty(gateway.WriteBatches);
 
@@ -189,13 +189,13 @@ public sealed class ChoiceAndRequiredTests
         var read = Assert.Single(await context.Tickets.ToListAsync());
 
         context.Tickets.Update(read);
-        var whole = await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+        var whole = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
         Assert.Contains("Ticket item 5", whole.Message);
         Assert.Contains("required column 'Reference'", whole.Message);
 
         Assert.True(context.DiscardPendingChange(read));
         context.Tickets.Update(read, t => new { t.Title, t.Labels });
-        var named = await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+        var named = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
         Assert.Contains("required column 'Labels'", named.Message);
         Assert.Empty(gateway.WriteBatches);
 

@@ -10,7 +10,7 @@
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="5.0.0" />
     <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" Version="11.1.0" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
-    <PackageReference Include="PnP.Core.Auth" Version="1.18.0" />
+    <PackageReference Include="PnP.Core.Auth" Version="$(PnPCoreVersion)" />
     <PackageReference Include="xunit" Version="2.9.3" />
     <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
   </ItemGroup>
@@ -40,6 +40,11 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\SharePoint.ListContext\SharePoint.ListContext.csproj" />
+  </ItemGroup>
+
+  <!-- What the benchmarks compare, and how. Left out is what needs a tenant: its settings, and what makes Sites on it. -->
+  <ItemGroup>
+    <Compile Include="..\SharePoint.ListContext.Benchmarks\*.cs" Exclude="..\SharePoint.ListContext.Benchmarks\Program.cs;..\SharePoint.ListContext.Benchmarks\TenantSites.cs" LinkBase="Benchmarks" />
   </ItemGroup>
 
 </Project>

@@ -157,7 +157,7 @@ internal sealed class SiteSaver(ListContext context, Uri site, IReadOnlyList<IRe
         switch (response)
         {
             case WriteResponse.Succeeded item:
-                _outcomes[planned] = planned.Result(ChangeOutcome.Succeeded);
+                _outcomes[planned] = planned.Result(ChangeOutcome.Succeeded, itemId: item.ItemId);
                 CarriedOut(planned, item);
                 break;
 

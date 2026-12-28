@@ -106,7 +106,7 @@ public sealed class ColumnTypeWriteTests(CrossSites sites, ITestOutputHelper out
         await using (var context = Context(site))
         {
             context.Items.Add(new ItTypedItem { Title = run, Due = new DateTime(2026, 12, 22, 0, 0, 0) });
-            var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+            var refused = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
             output.WriteLine(refused.Message);
             Assert.Contains("Unspecified", refused.Message);
         }
@@ -160,11 +160,11 @@ public sealed class ColumnTypeWriteTests(CrossSites sites, ITestOutputHelper out
         {
             context.LooseItems.Add(new ItLooseTypedItem { Title = run, Stage = "Active" });
             context.LooseItems.Add(new ItLooseTypedItem { Title = run, Stage = "Not a choice" });
-            var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+            var error = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
 
             output.WriteLine(error.Message);
             Assert.Contains("'ItLooseTypedItem.Stage'", error.Message);
-            Assert.Contains("'Not a choice'", error.Message);
+            Assert.DoesNotContain("Not a choice", error.Message);
             Assert.Contains("Choice column 'Stage': Planned, Active, Closed", error.Message);
             Assert.Contains(sites.Customer1.ToString(), error.Message);
         }
@@ -212,7 +212,7 @@ public sealed class ColumnTypeWriteTests(CrossSites sites, ITestOutputHelper out
 
         var error = await Assert.ThrowsAsync<SaveChangesException>(() => context.SaveChangesAsync());
 
-        output.WriteLine(error.Changes[1].Error!.ToString());
+        output.WriteLine($"{error.Changes[1].Error}: {error.Changes[1].Error!.Message}");
         Assert.Equal([ChangeOutcome.Succeeded, ChangeOutcome.Failed, ChangeOutcome.Succeeded], error.Changes.Select(c => c.Outcome));
         Assert.Equal(["after", "before"], (await context.Items.Where(i => i.Title == run).ToListAsync()).Select(i => i.Body).Order());
     }

@@ -22,6 +22,11 @@ internal static partial class Guides
 
     public const string SigningIn = "docs/sign-in.md";
 
+    public const string Alternatives = "docs/alternatives.md";
+
+    /// <summary>Who maintains the library, and what those who use it can count on.</summary>
+    public const string Maintenance = "docs/maintenance.md";
+
     public const string Playground = "samples/SharePoint.ListContext.Playground";
 
     /// <summary>Where the guides have you put the id of your app registration. The tool finds it there, and so does a sample.</summary>
@@ -72,7 +77,12 @@ internal static partial class Guides
     }
 
     /// <summary>The C# samples that use the model of a document's command.</summary>
-    public static List<string> SamplesUsing(string model) => (model == Readme ? [Readme] : All).SelectMany(document => Samples(document, "csharp")).ToList();
+    /// <remarks>What a guide repeats of the README's is the README's. It saves, and what the guides' samples find depends on what was saved before them.</remarks>
+    public static List<string> SamplesUsing(string model)
+    {
+        var readme = Samples(Readme, "csharp").ToList();
+        return model == Readme ? readme : All.SelectMany(document => Samples(document, "csharp")).Except(readme).ToList();
+    }
 
     /// <summary>What the guides show of the log for two of their samples. The time that a query takes is another every time.</summary>
     public static IReadOnlyList<string> LinesOfQueriesThatRan =>

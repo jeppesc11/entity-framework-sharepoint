@@ -15,7 +15,7 @@ namespace SharePoint.Lists.Querying;
 /// Relationships reference into a <see cref="Filter"/>. Anything CAML cannot express
 /// throws: a predicate is never evaluated in memory (ADR 0002).
 /// </summary>
-internal sealed class PredicateTranslator
+internal sealed partial class PredicateTranslator
 {
     private readonly EntityModel _entity;
     private readonly LambdaExpression _predicate;
@@ -103,7 +103,7 @@ internal sealed class PredicateTranslator
                 new NullFilter(column, IsNull: negate),
             _ when ColumnOf(expression) is { Kind: ValueKind.Boolean } column => Compare(ComparisonOperator.Eq, column, !negate, expression, negated: false),
             MethodCallExpression call => Method(call, negate),
-            _ => throw Untranslatable(expression, "CAML has no equivalent"),
+            _ => throw NoEquivalent(expression, negate),
         };
     }
 
@@ -114,14 +114,14 @@ internal sealed class PredicateTranslator
         ?? HoldsAny(call, negate)
         ?? LeadsToOne(call, negate)
         ?? HoldsOneOf(call, negate)
-        ?? throw Untranslatable(call, "CAML has no equivalent");
+        ?? throw NoEquivalent(call, negate);
 
     /// <summary><c>t.Title.Contains("a")</c> or <c>t.Title.StartsWith("a")</c>; <c>null</c> for any other call.</summary>
     private ComparisonFilter? TextMatch(MethodCallExpression call, bool negate)
     {
         if (call.Method.DeclaringType != typeof(string)
             || call.Method.Name is not (nameof(string.Contains) or nameof(string.StartsWith))
-            || call is not { Object: { } target, Arguments: [var argument] }
+            || call is not { Object: { } target, Arguments: [var argument, ..] arguments }
             || argument.Type != typeof(string)
             || ColumnOf(target) is not { } column)
         {
@@ -130,12 +130,23 @@ internal sealed class PredicateTranslator
 
         if (negate)
         {
-            throw Untranslatable(call, "CAML cannot negate Contains or BeginsWith");
+            throw Untranslatable(call, CannotNegateText);
         }
 
-        if (!TryEvaluate(argument, out var text) || text is null)
+        if (arguments.Count > 1)
         {
-            throw Untranslatable(call, "the text to look for must be a value known before the query runs, not null");
+            throw Untranslatable(call, $"{IgnoresCase}write {Written(target)}!.{call.Method.Name}({Written(argument)})");
+        }
+
+        if (!TryEvaluate(argument, out var text))
+        {
+            throw Untranslatable(call, $"the text to look for must be a value known before the query runs; {InMemory}");
+        }
+
+        if (text is null)
+        {
+            throw Untranslatable(call,
+                $"the text to look for is null; leave the condition out, as in text == null || {Written(target)}!.{call.Method.Name}(text)");
         }
 
         if (call.Method.Name == nameof(string.StartsWith))
@@ -302,8 +313,23 @@ internal sealed class PredicateTranslator
     }
 
     /// <summary>The different values, but for <c>null</c>, of a collection known before the query runs; <c>null</c> for any other expression.</summary>
-    private static IReadOnlyList<object>? KnownValues(Expression expression) =>
-        TryEvaluate(expression, out var collection) && collection is IEnumerable values ? [.. values.OfType<object>().Distinct()] : null;
+    private IReadOnlyList<object>? KnownValues(Expression expression) =>
+        KnownCollection(expression) is { } values ? [.. values.OfType<object>().Distinct()] : null;
+
+    /// <summary>A collection known before the query runs; <c>null</c> for any other expression.</summary>
+    /// <exception cref="NotSupportedException">It is <c>null</c> itself. What is meant by that, only the application knows.</exception>
+    private IEnumerable? KnownCollection(Expression expression)
+    {
+        if (!TryEvaluate(expression, out var collection))
+        {
+            return null;
+        }
+
+        var list = Written(expression);
+        return collection is null
+            ? throw Untranslatable(expression, $"the list {list} is null; write {list} == null || ... where that is to find every item, or give an empty list to find none")
+            : collection as IEnumerable;
+    }
 
     /// <summary>The condition that a column holding several values holds one of those given or, negated, none of them.</summary>
     private static Filter Holds(FilterColumn column, IReadOnlyList<object> values, bool negate)
@@ -340,14 +366,19 @@ internal sealed class PredicateTranslator
     /// <summary><c>ids.Contains(t.Id)</c>: whether a column holds one of the values known before the query runs. <c>null</c> for any other call.</summary>
     private Filter? OneOf(MethodCallExpression call, (Expression Source, Expression Item) contains, bool negate)
     {
-        if (!TryEvaluate(contains.Source, out var collection)
-            || collection is not IEnumerable values
-            || ColumnOf(contains.Item) is not { } column)
+        if (KnownCollection(contains.Source) is not { } values)
         {
             return null;
         }
 
-        return negate ? throw Untranslatable(call, "CAML cannot negate In") : In(column, values.Cast<object?>().ToList(), call);
+        if (NavigationOf(contains.Item) is not null || ColumnOf(contains.Item) is not { } column)
+        {
+            throw Untranslatable(call, InsteadOfItem(contains.Item) ?? $"CAML can only look for a column of the Entity, or of an Entity it references, in a list; {InMemory}");
+        }
+
+        return negate
+            ? throw Untranslatable(call, $"CAML cannot negate In; for a few values, add a Where with != for each, and otherwise {InMemory}")
+            : In(column, values.Cast<object?>().ToList(), call);
     }
 
     /// <summary>
@@ -573,7 +604,7 @@ internal sealed class PredicateTranslator
             return Compare(Flip(op), right, value, binary, negate);
         }
 
-        throw Untranslatable(binary, "CAML can only compare a column of the Entity, or of an Entity it references, with a value");
+        throw NoColumn(binary, negate);
     }
 
     /// <summary>
@@ -712,10 +743,10 @@ internal sealed class PredicateTranslator
     /// </summary>
     private object ChoiceOrValue(FilterColumn column, object value, Expression expression)
     {
-        if (value is DateTime { Kind: DateTimeKind.Unspecified } date)
+        if (value is DateTime { Kind: DateTimeKind.Unspecified })
         {
             throw Untranslatable(expression,
-                $"the Kind of {date.ToString("s", CultureInfo.InvariantCulture)} is DateTimeKind.Unspecified, so it could be any of several instants and is " +
+                $"column '{column.ColumnName}' is compared with a date whose Kind is DateTimeKind.Unspecified, so it could be any of several instants and is " +
                 "never guessed at; give it Kind Utc or Local, e.g. with DateTime.SpecifyKind, or map a date-only column to a DateOnly");
         }
 
@@ -731,7 +762,7 @@ internal sealed class PredicateTranslator
             .FirstOrDefault(member => value.Equals(Convert.ChangeType(member, value.GetType(), CultureInfo.InvariantCulture)));
         return member is not null
             ? Enum.GetName(enumType, member)!
-            : throw Untranslatable(expression, $"'{value}' is not a member of enum {enumType.Name}, so it matches no choice of column '{column.ColumnName}'");
+            : throw Untranslatable(expression, $"column '{column.ColumnName}' is compared with a value that is not a member of enum {enumType.Name}, so it matches no choice");
     }
 
     private static ComparisonOperator Invert(ComparisonOperator op) =>
@@ -1006,8 +1037,7 @@ internal sealed class PredicateTranslator
 
     private NotSupportedException Untranslatable(Expression part, string reason) =>
         new($"The filter '{_predicate}' on Entity '{_entity.Name}' cannot be translated to a SharePoint query: " +
-            $"'{part}' cannot be translated ({reason}). Filters are never evaluated in memory; rewrite the filter " +
-            "using comparisons, null checks, string Contains/StartsWith and Contains on a local collection.");
+            $"'{part}' cannot be translated ({reason}). The library never evaluates a filter in memory by itself.");
 
     /// <summary>
     /// Looks through an expression that may have thousands of parts: through those of a chain one after another, and not from each into the next, which would use up the stack.

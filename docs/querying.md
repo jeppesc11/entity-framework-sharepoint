@@ -211,8 +211,8 @@ customer that you find on an order is always whole.
   library's limit, not SharePoint's. Find the customers' ids first then, and use `ids.Contains(o.CustomerId!.Value)`. The error says how.
 - A filter on a related text column is part of the join, and so is `==` on a calculated one that gives text. For any other type, a choice among them, and across a relationship
   of your own, the library finds the related items first, and then asks for the items that point at them. Such a condition can be combined with others by `&&`, but by `||` only
-  with one on the same related item, or on the id that the lookup holds. A query can have it across one relationship only, and throws if it is ordered while more than 500
-  related items match.
+  with one on the same related item, or on the id that the lookup holds. A query can have it across one relationship only. Such a query cannot be ordered
+  [once more than 500 related items match](#in-order-with-more-than-500-related-items).
 - Across a relationship of your own, `o.Product == null` is refused, and so are `!=` and `== null` on the columns of `Product`: they would find the orders without a product, which
   SharePoint cannot be asked for. `Include` the product, and look for `null` in memory.
 - A filter on `o.CustomerId`, or on `o.Customer!.Id`, goes by the id the lookup holds. `o.Customer == null` goes by the customer, as `Include` does: it finds the orders
@@ -221,6 +221,32 @@ customer that you find on an order is always whole.
 **SharePoint looks up at most 12 columns for one query.** These are the lookup that each `Include` follows (up to two for a `ThenInclude`), each lookup, person and managed
 metadata column that is read as a field value, and each that holds several values. The library fetches what is read past that in further requests, but a query with too
 many `Include`s is refused. Ids do not count: neither those that lookups hold, such as `o.CustomerId`, nor a person read as an `int?`.
+
+### In order, with more than 500 related items
+
+Where the library finds the related items first, it asks for the items of 500 of them in each request. SharePoint orders each answer by itself, so several have no common order.
+**A query with an `OrderBy` therefore throws a `NotSupportedException` from the day that more than 500 related items match**, though it worked until then. If there may come to be so many,
+find them yourself. What you name yourself goes in one request, which SharePoint orders. In place of `Where(o => o.Product!.Price > 1000)`, with the
+[relationship of your own](scaffolding.md#your-own-code) to the products:
+
+```csharp
+var numbers = await context.Products
+    .Where(p => p.Price > 1000 && p.ProductNumber != null)
+    .Select(p => p.ProductNumber)
+    .ToListAsync();
+
+var dearest = await context.Orders
+    .Where(o => numbers.Contains(o.ProductNumber))
+    .OrderBy(o => o.DueDate)
+    .Take(10)
+    .ToListAsync();
+```
+
+- Leave out the `null`s, as here: they would find the orders without a product number.
+- Across a lookup, select the `Id` of the related items, and use `ids.Contains(o.CustomerId!.Value)`. If the condition is also met without a customer, as one with `!=` is, add
+  `|| o.Customer == null`.
+- That does not help with [a lookup with several values](#lookups-with-several-values). Leave `OrderBy` out, and order the items in memory.
+- `ToQueryPlanAsync` says of an ordered query whether it has this limit.
 
 ### Empty values in a `Select`
 
@@ -309,7 +335,7 @@ var withNothing = await context.Shipments.Where(s => !s.Orders!.Any()).ToListAsy
 - The planned orders are found first, and then the shipments that hold one of them. A query can have one such `Any`, joined to its other conditions by `&&`, and it cannot be
   negated. For anything else, find the orders' ids yourself, and use `ids.Contains(id)`.
 - You cannot filter on how many there are, nor order by them.
-- More than 500 ids, or planned orders, take a request for each 500, so such a query cannot be ordered.
+- More than 500 ids, or planned orders, take a request for each 500, so such a query cannot be ordered. Order the items in memory.
 - SharePoint answers for many ids as fast as for one, but not in "none of these", nor inside `||`: it takes some 50 ms for each there.
 - [On a large List](#large-lists), these are fast without an index, except for "none of these".
 - **The lookup can hide some.** SharePoint leaves an order out of it while that is in the recycle bin, and while the column that the lookup shows, mostly `Title`, is empty on it.
@@ -388,8 +414,8 @@ condition as above in the filter, you can order by anything.
 To have a query refused rather than slow, end it with `WithoutIncrementalResults()`. It then throws the same exception if SharePoint has to look through more than 5,000 items.
 For every query of a context, call `options.AllowIncrementalResultsByDefault(false)` where you register it. *Incremental results* is SharePoint's name for an answer in parts.
 
-**If your application has many users, do that for every query.** SharePoint counts the requests of all of them together, and when it has the application wait, they all wait: one
-search without an index, on a List of a million items, takes 200 requests. [The log](#seeing-what-is-sent) warns of a query that takes more than 20.
+**If your application has many users, do that for every query.** SharePoint counts the requests of all of them [together](#what-requests-cost), and when it has the application wait, they all
+wait: one search without an index, on a List of a million items, takes 200 requests. [The log](#seeing-what-is-sent) warns of a query that takes more than 20.
 
 ## Seeing what is sent
 
@@ -424,7 +450,8 @@ A query on List Lists/Orders on Site https://contoso.sharepoint.com/sites/sales-
 - **The time is how long your code waited**, also for the Site to open, and [while SharePoint was busy](#when-sharepoint-is-busy). What your code does between two items of
   `AsAsyncEnumerable` is not in it.
 - The List and the Site are those that the query starts from, also if it fails on another.
-- No line has a value that you filter on. The message of an exception may quote one, so it is not there.
+- A line of its own, also a `Warning`, names each item whose [key](scaffolding.md#your-own-code) has a character that no request can carry. It leaves out the text.
+- No line has a value that you filter on. The message of an exception of PnP.Core may quote one, so it is not there.
 - A query that [SharePoint cannot run](#what-a-query-can-do) logs nothing, since it never ran.
 
 To see only what failed or was costly, set the category to `Warning`. If your application reads much on purpose, as an export does, let a query take more requests before the log
@@ -490,6 +517,31 @@ The client is called `SharePointRestClient`. Do not put any other handler on it 
 [Name your application](sign-in.md#more-settings) to be served first. [The Playground](../samples/SharePoint.ListContext.Playground/README.md#when-sharepoint-is-busy-slow-or-fails)
 lets you see it happen, with Dev Proxy.
 
+## What requests cost
+
+SharePoint throttles an application that uses too much. It counts that in *resource units*, not in requests. These are
+[Microsoft's figures](https://learn.microsoft.com/sharepoint/dev/general-development/how-to-avoid-getting-throttled-or-blocked-in-sharepoint-online#application-throttling) of
+December 2026, and they change:
+
+- In a tenant with up to 1,000 licences, an application has 1,250 units a minute and 1,200,000 a day, for all its users together. In a larger tenant it has more.
+- Microsoft's estimate is 2 units for a request, which makes some 600 requests a minute. **Expect fewer with this library.** It uses CSOM and REST, which have no fixed cost, and
+  usually cost more than Microsoft Graph.
+
+Nobody has measured what the library's requests cost. A save sends up to 100 changes in one request, as a batch. In
+[a batch of Microsoft Graph](https://learn.microsoft.com/graph/json-batching), each request counts by itself, but Microsoft does not say whether that goes for REST too.
+
+Microsoft highly recommends Graph over CSOM and REST where it is possible. The library does not use it, since it has SharePoint join Lists, and
+[Microsoft's page on reading list items with Graph](https://learn.microsoft.com/graph/api/listitem-list) names no join. For some tasks, [Graph is the better choice](alternatives.md).
+
+To send less:
+
+- Get related items with [`Include`](#related-items), and many items by their ids with [`Contains`](#items-by-id), not with a query for each.
+- Filter a large List on [an indexed column](#large-lists).
+- Keep a copy of what is read often and seldom changes, such as a List of countries. If your application signs in [as each of its users](sign-in.md#as-each-of-your-users), do not
+  share the copy between them: some may not be allowed to see all of it.
+
+[The log](#seeing-what-is-sent) says how many requests each query took.
+
 ## Cancelling a query
 
 A query ends as soon as its `CancellationToken` is cancelled, with an `OperationCanceledException`, as in Entity Framework. It does not wait for SharePoint to answer, nor for
@@ -501,6 +553,20 @@ the time that SharePoint asks to wait. So pass on the token of a web request, an
 - A request that still waits, because SharePoint [throttles your application](#when-sharepoint-is-busy), is not sent any more. Those that other contexts need too still are,
   such as the ones that open a Site and find its Lists.
 - `EnsureUsersAsync` and `ValidateModelAsync` end in the same way. A save does not: it [waits for the batch that is under way](saving.md#in-a-web-api).
+
+## With little time
+
+Some hosts give your code little time. [An Azure Function with an HTTP trigger](https://learn.microsoft.com/azure/azure-functions/functions-scale#timeout) has 230 seconds to answer,
+whatever its own limit is. One request of the library can take 100, and a query or a save can take several.
+
+- **To limit a query, give it a token** [with a time limit](#cancelling-a-query). It holds for the whole query, however many requests that takes.
+- **`options.HttpRequests.Timeout` limits each request**, with [its tries and waits](#when-sharepoint-is-busy), and those of saves too. So a short one has a price: a batch that is
+  under way when it ends has [an Unknown Outcome](saving.md#when-no-answer-arrives), and 100 new items [take some 9 seconds](saving.md#many-at-once).
+- **Put a large save in a queue, and answer at once**, as
+  [Microsoft advises](https://learn.microsoft.com/azure/azure-functions/performance-reliability#avoid-long-running-functions) for long work. If the save fails, do not just run it
+  all again: [some of its changes](saving.md#what-is-refused) may have been made.
+- **Other instances of your application do not know that SharePoint has asked for a wait.** Only the process that got the answer waits. The others go on, until SharePoint refuses
+  them too.
 
 ## Folders
 

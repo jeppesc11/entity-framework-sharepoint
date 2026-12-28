@@ -48,7 +48,7 @@ public sealed class OwnTestsOfAnApplicationTests
         Assert.Equal(changes, save.Changes);
         Assert.Same(cause, save.InnerException);
         Assert.StartsWith("1 of 1 changes were not saved.", save.Message);
-        Assert.EndsWith($"- Update of Note to List Lists/Notes on Site {Site}: Failed, Version Conflict: the item changed since it was read (412: Changed.)", save.Message);
+        Assert.EndsWith($"- Update of Note to List Lists/Notes on Site {Site}: Failed, Version Conflict: the item changed since it was read (412)", save.Message);
 
         var threshold = new ListViewThresholdException("Lists/Notes", Site, cause);
         Assert.Equal(("Lists/Notes", Site, cause), (threshold.List, threshold.Site, threshold.InnerException));
@@ -58,6 +58,12 @@ public sealed class OwnTestsOfAnApplicationTests
         Assert.Equal((TimeSpan.FromSeconds(30), cause), (throttled.RetryAfter, throttled.InnerException));
         Assert.Equal("SharePoint throttles the application. A request was given up. SharePoint asks to wait 30 seconds more.", throttled.Message);
         Assert.Null(new ThrottledException().RetryAfter);
+
+        var note = new Note();
+        var invalid = new InvalidChangeException(note, nameof(Note.Title), "No such title.");
+        Assert.Same(note, invalid.Entity);
+        Assert.Equal((nameof(Note.Title), "No such title."), (invalid.PropertyName, invalid.Message));
+        Assert.Null(new InvalidChangeException(note, propertyName: null, "Two changes.").PropertyName);
     }
 
     [Fact]

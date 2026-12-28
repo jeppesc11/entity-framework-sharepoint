@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -31,6 +32,22 @@ public sealed class TimeLimitTests
         Assert.Contains("PnP.Core's own limit is 1 seconds, set with options.HttpRequests.Timeout in AddPnPCore.", error.Message);
         AssertSaysOfNoCancellation(error);
         Assert.Equal([Query], sharePoint.Sent);
+    }
+
+    /// <summary>The guide to querying says so: what limits a whole query is its <see cref="CancellationToken"/>.</summary>
+    [Fact]
+    public async Task The_limit_is_that_of_each_request_so_a_query_of_several_can_take_longer()
+    {
+        await using var sharePoint = WithALimitOf(seconds: 3);
+        await using var context = await OpenAsync(sharePoint);
+        sharePoint.NextPages = [sharePoint.Items, sharePoint.Items];
+        sharePoint.Takes = _ => TimeSpan.FromSeconds(1.2);
+        var clock = Stopwatch.StartNew();
+
+        await context.Notes.ToListAsync();
+
+        Assert.Equal([Query, Query, Query], sharePoint.Sent);
+        Assert.True(clock.Elapsed > TimeSpan.FromSeconds(3), $"The query took {clock.Elapsed}, so the limit had no say.");
     }
 
     /// <summary>The limit closes the connection, and .NET may then say that it broke. Its <see cref="HttpClient"/> makes a cancellation of that too.</summary>

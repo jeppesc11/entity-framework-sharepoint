@@ -374,8 +374,8 @@ public sealed class ListMadeAgainTests
 
         open.Notes.Add(new Note { Title = "Draft" });
 
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => open.SaveChangesAsync());
-        Assert.Contains("'Draft', which is not among the choices", error.Message);
+        var error = await Assert.ThrowsAsync<InvalidChangeException>(() => open.SaveChangesAsync());
+        Assert.Contains("not among the choices of Choice column 'Title': Idea.", error.Message);
     }
 
     /// <summary>
@@ -400,8 +400,8 @@ public sealed class ListMadeAgainTests
         await using var next = On(HttpSharePoint.Site.ToString());
         next.Notes.Add(new Note { Title = "Draft" });
 
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => next.SaveChangesAsync());
-        Assert.Contains("'Draft', which is not among the choices", error.Message);
+        var error = await Assert.ThrowsAsync<InvalidChangeException>(() => next.SaveChangesAsync());
+        Assert.Contains("not among the choices of Choice column 'Title': Idea.", error.Message);
 
         NotesContext On(string site) => sharePoint.CreateListContext(options => options.UseClock(_clock).BindSiteRole("CustomerSite", new Uri(site)));
 
