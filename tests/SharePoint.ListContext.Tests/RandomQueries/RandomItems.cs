@@ -39,8 +39,9 @@ internal sealed class RandomItems
     /// <param name="versionOf">The Item Version the item made of an Entity will have.</param>
     /// <param name="someAreGone">Whether some lookups keep the id of an item that is gone.</param>
     /// <param name="someKeysAreWrittenOtherwise">
-    /// Whether some text keys have spaces at the end that those of the items they lead to do not have, or <c>ae</c> for their <c>æ</c>, by which they lead there
-    /// on a Site in some languages only. Not for a tenant: nobody has tried whether PnP.Core, which adds the items there, keeps the spaces.
+    /// Whether some text keys have spaces or a mark that nobody sees at the end that those of the items they lead to do not have, or <c>ae</c> for their <c>æ</c>, by which they lead there
+    /// on a Site in some languages only. All of them then have characters that count as nothing to SharePoint. Not for a tenant: nobody has tried whether PnP.Core, which adds the items there,
+    /// keeps the spaces.
     /// </param>
     /// <param name="someAreEmpty">Whether some columns are empty whose property cannot be <c>null</c>. An item with one cannot be read whole.</param>
     /// <param name="language">How the Sites that will hold them compare text: as English ones do, unless a test says otherwise.</param>
@@ -81,7 +82,7 @@ internal sealed class RandomItems
             foreach (var key in keys[entity])
             {
                 var id = entity.IdOf(instance);
-                key.Property.SetValue(instance, key.Property.PropertyType == typeof(string) ? $"{entity.Name}{(someKeysAreWrittenOtherwise ? " æ" : "")} {id}" : 100 + id);
+                key.Property.SetValue(instance, key.Property.PropertyType == typeof(string) ? $"{entity.Name}{(someKeysAreWrittenOtherwise ? " æș🔴" : "")} {id}" : 100 + id);
             }
         });
 
@@ -311,7 +312,8 @@ internal sealed class RandomItems
 
         return _random.Next(6) switch
         {
-            0 or 1 => $"{written}  ",
+            0 => $"{written}  ",
+            1 => $"{written}\u200E",
             2 or 3 => written.Replace("æ", "ae", StringComparison.OrdinalIgnoreCase),
             _ => written,
         };

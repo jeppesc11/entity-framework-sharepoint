@@ -246,6 +246,23 @@ public sealed class ReverseWalkTests
         Assert.Equal(["E1", "E2"], result.Select(e => e.Title));
     }
 
+    /// <summary>It is a filter on the key, and SharePoint has no way to ask for the one alone. <c>Include</c> tells the two apart, so the client of the second is not given.</summary>
+    [Fact]
+    public async Task A_filter_on_a_navigation_by_key_finds_an_item_too_whose_key_SharePoint_does_not_tell_from_the_one_meant()
+    {
+        var (gateway, engagements, clients, _) = Fake();
+        clients.Row(70, ("Title", "Contoso"), ("ClientNumber", "Mureș"), ("Revenue", null));
+        engagements
+            .Row(1, ("Title", "E1"), ("ClientNumber", "Mureș"), ("LedgerNumber", null))
+            .Row(2, ("Title", "E2"), ("ClientNumber", "Mureț"), ("LedgerNumber", null))
+            .Row(3, ("Title", "E3"), ("ClientNumber", "Cluj"), ("LedgerNumber", null));
+        await using var context = Context(gateway);
+
+        var result = await context.Engagements.Where(e => e.Client!.Title == "Contoso").Include(e => e.Client).ToListAsync();
+
+        Assert.Equal([("E1", 70), ("E2", null)], result.Select(e => (e.Title, e.Client?.Id)));
+    }
+
     [Fact]
     public async Task An_item_that_two_chunks_ask_for_by_one_key_is_returned_once()
     {
