@@ -104,7 +104,7 @@ internal sealed class QueryLog(ListContext context, EntityModel root)
     /// <summary>What SharePoint has answered to a query that failed; empty if it has not, or if PnP.Core does not tell.</summary>
     private static string Answer(Exception error)
     {
-        var answer = PnPCoreAnswer.In(error);
+        var answer = SharePointAnswer.In(error);
         List<string> parts = [];
         if (answer?.Status is { } status)
         {

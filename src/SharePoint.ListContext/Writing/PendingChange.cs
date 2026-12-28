@@ -50,9 +50,12 @@ internal sealed class PendingChange(ChangeKind kind, object entity, EntityModel 
     public bool TakesBack(PendingChange earlier) =>
         Kind is ChangeKind.Recycle or ChangeKind.Delete && earlier.Kind == ChangeKind.Add && !earlier.OutcomeUnknown && Model == earlier.Model;
 
+    /// <summary>The id of the item the change is for; <c>null</c> for an Add, whose item has none before it is made.</summary>
+    public int? ItemId => Kind != ChangeKind.Add && Model.IdOf(Entity) is > 0 and var id ? id : null;
+
     /// <summary>The item the change is for, in a message: e.g. <c>Note item 3</c>, or <c>a new Note</c> for an Add.</summary>
     public string Item =>
-        Kind != ChangeKind.Add && Model.IdOf(Entity) is > 0 and var id ? $"{Model.Name} item {id}" : $"a new {Model.Name}";
+        ItemId is { } id ? $"{Model.Name} item {id}" : $"a new {Model.Name}";
 
     /// <summary>What the change is, in a message about two of them: e.g. <c>Recycle of Note</c>, or <c>Update of Note with overwrite: true</c>.</summary>
     public string Noun => $"{Kind.Noun()} of {Model.Name}{(Overwrites ? " with overwrite: true" : "")}{(IsRecursive ? " with recursive: true" : "")}";

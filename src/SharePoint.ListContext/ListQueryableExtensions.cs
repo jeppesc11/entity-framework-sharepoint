@@ -115,6 +115,75 @@ public static class ListQueryableExtensions
         CancellationToken cancellationToken = default) =>
         ProviderOf(source).ToListAsync<TEntity>(source.Expression, cancellationToken);
 
+    /// <summary>Runs the query and returns its Entities as an array.</summary>
+    public static async Task<TEntity[]> ToArrayAsync<TEntity>(
+        this IListQueryable<TEntity> source,
+        CancellationToken cancellationToken = default) =>
+        [.. await source.ToListAsync(cancellationToken).ConfigureAwait(false)];
+
+    /// <summary>Runs the query and returns its Entities by a key of each. Two with the same key throw an <see cref="ArgumentException"/>.</summary>
+    /// <param name="source">The query.</param>
+    /// <param name="keySelector">The key, e.g. <c>r => r.Id</c>. It is worked out in memory, so any method can be used.</param>
+    /// <param name="cancellationToken">Cancels the query.</param>
+    public static Task<Dictionary<TKey, TEntity>> ToDictionaryAsync<TEntity, TKey>(
+        this IListQueryable<TEntity> source,
+        Func<TEntity, TKey> keySelector,
+        CancellationToken cancellationToken = default)
+        where TKey : notnull =>
+        ToDictionaryAsync(source, keySelector, comparer: null, cancellationToken);
+
+    /// <summary>Runs the query and returns its Entities by a key of each. Two with the same key throw an <see cref="ArgumentException"/>.</summary>
+    /// <param name="source">The query.</param>
+    /// <param name="keySelector">The key, e.g. <c>r => r.Title!</c>. It is worked out in memory, so any method can be used.</param>
+    /// <param name="comparer">Tells which keys are the same, e.g. <see cref="StringComparer.OrdinalIgnoreCase"/>.</param>
+    /// <param name="cancellationToken">Cancels the query.</param>
+    public static Task<Dictionary<TKey, TEntity>> ToDictionaryAsync<TEntity, TKey>(
+        this IListQueryable<TEntity> source,
+        Func<TEntity, TKey> keySelector,
+        IEqualityComparer<TKey>? comparer,
+        CancellationToken cancellationToken = default)
+        where TKey : notnull =>
+        ToDictionaryAsync(source, keySelector, entity => entity, comparer, cancellationToken);
+
+    /// <summary>
+    /// Runs the query and returns what is made of each Entity by a key of it. Two with the same key throw an <see cref="ArgumentException"/>. The query reads
+    /// every column: with a <c>Select</c> before it, only those that it takes.
+    /// </summary>
+    /// <param name="source">The query.</param>
+    /// <param name="keySelector">The key, e.g. <c>r => r.Id</c>. It is worked out in memory, so any method can be used.</param>
+    /// <param name="elementSelector">What to have by the key, e.g. <c>r => r.Title</c>. It is worked out in memory too.</param>
+    /// <param name="cancellationToken">Cancels the query.</param>
+    public static Task<Dictionary<TKey, TElement>> ToDictionaryAsync<TEntity, TKey, TElement>(
+        this IListQueryable<TEntity> source,
+        Func<TEntity, TKey> keySelector,
+        Func<TEntity, TElement> elementSelector,
+        CancellationToken cancellationToken = default)
+        where TKey : notnull =>
+        ToDictionaryAsync(source, keySelector, elementSelector, comparer: null, cancellationToken);
+
+    /// <summary>
+    /// Runs the query and returns what is made of each Entity by a key of it. Two with the same key throw an <see cref="ArgumentException"/>. The query reads
+    /// every column: with a <c>Select</c> before it, only those that it takes.
+    /// </summary>
+    /// <param name="source">The query.</param>
+    /// <param name="keySelector">The key, e.g. <c>r => r.Title!</c>. It is worked out in memory, so any method can be used.</param>
+    /// <param name="elementSelector">What to have by the key, e.g. <c>r => r.Id</c>. It is worked out in memory too.</param>
+    /// <param name="comparer">Tells which keys are the same, e.g. <see cref="StringComparer.OrdinalIgnoreCase"/>.</param>
+    /// <param name="cancellationToken">Cancels the query.</param>
+    public static async Task<Dictionary<TKey, TElement>> ToDictionaryAsync<TEntity, TKey, TElement>(
+        this IListQueryable<TEntity> source,
+        Func<TEntity, TKey> keySelector,
+        Func<TEntity, TElement> elementSelector,
+        IEqualityComparer<TKey>? comparer,
+        CancellationToken cancellationToken = default)
+        where TKey : notnull
+    {
+        ArgumentNullException.ThrowIfNull(keySelector);
+        ArgumentNullException.ThrowIfNull(elementSelector);
+        var entities = await source.ToListAsync(cancellationToken).ConfigureAwait(false);
+        return entities.ToDictionary(keySelector, elementSelector, comparer);
+    }
+
     /// <summary>Runs the query with a row limit of 1 and returns the first Entity, or <c>default</c> if there is none.</summary>
     public static Task<TEntity?> FirstOrDefaultAsync<TEntity>(
         this IListQueryable<TEntity> source,

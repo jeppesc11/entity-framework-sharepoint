@@ -24,9 +24,8 @@ public sealed class SaveLoggingTests
 
         await Assert.ThrowsAsync<SaveChangesException>(() => context.SaveChangesAsync());
 
-        var entries = log.Entries.Where(e => e.Category == "SharePoint.Lists.Save").ToList();
+        var entries = log.Entries.Where(e => e is { Category: "SharePoint.Lists.Save", Level: LogLevel.Debug }).ToList();
         Assert.Equal(4, entries.Count);
-        Assert.All(entries, e => Assert.Equal(LogLevel.Debug, e.Level));
         Assert.All(entries, e => Assert.Contains(Notes.CustomerSiteUrl, e.Message));
         Assert.Contains("batch 1 of 2", entries[0].Message);
         Assert.Contains("100 Add to List Lists/Notes", entries[0].Message);
@@ -56,7 +55,7 @@ public sealed class SaveLoggingTests
 
         await Assert.ThrowsAsync<SaveChangesException>(() => context.SaveChangesAsync());
 
-        var entries = log.Entries.Where(e => e.Category == "SharePoint.Lists.Save").ToList();
+        var entries = log.Entries.Where(e => e is { Category: "SharePoint.Lists.Save", Level: LogLevel.Debug }).ToList();
         Assert.Equal(3, entries.Count);
         Assert.Contains("batch 1 of 2", entries[1].Message);
         Assert.Contains("HttpRequestException", entries[1].Message);
@@ -82,12 +81,12 @@ public sealed class SaveLoggingTests
 
         await Assert.ThrowsAsync<SaveChangesException>(() => context.SaveChangesAsync());
 
-        var entries = log.Entries.Where(e => e.Category == "SharePoint.Lists.Save").ToList();
+        var entries = log.Entries.Where(e => e is { Category: "SharePoint.Lists.Save", Level: LogLevel.Debug }).ToList();
         Assert.Equal(2, entries.Count);
         Assert.Contains("was not sent", entries[1].Message);
         Assert.Contains("InvalidOperationException", entries[1].Message);
         Assert.Equal(
-            ["Add of Note to List Lists/Notes: NotSent", "Recycle of Note to List Lists/Notes: NotSent"],
+            ["Add of Note to List Lists/Notes: NotSent", "Recycle of Note item 4 to List Lists/Notes: NotSent"],
             Lines(entries[1].Message).Skip(1));
         Assert.All(log.Entries, e => Assert.DoesNotContain("Secret", e.Message));
     }
@@ -105,7 +104,7 @@ public sealed class SaveLoggingTests
 
         await Assert.ThrowsAsync<SaveChangesException>(() => context.SaveChangesAsync());
 
-        var entries = log.Entries.Where(e => e.Category == "SharePoint.Lists.Save").ToList();
+        var entries = log.Entries.Where(e => e is { Category: "SharePoint.Lists.Save", Level: LogLevel.Debug }).ToList();
         Assert.Equal(["Add of Note to List Lists/Notes: Failed, 429"], Lines(entries[^1].Message).Skip(1));
         Assert.All(log.Entries, e => Assert.DoesNotContain("Secret", e.Message));
     }
@@ -122,7 +121,7 @@ public sealed class SaveLoggingTests
 
         await Assert.ThrowsAsync<SaveChangesException>(() => context.SaveChangesAsync());
 
-        var entries = log.Entries.Where(e => e.Category == "SharePoint.Lists.Save").ToList();
+        var entries = log.Entries.Where(e => e is { Category: "SharePoint.Lists.Save", Level: LogLevel.Debug }).ToList();
         Assert.Equal(
             ["Add of Note to List Lists/Notes: Unknown, 504", "Add of Note to List Lists/Notes: Succeeded, item 2, Item Version 1"],
             Lines(entries[^1].Message).Skip(1));
@@ -142,13 +141,13 @@ public sealed class SaveLoggingTests
 
         await Assert.ThrowsAsync<SaveChangesException>(() => context.SaveChangesAsync());
 
-        var entry = Assert.Single(log.Entries, e => e.Category == "SharePoint.Lists.Save");
-        Assert.Equal((LogLevel.Debug, "UnsentSave"), (entry.Level, entry.EventId.Name));
+        var entry = Assert.Single(log.Entries, e => e is { Category: "SharePoint.Lists.Save", Level: LogLevel.Debug });
+        Assert.Equal("UnsentSave", entry.EventId.Name);
         Assert.Equal(
             [
                 "Nothing was sent, since a Site could not be asked for what the save needs (InvalidOperationException):",
                 "Add of Note to List Lists/Notes: NotSent",
-                "Recycle of Note to List Lists/Notes: NotSent",
+                "Recycle of Note item 7 to List Lists/Notes: NotSent",
             ],
             Lines(entry.Message));
         Assert.DoesNotContain("Secret", entry.Message);
@@ -157,7 +156,7 @@ public sealed class SaveLoggingTests
     private static string[] Lines(string message) => message.Split(Environment.NewLine);
 
     [Fact]
-    public async Task A_save_with_something_registered_logs_nothing_when_Debug_is_disabled()
+    public async Task A_save_writes_only_the_line_with_how_it_ended_when_Debug_is_disabled()
     {
         var log = new RecordingLoggerProvider();
         using var loggerFactory = LoggerFactory.Create(logging => logging.AddProvider(log).SetMinimumLevel(LogLevel.Information));
@@ -167,7 +166,7 @@ public sealed class SaveLoggingTests
 
         await context.SaveChangesAsync();
 
-        Assert.Empty(log.Entries);
+        Assert.Equal((LogLevel.Information, "EndedSave"), Assert.Single(log.Entries.Select(e => (e.Level, e.EventId.Name))));
     }
 
     [Fact]
@@ -184,10 +183,10 @@ public sealed class SaveLoggingTests
         context.Notes.Remove(notes[1], permanently: true);
         await context.SaveChangesAsync();
 
-        var entries = log.Entries.Where(e => e.Category == "SharePoint.Lists.Save").ToList();
+        var entries = log.Entries.Where(e => e is { Category: "SharePoint.Lists.Save", Level: LogLevel.Debug }).ToList();
         Assert.Contains("1 Recycle to List Lists/Notes, 1 Delete to List Lists/Notes", entries[0].Message);
-        Assert.Contains("Recycle of Note to List Lists/Notes: Succeeded, item 7" + Environment.NewLine, entries[1].Message);
-        Assert.EndsWith("Delete of Note to List Lists/Notes: Succeeded, item 8", entries[1].Message);
+        Assert.Contains("Recycle of Note item 7 to List Lists/Notes: Succeeded, item 7" + Environment.NewLine, entries[1].Message);
+        Assert.EndsWith("Delete of Note item 8 to List Lists/Notes: Succeeded, item 8", entries[1].Message);
         Assert.All(log.Entries, e => Assert.DoesNotContain("Secret", e.Message));
     }
 }

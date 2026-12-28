@@ -317,7 +317,8 @@ internal abstract record WriteResponse
     /// <summary>
     /// SharePoint answered an <see cref="WriteRequest.Add"/> with the status of a success, but without the id of an item. Whether it made one is unknown: an error can come under such a status too.
     /// </summary>
-    public sealed record Unidentified : WriteResponse;
+    /// <param name="Answer">The answer.</param>
+    public sealed record Unidentified(SharePointAnswer Answer) : WriteResponse;
 
     /// <summary>The batch's response has no answer to it, so whether SharePoint carried it out is unknown.</summary>
     public sealed record Unanswered : WriteResponse;

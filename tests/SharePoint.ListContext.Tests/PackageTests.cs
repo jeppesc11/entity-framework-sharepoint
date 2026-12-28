@@ -40,6 +40,7 @@ public sealed class PackageTests
                 "SharePoint.Lists.SaveChangesException",
                 "SharePoint.Lists.SharePointError",
                 "SharePoint.Lists.ThrottledException",
+                "SharePoint.Lists.UnsupportedQueryableExtensions",
             },
             exported);
     }

@@ -361,8 +361,12 @@ internal static class QueryTranslator
         return expression;
     }
 
-    private static NotSupportedException Untranslatable(MethodCallExpression call) =>
-        new($"The LINQ operator '{call.Method.Name}' on Entity '{EntityName(call)}' cannot be translated to a SharePoint query.");
+    /// <summary>The refusal of an operator, with what to do instead if it is a common one.</summary>
+    public static NotSupportedException Untranslatable(MethodCallExpression call)
+    {
+        var refusal = $"The LINQ operator '{call.Method.Name}' on Entity '{EntityName(call)}' cannot be translated to a SharePoint query.";
+        return new NotSupportedException(UnsupportedOperators.InsteadOf(call.Method.Name) is { } instead ? $"{refusal} {instead}" : refusal);
+    }
 
     private static bool IsListSet(IQueryable queryable) =>
         queryable.GetType().IsGenericType && queryable.GetType().GetGenericTypeDefinition() == typeof(ListSet<>);

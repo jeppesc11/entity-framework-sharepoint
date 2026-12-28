@@ -27,22 +27,30 @@ internal static class ChangeSaver
     /// <exception cref="SaveChangesException">Not every change succeeded.</exception>
     public static async Task<int> SaveAsync(ListContext context, IReadOnlyList<PendingChange> queue, CancellationToken cancellationToken)
     {
-        cancellationToken.ThrowIfCancellationRequested();
         if (queue.Count == 0)
         {
             SaveLog.NothingToSave(context.SaveLogger, context.GetType().Name);
+            cancellationToken.ThrowIfCancellationRequested();
             return 0;
         }
 
-        RefuseUnknownOutcomes(context, queue);
+        var ended = new SaveEndLog(context, queue.Count);
         IReadOnlyList<PlannedChange> changes;
         try
         {
+            cancellationToken.ThrowIfCancellationRequested();
+            RefuseUnknownOutcomes(context, queue);
             changes = await ChangePlanner.PlanAsync(context, queue, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException cancelled) when (cancellationToken.Caused(cancelled))
+        {
+            ended.Write([], isCancelled: true);
+            throw;
         }
         catch (WriteBatchNotSentException notSent)
         {
             SaveLog.NothingSent(context.SaveLogger, queue, notSent.Cause);
+            ended.Write([], isCancelled: false);
             throw new SaveChangesException([.. queue.Select(c => c.Result(context.SiteFor(c.Model.SiteRole), ChangeOutcome.NotSent))], notSent.Cause);
         }
 
@@ -51,12 +59,14 @@ internal static class ChangeSaver
         var savers = changes.GroupBy(c => c.Site).Select(site => new SiteSaver(context, site.Key, Batches(site))).ToList();
         var sites = await Task.WhenAll(savers.Select(site => site.SaveAsync(cancellationToken))).ConfigureAwait(false);
         var outcomes = sites.SelectMany(site => site.Outcomes).ToDictionary(o => o.Key, o => o.Value);
+        var isCancelled = sites.Any(site => site.Cancelled);
+        ended.Write(outcomes.Values, isCancelled);
 
         // Why the first Site, in registration order, that stopped early did: a batch that never left, or one with an Unknown
         // Outcome. If none did, why one gave up a batch that SharePoint refused each time.
         var reason = sites.Select(site => site.Stopped).FirstOrDefault(stopped => stopped is not null)
             ?? sites.Select(site => site.Throttled).FirstOrDefault(throttled => throttled is not null);
-        if (sites.Any(site => site.Cancelled))
+        if (isCancelled)
         {
             if (outcomes.Count > 0)
             {
