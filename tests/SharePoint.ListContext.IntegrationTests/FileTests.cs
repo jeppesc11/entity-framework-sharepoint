@@ -102,6 +102,8 @@ public sealed class FileTests(CrossSites sites, ITestOutputHelper output) : IAsy
         Assert.True(Assert.Single((await Assert.ThrowsAsync<SaveChangesException>(() => context.SaveChangesAsync())).Changes).IsVersionConflict);
         context.DiscardPendingChange(one);
 
+        // Every library requires the name, and no Add to one is ever saved, so that is not how this Site differs. (Not verified on a tenant yet.)
+        Assert.Empty(await context.GetModelDeviationsAsync());
         var added = new ItFile { Title = "No content" };
         context.Files.Add(added);
         Assert.Contains("Cannot add", (await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync())).Message);

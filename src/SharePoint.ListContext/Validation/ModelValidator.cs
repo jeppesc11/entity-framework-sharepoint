@@ -12,7 +12,24 @@ namespace SharePoint.Lists.Validation;
 /// </remarks>
 internal static class ModelValidator
 {
+    /// <summary>Throws for all deviations that stop more than an Add.</summary>
     public static async Task ValidateAsync(
+        ListContext context,
+        ListModel model,
+        CancellationToken cancellationToken)
+    {
+        var deviations = (await DeviationsAsync(context, model, cancellationToken).ConfigureAwait(false)).Where(d => !d.StopsOnlyAdds).ToList();
+        if (deviations.Count > 0)
+        {
+            var count = deviations.Count == 1 ? "1 deviation" : $"{deviations.Count} deviations";
+            throw new InvalidOperationException(
+                $"The Sites bound to List Context '{context.GetType().Name}' deviate from its model ({count}):" +
+                string.Concat(deviations.Select(d => $"{Environment.NewLine}- {d}")));
+        }
+    }
+
+    /// <summary>Every deviation of the Sites, by Site Role, List and Entity in the order the model has them.</summary>
+    public static async Task<IReadOnlyList<ModelDeviation>> DeviationsAsync(
         ListContext context,
         ListModel model,
         CancellationToken cancellationToken)
@@ -23,7 +40,7 @@ internal static class ModelValidator
             .Select(g => (Site: context.SiteFor(g.Key), Entities: g.ToList()))
             .ToList();
 
-        var deviations = new List<string>();
+        var deviations = new List<ModelDeviation>();
         foreach (var (site, entities) in siteRoles)
         {
             var lists = entities.Select(e => e.List).Distinct().ToList();
@@ -34,25 +51,32 @@ internal static class ModelValidator
                 var schema = found.FirstOrDefault(l => l.Identity == group.Key) is { } list
                     ? await context.Metadata.ReloadSchemaAsync(site, list, cancellationToken).ConfigureAwait(false)
                     : null;
-                deviations.AddRange(group.SelectMany(entity => schema is null ? [entity.NoList(site)] : DeviationsOf(entity, schema, site)));
+                deviations.AddRange(group.SelectMany(entity => schema is null ? [new(site, $"{entity.List}", column: null, entity.NoList(site))] : DeviationsOf(entity, schema, site)));
             }
         }
 
-        if (deviations.Count > 0)
-        {
-            var count = deviations.Count == 1 ? "1 deviation" : $"{deviations.Count} deviations";
-            throw new InvalidOperationException(
-                $"The Sites bound to List Context '{context.GetType().Name}' deviate from its model ({count}):" +
-                string.Concat(deviations.Select(d => $"{Environment.NewLine}- {d}")));
-        }
+        return deviations;
     }
 
     /// <summary>What an Entity's List on a Site has that its model does not say, or lacks.</summary>
-    private static IEnumerable<string> DeviationsOf(EntityModel entity, ListSchema schema, Uri site) =>
-        entity.Columns.Select(column => DeviationOf(column, entity, schema, site))
-            .Concat(WrittenColumns.Writable(entity).Select(written => DeviationOf(written, entity, schema, site)))
-            .Concat(entity.Lookups.Select(lookup => DeviationOf(lookup, entity, schema, site)))
-            .OfType<string>();
+    private static IEnumerable<ModelDeviation> DeviationsOf(EntityModel entity, ListSchema schema, Uri site)
+    {
+        return entity.Columns.Select(column => Of(column.ColumnName, DeviationOf(column, entity, schema, site)))
+            .Concat(WrittenColumns.Writable(entity).Select(written => Of(written.ColumnName, DeviationOf(written, entity, schema, site))))
+            .Concat(entity.Lookups.Select(lookup => Of(lookup.LookupColumn, DeviationOf(lookup, entity, schema, site))))
+            .OfType<ModelDeviation>()
+            .Concat(WrittenValues.LeftEmptyByEveryAdd(entity, schema).Where(IsOfThisSite).Select(OnlyForAdds));
+
+        ModelDeviation? Of(string column, string? why) => why is null ? null : new(site, $"{entity.List}", column, why);
+
+        ModelDeviation OnlyForAdds(ColumnSchema required) =>
+            new(site, $"{entity.List}", required.InternalName, $"Column '{required.InternalName}' of List {entity.List} on Site {site} is required and has no default value, but " +
+                $"{WrittenValues.WhyNeverWritten(entity, required)}, so every Add of '{entity.Name}' is refused. Map a property to it that can be written, and give it a value, or give " +
+                "the column a default value in SharePoint.", stopsOnlyAdds: true);
+
+        // A library requires a name of each file. No Add to one is saved on any Site, since a file needs content, so that is not how this Site differs.
+        static bool IsOfThisSite(ColumnSchema required) => required.Type is not FieldType.File;
+    }
 
     /// <summary>What is wrong with the column a property maps to; <c>null</c> for nothing.</summary>
     private static string? DeviationOf(ColumnMapping column, EntityModel entity, ListSchema schema, Uri site)

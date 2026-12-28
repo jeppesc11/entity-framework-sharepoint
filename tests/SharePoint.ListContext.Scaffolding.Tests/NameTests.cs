@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Reflection;
 using SharePoint.Lists.Gateway;
 using SharePoint.Lists.Tests;
 
@@ -174,6 +175,21 @@ public sealed class NameTests
     [InlineData("ID", "ID", "ID")]
     public void A_List_whose_name_is_taken_gets_a_number(string list, string entity, string set) =>
         Assert.Equal([(entity, set)], EntitiesOf(Selected.List("CustomerSite", $"Lists/{list}", [new ColumnSchema("Title", "Title", "Text")])));
+
+    /// <summary>A set of the same name would hide the member, without an error.</summary>
+    [Fact]
+    public void No_ListSet_is_called_as_a_member_of_the_List_Context()
+    {
+        var members = typeof(ListContext)
+            .GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.DeclaredOnly)
+            .Where(method => method is { IsSpecialName: false } and ({ IsPublic: true } or { IsFamily: true }))
+            .Select(method => method.Name).Distinct().ToList();
+        Assert.Contains(nameof(ListContext.GetModelDeviationsAsync), members);
+
+        var sets = EntitiesOf([.. members.Select(name => Selected.List("CustomerSite", $"Lists/{name}", []))]);
+
+        Assert.Equal(members.Select(name => $"{name}2"), sets.Select(entity => entity.Set));
+    }
 
     [Fact]
     public void Lists_whose_names_collide_get_the_same_distinct_names_whatever_order_they_come_in()

@@ -21,8 +21,8 @@ internal static partial class Names
     /// <summary>What the generated List Context has already, besides <see cref="ObjectMembers"/>.</summary>
     private static readonly string[] ListContextMembers =
     [
-        "DiscardPendingChange", "Dispose", "DisposeAsync", "EnsureUsersAsync", "OnConfiguring", "OnModelCreating", "OnModelCreatingPartial",
-        "SaveChangesAsync", "Set", "ValidateModelAsync",
+        "DiscardPendingChange", "Dispose", "DisposeAsync", "EnsureUsersAsync", "GetModelDeviationsAsync", "OnConfiguring", "OnModelCreating",
+        "OnModelCreatingPartial", "SaveChangesAsync", "Set", "ValidateModelAsync",
     ];
 
     /// <summary>The types the generated code names without their namespace: one of its own called the same would hide them.</summary>
