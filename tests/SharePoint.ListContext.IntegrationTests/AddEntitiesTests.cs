@@ -72,6 +72,29 @@ public sealed class AddEntitiesTests(CrossSites sites, ITestOutputHelper output)
             read.OrderBy(n => n.Id).Select(n => (n.Id, n.Title)));
     }
 
+    /// <summary>What the guide to saving has an application do whose first try got no answer: a column that requires unique values keeps it from adding the item twice.</summary>
+    [TenantFact]
+    public async Task An_item_is_found_by_its_unique_key_and_SharePoint_refuses_a_second_one_with_that_key_in_a_later_save()
+    {
+        var key = Guid.NewGuid().ToString();
+        ItNote first = new() { Title = "First try", Code = key }, second = new() { Title = "Second try", Code = key };
+        await using (var context = _tenant.Context<ItNotesContext>())
+        {
+            context.Notes.Add(first);
+            await context.SaveChangesAsync();
+        }
+
+        await using var again = _tenant.Context<ItNotesContext>();
+        again.Notes.Add(second);
+        var error = await Assert.ThrowsAsync<SaveChangesException>(() => again.SaveChangesAsync());
+
+        var refused = Assert.Single(error.Changes);
+        Assert.Equal(ChangeOutcome.Failed, refused.Outcome);
+        Assert.Contains("SPDuplicateValuesFoundException", refused.Error!.Code);
+        var found = await again.Notes.SingleAsync(n => n.Code == key);
+        Assert.Equal((first.Id, "First try"), (found.Id, found.Title));
+    }
+
     [TenantFact]
     public async Task A_save_of_101_Adds_is_sent_as_two_batches_and_creates_them_in_registration_order()
     {
