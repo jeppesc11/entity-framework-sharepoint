@@ -82,7 +82,7 @@ public abstract class ListContext : IDisposable, IAsyncDisposable
         get
         {
             ThrowIfDisposed();
-            return _gateway ??= new SiteConnections((_options.CreateGateway ?? throw new InvalidOperationException(
+            return _gateway ??= new SiteConnections((_options.CreateGateway ?? throw new NotSetUpException(
                 $"No SharePoint gateway is configured for List Context '{GetType().Name}'. Register it with services.AddListContext<{GetType().Name}>()."))());
         }
     }
@@ -284,8 +284,8 @@ public abstract class ListContext : IDisposable, IAsyncDisposable
     /// such as unique columns, lengths and column validation, are left to it: a change it refuses is reported on its own in a <see cref="SaveChangesException"/>.
     /// </exception>
     /// <exception cref="InvalidOperationException">
-    /// Something is wrong that no value corrects; nothing was sent. A save of this List Context is already running, a queued change has an Unknown Outcome not yet resolved, the Site
-    /// lacks the List, or the model does not fit it: it lacks a column, or has it as a type that the library does not write or the property does not hold, or it requires one that the Entity has no property for.
+    /// Something is wrong that no value corrects; nothing was sent. The List Context is not set up: it was not made by what <c>AddListContext</c> registers, or PnP.Core or its sign-in is
+    /// missing. A save of this List Context is already running, a queued change has an Unknown Outcome not yet resolved, the Site lacks the List, or the model does not fit it: it lacks a column, or has it as a type that the library does not write or the property does not hold, or it requires one that the Entity has no property for.
     /// </exception>
     public virtual async Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
     {

@@ -166,9 +166,9 @@ do. That goes for:
 **No message of the library quotes what an item holds**, since your application may log it: a key can be somebody's e-mail address. It names the property, the column and the id of the
 item, and you find the value there.
 
-**What no value can correct is an `InvalidOperationException` of another kind**: a context that is not set up, a save that is running already, a change whose
-[outcome is unknown](#when-no-answer-arrives), and a column that the List lacks, that the library does not write, or that the List requires and your class does not have. An
-`InvalidChangeException` is an `InvalidOperationException` too, so a `catch` of that gets both.
+**What no value can correct is an `InvalidOperationException` of another kind**: a context that is not set up, since `AddListContext`, `AddPnPCore` or the sign-in
+is missing, a save that is running already, a change whose [outcome is unknown](#when-no-answer-arrives), and a column that the List lacks, that the library does not write, or that the
+List requires and your class does not have. An `InvalidChangeException` is an `InvalidOperationException` too, so a `catch` of that gets both.
 
 **SharePoint refuses the rest**, such as a text that is too long, a value that has to be unique, or an item that somebody else changed or removed. The other changes are saved
 all the same, and a `SaveChangesException` says what happened to each:
