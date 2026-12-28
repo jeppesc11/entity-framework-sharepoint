@@ -11,7 +11,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="PnP.Core" Version="1.18.0" />
+    <PackageReference Include="PnP.Core" Version="$(PnPCoreVersion)" />
   </ItemGroup>
 
   <!-- The tool's package holds its own copy of this library, so the two are always of the same build (ADR 0006). -->

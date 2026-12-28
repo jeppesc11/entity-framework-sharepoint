@@ -12,7 +12,7 @@ public sealed class RequestIdTests
 
     [Theory]
     [InlineData("""{"odata.error":{"code":"-2130575169, Microsoft.SharePoint.SPDuplicateValuesFoundException","message":{"lang":"en-US","value":"It is there already."}}}""", $"409 -2130575169, Microsoft.SharePoint.SPDuplicateValuesFoundException, request id {Id}", "It is there already.")]
-    [InlineData("", $"409, request id {Id}", "")]
+    [InlineData("", $"409, request id {Id}", "SharePoint gave no reason.")]
     public async Task A_change_that_is_refused_in_a_batch_has_the_id_of_the_request_also_in_its_text(string answer, string text, string words)
     {
         await using var sharePoint = ReusedConnectionTests.Serving(HttpSharePoint.ForListContexts());

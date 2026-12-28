@@ -286,6 +286,37 @@ public sealed class StatementTests(CrossSites sites, ITestOutputHelper output) :
         contexts.ForEach(context => context.Dispose());
     }
 
+    [TenantTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PnP_Core_overwrites_what_somebody_else_has_saved_since_the_read_where_an_Update_is_refused(bool inBatch)
+    {
+        await using var context = Context();
+        var item = new ItStatement { Title = "read", Amount = 1 };
+        await AddAsync(context, [item]);
+        using var site = await _tenant.PnPContextAsync(sites.Customer1);
+        var list = await site.Web.Lists.GetByTitleAsync("ItStatements", l => l.Id);
+        var byId = $"""<View><Query><Where><Eq><FieldRef Name="ID" /><Value Type="Counter">{item.Id}</Value></Eq></Where></Query></View>""";
+        var read = Assert.Single((await list.LoadItemsByCamlQueryViaCsomAsync(new CamlQueryOptions { ViewXml = byId })).Items);
+        await using (var other = Context())
+        {
+            var theirs = (await other.Statements.FindAsync(item.Id))!;
+            (theirs.Title, theirs.Amount) = ("somebody else's", 2);
+            other.Statements.Update(theirs, s => new { s.Title, s.Amount });
+            await other.SaveChangesAsync();
+        }
+
+        read["Title"] = "written over";
+        await (inBatch ? read.UpdateBatchAsync() : read.UpdateAsync());
+        await site.ExecuteAsync();
+        context.Statements.Update(item, s => s.Title);
+        var refused = await Assert.ThrowsAsync<SaveChangesException>(() => context.SaveChangesAsync());
+
+        Assert.True(Assert.Single(refused.Changes).IsVersionConflict);
+        var now = (await context.Statements.FindAsync(item.Id))!;
+        Assert.Equal(("written over", 2d), (now.Title, now.Amount)); // Only the column that it names is lost.
+    }
+
     [TenantFact]
     public async Task An_address_that_is_no_Sites_gives_PnP_Cores_exception_with_404_which_the_log_has_with_the_id_of_the_request()
     {

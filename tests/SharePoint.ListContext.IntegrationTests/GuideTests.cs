@@ -171,6 +171,53 @@ public sealed class GuideTests(CrossSites sites, ITestOutputHelper log) : IDispo
         static string Written(object product) => JsonSerializer.Serialize(product, JsonSerializerOptions.Web);
     }
 
+    /// <summary>
+    /// The task that the guide to alternatives does twice: with PnP.Core alone, and as the README does it. It changes the orders that the other samples look for, so
+    /// it has Lists of its own, on the hub. Of the planned orders in them, twelve are for customers in Aarhus: two more than the task takes.
+    /// </summary>
+    [TenantFact]
+    public async Task Both_versions_in_the_guide_to_alternatives_start_the_same_ten_orders()
+    {
+        const string prepare = """
+            var begun = await context.Orders.Where(o => o.Stage == "In progress").ToListAsync();
+            begun.ForEach(o => o.Stage = "Closed");
+            context.Orders.UpdateRange(begun, o => o.Stage);
+            context.Orders.AddRange(Enumerable.Range(1, 7).Select(day =>
+                new Order { Title = $"Due {day} January", Stage = "Planned", CustomerId = 1, DueDate = new DateTime(2027, 1, day, 9, 0, 0, DateTimeKind.Utc) }));
+            context.Orders.Add(new Order { Title = "For nobody", Stage = "Planned" });
+            await context.SaveChangesAsync();
+            """;
+        const string printAndPutBack = """
+            var started = await context.Orders.Where(o => o.Stage == "In progress").OrderBy(o => o.DueDate).ToListAsync();
+            Console.WriteLine(string.Join(", ", started.Select(o => o.Title)));
+            started.ForEach(o => o.Stage = "Planned");
+            context.Orders.UpdateRange(started, o => o.Stage);
+            await context.SaveChangesAsync();
+            """;
+        await using (var tenant = new Tenant(output: null))
+        {
+            await ProvisionAsync(tenant, "sales-denmark", sites.Hub);
+        }
+
+        var command = Guides.Commands(Guides.Readme).First().Replace("https://contoso.sharepoint.com/sites/sales-denmark", $"{sites.Hub}");
+        var (files, _) = await ScaffoldAsync($"{command} --list Lists/Orders=Order --list Lists/Customers=Customer");
+        var samples = GuideSamples.Compile(Guides.Readme, files, [.. Guides.Samples(Guides.Alternatives, "csharp"), prepare, printAndPutBack]);
+        var contextType = samples.Assembly.Type("Contoso.Sales.SalesContext");
+        await using var sales = new Tenant(log, services => ScaffoldTests.AddListContext(services, contextType, []));
+        await using var scope = sales.Scope();
+        var factory = (IListContextFactory<ListContext>)scope.ServiceProvider.GetRequiredService(typeof(IListContextFactory<>).MakeGenericType(contextType));
+        await samples.RunAsync(prepare, factory);
+
+        dynamic withPnPCore = Activator.CreateInstance(samples.Assembly.Type("Contoso.Sales.PlannedOrders"), scope.ServiceProvider.GetRequiredService<IPnPContextFactory>())!;
+        await (Task)withPnPCore.StartAsync(sites.Hub);
+        var startedWithPnPCore = await samples.RunAsync(printAndPutBack, factory);
+        await samples.RunAsync(samples.StatementsWith("context.Orders.Update(order, o => o.Stage);"), factory);
+        var startedHere = await samples.RunAsync(printAndPutBack, factory);
+
+        const string dueFirst = "Cabinets, Chairs, Lamps, Shelves, Due 1 January, Due 2 January, Due 3 January, Due 4 January, Due 5 January, Due 6 January\n";
+        Assert.Equal((dueFirst, dueFirst), (startedWithPnPCore, startedHere));
+    }
+
     private static (string Words, string AndThen, string Printed)? ResultOf(string sample) =>
         Results.Where(r => sample.Contains(r.Words, StringComparison.Ordinal)).Select(r => ((string, string, string)?)r).SingleOrDefault();
 
