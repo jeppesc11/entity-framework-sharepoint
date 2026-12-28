@@ -21,6 +21,9 @@ internal sealed record LogicalQuery(EntityModel Root)
     /// </summary>
     public IReadOnlyList<Ordering> OrderingsLeftOut { get; init; } = [];
 
+    /// <summary>All that the query is to be ordered by, whether SharePoint is asked for it or not: <c>AnyAsync</c> would pass a query that <c>ToListAsync</c> refuses.</summary>
+    public IReadOnlyList<Ordering> OrderingsSaid => [.. Orderings, .. OrderingsLeftOut];
+
     /// <summary>The most rows the query returns, or <c>null</c> for no limit.</summary>
     public int? RowLimit { get; init; }
 

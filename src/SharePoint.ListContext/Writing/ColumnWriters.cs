@@ -206,15 +206,15 @@ internal static class ColumnWriters
         return true;
     }
 
-    /// <summary>A content type, by its id. An item always has one, so none is no value for it.</summary>
+    /// <summary>A content type, by its id. An item always has one, so <see cref="WrittenValues"/> refuses none before it comes here.</summary>
     private static bool WriteContentType(Utf8JsonWriter json, object? value, Type propertyType)
     {
-        if (value is not string id)
+        if (propertyType != typeof(string))
         {
             return false;
         }
 
-        json.WriteStringValue(id);
+        json.WriteStringValue((string?)value);
         return true;
     }
 }

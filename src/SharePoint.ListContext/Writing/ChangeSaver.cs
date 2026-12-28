@@ -120,7 +120,7 @@ internal static class ChangeSaver
                 "what happened, then call DiscardPendingChange(entity) for each, which drops all that is registered for the object, " +
                 "and register again what should still be made. Nothing was sent:" +
                 string.Concat(unknown.Select(c =>
-                    $"{Environment.NewLine}- {c.Kind} of {c.Model.Name} to List {c.Model.List} on Site {context.SiteFor(c.Model.SiteRole)}")));
+                    $"{Environment.NewLine}- {c.Line} on Site {context.SiteFor(c.Model.SiteRole)}")));
         }
     }
 

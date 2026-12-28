@@ -87,9 +87,6 @@ public abstract class ListContext : IDisposable, IAsyncDisposable
         }
     }
 
-    /// <summary>Whether there is one to create: without it, only what the model alone tells is known.</summary>
-    internal bool HasGateway => _options.CreateGateway is not null;
-
     /// <summary>The List ids and schemas the List Context reads, from the process-wide cache; created on first use, like <see cref="Gateway"/>.</summary>
     internal ListMetadataSource Metadata =>
         _metadata ??= new ListMetadataSource(Gateway, Model, SiteFor, _options.SchemaLifetime, Clock);
@@ -182,7 +179,7 @@ public abstract class ListContext : IDisposable, IAsyncDisposable
     /// Update told to overwrite, are not version-checked. SharePoint has no transactions, so one change failing does not stop or undo the others, on its Site
     /// or another: the changes that succeeded leave the queue, the others stay, so fixing the cause and saving again sends
     /// only them. Under <c>SharePoint.Lists.Save</c>, and without any column value, each save logs a line at Information level that counts the outcomes, or says that nothing was
-    /// registered. The changes that got no answer are logged at Error level, those refused or not sent at Warning level, and what is sent and every change's outcome at Debug level. A save sends the changes registered when it starts; one
+    /// registered. One that the library refuses logs nothing. The changes that got no answer are logged at Error level, those refused or not sent at Warning level, and what is sent and every change's outcome at Debug level. A save sends the changes registered when it starts; one
     /// registered while it runs is sent by the next save, and a second save while one runs is refused.
     /// </para>
     /// <para>
@@ -211,24 +208,26 @@ public abstract class ListContext : IDisposable, IAsyncDisposable
     /// </para>
     /// <para>
     /// A save makes one change for each item. Two Updates of one object are one, made where the first was registered, which
-    /// writes the columns of both. A <see cref="ListSet{TEntity}.Remove(TEntity, bool)"/> takes back an Add of the object that is not saved yet.
-    /// A change that a save did not save is still registered, so an Update after one that failed is one change with it too. Any
-    /// other two changes for one item are refused.
+    /// writes the columns of both, unless it has got another <c>Id</c> in between: one object is one item. A
+    /// <see cref="ListSet{TEntity}.Remove(TEntity, bool)"/> takes back an Add of the object that is not saved yet.
+    /// A change that a save did not save is still registered, so an Update after one that failed is one change with it too. But not after a
+    /// Version Conflict, nor if the object has got another version since: the Update that was not saved would overwrite what somebody else did. Discard it with
+    /// <see cref="DiscardPendingChange"/> first. Any other two changes for one item are refused.
     /// </para>
     /// <para>
     /// An Add or Update naming no columns writes every writable mapped column, an empty one as empty: the system columns (<c>ID</c>,
     /// <c>Created</c>, <c>Modified</c>, <c>Author</c>, <c>Editor</c>) and the columns SharePoint marks read-only or computes
     /// (Calculated, Computed) are left out, so an Entity may map them to read them; an Update naming one fails before
     /// anything is sent. An Update naming no columns also leaves out a multi-value lookup whose ids are as this List Context
-    /// read them, since SharePoint may have left items out of those.
+    /// read them, since SharePoint may have left items out of those, and an empty Optional Column that the item was read without, since the List got it only just before.
     /// </para>
     /// <para>
     /// Column values are written as SharePoint takes them, each column type verified on a tenant: Text, Note, Number,
     /// Currency and Integer (in invariant culture, whatever the Site's locale), Boolean, DateTime (a <c>Utc</c> value as is,
     /// a <c>Local</c> one converted to UTC, one of <c>Unspecified</c> kind refused before anything is sent; SharePoint keeps
-    /// whole seconds, and no offset, so a <c>DateTimeOffset</c> is saved as its instant), a date-only DateTime from a <c>DateOnly</c> (as midnight in the Site's time zone), Choice (an enum by its member's name, or text), MultiChoice (a list of text), Hyperlink (an
-    /// <c>IFieldUrlValue</c>: its URL and description), single-value managed metadata (an <c>IFieldTaxonomyValue</c>, by
-    /// its term id), Lookup and multi-value Lookup by the id properties of their Relationships, Person and multi-person
+    /// whole seconds, and no offset, so a <c>DateTimeOffset</c> is saved as its instant), a date-only DateTime from a <c>DateOnly</c> (as midnight in the Site's time zone), Choice (an enum by its member's name, or text), MultiChoice (a list of text), Hyperlink (a
+    /// <see cref="HyperlinkValue"/>, or PnP.Core's <c>IFieldUrlValue</c>: its URL and description), managed metadata with one term (a <see cref="TermValue"/>, or an
+    /// <c>IFieldTaxonomyValue</c>, by its term id), Lookup and multi-value Lookup by the id properties of their Relationships, Person and multi-person
     /// by user id or a person value (<c>IFieldUserValue</c>), and the item's content type (<c>ContentTypeId</c>) by its id on the List or the Site, one the List does not
     /// have being refused, since SharePoint would give the item the default one. A lookup or Person column <c>X</c> is refused
     /// if the List also has a column <c>XId</c>, which SharePoint would write instead. A written column of any other type, a multi-value managed metadata column among them, fails the save
@@ -256,8 +255,9 @@ public abstract class ListContext : IDisposable, IAsyncDisposable
     /// is enforced once the kept schema is read again.
     /// </para>
     /// <para>
-    /// If a List was deleted and made again since the library found it, its changes are <see cref="ChangeOutcome.Failed"/>, and the next save goes to the new List. An Update or a Remove names
-    /// its item by the id that it had in the old List, and in the new one that may be another item: discard it with <see cref="DiscardPendingChange"/>, and read the item again.
+    /// If a List was deleted and made again since the library found it, its changes are <see cref="ChangeOutcome.Failed"/>, and the next save goes to the new List, as it does if another List
+    /// has the title by now that the model names. There the id of an item that was read before may be another item's. So an Update or a Remove of an object that this List Context read or
+    /// saved as an item of the List before is refused, also with <c>overwrite: true</c>: discard it with <see cref="DiscardPendingChange"/>, and read the item again. An Add goes to the new List.
     /// </para>
     /// </summary>
     /// <param name="cancellationToken">
@@ -277,11 +277,11 @@ public abstract class ListContext : IDisposable, IAsyncDisposable
     /// A change is wrong, and the application can correct it, with another value or by registering it in another way; nothing was sent. The model alone tells of some: an Add of an Entity
     /// whose <c>Id</c> is set, or an Update or a Remove of one without; an object registered as the Entity that its class is derived from, though that class is an Entity with another List;
     /// two changes for one item that are not one; an Update's or permanent delete's Item Version that is unknown; an
-    /// <c>Id</c> that was changed after its Entity was read or saved; an Update of every column of an Entity that was read only partly; a folder or a document set to be deleted permanently without
+    /// <c>Id</c> that was changed after its Entity was read or saved; an Update or a Remove of an object that was read or saved as an item of a List that another has replaced since; an Update of every column of an Entity that was read only partly; a folder or a document set to be deleted permanently without
     /// <c>recursive: true</c>; a navigation that points at another item than the id or key property the change writes (navigations are never saved; one that agrees, or is null, is
     /// ignored); an Add whose lookup navigation has no id property to be written from; or an Update naming a system column. The List's schema tells of the others: a required column left
     /// empty, a value not among a Choice column's choices, a content type that the List does not have, an id of 0 or less for a lookup or a person, a value that no column holds or
-    /// that could be meant in several ways, a value for an Optional Column that the Site lacks, or an Update naming a read-only column. The exception has the Entity and the property. Rules SharePoint owns,
+    /// that could be meant in several ways, a text with half of a character such as an emoji, a value for an Optional Column that the Site lacks, or an Update naming a read-only column. The exception has the Entity and the property. Rules SharePoint owns,
     /// such as unique columns, lengths and column validation, are left to it: a change it refuses is reported on its own in a <see cref="SaveChangesException"/>.
     /// </exception>
     /// <exception cref="InvalidOperationException">

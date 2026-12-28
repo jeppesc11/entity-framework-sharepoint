@@ -163,7 +163,7 @@ public partial class Order
 - **Choices** are text, since a choice such as `In progress` cannot be an enum member. In a class that you write yourself, an enum works for a column with one value, if every choice
   is a valid C# name, but you cannot order by it. If a choice is renamed, keep its old name with the same value, as in `enum Step { New = 1, Planned = 1, Closed = 2 }`: items
   from before still hold it. Both are then read as `Step.Planned`, a filter on that finds both, and a save writes the one that the column has.
-- **A calculated column** is read, filtered and ordered by like any other, and never written.
+- **A calculated column** is read, filtered and ordered by like any other, and never written. A text of no characters is `null`, as in every other column of text.
 - **Hyperlinks, terms, and lookups to a List that is not scaffolded** are small records of the library's. A `HyperlinkValue` has a `Url` and a `Description`, a `TermValue` a
   `TermId` and a `Label`, and a `LookupItemValue` a `LookupId`, the item's id, and a `LookupValue`, what the lookup shows of it. Where the column is empty, the property is
   `null`, or a list without any if the column takes several.
@@ -240,7 +240,7 @@ that is written as its own number is. A query that reads both ways to write a nu
 Should SharePoint find a product by a number that the library cannot tell to be the same, the query fails, and says which product it is. So it is safest to write a number alike in
 both Lists.
 
-A number may have a character that no request to SharePoint can carry, such as the line break `U+000B` that Word makes. An order or a product with such a number counts as one
+A number may have a character that no query can carry, such as the line break `U+000B` that Word makes. An order or a product with such a number counts as one
 without: `Product` is `null`, a filter on the product leaves the order out, and the log has a warning that names the List, the item and the column.
 
 - `OnModelCreatingPartial` runs last, so what it says wins. A class can have only one, so everything you add to the model goes in there, one statement after the other. The

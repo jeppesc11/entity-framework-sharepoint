@@ -170,7 +170,9 @@ internal sealed class SiteSaver(ListContext context, Uri site, IReadOnlyList<IRe
                 break;
 
             case WriteResponse.Failed { Error: var error }:
-                _outcomes[planned] = planned.Result(ChangeOutcome.Failed, error);
+                var refused = planned.Result(ChangeOutcome.Failed, error);
+                _outcomes[planned] = refused;
+                planned.Change.IsOutdated = refused.IsVersionConflict;
                 if (MayBeForAListThatIsGone(planned.Request, error))
                 {
                     // It may have been made again. The next save goes to the new one. This one does not start over: its changes name items by the ids that they had in the List before.
@@ -233,7 +235,7 @@ internal sealed class SiteSaver(ListContext context, Uri site, IReadOnlyList<IRe
         if (change.WritesColumns)
         {
             // An overwrite leaves the version unknown: others may have changed the item before, so it is not the one after the one read.
-            context.ItemVersions.RecordSaved(change.Model, change.Entity, item.ItemId, item.Version, planned.Written.Select(c => c.ColumnName).ToHashSet());
+            context.ItemVersions.RecordSaved(change.Model, change.Entity, planned.Request.ListId, item.ItemId, item.Version, planned.Written.Select(c => c.ColumnName).ToHashSet());
         }
         else
         {

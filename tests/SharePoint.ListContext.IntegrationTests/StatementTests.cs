@@ -15,6 +15,9 @@ public sealed class ItStatement
     public string? Remark { get; set; }
     public double? Amount { get; set; }
     public double? Doubled { get; set; }
+
+    /// <summary>A calculated text, of no characters where the remark is empty.</summary>
+    public string? Echo { get; set; }
     public int? Owner { get; set; }
     public int? EngagementId { get; set; }
     public ItTypedEngagement? Engagement { get; set; }
@@ -80,6 +83,7 @@ public sealed class StatementTests(CrossSites sites, ITestOutputHelper output) :
         await list.Fields.AddTextAsync("Remark", new FieldTextOptions());
         await list.Fields.AddNumberAsync("Amount", new FieldNumberOptions());
         await list.Fields.AddCalculatedAsync("Doubled", new FieldCalculatedOptions { Formula = "=[Amount]*2", OutputType = FieldType.Number });
+        await list.Fields.AddCalculatedAsync("Echo", new FieldCalculatedOptions { Formula = "=IF(ISBLANK([Remark]),\"\",[Remark])", OutputType = FieldType.Text });
         await list.Fields.AddUserAsync("Owner", new FieldUserOptions());
         await list.Fields.AddLookupAsync("Engagement", new FieldLookupOptions { LookupListId = engagements, LookupFieldName = "Title" });
         await list.Fields.AddLookupMultiAsync("Engagements", new FieldLookupOptions { LookupListId = engagements, LookupFieldName = "Title" });
@@ -134,6 +138,16 @@ public sealed class StatementTests(CrossSites sites, ITestOutputHelper output) :
 
         // Whether SharePoint looks for a space, as C# does, nobody has tried.
         output.WriteLine($"Texts with a space in them: {(await remarks.Where(s => s.Title!.Contains(" ")).ToListAsync()).Count} of {all.Count}");
+
+        // The library reads a calculated text of no characters as null, as SharePoint finds it.
+        Assert.Equal(all.Select(s => s.Remark), all.Select(s => s.Echo));
+        await FindsAsReadAsync(s => s.Echo == "");
+        await FindsAsReadAsync(s => s.Echo != "");
+        await FindsAsReadAsync(s => s.Echo == null);
+        await FindsAsReadAsync(s => s.Echo != null);
+        await FindsAsReadAsync(s => s.Echo == null || s.Echo == "");
+        await FindsAsReadAsync(s => s.Echo != "some");
+        await FindsAsReadAsync(s => new[] { "", "some" }.Contains(s.Echo));
 
         async Task FindsAsReadAsync(Expression<Func<ItStatement, bool>> condition) =>
             Assert.Equal(all.Where(condition.Compile()).Select(s => s.Title).Order(), (await remarks.Where(condition).ToListAsync()).Select(s => s.Title).Order());
@@ -231,16 +245,8 @@ public sealed class StatementTests(CrossSites sites, ITestOutputHelper output) :
         await using var context = Context();
         await AddAsync(context, [new ItStatement { Title = "with conditions" }]);
 
-        Assert.NotEmpty(await WithoutAsync(150));
-
-        // Each is two conditions, since an item without a title is found too. 500 are sent, whatever SharePoint says to them.
-        if (await Record.ExceptionAsync(() => WithoutAsync(250)) is { } error)
-        {
-            Assert.IsType<NotSupportedException>(error);
-            Assert.Contains("has 500 conditions", error.Message);
-            Assert.IsAssignableFrom<PnPException>(error.InnerException);
-        }
-
+        // Each is two conditions, since an item without a title is found too.
+        Assert.NotEmpty(await WithoutAsync(250));
         Assert.Contains("has 502 conditions", (await Assert.ThrowsAsync<NotSupportedException>(() => WithoutAsync(251))).Message);
 
         Task<List<ItStatement>> WithoutAsync(int count) =>
@@ -248,8 +254,36 @@ public sealed class StatementTests(CrossSites sites, ITestOutputHelper output) :
     }
 
     /// <summary>
-    /// How many conditions SharePoint takes, nested as the library does it, each <c>Where</c> one deeper than the last, and in halves. If it takes more in halves, the
-    /// library is to nest them so. The numbers are in the output.
+    /// 500 conditions of every kind that the library joins itself, which it nests in halves (<c>CamlWhere.NotTooDeep</c>): however they are asked for, the item is found
+    /// that meets them.
+    /// </summary>
+    [TenantFact]
+    public async Task SharePoint_takes_500_conditions_in_every_way_that_a_filter_asks_for_them()
+    {
+        await using var context = Context();
+        var item = new ItStatement { Title = "of 500 conditions", Remark = "last", Amount = 500 };
+        await AddAsync(context, [item]);
+        var numbers = Enumerable.Range(1, 499).ToList();
+        var (ids, texts, few) = (numbers.Select(number => NoItem + number).ToList(), numbers.Select(number => $"No {number}").ToList(), numbers.Take(249).Select(number => $"No {number}").ToList());
+        var one = context.Statements.Where(s => s.Id == item.Id);
+
+        await FindsAsync("a chain of Wheres", ids.Aggregate(one, (query, id) => query.Where(s => s.Id != id)));
+        await FindsAsync("none of some ids", one.Where(s => !ids.Contains(s.Id)));
+        await FindsAsync("none of some texts", one.Where(s => !few.Contains(s.Remark!)));
+        await FindsAsync("All", one.Where(s => ids.All(id => s.EngagementId != id)));
+        await FindsAsync("none of some numbers of a lookup with several values", one.Where(s => !s.EngagementsIds!.Any(id => ids.Contains(id))));
+        await FindsAsync("Any", one.Where(s => texts.Skip(1).Append("last").Any(text => s.Remark!.Contains(text))));
+        await FindsAsync("beside 1,500 values", one.Where(s => !ids.Skip(3).Contains(s.Id)).Where(s => Enumerable.Range(501, 1499).Select(number => $"No {number}").Append("last").Contains(s.Remark)));
+
+        async Task FindsAsync(string how, IListQueryable<ItStatement> query)
+        {
+            var error = await Record.ExceptionAsync(async () => Assert.Equal([item.Id], (await query.ToListAsync()).Select(s => s.Id)));
+            Assert.True(error is null, $"{how}: {error}");
+        }
+    }
+
+    /// <summary>
+    /// How many conditions SharePoint takes, each nested one deeper than the last, and in halves, as the library nests them from 100 deep. The numbers are in the output.
     /// </summary>
     [TenantFact]
     public async Task SharePoint_takes_at_least_100_conditions_however_they_are_nested()
@@ -264,7 +298,7 @@ public sealed class StatementTests(CrossSites sites, ITestOutputHelper output) :
             ("== on the id", 1, "Or", n => $"""<Eq><FieldRef Name="ID" /><Value Type="Counter">{NoItem + n}</Value></Eq>"""),
         };
 
-        var most = new Dictionary<(string, bool), int>();
+        var most = new Dictionary<(string Name, bool InHalves), int>();
         foreach (var (name, each, join, of) in conditions)
         {
             foreach (var inHalves in new[] { false, true })
@@ -275,8 +309,7 @@ public sealed class StatementTests(CrossSites sites, ITestOutputHelper output) :
             }
         }
 
-        Assert.All(most, taken => Assert.InRange(taken.Value, 100, int.MaxValue));
-        Assert.InRange(most[("!= on a text", false)], 300, 598); // As the guide has it: 150 are answered, and 300 are refused.
+        Assert.All(most, taken => Assert.InRange(taken.Value, taken.Key.InHalves ? 500 : 100, int.MaxValue)); // 500 are the most that the library sends.
 
         // The most parts that are answered, of up to 1,000.
         async Task<int> MostAsync(Func<int, string> where)

@@ -239,9 +239,10 @@ internal static class InvalidChanges
                "DiscardPendingChange(entity) drops all that is registered for the object: call it, and then register the one change that should be made")
             : ("two objects",
                "Keep the one that should be made, and drop the other: call DiscardPendingChange(entity) with the object it is registered for");
+        var why = ReferenceEquals(first.Entity, second.Entity) && first.WhyApart(second) is { } reason ? $"{reason}. " : "";
         return new InvalidChangeException(second.Entity, propertyName: null,
             $"Cannot save two changes for {item} in List {model.List} on Site {site} in one SaveChangesAsync: {first.Noun} and {second.Noun}, " +
-            $"registered for {registeredFor}. One save makes one change per item. {whatToDo}. Nothing was sent.");
+            $"registered for {registeredFor}. {why}One save makes one change per item. {whatToDo}. Nothing was sent.");
     }
 
     /// <summary>SharePoint gives a new item its id: an Entity that already has one names an item that exists, or another List's.</summary>
@@ -251,10 +252,9 @@ internal static class InvalidChanges
         var id = model.IdOf(change.Entity);
         if (id != 0)
         {
-            throw new InvalidChangeException(change.Entity, model.IdProperty.Name,
-                $"Cannot add {model.Name} to List {model.List} on Site {site}: its '{model.Name}.{model.IdProperty.Name}' is {id}, but SharePoint " +
-                $"gives a new item its id. To change item {id}, Update the Entity instead; to add a copy of it, set {model.IdProperty.Name} to 0. " +
-                "Nothing was sent.");
+            throw change.Refused(site, model.IdProperty.Name,
+                $"its '{model.Name}.{model.IdProperty.Name}' is {id}, but SharePoint gives a new item its id. To change item {id}, Update the Entity instead; to add a copy of it, set " +
+                $"{model.IdProperty.Name} to 0.");
         }
     }
 }

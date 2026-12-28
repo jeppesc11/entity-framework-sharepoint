@@ -27,6 +27,13 @@ internal sealed class ColumnReader(EntityModel entity, Uri site, SiteTimeZone? z
         var propertyType = column.Property.PropertyType;
         var targetType = PropertyTypes.WithoutNull(propertyType);
 
+        // Only a calculated column gives a text of no characters. SharePoint finds it as an empty one, as it does what a text column was emptied with, which is null
+        // (verified on a tenant).
+        if (value is "")
+        {
+            value = null;
+        }
+
         // A Person column mapped to user ids: the ids of its person values, as a lookup id property holds a lookup's.
         if (IsPersonValue(value) && (targetType == typeof(int) || PropertyTypes.IsIdList(propertyType)))
         {

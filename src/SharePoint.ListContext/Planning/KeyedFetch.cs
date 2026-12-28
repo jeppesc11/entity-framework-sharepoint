@@ -6,15 +6,18 @@ namespace SharePoint.Lists.Planning;
 
 /// <summary>
 /// A fetch of the items of one List whose <see cref="Key"/> column holds one of a set of keys known only at run time:
-/// one CAML query per chunk of at most <see cref="ChunkSize"/> keys, so SharePoint's <c>In</c> limit is never hit.
+/// one CAML query per chunk of at most <see cref="KeysPerRequest"/> keys, so SharePoint's <c>In</c> limit is never hit.
 /// A follow-up fetch keys on <c>ID</c>; an In-Memory Join or a Reverse Walk may key on any column, of a List on any Site.
 /// </summary>
 /// <param name="Key">The column the keys are matched against, with the CAML type of its values.</param>
 /// <param name="ViewFields">The fields fetched.</param>
 internal sealed record KeyedFetch(FilterColumn Key, IReadOnlyList<ViewField> ViewFields)
 {
-    /// <summary>The most keys one request carries: SharePoint's limit on values in one CAML <c>In</c>.</summary>
+    /// <summary>The most keys one request carries, unless its items are ordered: SharePoint's limit on values in one CAML <c>In</c>.</summary>
     public const int ChunkSize = CamlWhere.MaxInValues;
+
+    /// <summary>The most keys that one request carries: more than <see cref="ChunkSize"/> for a query that is ordered (<see cref="OrderLimit"/>).</summary>
+    public int KeysPerRequest { get; init; } = ChunkSize;
 
     /// <summary>
     /// The folders the fetch reads: every item and folder, unless the keys are values any item may hold, as an In-Memory
@@ -24,7 +27,7 @@ internal sealed record KeyedFetch(FilterColumn Key, IReadOnlyList<ViewField> Vie
 
     /// <summary>
     /// Items the first chunk also matches, besides those holding one of its keys; <c>null</c> for none. Only the first
-    /// chunk carries it, so no item comes back twice. With no keys at all, the first chunk is sent with this alone.
+    /// chunk carries it. With no keys at all, the first chunk is sent with this alone.
     /// </summary>
     public Filter? FirstChunkAlso { get; init; }
 
@@ -44,7 +47,7 @@ internal sealed record KeyedFetch(FilterColumn Key, IReadOnlyList<ViewField> Vie
     /// <summary>The CAML of the request for one chunk of keys; <paramref name="first"/> for the first chunk.</summary>
     public string Caml(IReadOnlyCollection<object> chunk, bool first = false)
     {
-        var keys = chunk.Count == 0 ? null : CamlWhere.In(Key, chunk);
+        var keys = chunk.Count == 0 ? null : CamlWhere.OneOf(Key, chunk);
         var also = first && FirstChunkAlso is not null ? CamlWhere.ConditionInOr(FirstChunkAlso) : null;
         var condition = keys is not null && also is not null
             ? new XElement("Or", keys, also)
@@ -57,7 +60,7 @@ internal sealed record KeyedFetch(FilterColumn Key, IReadOnlyList<ViewField> Vie
     {
         get
         {
-            var values = new XComment($"at most {ChunkSize} {Key.ColumnName} values per chunk");
+            var values = new XComment($"at most {KeysPerRequest} {Key.ColumnName} values per chunk{(KeysPerRequest > ChunkSize ? $", in an In for each {ChunkSize}" : "")}");
             var keys = Key.ColumnName == EntityModel.ContentTypeColumnName
                 ? new XElement("Eq", CamlWhere.FieldRef(Key), values) // One for each value, as CamlWhere.In sends them.
                 : new XElement("In", CamlWhere.FieldRef(Key), new XElement("Values", values));

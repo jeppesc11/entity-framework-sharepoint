@@ -2,7 +2,10 @@ using System.Xml.Linq;
 
 namespace SharePoint.Lists.Tests;
 
-/// <summary>A filter on a text with a character that XML cannot hold, so that no request can carry it. Users paste such texts, or cut them in the middle of an emoji.</summary>
+/// <summary>
+/// A filter on a text with a character that XML cannot hold, so that no query can carry it, and a save of one that not even JSON can. Users paste such texts, or cut them in the middle of
+/// an emoji.
+/// </summary>
 public sealed class UnsendableTextTests
 {
     /// <summary>Each way a filter compares a text, and the property that it compares.</summary>
@@ -45,12 +48,63 @@ public sealed class UnsendableTextTests
 
             Assert.Contains($"'{property}'", runError.Message);
             Assert.Contains(code + " ", runError.Message);
-            Assert.Contains("Take it out of the text", runError.Message);
+            Assert.Contains("No query can carry that character. Take it out of the text", runError.Message);
             Assert.DoesNotContain("Doe", runError.Message);
             Assert.Equal(runError.Message, planError.Message);
         }
 
         Assert.Empty(gateway.Requests);
+    }
+
+    /// <summary>UTF-8 has no half characters, so .NET would send another in its place, and the item would get a text that the application never set, without an error.</summary>
+    [Theory]
+    [InlineData("Title", "at the end")]
+    [InlineData("Title", "at the start")]
+    [InlineData("Title", "beside a whole one")]
+    [InlineData("Body", "at the end")]
+    [InlineData("Tags", "at the end")]
+    public async Task Half_an_emoji_is_refused_by_a_save_too_by_property_and_code_and_nothing_is_sent(string property, string where)
+    {
+        // An attribute cannot hold one either.
+        var (text, code) = where switch
+        {
+            "at the end" => ("Doe\uD83D", "U+D83D"),
+            "at the start" => ("\uDE00Doe", "U+DE00"),
+            _ => ("Doe \U0001F600\uD83D Doe", "U+D83D"),
+        };
+        var (gateway, items) = Typed.Fake();
+        items.Row(1, ("Title", "Before"), ("owshiddenversion", 1));
+        await using var context = Typed.Context(gateway);
+        var item = await context.Items.SingleAsync();
+        (item.Title, item.Body, item.Tags) = property switch
+        {
+            "Title" => (text, "a", ["b"]),
+            "Body" => ("a", text, ["b"]),
+            _ => ("a", "b", (string[])["c", text]),
+        };
+        context.Items.Update(item, i => new { i.Title, i.Body, i.Tags });
+
+        var error = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
+
+        Assert.Equal((item, property), (error.Entity, error.PropertyName));
+        Assert.Contains($"'TypedItem.{property}'", error.Message);
+        Assert.Contains($"it has half of a character such as an emoji ({code}), as a text has that was cut in the middle of one. Take it out, or name the columns", error.Message);
+        Assert.DoesNotContain("Doe", error.Message);
+        Assert.Empty(gateway.WriteBatches);
+    }
+
+    /// <summary>JSON carries them, though a query cannot.</summary>
+    [Fact]
+    public async Task A_control_character_and_a_whole_emoji_are_saved_as_they_are()
+    {
+        var (gateway, items) = Typed.Fake();
+        await using var context = Typed.Context(gateway);
+        const string text = "a\u000Bb \U0001F600\uFFFE";
+
+        context.Items.Add(new TypedItem { Title = text }, i => i.Title);
+        await context.SaveChangesAsync();
+
+        Assert.Equal(text, Assert.Single(items.Rows).Values["Title"]);
     }
 
     [Fact]

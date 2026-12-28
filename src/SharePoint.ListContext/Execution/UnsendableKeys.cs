@@ -5,7 +5,7 @@ using SharePoint.Lists.Querying;
 namespace SharePoint.Lists.Execution;
 
 /// <summary>
-/// Leaves out the keys of Logical Relationships that no request can carry (<see cref="UnsendableText"/>), such as a number with a control character. Whoever may write an item can give it
+/// Leaves out the keys of Logical Relationships that no query can carry (<see cref="UnsendableText"/>), such as a number with a control character. Whoever may write an item can give it
 /// such a key, so the query does not fail for all others: the item leads to nothing, and nothing leads to it, as if its key were empty. The log warns of it, once for each run of a query.
 /// </summary>
 /// <param name="context">The List Context that the query runs in.</param>
@@ -15,7 +15,7 @@ internal sealed class UnsendableKeys(ListContext context)
         LogLevel.Warning,
         new EventId(20, "LeftOutKey"),
         "Item {Item} of List {List} on Site {Site} counts as one without a key: the text in its column '{Column}' has the character {Character}, " +
-        "which no request to SharePoint can carry. Take that character out of the item.");
+        "which no query can carry. Take that character out of the item.");
 
     /// <summary>The items it has warned of. Many pages may reach the same one, and several Relationships may go by the same column.</summary>
     private readonly HashSet<(EntityModel Entity, int Item, string Column)> _warned = [];

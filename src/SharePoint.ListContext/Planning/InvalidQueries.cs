@@ -1,4 +1,5 @@
 using PnP.Core.Model.SharePoint;
+using SharePoint.Lists.Gateway;
 using SharePoint.Lists.Modeling;
 using SharePoint.Lists.Querying;
 
@@ -10,31 +11,35 @@ namespace SharePoint.Lists.Planning;
 /// </summary>
 internal static class InvalidQueries
 {
-    public static async Task ThrowIfInvalidAsync(LogicalQuery query, ListContext context, CancellationToken cancellationToken)
+    /// <param name="query">The query.</param>
+    /// <param name="orderedSchema">The schema of the List it starts from, if it is ordered; <c>null</c> if that is not known.</param>
+    /// <param name="context">The List Context to run it in.</param>
+    /// <param name="cancellationToken">Cancels the metadata requests.</param>
+    public static async Task ThrowIfInvalidAsync(LogicalQuery query, ListSchema? orderedSchema, ListContext context, CancellationToken cancellationToken)
     {
-        await ThrowIfOrderedByUserIdAsync(query, context, cancellationToken).ConfigureAwait(false);
+        if (orderedSchema is not null)
+        {
+            ThrowIfOrderedWrongly(query, orderedSchema);
+        }
+
         await ThrowIfColumnLackingAsync(query, context, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>
     /// Refuses ordering by an <c>int</c> property mapped to a Person column, which holds a user id: SharePoint would sort
-    /// by display name.
+    /// by display name. So it does ordering by a text of several lines: SharePoint would give the items in no order, without an error (verified on a tenant).
     /// </summary>
-    private static async Task ThrowIfOrderedByUserIdAsync(LogicalQuery query, ListContext context, CancellationToken cancellationToken)
+    private static void ThrowIfOrderedWrongly(LogicalQuery query, ListSchema schema)
     {
-        var root = query.Root;
-        var ordered = root.Columns
-            .Where(c => PropertyTypes.IsId(c.Property.PropertyType) && OrderingsSaid(query).Any(o => o.ColumnName == c.ColumnName))
-            .ToList();
-        if (ordered.Count == 0)
+        foreach (var column in query.Root.Columns.Where(column => query.OrderingsSaid.Any(ordering => ordering.ColumnName == column.ColumnName)))
         {
-            return;
-        }
-
-        var (_, _, schema) = await context.Metadata.GetAsync(root, cancellationToken).ConfigureAwait(false);
-        foreach (var column in ordered.Where(c => schema.FindColumn(c.ColumnName)?.Type is FieldType.User))
-        {
-            throw QueryTranslator.PersonOrdering(root, column);
+            switch (schema.FindColumn(column.ColumnName)?.Type)
+            {
+                case FieldType.User when PropertyTypes.IsId(column.Property.PropertyType):
+                    throw QueryTranslator.PersonOrdering(query.Root, column);
+                case FieldType.Note when column.Property.PropertyType == typeof(string):
+                    throw QueryTranslator.LinesOrdering(query.Root, column);
+            }
         }
     }
 
@@ -56,13 +61,10 @@ internal static class InvalidQueries
         }
     }
 
-    /// <summary>What a query is to be ordered by, also where that is not asked for: AnyAsync would pass a query that ToListAsync refuses.</summary>
-    private static IEnumerable<Ordering> OrderingsSaid(LogicalQuery query) => query.Orderings.Concat(query.OrderingsLeftOut);
-
     /// <summary>The columns a query orders by or filters on, and those its filter follows to another List.</summary>
     private static IEnumerable<(EntityModel Entity, string ColumnName)> ColumnsUsed(LogicalQuery query)
     {
-        foreach (var ordering in OrderingsSaid(query))
+        foreach (var ordering in query.OrderingsSaid)
         {
             yield return (query.Root, ordering.ColumnName);
         }

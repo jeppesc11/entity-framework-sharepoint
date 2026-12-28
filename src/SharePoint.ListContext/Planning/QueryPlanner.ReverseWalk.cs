@@ -6,7 +6,7 @@ namespace SharePoint.Lists.Planning;
 /// <summary>
 /// Reverse Walks: a condition on a related List's columns that SharePoint cannot evaluate inside the query on the
 /// Referencing List, because it crosses a Logical Relationship or a multi-value lookup, or asks something of a related column that a
-/// Server Join does not tell, runs on the Referenced List first. The ids or keys of the items it finds are passed, in chunks of at most 500,
+/// Server Join does not tell, runs on the Referenced List first. The ids or keys of the items it finds are passed, in chunks,
 /// into the query on the Referencing List. Both requests filter on the server; no List is loaded whole.
 /// </summary>
 internal sealed partial class QueryPlanner
@@ -200,17 +200,21 @@ internal sealed partial class QueryPlanner
             LogicalRelationship logical => await SchemaTypes.KeyColumnAsync(_query.Root, logical.ReferencingKey, _context, _cancellationToken).ConfigureAwait(false),
             _ => throw new InvalidOperationException($"Unknown Relationship {relationship}."),
         };
+        var isOrdered = _query.Orderings.Count > 0;
         var fetch = new KeyedFetch(key, [])
         {
+            KeysPerRequest = OrderLimit.KeysPerRequest(key, isOrdered),
             Around = keys => Caml(filter, segment.Joins, keys, areKeysOfSeveral: key.HoldsSeveral),
 
             FirstChunkAlso = Unreferencing(relationship, asked) is { } unreferencing ? await ResolveRelatedColumnsAsync(unreferencing, segment).ConfigureAwait(false) : null,
         };
-        return new QueryRequests.PerWalkedKeys(
-            await WithinThresholdAsync(walkStep).ConfigureAwait(false), fetch, IsOrdered: _query.Orderings.Count > 0)
+        var requests = new QueryRequests.PerWalkedKeys(await WithinThresholdAsync(walkStep).ConfigureAwait(false), fetch, isOrdered)
         {
             Known = MetById(asked).ToList(),
         };
+        return isOrdered && requests.Known.Count > fetch.KeysPerRequest
+            ? throw OrderLimit.Passed(_query.Root, segment.Site, requests, found: null, requests.Known.Count)
+            : requests;
     }
 
     /// <summary>
@@ -262,11 +266,8 @@ internal sealed partial class QueryPlanner
         {
             AndFilter and => [.. MetById(and.Left).Intersect(MetById(and.Right))],
             OrFilter or => [.. MetById(or.Left).Union(MetById(or.Right))],
-            ComparisonFilter { Operator: ComparisonOperator.Eq } one when one.Column == HeldId => [AsFound(one.Value)],
-            InFilter some when some.Column == HeldId => [.. some.Values.Select(AsFound)],
+            ComparisonFilter { Operator: ComparisonOperator.Eq } one when one.Column == HeldId => [one.Value],
+            InFilter some when some.Column == HeldId => [.. some.Values],
             _ => [],
         };
-
-    /// <summary>An id as a walk finds it, so that one that the filter names as a <c>long</c> is not asked for twice.</summary>
-    private static object AsFound(object id) => id is long and >= int.MinValue and <= int.MaxValue ? (int)(long)id : id;
 }

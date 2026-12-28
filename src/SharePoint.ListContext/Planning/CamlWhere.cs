@@ -28,6 +28,9 @@ internal static class CamlWhere
     /// <summary>SharePoint rejects an <c>In</c> with more values than this; longer sets are split and joined with <c>Or</c>.</summary>
     public const int MaxInValues = 500;
 
+    /// <summary>How deep conditions are nested as the filter has them. SharePoint takes 158, and refuses 160 with an error that says something else (verified on a tenant).</summary>
+    private const int Deep = 100;
+
     /// <summary>What <see cref="ReadById"/> comes to, as the log says it.</summary>
     public const string OnlyIdOfEmpty = "SharePoint gives only the id of a lookup that the filter asks to be empty";
 
@@ -37,6 +40,34 @@ internal static class CamlWhere
     /// <summary>The condition that two both hold, either of which may be <c>null</c> for none.</summary>
     public static XElement? Both(XElement? one, XElement? other) =>
         one is null || other is null ? one ?? other : new XElement("And", one, other);
+
+    /// <summary>
+    /// The same condition, nested in halves if it is nested deeper than SharePoint may take. A chain of conditions nests each one deeper than the last, whoever joins them.
+    /// Any other is left as it is, and all keep their order: past the list view threshold SharePoint goes by the first that has an index.
+    /// </summary>
+    public static XElement? NotTooDeep(XElement? condition) => condition is not null && DepthOf(condition) > Deep ? InHalves(condition) : condition;
+
+    private static int DepthOf(XElement condition) => IsJoined(condition) ? 1 + condition.Elements().Max(DepthOf) : 0;
+
+    private static XElement InHalves(XElement condition)
+    {
+        if (!IsJoined(condition))
+        {
+            return condition;
+        }
+
+        List<XElement> parts = [.. PartsOf(condition, condition.Name).Select(InHalves)];
+        return Joined(parts);
+
+        XElement Joined(List<XElement> some) =>
+            some.Count == 1 ? some[0] : new XElement(condition.Name, Joined(some[..(some.Count / 2)]), Joined(some[(some.Count / 2)..]));
+    }
+
+    /// <summary>What a chain of And, or of Or, joins, from left to right.</summary>
+    private static IEnumerable<XElement> PartsOf(XElement condition, XName join) =>
+        condition.Name == join ? condition.Elements().SelectMany(part => PartsOf(part, join)) : [condition];
+
+    private static bool IsJoined(XElement condition) => condition.Name.LocalName is "And" or "Or";
 
     /// <summary>The condition a whole filter renders as, to go inside <c>Where</c>, on its own or beside a condition on keys.</summary>
     /// <param name="filter">The filter.</param>
@@ -98,6 +129,10 @@ internal static class CamlWhere
                 var same => same,
             }
             : comparison.Operator;
+
+    /// <summary>The condition that a column holds one of some keys: one <c>In</c>, or for more than one takes, several joined by <c>Or</c>.</summary>
+    public static XElement OneOf(FilterColumn column, IReadOnlyCollection<object> keys) =>
+        keys.Count <= MaxInValues ? In(column, keys) : ConditionInOr(new InFilter(column, [.. keys]));
 
     /// <summary>
     /// One <c>In</c> of at most <see cref="MaxInValues"/> values; the caller chunks longer sets. On content types it is an

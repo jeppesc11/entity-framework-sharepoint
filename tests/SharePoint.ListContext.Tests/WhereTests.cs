@@ -46,6 +46,34 @@ public sealed class WhereTests
         Assert.Equal("New intranet", Assert.Single(results).Title);
     }
 
+    /// <summary>As ids come out of a database, of JSON or of a spreadsheet. What SharePoint does with an id written as 1.0 or 5.5, nobody has tried.</summary>
+    [Fact]
+    public async Task An_id_that_is_compared_with_another_kind_of_number_is_asked_for_as_an_id()
+    {
+        var decimals = new List<decimal> { 1.0m, 5.5m, 5_000_000_000m };
+        var doubles = new List<double> { 5.5, 1e300 };
+        var tooLarge = 5_000_000_000;
+
+        Assert.Equal(View(Id("Eq", 1)), await CamlOf(r => r.Id == 1.0m));
+        Assert.Equal(View(Id("Neq", 1)), await CamlOf(r => r.Id != 1.0));
+        Assert.Equal(View(Id("Leq", 5)), await CamlOf(r => r.Id < 5.5));
+        Assert.Equal(View(Id("Leq", 5)), await CamlOf(r => r.Id <= 5.5m));
+        Assert.Equal(View(Id("Gt", 5)), await CamlOf(r => r.Id > 5.5f));
+        Assert.Equal(View(Id("Gt", -6)), await CamlOf(r => r.Id >= -5.5));
+        Assert.Equal(View(Id("Leq", int.MaxValue)), await CamlOf(r => r.Id < tooLarge));
+        Assert.Equal(View(Id("Geq", int.MinValue)), await CamlOf(r => r.Id > -1e300));
+        Assert.Equal(View("""<In><FieldRef Name="ID" /><Values><Value Type="Counter">1</Value></Values></In>"""), await CamlOf(r => decimals.Contains(r.Id)));
+
+        const string nothing = """<IsNull><FieldRef Name="ID" /></IsNull>""";
+        Assert.Equal(View(nothing), await CamlOf(r => r.Id == 5.5));
+        Assert.Equal(View(nothing), await CamlOf(r => r.Id == tooLarge));
+        Assert.Equal(View(nothing), await CamlOf(r => doubles.Contains(r.Id)));
+        Assert.DoesNotContain("Where", await CamlOf(r => r.Id != 5.5));
+        Assert.DoesNotContain("Where", await CamlOf(r => !doubles.Contains(r.Id)));
+
+        static string Id(string comparison, int id) => $"""<{comparison}><FieldRef Name="ID" /><Value Type="Counter">{id}</Value></{comparison}>""";
+    }
+
     [Fact]
     public async Task Comparisons_on_a_Number_column_become_CAML_comparisons()
     {

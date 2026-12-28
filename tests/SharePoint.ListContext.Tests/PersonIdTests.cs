@@ -1,3 +1,4 @@
+using System.Xml.Linq;
 using PnP.Core.Model.SharePoint;
 using SharePoint.Lists.Gateway;
 using static SharePoint.Lists.Tests.People;
@@ -52,6 +53,26 @@ public sealed class PersonIdTests
         Assert.Equal(
             $"""<View Scope="Recursive"><Query><Where><Or><Eq><FieldRef Name="Owner" LookupId="TRUE" /><Value Type="Lookup">12</Value></Eq><IsNull><FieldRef Name="Owner" LookupId="TRUE" /></IsNull></Or></Where></Query>{fields}<RowLimit Paged="TRUE">5000</RowLimit></View>""",
             Assert.Single(gateway.CamlRequests).ViewXml);
+    }
+
+    /// <summary>Only the List's schema tells that the number is a user id. Nobody has the id 0.</summary>
+    [Fact]
+    public async Task A_user_id_that_is_compared_with_another_kind_of_number_is_asked_for_as_an_id()
+    {
+        var (gateway, _) = Fake();
+        await using var context = Context(gateway);
+        var decimals = new List<decimal> { 12.0m, 12.5m };
+
+        await context.Assignments.Where(a => a.OwnerId == 12.0m).ToListAsync();
+        await context.Assignments.Where(a => decimals.Contains(a.OwnerId!.Value)).ToListAsync();
+        await context.Assignments.Where(a => a.OwnerId == 12.5m).ToListAsync();
+        await context.Assignments.Where(a => a.OwnerId < 12.5m).ToListAsync();
+
+        Assert.Equal(["Eq 12", "In 12", "Eq 0", "Leq 12"], gateway.CamlRequests.Select(request =>
+        {
+            var condition = Assert.Single(XElement.Parse(request.ViewXml).Descendants("Where").Elements());
+            return $"{condition.Name} {Assert.Single(condition.Descendants("Value")).Value}";
+        }));
     }
 
     [Fact]

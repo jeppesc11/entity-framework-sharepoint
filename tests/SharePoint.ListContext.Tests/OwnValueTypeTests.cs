@@ -142,6 +142,14 @@ public sealed class OwnValueTypeTests
     }
 
     [Fact]
+    public async Task A_hyperlink_with_half_an_emoji_in_its_address_or_its_description_is_refused_before_anything_is_sent()
+    {
+        const string half = "it has half of a character such as an emoji (U+D83D)";
+        await RefusesAsync<InvalidChangeException>(new Page { Link = new HyperlinkValue("https://contoso.com", "Apollo\uD83D") }, "Link", half);
+        await RefusesAsync<InvalidChangeException>(new Page { Link = new HyperlinkValue("https://contoso.com/\uD83D") }, "Link", half);
+    }
+
+    [Fact]
     public async Task Several_terms_and_a_lookup_that_is_a_value_are_refused_before_anything_is_sent_whether_there_are_any_or_not()
     {
         var terms = new[] { new TermValue(Cloud, "Cloud") };

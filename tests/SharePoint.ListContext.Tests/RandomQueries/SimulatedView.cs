@@ -44,6 +44,12 @@ internal sealed class SimulatedView
             throw Refused(query);
         }
 
+        var where = _view.Elements("Query").Elements("Where").ToList();
+        if (where.Descendants("Value").Count() > MostValues || where.Descendants("FieldRef").Any(field => field.Ancestors().Count(above => above.Name.LocalName is "And" or "Or") > Deepest))
+        {
+            throw new InvalidOperationException("SharePoint refuses a view with so many values, or with conditions nested so deep.");
+        }
+
         _byId = _view.Elements("ViewFields").Elements("FieldRef").Where(IsById).Select(field => Text(field, "Name")).ToHashSet(StringComparer.Ordinal);
 
         if (SharePointLookups.LookedUpFor(_view, _list.Columns, (alias, column) => _joins[alias].To.PlaceOf(column)) is > SharePointLookups.Limit and var lookedUp)
@@ -51,6 +57,12 @@ internal sealed class SimulatedView
             throw new SharePointLookupColumnThresholdException(new InvalidOperationException($"It has {lookedUp} columns looked up: {_view}"));
         }
     }
+
+    /// <summary>How deep conditions may be nested by And and Or: SharePoint answers 158, and refuses 160 (verified on a tenant).</summary>
+    private const int Deepest = 158;
+
+    /// <summary>How many values a view may have in all: SharePoint answers with 2,050, and refuses 2,100 (verified on a tenant).</summary>
+    private const int MostValues = 2050;
 
     /// <summary>The most rows the view asks for at a time.</summary>
     public int RowLimit => int.Parse(_view.Element("RowLimit")!.Value, CultureInfo.InvariantCulture);
@@ -95,8 +107,10 @@ internal sealed class SimulatedView
         var values = condition.Descendants("Value").ToList();
         return name switch
         {
-            "IsNull" => held is null || ShowsNothing(field, held),
-            "IsNotNull" => held is not null && !ShowsNothing(field, held),
+
+            // A calculated text of no characters is empty too, though it is read as "".
+            "IsNull" => held is null or "" || ShowsNothing(field, held),
+            "IsNotNull" => held is not (null or "") && !ShowsNothing(field, held),
             "In" when values.Count is > 0 and <= CamlWhere.MaxInValues => values.Exists(value => Holds(held, value)),
             "Eq" => Holds(held, values.Single()),
 
@@ -144,10 +158,10 @@ internal sealed class SimulatedView
             throw Refused(field);
         }
 
-        return item.Values[name] is int[] { Length: 0 } ? null : item.Values[name];
+        return item.Values[name] is Array { Length: 0 } ? null : item.Values[name];
     }
 
-    private bool HoldsSeveral(XElement field) => _list.Columns.Any(column => column.InternalName == Text(field, "Name") && column.AllowsMultipleValues);
+    private bool HoldsSeveral(XElement field) => _list.Columns.Any(column => column.InternalName == Text(field, "Name") && (column.AllowsMultipleValues || column.Type is FieldType.MultiChoice));
 
     /// <summary>
     /// Whether a field is a lookup with nothing to show, since its item is gone or has no title. SharePoint takes one for empty though it
@@ -157,7 +171,7 @@ internal sealed class SimulatedView
         held is int id && LookupTarget(field) is not null && !_byId.Contains(Text(field, "Name")) && Shown(Text(field, "Name"), id) is null;
 
     /// <summary>What a lookup of the List to an item shows: its Title; <c>null</c> for one that is gone or has none.</summary>
-    private string? Shown(string lookup, int id) => (string?)_list.LookupTargets[lookup].Items.Find(to => to.Id == id)?.Values["Title"];
+    private string? Shown(string lookup, int id) => (string?)_list.LookupTargets[lookup].Find(id)?.Values["Title"];
 
     private static bool IsById(XElement field) => field.Attribute("LookupId")?.Value == "TRUE";
 
@@ -170,14 +184,14 @@ internal sealed class SimulatedView
     {
         var join = _joins[alias];
         var from = join.Parent is null ? item : Joined(item, join.Parent);
-        return from?.Values[join.Column] is int id ? join.To.Items.SingleOrDefault(to => to.Id == id) : null;
+        return from?.Values[join.Column] is int id ? join.To.Find(id) : null;
     }
 
     private bool Holds(object? held, XElement value) =>
         held switch
         {
             null => false,
-            int[] ids => ids.Any(id => Compare(id, value) == 0),
+            Array several => several.Cast<object>().Any(one => Compare(one, value) == 0),
             _ => Compare(held, value) == 0,
         };
 
@@ -216,6 +230,8 @@ internal sealed class SimulatedView
                 (FieldType.Lookup, int[] ids) => new FieldValueCollection(ids.Select(id => Looked(name, id))),
                 (FieldType.Lookup, int id) => Looked(name, id),
                 (FieldType.Lookup, _) => Relations.NoLookup(),
+                (FieldType.User, int[] { Length: > 0 } ids) => new FieldValueCollection(ids.Select(id => new FieldUserValue(id))),
+                (FieldType.MultiChoice, var choices) => (choices as string[])?.ToList(),
                 (FieldType.User, var id) => new FieldUserValue(id as int? ?? -1),
                 (FieldType.URL, var link) => new StubUrlValue((link as HyperlinkValue)?.Url, (link as HyperlinkValue)?.Description),
                 (_, var value) => value,

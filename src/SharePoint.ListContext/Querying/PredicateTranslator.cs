@@ -184,8 +184,8 @@ internal sealed partial class PredicateTranslator
     }
 
     /// <summary>
-    /// <c>string.IsNullOrEmpty(t.Title)</c>, which is <c>t.Title == null || t.Title == ""</c>: a calculated column whose formula gives <c>""</c> is read as that, and any other
-    /// text column without a text as <c>null</c> (verified on a tenant). <c>null</c> for any other call.
+    /// <c>string.IsNullOrEmpty(t.Title)</c>, which is <c>t.Title == null || t.Title == ""</c>. No item is read with the latter (<see cref="PossibleValues"/>).
+    /// <c>null</c> for any other call.
     /// </summary>
     private Filter? NoText(MethodCallExpression call, bool negate)
     {
@@ -384,6 +384,7 @@ internal sealed partial class PredicateTranslator
             ThrowIfNoText(column, value, expression);
         }
 
+        values = PossibleValues.Among(column, values);
         if (values.Count == 0)
         {
             return negate ? Filter.Everything : Filter.Nothing;
@@ -432,8 +433,7 @@ internal sealed partial class PredicateTranslator
     }
 
     /// <summary>
-    /// The condition that a column holds none of some values, as CAML cannot negate an <c>In</c>: what a <c>Where</c> with <c>!=</c> for each comes to, nested alike,
-    /// which is how SharePoint is known to take many of them (tried on a tenant).
+    /// The condition that a column holds none of some values, as CAML cannot negate an <c>In</c>: what a <c>Where</c> with <c>!=</c> for each comes to.
     /// </summary>
     private Filter NoneOf(FilterColumn column, IEnumerable<object?> values, Expression expression) =>
         values.Aggregate(
@@ -507,7 +507,7 @@ internal sealed partial class PredicateTranslator
             throw Untranslatable(expression, $"column '{column.ColumnName}' {(column.HoldsSeveral ? "holds several values" : "can only be compared with null")}");
         }
 
-        var present = values.Where(v => v is not null).SelectMany(v => ChoicesOrValue(column, v!, expression)).Distinct().ToList();
+        var present = PossibleValues.Among(column, values.Where(v => v is not null).SelectMany(v => ChoicesOrValue(column, v!, expression))).Distinct().ToList();
         var hasNull = values.Contains(null);
 
         if (present.Count == 0)
@@ -781,16 +781,16 @@ internal sealed partial class PredicateTranslator
         var compared = ChoicesOrValue(column, value, expression);
         if (op is ComparisonOperator.Eq)
         {
-            Filter equal = compared is [var one] ? new ComparisonFilter(op, column, one) : new InFilter(column, compared);
+            Filter equal = compared is [var one] ? PossibleValues.Compared(op, column, one) : new InFilter(column, compared);
             return value is false ? OrEmpty(equal, column) : equal;
         }
 
-        var comparison = Filter.AllOf([.. compared.Select(one => new ComparisonFilter(op, column, one))]);
+        var comparison = Filter.AllOf([.. compared.Select(one => PossibleValues.Compared(op, column, one))]);
 
         // In C# 'x != v' and a negated '<', '>' etc. are true for null, but few CAML comparisons match an empty column.
         var leavesOutEmpty = op is ComparisonOperator.Neq ? !column.NeqFindsEmpty : negated;
         return column.CanBeEmpty && leavesOutEmpty
-            ? new OrFilter(comparison, new NullFilter(column, IsNull: true))
+            ? Filter.Either(comparison, new NullFilter(column, IsNull: true))
             : comparison;
     }
 

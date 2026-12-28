@@ -60,7 +60,6 @@ public sealed class QueryPlan
         return new(Root, Query is null ? null : Ran(Query), Keyed.Select(Ran).ToList())
         {
             Projection = Projection,
-            OrderedByText = OrderedByText,
             Requests = requests,
         };
     }
@@ -70,12 +69,6 @@ public sealed class QueryPlan
     /// (<see cref="Execution.QueryItem.LookupIds"/>) and where the navigations lead that only the selector goes by; <c>null</c> to return the items.
     /// </summary>
     internal Func<object, IReadOnlyList<int?>, UnfilledNavigations, object?>? Projection { get; init; }
-
-    /// <summary>
-    /// The text properties the query is ordered by. Which of them hold multiple lines, by which SharePoint does not sort, only the List's schema
-    /// tells. The run looks, since it always has the schema: a query can be planned without a connection.
-    /// </summary>
-    internal IReadOnlyList<ColumnMapping> OrderedByText { get; init; } = [];
 
     /// <inheritdoc />
     public override string ToString()
@@ -189,7 +182,7 @@ public abstract class QueryPlanStep
     public string? KeyField => KeyedFetch?.Key.ColumnName;
 
     /// <summary>The most key values a step fetched by key sends in one request; <c>null</c> for a step that is not fetched by key.</summary>
-    public int? ChunkSize => KeyedFetch is null ? null : Planning.KeyedFetch.ChunkSize;
+    public int? ChunkSize => KeyedFetch?.KeysPerRequest;
 
     /// <summary>
     /// The number of chunks (requests, one per at most <see cref="ChunkSize"/> keys) a step fetched by key sent.
@@ -222,7 +215,7 @@ public abstract class QueryPlanStep
 
     /// <summary>
     /// Whether an item may come back for more than one of the step's requests: where each asks for some of the ids that a column with several
-    /// values may hold, or for some texts, of which SharePoint may take two for one. The run takes it once.
+    /// values may hold, or for some texts, of which SharePoint may take two for one, or where an item that leads to nothing is asked for by its id too. The run takes it once.
     /// </summary>
     internal virtual bool MayRepeatItems => false;
 
