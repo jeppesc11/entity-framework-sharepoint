@@ -68,6 +68,10 @@ public sealed class EntityTypeBuilder<TEntity>
     /// <summary>
     /// Maps a property to the column with this internal name, e.g. <c>EmployeeTask_Done</c>, instead of the column named like the property.
     /// </summary>
+    /// <remarks>
+    /// Two properties can map to one column, such as a person's id and a value with their name. A query fills both. An Add or Update that would write the
+    /// column from both is refused before anything is sent: name the columns to save, with one of the two, or leave one out with <see cref="Ignore"/>.
+    /// </remarks>
     public EntityTypeBuilder<TEntity> HasColumnName<TProperty>(Expression<Func<TEntity, TProperty>> property, string internalName)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(internalName);
@@ -102,7 +106,7 @@ public sealed class EntityTypeBuilder<TEntity>
     /// </summary>
     /// <remarks>
     /// Use it too for a column the library cannot write, such as managed metadata with several terms: the Entity can then be
-    /// saved whole.
+    /// saved whole. It is the column that is marked: if two properties map to it, neither is written.
     /// </remarks>
     /// <param name="property">The property, e.g. <c>c => c.SiteUrl</c>.</param>
     public EntityTypeBuilder<TEntity> HasReadOnlyColumn<TProperty>(Expression<Func<TEntity, TProperty>> property)

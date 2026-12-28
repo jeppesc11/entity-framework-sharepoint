@@ -317,7 +317,7 @@ var cities = await context.Shipments
 
 SharePoint cannot join through such a lookup, so the library fetches the orders by their ids, 500 in a request, in which SharePoint joins their customers. Of the orders too, a
 `Select` fetches only the columns that its lambdas name, unless it gives them to a method, a delegate or a comparer of yours: that may read any. How many there are,
-`s.OrdersIds!.Count` tells without a request.
+`s.OrdersIds!.Count` tells without a request. For their titles, [a second property](scaffolding.md#two-properties-on-one-column) does too.
 
 A filter can ask what a shipment holds, in these ways:
 

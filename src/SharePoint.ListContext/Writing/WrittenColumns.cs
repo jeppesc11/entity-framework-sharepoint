@@ -91,6 +91,13 @@ internal sealed class WrittenColumns
             .Concat(model.MultiLookupsWithIdProperty.Select(l => new WrittenColumn(l.IdProperty!, l.LookupColumn, WrittenAs.LookupIds)))
             .Where(c => !model.ReadOnlyColumns.Contains(c.ColumnName));
 
+    /// <summary>
+    /// The other properties that are mapped to a column, of those that <see cref="Writable"/> gives. If there is one, no error may advise to mark the
+    /// column with <c>HasReadOnlyColumn</c>: that closes it for them all, and a whole Update would leave out what they hold without a word.
+    /// </summary>
+    public static IReadOnlyList<WrittenColumn> OthersOn(EntityModel model, WrittenColumn column) =>
+        Writable(model).Where(c => c.ColumnName == column.ColumnName && c.Property != column.Property).ToList();
+
     /// <summary>The columns written, as far as the model tells: a whole change leaves out the system columns.</summary>
     public IEnumerable<WrittenColumn> Of(EntityModel model) =>
         Writable(model).Where(c => Names(c.Property) || (IsWhole && !IsSystemColumn(c.ColumnName)));

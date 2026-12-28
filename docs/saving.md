@@ -52,6 +52,7 @@ It is no warning, since code that saves at the end of every request often has no
 - Some are never written, whatever you set them to: those SharePoint fills in itself (`Created`, `Modified`, `Author`, `Editor`), those it calculates, and those that you mark in
   [`OnModelCreatingPartial`](scaffolding.md#your-own-code), with `model.Entity<Order>().HasReadOnlyColumn(o => o.ProductNumber)`. That goes for the column, whichever property you
   set.
+- If [two properties are on one column](scaffolding.md#two-properties-on-one-column), `Add` and `Update` without columns are refused. Name the columns, with one of the two.
 - Nor is the status of an item in a [List that requires approval](querying.md#lists-that-require-approval): `Add` and `Update` leave it out, and neither approves anything.
   **What SharePoint makes of the status when you change an approved item has not been tried yet.** The item may have to be approved again, so try it on your List first.
 - A lookup with several values may have [items that SharePoint does not tell of](querying.md#lookups-with-several-values). So `Update(shipment)` leaves such a lookup out if its ids
