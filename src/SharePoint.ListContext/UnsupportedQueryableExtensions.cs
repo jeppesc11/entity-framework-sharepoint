@@ -11,6 +11,11 @@ namespace SharePoint.Lists;
 /// <remarks>
 /// The compiler prefers these because they take an <see cref="IListQueryable{TEntity}"/>. For that, each has an overload for every one of .NET and of Entity
 /// Framework. Those that go on with a query return one, so that a query has this one error, and no other after it.
+/// <para>
+/// An application may have written one itself, such as a <c>CountAsync</c> that counts in memory, and that one has to win. So the <see cref="CancellationToken"/> is a <c>params</c>
+/// here, for no other reason: of two methods that fit alike, the compiler takes the one that it need not make an array for. With the signature of Entity Framework, the call
+/// would be ambiguous.
+/// </para>
 /// </remarks>
 [EditorBrowsable(EditorBrowsableState.Never)]
 public static class UnsupportedQueryableExtensions
@@ -27,7 +32,7 @@ public static class UnsupportedQueryableExtensions
 
     /// <summary>Not supported: the compiler says what to do instead.</summary>
     [Obsolete(UnsupportedOperators.Count, error: true)]
-    public static Task<int> CountAsync<TEntity>(this IListQueryable<TEntity> source, CancellationToken cancellationToken = default) =>
+    public static Task<int> CountAsync<TEntity>(this IListQueryable<TEntity> source, params CancellationToken[] cancellationToken) =>
         throw new NotSupportedException(UnsupportedOperators.Count);
 
     /// <summary>Not supported: the compiler says what to do instead.</summary>
@@ -35,7 +40,7 @@ public static class UnsupportedQueryableExtensions
     public static Task<int> CountAsync<TEntity>(
         this IListQueryable<TEntity> source,
         Expression<Func<TEntity, bool>> predicate,
-        CancellationToken cancellationToken = default) =>
+        params CancellationToken[] cancellationToken) =>
         throw new NotSupportedException(UnsupportedOperators.Count);
 
     /// <summary>Not supported: the compiler says what to do instead.</summary>
@@ -50,12 +55,12 @@ public static class UnsupportedQueryableExtensions
 
     /// <summary>Not supported: the compiler says what to do instead.</summary>
     [Obsolete(UnsupportedOperators.Count, error: true)]
-    public static Task<long> LongCountAsync<TEntity>(this IListQueryable<TEntity> source, CancellationToken cancellationToken = default) =>
+    public static Task<long> LongCountAsync<TEntity>(this IListQueryable<TEntity> source, params CancellationToken[] cancellationToken) =>
         throw new NotSupportedException(UnsupportedOperators.Count);
 
     /// <summary>Not supported: the compiler says what to do instead.</summary>
     [Obsolete(UnsupportedOperators.Count, error: true)]
-    public static Task<long> LongCountAsync<TEntity>(this IListQueryable<TEntity> source, Expression<Func<TEntity, bool>> predicate, CancellationToken cancellationToken = default) =>
+    public static Task<long> LongCountAsync<TEntity>(this IListQueryable<TEntity> source, Expression<Func<TEntity, bool>> predicate, params CancellationToken[] cancellationToken) =>
         throw new NotSupportedException(UnsupportedOperators.Count);
 
     /// <summary>Not supported: the compiler says what to do instead.</summary>
@@ -65,7 +70,7 @@ public static class UnsupportedQueryableExtensions
 
     /// <summary>Not supported: the compiler says what to do instead.</summary>
     [Obsolete(UnsupportedOperators.All, error: true)]
-    public static Task<bool> AllAsync<TEntity>(this IListQueryable<TEntity> source, Expression<Func<TEntity, bool>> predicate, CancellationToken cancellationToken = default) =>
+    public static Task<bool> AllAsync<TEntity>(this IListQueryable<TEntity> source, Expression<Func<TEntity, bool>> predicate, params CancellationToken[] cancellationToken) =>
         throw new NotSupportedException(UnsupportedOperators.All);
 
     /// <summary>Not supported: the compiler says what to do instead.</summary>
@@ -80,7 +85,7 @@ public static class UnsupportedQueryableExtensions
 
     /// <summary>Not supported: the compiler says what to do instead.</summary>
     [Obsolete(UnsupportedOperators.Contains, error: true)]
-    public static Task<bool> ContainsAsync<TEntity>(this IListQueryable<TEntity> source, TEntity item, CancellationToken cancellationToken = default) =>
+    public static Task<bool> ContainsAsync<TEntity>(this IListQueryable<TEntity> source, TEntity item, params CancellationToken[] cancellationToken) =>
         throw new NotSupportedException(UnsupportedOperators.Contains);
 
     /// <summary>Not supported: the compiler says what to do instead.</summary>
@@ -95,7 +100,7 @@ public static class UnsupportedQueryableExtensions
 
     /// <summary>Not supported: the compiler says what to do instead.</summary>
     [Obsolete(UnsupportedOperators.Sum, error: true)]
-    public static Task<TEntity> SumAsync<TEntity>(this IListQueryable<TEntity> source, CancellationToken cancellationToken = default) =>
+    public static Task<TEntity> SumAsync<TEntity>(this IListQueryable<TEntity> source, params CancellationToken[] cancellationToken) =>
         throw new NotSupportedException(UnsupportedOperators.Sum);
 
     /// <summary>Not supported: the compiler says what to do instead.</summary>
@@ -103,7 +108,7 @@ public static class UnsupportedQueryableExtensions
     public static Task<TResult> SumAsync<TEntity, TResult>(
         this IListQueryable<TEntity> source,
         Expression<Func<TEntity, TResult>> selector,
-        CancellationToken cancellationToken = default) =>
+        params CancellationToken[] cancellationToken) =>
         throw new NotSupportedException(UnsupportedOperators.Sum);
 
     /// <summary>Not supported: the compiler says what to do instead.</summary>
@@ -118,7 +123,7 @@ public static class UnsupportedQueryableExtensions
 
     /// <summary>Not supported: the compiler says what to do instead.</summary>
     [Obsolete(UnsupportedOperators.Average, error: true)]
-    public static Task<TEntity> AverageAsync<TEntity>(this IListQueryable<TEntity> source, CancellationToken cancellationToken = default) =>
+    public static Task<TEntity> AverageAsync<TEntity>(this IListQueryable<TEntity> source, params CancellationToken[] cancellationToken) =>
         throw new NotSupportedException(UnsupportedOperators.Average);
 
     /// <summary>Not supported: the compiler says what to do instead.</summary>
@@ -126,7 +131,7 @@ public static class UnsupportedQueryableExtensions
     public static Task<TResult> AverageAsync<TEntity, TResult>(
         this IListQueryable<TEntity> source,
         Expression<Func<TEntity, TResult>> selector,
-        CancellationToken cancellationToken = default) =>
+        params CancellationToken[] cancellationToken) =>
         throw new NotSupportedException(UnsupportedOperators.Average);
 
     /// <summary>Not supported: the compiler says what to do instead.</summary>
@@ -146,7 +151,7 @@ public static class UnsupportedQueryableExtensions
 
     /// <summary>Not supported: the compiler says what to do instead.</summary>
     [Obsolete(UnsupportedOperators.Max, error: true)]
-    public static Task<TEntity> MaxAsync<TEntity>(this IListQueryable<TEntity> source, CancellationToken cancellationToken = default) =>
+    public static Task<TEntity> MaxAsync<TEntity>(this IListQueryable<TEntity> source, params CancellationToken[] cancellationToken) =>
         throw new NotSupportedException(UnsupportedOperators.Max);
 
     /// <summary>Not supported: the compiler says what to do instead.</summary>
@@ -154,7 +159,7 @@ public static class UnsupportedQueryableExtensions
     public static Task<TResult> MaxAsync<TEntity, TResult>(
         this IListQueryable<TEntity> source,
         Expression<Func<TEntity, TResult>> selector,
-        CancellationToken cancellationToken = default) =>
+        params CancellationToken[] cancellationToken) =>
         throw new NotSupportedException(UnsupportedOperators.Max);
 
     /// <summary>Not supported: the compiler says what to do instead.</summary>
@@ -174,7 +179,7 @@ public static class UnsupportedQueryableExtensions
 
     /// <summary>Not supported: the compiler says what to do instead.</summary>
     [Obsolete(UnsupportedOperators.Min, error: true)]
-    public static Task<TEntity> MinAsync<TEntity>(this IListQueryable<TEntity> source, CancellationToken cancellationToken = default) =>
+    public static Task<TEntity> MinAsync<TEntity>(this IListQueryable<TEntity> source, params CancellationToken[] cancellationToken) =>
         throw new NotSupportedException(UnsupportedOperators.Min);
 
     /// <summary>Not supported: the compiler says what to do instead.</summary>
@@ -182,7 +187,7 @@ public static class UnsupportedQueryableExtensions
     public static Task<TResult> MinAsync<TEntity, TResult>(
         this IListQueryable<TEntity> source,
         Expression<Func<TEntity, TResult>> selector,
-        CancellationToken cancellationToken = default) =>
+        params CancellationToken[] cancellationToken) =>
         throw new NotSupportedException(UnsupportedOperators.Min);
 
     /// <summary>Not supported: the compiler says what to do instead.</summary>
@@ -197,7 +202,7 @@ public static class UnsupportedQueryableExtensions
 
     /// <summary>Not supported: the compiler says what to do instead.</summary>
     [Obsolete(UnsupportedOperators.Last, error: true)]
-    public static Task<TEntity> LastAsync<TEntity>(this IListQueryable<TEntity> source, CancellationToken cancellationToken = default) =>
+    public static Task<TEntity> LastAsync<TEntity>(this IListQueryable<TEntity> source, params CancellationToken[] cancellationToken) =>
         throw new NotSupportedException(UnsupportedOperators.Last);
 
     /// <summary>Not supported: the compiler says what to do instead.</summary>
@@ -205,7 +210,7 @@ public static class UnsupportedQueryableExtensions
     public static Task<TEntity> LastAsync<TEntity>(
         this IListQueryable<TEntity> source,
         Expression<Func<TEntity, bool>> predicate,
-        CancellationToken cancellationToken = default) =>
+        params CancellationToken[] cancellationToken) =>
         throw new NotSupportedException(UnsupportedOperators.Last);
 
     /// <summary>Not supported: the compiler says what to do instead.</summary>
@@ -230,7 +235,7 @@ public static class UnsupportedQueryableExtensions
 
     /// <summary>Not supported: the compiler says what to do instead.</summary>
     [Obsolete(UnsupportedOperators.Last, error: true)]
-    public static Task<TEntity?> LastOrDefaultAsync<TEntity>(this IListQueryable<TEntity> source, CancellationToken cancellationToken = default) =>
+    public static Task<TEntity?> LastOrDefaultAsync<TEntity>(this IListQueryable<TEntity> source, params CancellationToken[] cancellationToken) =>
         throw new NotSupportedException(UnsupportedOperators.Last);
 
     /// <summary>Not supported: the compiler says what to do instead.</summary>
@@ -238,7 +243,7 @@ public static class UnsupportedQueryableExtensions
     public static Task<TEntity?> LastOrDefaultAsync<TEntity>(
         this IListQueryable<TEntity> source,
         Expression<Func<TEntity, bool>> predicate,
-        CancellationToken cancellationToken = default) =>
+        params CancellationToken[] cancellationToken) =>
         throw new NotSupportedException(UnsupportedOperators.Last);
 
     /// <summary>Not supported: the compiler says what to do instead.</summary>
@@ -253,7 +258,7 @@ public static class UnsupportedQueryableExtensions
 
     /// <summary>Not supported: the compiler says what to do instead.</summary>
     [Obsolete(UnsupportedOperators.ElementAt, error: true)]
-    public static Task<TEntity> ElementAtAsync<TEntity>(this IListQueryable<TEntity> source, int index, CancellationToken cancellationToken = default) =>
+    public static Task<TEntity> ElementAtAsync<TEntity>(this IListQueryable<TEntity> source, int index, params CancellationToken[] cancellationToken) =>
         throw new NotSupportedException(UnsupportedOperators.ElementAt);
 
     /// <summary>Not supported: the compiler says what to do instead.</summary>
@@ -268,7 +273,7 @@ public static class UnsupportedQueryableExtensions
 
     /// <summary>Not supported: the compiler says what to do instead.</summary>
     [Obsolete(UnsupportedOperators.ElementAt, error: true)]
-    public static Task<TEntity?> ElementAtOrDefaultAsync<TEntity>(this IListQueryable<TEntity> source, int index, CancellationToken cancellationToken = default) =>
+    public static Task<TEntity?> ElementAtOrDefaultAsync<TEntity>(this IListQueryable<TEntity> source, int index, params CancellationToken[] cancellationToken) =>
         throw new NotSupportedException(UnsupportedOperators.ElementAt);
 
     /// <summary>Not supported: the compiler says what to do instead.</summary>
@@ -330,17 +335,17 @@ public static class UnsupportedQueryableExtensions
 
     /// <summary>Not supported: the compiler says what to do instead.</summary>
     [Obsolete(UnsupportedOperators.ToHashSet, error: true)]
-    public static Task<HashSet<TEntity>> ToHashSetAsync<TEntity>(this IListQueryable<TEntity> source, CancellationToken cancellationToken = default) =>
+    public static Task<HashSet<TEntity>> ToHashSetAsync<TEntity>(this IListQueryable<TEntity> source, params CancellationToken[] cancellationToken) =>
         throw new NotSupportedException(UnsupportedOperators.ToHashSet);
 
     /// <summary>Not supported: the compiler says what to do instead.</summary>
     [Obsolete(UnsupportedOperators.ToHashSet, error: true)]
-    public static Task<HashSet<TEntity>> ToHashSetAsync<TEntity>(this IListQueryable<TEntity> source, IEqualityComparer<TEntity>? comparer, CancellationToken cancellationToken = default) =>
+    public static Task<HashSet<TEntity>> ToHashSetAsync<TEntity>(this IListQueryable<TEntity> source, IEqualityComparer<TEntity>? comparer, params CancellationToken[] cancellationToken) =>
         throw new NotSupportedException(UnsupportedOperators.ToHashSet);
 
     /// <summary>Not supported: the compiler says what to do instead.</summary>
     [Obsolete(UnsupportedOperators.ForEach, error: true)]
-    public static Task ForEachAsync<TEntity>(this IListQueryable<TEntity> source, Action<TEntity> action, CancellationToken cancellationToken = default) =>
+    public static Task ForEachAsync<TEntity>(this IListQueryable<TEntity> source, Action<TEntity> action, params CancellationToken[] cancellationToken) =>
         throw new NotSupportedException(UnsupportedOperators.ForEach);
 
     /// <summary>Not supported: the compiler says what to do instead.</summary>
@@ -350,7 +355,7 @@ public static class UnsupportedQueryableExtensions
 
     /// <summary>Not supported: the compiler says what to do instead.</summary>
     [Obsolete(UnsupportedOperators.Load, error: true)]
-    public static Task LoadAsync<TEntity>(this IListQueryable<TEntity> source, CancellationToken cancellationToken = default) =>
+    public static Task LoadAsync<TEntity>(this IListQueryable<TEntity> source, params CancellationToken[] cancellationToken) =>
         throw new NotSupportedException(UnsupportedOperators.Load);
 
     /// <summary>Not supported: the compiler says what to do instead.</summary>
@@ -424,7 +429,7 @@ public static class UnsupportedQueryableExtensions
 
     /// <summary>Not supported: the compiler says what to do instead.</summary>
     [Obsolete(UnsupportedOperators.ExecuteDelete, error: true)]
-    public static Task<int> ExecuteDeleteAsync<TEntity>(this IListQueryable<TEntity> source, CancellationToken cancellationToken = default) =>
+    public static Task<int> ExecuteDeleteAsync<TEntity>(this IListQueryable<TEntity> source, params CancellationToken[] cancellationToken) =>
         throw new NotSupportedException(UnsupportedOperators.ExecuteDelete);
 
     /// <summary>Not supported: the compiler says what to do instead.</summary>
@@ -434,7 +439,7 @@ public static class UnsupportedQueryableExtensions
 
     /// <summary>Not supported: the compiler says what to do instead.</summary>
     [Obsolete(UnsupportedOperators.ExecuteUpdate, error: true)]
-    public static Task<int> ExecuteUpdateAsync<TEntity>(this IListQueryable<TEntity> source, Action<UnsupportedSetters<TEntity>> setPropertyCalls, CancellationToken cancellationToken = default) =>
+    public static Task<int> ExecuteUpdateAsync<TEntity>(this IListQueryable<TEntity> source, Action<UnsupportedSetters<TEntity>> setPropertyCalls, params CancellationToken[] cancellationToken) =>
         throw new NotSupportedException(UnsupportedOperators.ExecuteUpdate);
 
     /// <summary>Not supported: the compiler says what to do instead.</summary>

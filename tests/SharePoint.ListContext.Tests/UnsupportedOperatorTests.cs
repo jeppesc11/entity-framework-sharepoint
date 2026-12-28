@@ -169,6 +169,69 @@ public sealed class UnsupportedOperatorTests
         }
     }
 
+    /// <summary>The guides give an application what to write instead, which it may well have as a method of its own, under the name that it knows from Entity Framework.</summary>
+    [Theory]
+    [InlineData("await orders.CountAsync()")]
+    [InlineData("await orders.CountAsync(token)")]
+    [InlineData("await context.Orders.CountAsync(cancellationToken: token)")]
+    [InlineData("await orders.Where(o => o.Total > 1).CountAsync(o => o.Id > 5, token)")]
+    [InlineData("await orders.Select(o => o.Stage).ToHashSetAsync()")]
+    [InlineData("await orders.MaxAsync(o => o.Total, token)")]
+    public void A_method_of_the_applications_own_wins_over_the_error(string call)
+    {
+        const string Own = """
+            using System;
+            using System.Collections.Generic;
+            using System.Linq;
+            using System.Linq.Expressions;
+            using System.Threading;
+            using System.Threading.Tasks;
+            using SharePoint.Lists;
+
+            namespace Contoso.Helpers;
+
+            public static class Own
+            {
+                public static async Task<int> CountAsync<T>(this IListQueryable<T> query, CancellationToken cancellationToken = default) =>
+                    (await query.ToListAsync(cancellationToken)).Count;
+
+                public static Task<int> CountAsync<T>(this IListQueryable<T> query, Expression<Func<T, bool>> predicate, CancellationToken cancellationToken = default) =>
+                    query.Where(predicate).CountAsync(cancellationToken);
+
+                public static async Task<HashSet<T>> ToHashSetAsync<T>(this IListQueryable<T> query, CancellationToken cancellationToken = default) =>
+                    (await query.ToListAsync(cancellationToken)).ToHashSet();
+
+                public static async Task<TResult?> MaxAsync<T, TResult>(this IListQueryable<T> query, Expression<Func<T, TResult>> selector, CancellationToken cancellationToken = default) =>
+                    (await query.Select(selector).ToListAsync(cancellationToken)).Max();
+            }
+            """;
+
+        foreach (var usings in Usings)
+        {
+            Assert.Empty(ErrorsOf($"using Contoso.Helpers; {usings}", $"var result = {call};", Own));
+        }
+    }
+
+    /// <summary>The library's fits a query better than one that takes any <see cref="IQueryable{T}"/>. That is why it is there, and the guide says it.</summary>
+    [Fact]
+    public void A_method_of_the_applications_own_that_takes_an_IQueryable_does_not()
+    {
+        const string Own = """
+            using System.Linq;
+            using System.Threading.Tasks;
+            using SharePoint.Lists;
+
+            namespace Contoso.Helpers;
+
+            public static class Own
+            {
+                public static async Task<int> CountAsync<T>(this IQueryable<T> query) => (await query.AsListQueryable().ToListAsync()).Count;
+            }
+            """;
+
+        Assert.Equal("CS0619", Assert.Single(ErrorsOf("using Contoso.Helpers;", "var result = await orders.CountAsync();", Own)).Id);
+    }
+
     /// <summary>Which of the errors it is depends on the version of the compiler: that of .NET SDK 10.0.404 gives CS0411. With Entity Framework Core, its ToListAsync is taken, which throws when it runs.</summary>
     [Fact]
     public void After_an_operator_that_is_not_common_ToListAsync_does_not_compile()
@@ -269,7 +332,7 @@ public sealed class UnsupportedOperatorTests
         : call.Contains(".Load", StringComparison.Ordinal) || call.Contains(".ForEach", StringComparison.Ordinal) ? call
         : $"var result = {call}";
 
-    private static IReadOnlyList<Diagnostic> ErrorsOf(string usings, string statements)
+    private static IReadOnlyList<Diagnostic> ErrorsOf(string usings, string statements, params string[] otherFiles)
     {
         var code = $$"""
             using System;
@@ -316,7 +379,7 @@ public sealed class UnsupportedOperatorTests
             """;
         var parse = new CSharpParseOptions(Environment.Version.Major == 8 ? LanguageVersion.CSharp12 : LanguageVersion.Latest);
         var options = new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable);
-        return CSharpCompilation.Create("Application", [CSharpSyntaxTree.ParseText(code, parse)], References, options)
+        return CSharpCompilation.Create("Application", [.. otherFiles.Prepend(code).Select(file => CSharpSyntaxTree.ParseText(file, parse))], References, options)
             .GetDiagnostics()
             .Where(problem => problem.Severity == DiagnosticSeverity.Error)
             .ToList();
