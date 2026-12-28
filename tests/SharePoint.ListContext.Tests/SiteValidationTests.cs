@@ -23,7 +23,7 @@ public sealed class SiteValidationTests
 
         var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.ValidateModelAsync());
 
-        Assert.Contains($"List Lists/ProjectRequests (Entity 'ProjectRequest') does not exist on Site {Projects.CustomerSiteUrl}", error.Message);
+        Assert.Contains($"List Lists/ProjectRequests of Entity 'ProjectRequest' (Site Role CustomerSite) does not exist on Site {Projects.CustomerSiteUrl}", error.Message);
     }
 
     [Fact]
@@ -139,7 +139,7 @@ public sealed class SiteValidationTests
             [
                 $"Column 'Title' of List Lists/ProjectRequests on Site {CustomerSiteUrl(1)} is of type Number, which is not compatible with property 'Request.Title' of type String.",
                 $"List Lists/ProjectRequests on Site {CustomerSiteUrl(1)} has no column 'Due' for property 'Request.Due'.",
-                $"List Lists/Tasks (Entity 'ProjectTask') does not exist on Site {CustomerSiteUrl(1)}.",
+                $"List Lists/Tasks of Entity 'ProjectTask' (Site Role CustomerSite) does not exist on Site {CustomerSiteUrl(1)}, or whoever is signed in may have no access to it.",
                 $"List Lists/Customers on Site {HubUrl} has no column 'Region' for property 'Customer.Region'.",
             ],
             error.Message.Split(Environment.NewLine).Where(line => line.StartsWith("- ", StringComparison.Ordinal)).Select(line => line[2..]));

@@ -120,7 +120,7 @@ internal sealed class StepReader(ISharePointGateway gateway, QueryPlanStep step,
     }
 
     /// <summary>
-    /// Fetches one page of a step's CAML query, surfacing a list view threshold failure as the one public exception.
+    /// Fetches one page of a step's CAML query, turning the gateway's signals into errors that name the List, the Site and the Entity.
     /// Every CAML request goes through here.
     /// </summary>
     private async Task<CamlQueryPage> FetchPageAsync(string caml, string? pagingInfo, CancellationToken cancellationToken)
@@ -134,6 +134,10 @@ internal sealed class StepReader(ISharePointGateway gateway, QueryPlanStep step,
         catch (SharePointThresholdException threshold)
         {
             throw new ListViewThresholdException(step.List, step.Site, step.AllowIncrementalResults, threshold.InnerException ?? threshold);
+        }
+        catch (SharePointListNotFoundException missing)
+        {
+            throw new InvalidOperationException(step.Entity.NoList(step.Site), missing);
         }
         catch (SharePointLookupColumnThresholdException lookups)
         {

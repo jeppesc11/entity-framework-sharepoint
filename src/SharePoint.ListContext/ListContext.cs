@@ -124,7 +124,7 @@ public abstract class ListContext : IDisposable, IAsyncDisposable
     /// Validates the model against the Sites bound to this List Context, e.g. in CI or right after provisioning a Site:
     /// every mapped List must exist on the Site bound to its Site Role, and every mapped column must exist in it with a
     /// type compatible with its property. Each List's schema is read from SharePoint, never the one that is kept, so a change
-    /// just made to the List is seen.
+    /// just made to the List is seen. A List that whoever is signed in may not see is reported as one that does not exist, with the others.
     /// </summary>
     /// <remarks>
     /// It says nothing of what only a save goes by, though that may differ between the Sites of a Site Role too: a column's

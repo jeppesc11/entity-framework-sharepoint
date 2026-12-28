@@ -219,6 +219,19 @@ public sealed class StatementTests(CrossSites sites, ITestOutputHelper output) :
         Assert.Equal(404, ((SharePointRestError)error.Error).HttpResponseCode);
     }
 
+    [TenantFact]
+    public async Task Where_a_List_is_not_there_a_query_or_a_save_on_it_fails_and_the_other_Lists_can_be_used()
+    {
+        await using var context = Context(sites.Customer2);
+
+        var query = await Assert.ThrowsAsync<InvalidOperationException>(() => context.Statements.ToListAsync());
+        await context.Set<ItTypedEngagement>().ToListAsync();
+        context.Statements.Add(new ItStatement { Title = "nowhere" });
+        var save = await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+
+        Assert.All([query, save], error => Assert.Contains($"does not exist on Site {sites.Customer2}, or whoever is signed in may have no access to it", error.Message));
+    }
+
     private ItStatementsContext Context(Uri? site = null) => _tenant.Context<ItStatementsContext>(bind => bind.BindSiteRole("CustomerSite", site ?? sites.Customer1));
 
     private static async Task AddAsync(ItStatementsContext context, IEnumerable<ItStatement> statements)
