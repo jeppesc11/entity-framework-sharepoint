@@ -56,6 +56,20 @@ public sealed class OptionalColumnTests
             model.Entity<Person>().ToList("Lists/People").InSiteRole("CustomerSite");
     }
 
+    public sealed class StrictRoomsContext(ListContextOptions options) : ListContext(options)
+    {
+        public ListSet<Room> Rooms { get; set; } = null!;
+
+        protected override void OnModelCreating(ListModelBuilder model)
+        {
+            model.Entity<Person>().ToList("Lists/People").InSiteRole("CustomerSite");
+            model.Entity<Room>().ToList("Lists/Rooms").InSiteRole("CustomerSite")
+                .HasColumnName(r => r.Color, "RoomColor")
+                .HasOne(r => r.Contact).ViaLookup("Contact")
+                .HasMany(r => r.Guests).ViaLookup("Guests");
+        }
+    }
+
     private static (FakeSharePointGateway Gateway, Func<string, RoomsContext> On) Fake()
     {
         var gateway = new FakeSharePointGateway();
@@ -79,6 +93,14 @@ public sealed class OptionalColumnTests
 
         return (gateway, site => new RoomsContext(new ListContextOptions().BindSiteRole("CustomerSite", new Uri(site)).UseGateway(gateway.ForAnotherListContext())));
     }
+
+    /// <summary>Gives a Site the List of the rooms with all its columns, and no items.</summary>
+    private static FakeSharePointGateway.FakeList AddWholeRooms(FakeSharePointGateway gateway, string site) =>
+        gateway.AddList(site, "Lists/Rooms")
+            .Column("Title", FieldType.Text)
+            .Column("RoomColor", FieldType.Text)
+            .Column("Contact", FieldType.Lookup)
+            .Column("Guests", FieldType.Lookup, allowsMultipleValues: true);
 
     private static FakeSharePointGateway.FakeList ListOf(FakeSharePointGateway gateway, string site, string title)
     {
@@ -219,29 +241,79 @@ public sealed class OptionalColumnTests
     [Theory]
     [InlineData(New, Old)]
     [InlineData(Old, New)]
-    public async Task A_Site_lacking_a_column_that_is_not_optional_never_fails_a_query_on_one_that_has_it(string first, string second)
+    public async Task A_query_on_a_Site_lacking_a_column_that_is_not_optional_is_refused_every_time_and_on_one_that_has_it_never(string first, string second)
     {
         var (gateway, _) = Fake();
         foreach (var site in new[] { first, second, first, second })
         {
             await using var context = new StrictPeopleContext(new ListContextOptions().BindSiteRole("CustomerSite", new Uri(site)).UseGateway(gateway.ForAnotherListContext()));
-            try
+            if (site == New)
             {
-                var person = await context.People.SingleAsync();
-                Assert.Equal(site == New ? "1" : null, person.Phone);
+                Assert.Equal("1", (await context.People.SingleAsync()).Phone);
+                continue;
             }
-            catch (InvalidOperationException error)
+
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.People.ToListAsync());
+            Assert.Contains($"'Person.Phone' maps to column 'Phone', but List Lists/People on Site {Old}", error.Message);
+            Assert.Contains("If only some Sites have the column, mark it with HasOptionalColumn(e => e.Phone).", error.Message);
+        }
+
+        Assert.All(gateway.CamlRequests, r => Assert.Equal(new Uri(New), r.Site));
+
+        // Only the Site that lacks it is asked again for each query, since somebody may have added it by now.
+        Assert.Single(gateway.SchemaRequests, r => r.Site == new Uri(New));
+    }
+
+    [Theory]
+    [InlineData(New, Old)]
+    [InlineData(Old, New)]
+    public async Task So_is_a_query_that_reaches_the_List_lacking_it_through_a_lookup(string first, string second)
+    {
+        var gateway = new FakeSharePointGateway();
+        AddWholeRooms(gateway, New);
+        AddWholeRooms(gateway, Old);
+        gateway.AddList(New, "Lists/People").Column("Title", FieldType.Text).Column("Phone", FieldType.Text);
+        gateway.AddList(Old, "Lists/People").Column("Title", FieldType.Text);
+
+        foreach (var site in new[] { first, second, first, second })
+        {
+            await using var context = new StrictRoomsContext(new ListContextOptions().BindSiteRole("CustomerSite", new Uri(site)).UseGateway(gateway.ForAnotherListContext()));
+            foreach (var query in new[] { context.Rooms.Include(r => r.Contact), context.Rooms.Include(r => r.Guests), context.Rooms.Where(r => r.Contact!.Title == "Ann") })
             {
-                Assert.Equal(Old, site);
-                Assert.Contains($"on Site {Old}", error.Message);
+                if (site == New)
+                {
+                    await query.ToListAsync();
+                    continue;
+                }
+
+                var error = await Assert.ThrowsAsync<InvalidOperationException>(() => query.ToListAsync());
+                Assert.Contains($"'Person.Phone' maps to column 'Phone', but List Lists/People on Site {Old}", error.Message);
             }
         }
 
-        // The Site that has every column sets the schema for the role: it is not read again for each query.
-        var schemas = gateway.SchemaRequests.Count();
-        await using var again = new StrictPeopleContext(new ListContextOptions().BindSiteRole("CustomerSite", new Uri(New)).UseGateway(gateway.ForAnotherListContext()));
-        await again.People.ToListAsync();
-        Assert.Equal(schemas, gateway.SchemaRequests.Count());
+        Assert.All(gateway.CamlRequests, r => Assert.Equal(new Uri(New), r.Site));
+    }
+
+    [Theory]
+    [InlineData("RoomColor", "Color", "Color")]
+    [InlineData("Contact", "Contact", "ContactId")]
+    [InlineData("Guests", "Guests", "GuestIds")]
+    public async Task A_query_and_a_save_on_a_Site_lacking_any_kind_of_column_say_how_to_mark_it(string column, string inQuery, string inSave)
+    {
+        var gateway = new FakeSharePointGateway();
+        AddWholeRooms(gateway, Old).Columns.RemoveAll(c => c.InternalName == column);
+        await using var context = new StrictRoomsContext(new ListContextOptions().BindSiteRole("CustomerSite", new Uri(Old)).UseGateway(gateway));
+
+        var query = await Assert.ThrowsAsync<InvalidOperationException>(() => context.Rooms.ToListAsync());
+        context.Rooms.Add(new Room { Title = "added" });
+        var save = await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+
+        Assert.All([query, save], error => Assert.Contains($"'{column}', but List Lists/Rooms on Site {Old}", error.Message));
+        Assert.All([query, save], error => Assert.Contains("has no such column. ", error.Message));
+        Assert.Contains($"If only some Sites have the column, mark it with HasOptionalColumn(e => e.{inQuery}).", query.Message);
+        Assert.Contains($"If only some Sites have the column, mark it with HasOptionalColumn(e => e.{inSave}).", save.Message);
+        Assert.Empty(gateway.CamlRequests);
+        Assert.Empty(gateway.WriteBatches);
     }
 
     public sealed class Bad
