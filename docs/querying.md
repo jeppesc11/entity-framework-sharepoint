@@ -11,7 +11,7 @@ A query is LINQ on one of the context's sets, such as `context.Orders`. The libr
   at a time, however large the List is. Each takes a [`CancellationToken`](#cancelling-a-query), `AsAsyncEnumerable` with `.WithCancellation(token)`. Queries are asynchronous
   only.
 - A `Select` can work anything out from the columns it reads, with your own methods too, since it runs in memory once they are there. A method that takes the whole order sees its
-  `Customer` only if you `Include` it, or if the `Select` returns both.
+  `Customer` only if you `Include` it, or if the `Select` returns both. An empty column does not end the query: see [what it gives](#empty-values-in-a-select).
 
 A query that SharePoint cannot run throws a `NotSupportedException`, which says what to write instead. A filter is never quietly evaluated in memory.
 
@@ -110,6 +110,8 @@ skip in memory. On [a large List](#large-lists), only the order of the id works.
   `StartsWith`, and `Contains` on a list, cannot be negated.
 - What you compare has to be a column as it is. `EndsWith`, `ToLower`, `o.DueDate!.Value.Year == 2026` and one column compared with another are refused. For a year, use
   `o.DueDate >= from && o.DueDate < to`.
+- Compare with a value of the column's own type, or one that C# makes into it. A type with an `==` of its own is refused, such as the `StringValues` that `Request.Query["city"]`
+  gives: only the type knows what it takes for equal. Put it in a `string?` first, which is `null` where the parameter is missing.
 - Text is compared as SharePoint does it, without regard to upper and lower case or to spaces at the end: `o.Title == "chairs"` finds `Chairs` too. Nor does it tell `æ` from
   `ae`, or `ß` from `ss`. In memory they differ, so group by a text with `StringComparer.OrdinalIgnoreCase`. An empty search text finds nothing: leave the `Where` out then.
 - Any column can be compared with `null`, to find the items where it is empty, whatever its type. Otherwise an empty one counts as `null` does in C#: `o.Stage != "Closed"` finds
@@ -192,6 +194,33 @@ customer that you find on an order is always whole.
 **SharePoint looks up at most 12 columns for one query.** These are the lookup that each `Include` follows (up to two for a `ThenInclude`), each lookup, person and managed
 metadata column that is read as a field value, and each that holds several values. The library fetches what is read past that in further requests, but a query with too
 many `Include`s is refused. Ids do not count: neither those that lookups hold, such as `o.CustomerId`, nor a person read as an `int?`.
+
+### Empty values in a `Select`
+
+Any column can be empty, and an order may have no customer. In a `Select`, each `.` after something that is not there works as `?.` would, which C# does not allow there. Write `!`
+where the compiler warns:
+
+```csharp
+var cards = await context.Orders
+    .Select(o => new
+    {
+        o.Title,
+        City = o.Customer!.City!.ToUpper(),
+        DueYear = (int?)o.DueDate!.Value.Year,
+        IsInAarhus = o.Customer!.City!.Contains("Aarhus"),
+    })
+    .ToListAsync();
+```
+
+| What is made of an empty value | What it gives |
+|---|---|
+| Something that can be `null`: a text, `(int?)o.Stage!.Length`, or `o.Stage!.Length` for a property that is an `int?` | `null` |
+| A condition: `o.Stage!.Length > 3`, `o.Stage!.Contains("a")` | `false`, so `true` after `!`. `==` and `!=` go by `null` as in C#: `o.Stage!.Length != 3` is `true` |
+| Anything else: `o.Stage!.Length`, `o.DueDate!.Value`, `o.Done!.Value` | An `InvalidOperationException`, which names the item and its List, and says what to write |
+
+- The same goes for the items of a lookup with several values, and for one that `FirstOrDefault`, `DefaultIfEmpty`, `??` or `let` does not find.
+- A method of yours is called with the `null`, and what it throws reaches you as it is. A variable of yours that is `null`, and a `null` that your method returns, throw as they do in C#.
+- A static method that takes no `null`, such as `Math.Round`, throws for an empty value, also after `(double?)`. Check first: `o.Count == null ? null : (double?)Math.Round(o.Count.Value)`.
 
 ### Inner and right joins
 

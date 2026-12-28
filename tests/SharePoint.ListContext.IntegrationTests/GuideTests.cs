@@ -38,6 +38,9 @@ public sealed class GuideTests(CrossSites sites, ITestOutputHelper log) : IDispo
             "1 Fabrikam, 3 Adventure Works, 4 Fabrikam, 5 Litware, 8 Adventure Works, 9 Fabrikam, 11 Litware"),
         ("var rows = await context.Orders.Select(", "Print(rows.Where(r => r.City == null).Select(r => r.Title).Append($\"{rows.Count}\"));",
             "From the old catalogue, Samples, 14"),
+        ("var cards =",
+            "Print(cards.Where(c => c.City == null).Select(c => c.Title)); Print(cards.Where(c => c.DueYear == null).Select(c => c.Title)); Print([cards.Count, cards.Count(c => c.IsInAarhus)]);",
+            "From the old catalogue, Samples\nCabinets, Samples\n14, 7"),
         ("var withCustomer =", "Print(withCustomer.OrderBy(o => o.Id).Select(o => o.Customer!.Title).Distinct().Append($\"{withCustomer.Count}\"));",
             "Fabrikam, Northwind, Adventure Works, Litware, Tailspin Toys, Wingtip Toys, Proseware, 12"),
         ("var ordersOf =", "",
@@ -148,17 +151,7 @@ public sealed class GuideTests(CrossSites sites, ITestOutputHelper log) : IDispo
 
         var (files, _) = await ScaffoldAsync(
             $"dotnet listcontext scaffold --site Sales={sites.Customer1} --list Lists/Products=Product --context SalesContext --namespace Contoso.Sales --output Model");
-        var assembly = GeneratedAssembly.Compile(files, """
-            using System.Linq;
-            using System.Threading.Tasks;
-            using Contoso.Sales;
-            using SharePoint.Lists;
-
-            internal static class Program
-            {
-                public static async Task<object> RunAsync(SalesContext context) => await context.Products.OrderBy(p => p.Title).ToListAsync();
-            }
-            """);
+        var assembly = GeneratedAssembly.Compile(files, GuideSamples.AsProgram("return await context.Products.OrderBy(p => p.Title).ToListAsync();"));
         var contextType = assembly.Type("Contoso.Sales.SalesContext");
         await using var sales = new Tenant(log, services => ScaffoldTests.AddListContext(services, contextType, []));
         await using var scope = sales.Scope();

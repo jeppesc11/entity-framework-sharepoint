@@ -100,4 +100,26 @@ internal static class PropertyTypes
             ? $"{type.Name[..type.Name.IndexOf('`', StringComparison.Ordinal)]}<{string.Join(", ", type.GetGenericArguments().Select(NameOf))}>"
             : type.Name;
     }
+
+    /// <summary>The type's name as code that is to be copied from a message has it, e.g. <c>int</c>.</summary>
+    public static string CodeOf(Type type) =>
+        type.IsEnum
+            ? type.Name
+            : Type.GetTypeCode(type) switch
+            {
+                TypeCode.Boolean => "bool",
+                TypeCode.Char => "char",
+                TypeCode.SByte => "sbyte",
+                TypeCode.Byte => "byte",
+                TypeCode.Int16 => "short",
+                TypeCode.UInt16 => "ushort",
+                TypeCode.Int32 => "int",
+                TypeCode.UInt32 => "uint",
+                TypeCode.Int64 => "long",
+                TypeCode.UInt64 => "ulong",
+                TypeCode.Single => "float",
+                TypeCode.Double => "double",
+                TypeCode.Decimal => "decimal",
+                _ => NameOf(type),
+            };
 }

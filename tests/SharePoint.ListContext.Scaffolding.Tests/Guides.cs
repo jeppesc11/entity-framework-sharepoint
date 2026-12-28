@@ -52,6 +52,25 @@ internal static partial class Guides
         return text[from..sample.Index];
     }
 
+    /// <summary>The packages that a text has you add to your project.</summary>
+    public static IEnumerable<string> PackagesIn(string text) => AddsPackage().Matches(text).Select(m => m.Groups[1].Value);
+
+    /// <summary>
+    /// The <c>using</c> lines that a sample can have without showing them. Those of the README are for one file, so any of them shows them for all. The guide to
+    /// scaffolding names those that go with the model, for the samples of every guide.
+    /// </summary>
+    public static IReadOnlyList<string> UsingsWith(string model) => model == Readme
+        ? Samples(Readme, "csharp").SelectMany(sample => Parts(sample).Usings).ToList()
+        : UsingInText().Matches(Prose(Scaffolding)).Select(m => m.Groups[1].Value).ToList();
+
+    /// <summary>The <c>using</c> lines that a sample starts with, and what follows them.</summary>
+    public static (IReadOnlyList<string> Usings, string Code) Parts(string sample)
+    {
+        var lines = sample.Split('\n');
+        var usings = lines.TakeWhile(l => l.StartsWith("using ", StringComparison.Ordinal)).ToList();
+        return (usings, string.Join('\n', lines.Skip(usings.Count)));
+    }
+
     /// <summary>The C# samples that use the model of a document's command.</summary>
     public static List<string> SamplesUsing(string model) => (model == Readme ? [Readme] : All).SelectMany(document => Samples(document, "csharp")).ToList();
 
@@ -81,6 +100,12 @@ internal static partial class Guides
 
     [GeneratedRegex(@"^```(\w+)\n(.*?)\n```$", RegexOptions.Multiline | RegexOptions.Singleline)]
     private static partial Regex Sample();
+
+    [GeneratedRegex(@"^dotnet add package (\S+)$", RegexOptions.Multiline)]
+    private static partial Regex AddsPackage();
+
+    [GeneratedRegex("`(using [\\w.]+;)`")]
+    private static partial Regex UsingInText();
 
     [GeneratedRegex(@" [\\`]\n *")]
     private static partial Regex GoesOn();

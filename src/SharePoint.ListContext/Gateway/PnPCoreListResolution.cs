@@ -14,7 +14,7 @@ namespace SharePoint.Lists.Gateway;
 /// <remarks>The production gateway calls this with the <see cref="PnPContext"/> of the Site.</remarks>
 internal static class PnPCoreListResolution
 {
-    /// <summary>Resolves the Lists, leaving out any the Site does not have.</summary>
+    /// <summary>Resolves the Lists, leaving out any that the Site does not have, or that whoever is signed in may not see.</summary>
     /// <param name="site">The Site's context; the returned lists belong to it.</param>
     /// <param name="lists">The Lists to resolve.</param>
     /// <param name="properties">What to load each List with; it must include its <c>Id</c>.</param>
@@ -43,18 +43,18 @@ internal static class PnPCoreListResolution
             requested.Add((identity, list));
         }
 
-        // A List missing from the Site fails only its own request (404) and is left out of the result; the other Lists
+        // A List that is missing from the Site, or refused, fails only its own request and is left out of the result; the other Lists
         // still resolve. Any other failure fails the whole resolution, so it is never mistaken for a missing List.
         try
         {
             var results = await site.ExecuteAsync(batch, throwOnError: false).ConfigureAwait(false);
-            if (results.FirstOrDefault(r => r.Error is not null && r.StatusCode != HttpStatusCode.NotFound) is { } failure)
+            if (results.FirstOrDefault(r => r.Error is not null && !IsOfOneList(r.StatusCode)) is { } failure)
             {
                 throw new InvalidOperationException(
                     $"Resolving the Lists of Site {site.Uri} failed with HTTP {(int)failure.StatusCode}: {failure.Error!.Message}");
             }
         }
-        catch (SharePointRestServiceException error) when (lists.Count == 1 && error.Error is SharePointRestError { HttpResponseCode: (int)HttpStatusCode.NotFound })
+        catch (SharePointRestServiceException error) when (lists.Count == 1 && error.Error is SharePointRestError refused && IsOfOneList((HttpStatusCode)refused.HttpResponseCode))
         {
             // PnP.Core sends the request of a batch with only one by itself, and then throws what SharePoint says, whatever it was told.
             return [];
@@ -65,6 +65,12 @@ internal static class PnPCoreListResolution
             .Select(r => (new ResolvedList(r.List.Id, r.Identity), r.List))
             .ToList();
     }
+
+    /// <summary>
+    /// Whether the status of a request for a List is about that List alone: the Site has none, or whoever is signed in may not see it. Which of the two SharePoint says of a List that a user
+    /// may not see is unverified.
+    /// </summary>
+    private static bool IsOfOneList(HttpStatusCode status) => status is HttpStatusCode.NotFound or HttpStatusCode.Forbidden;
 
     /// <summary>The server-relative URL of a List, from the Site's URL and the List's web-relative URL.</summary>
     internal static string ServerRelativeUrl(Uri site, string webRelativeUrl) =>

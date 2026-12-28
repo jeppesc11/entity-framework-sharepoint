@@ -300,8 +300,8 @@ public sealed class OwnValueTypeTests
         var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.Pages.Select(p => p.Department!.TermId).ToListAsync());
 
         Assert.Equal(
-            "The projection reads 'p.Department.TermId' of type Guid, but 'p.Department' is null for an item whose column is empty. " +
-            "Project it as a nullable value, e.g. (Guid?)p.Department.TermId, or check 'p.Department' for null.",
+            $"The projection reads 'p.Department.TermId' of type Guid, but there is none for item 1 in List Lists/Pages on Site {SiteUrl}, where 'p.Department' is null. " +
+            "Project it as a value that can be null, as in (Guid?)p.Department.TermId, or check 'p.Department' for null.",
             error.Message);
     }
 

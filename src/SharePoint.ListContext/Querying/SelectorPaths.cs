@@ -85,6 +85,9 @@ internal sealed class SelectorPaths(EntityModel root, ParameterExpression parame
         }
     }
 
+    /// <summary>Whether a parameter stands for something of the query: its own item, or what a lambda on something that the selector reads is given.</summary>
+    public bool IsOfQuery(ParameterExpression one) => one == parameter || _items.ContainsKey(one);
+
     /// <summary>Whether a value of a type may hold Entities of the query.</summary>
     public bool MayHoldEntities(Type type) => _reachable.Keys.Any(entity => Holds(type, entity));
 

@@ -5,12 +5,10 @@ namespace SharePoint.Lists.Scaffolding.Tests;
 /// <summary>The C# samples of the README or of the guides, compiled together with the files that their command scaffolds, so that they can be run.</summary>
 internal sealed class GuideSamples
 {
-    /// <summary>What an editor adds by itself above statements that are pasted into a program.</summary>
-    private const string UsedByStatements =
-        "using Contoso.Sales;\nusing Microsoft.Extensions.DependencyInjection;\nusing Microsoft.Extensions.Hosting;\nusing PnP.Core.Auth;\nusing SharePoint.Lists;";
-
     /// <summary>The end of the statement in a program after which it has a List Context.</summary>
-    private const string CreatesContext = "await using var context = factory.Create();";
+    public const string CreatesContext = "await using var context = factory.Create();";
+
+    private const string Context = "global::Contoso.Sales.SalesContext context";
 
     private GuideSamples(GeneratedAssembly assembly, IReadOnlyList<string> statements)
     {
@@ -23,7 +21,10 @@ internal sealed class GuideSamples
     /// <summary>The samples that are statements, in the order they come in: those of a program are what it does with its List Context.</summary>
     public IReadOnlyList<string> Statements { get; }
 
-    /// <summary>Compiles the samples that use the model of a document's command.</summary>
+    /// <summary>
+    /// Compiles the samples that use the model of a document's command, with only what the text says: the packages of the README, and the <c>using</c> lines that a
+    /// sample shows or that are named for all of them. A program is an application of its own, so only what it does with its List Context is compiled here.
+    /// </summary>
     /// <param name="model">The document.</param>
     /// <param name="files">What its command wrote.</param>
     /// <param name="samples">The samples; <c>null</c> for those of the document as they stand.</param>
@@ -37,30 +38,30 @@ internal sealed class GuideSamples
             .Concat(programs.Select(p => p[(p.IndexOf(CreatesContext, StringComparison.Ordinal) + CreatesContext.Length)..]))
             .ToList();
         var assembly = GeneratedAssembly.Compile(
+            NewApplication.Web(Guides.PackagesIn(Guides.Text(Guides.Readme))),
             files,
             [
-                // What a new console application imports by itself.
-                """
-                global using System;
-                global using System.Collections.Generic;
-                global using System.IO;
-                global using System.Linq;
-                global using System.Net.Http;
-                global using System.Threading;
-                global using System.Threading.Tasks;
-                """,
+                NewApplication.ForEveryFile(NewApplication.ConsoleUsings),
                 // A sample need not have the XML comments the generated files are checked for.
                 .. own.Where(IsFile).Select((s, i) => $"#pragma warning disable CS1591\n{ModelOf(s, i)}"),
                 WholeModel(own.Count(IsFile)),
-                .. programs.Select((p, i) => AsMethod($"WholeProgram{i}", p, "string[] args")),
                 .. statements.Select((s, i) => AsMethod(
                     $"Sample{i}",
-                    $"{UsedByStatements}\n{s}\n{andThen?.Invoke(s)}",
-                    "SalesContext context, IListContextFactory<SalesContext> factory, HostApplicationBuilder builder")),
+                    [.. Guides.UsingsWith(model), .. HasBuilder(s) ? NewApplication.WebUsings : []],
+                    $"{s}\n{andThen?.Invoke(s)}",
+                    "Task",
+                    $"{Context}, global::SharePoint.Lists.IListContextFactory<global::Contoso.Sales.SalesContext> factory, global::Microsoft.Extensions.Hosting.HostApplicationBuilder builder")),
             ]);
 
         return new GuideSamples(assembly, statements);
     }
+
+    /// <summary>
+    /// Statements that return something, with the <c>using</c> lines that a sample of the guides can have without showing them, as what
+    /// <see cref="GeneratedAssembly.RunAsync"/> runs.
+    /// </summary>
+    public static string AsProgram(string statements) =>
+        AsMethod("Program", [.. NewApplication.ConsoleUsings, .. Guides.UsingsWith(Guides.Scaffolding)], statements, "Task<object>", Context);
 
     /// <summary>Runs one of the statements, with a List Context of its own, and gives what it prints.</summary>
     /// <remarks>The console is the process's: no two may run at the same time, and what other tests print meanwhile is among it.</remarks>
@@ -118,23 +119,25 @@ internal sealed class GuideSamples
         }
         """;
 
-    /// <summary>Statements, and the usings before them, as a method of a class of its own.</summary>
-    private static string AsMethod(string className, string statements, string parameters)
+    /// <summary>Statements, and the usings before them, as a method of a class of its own. It names its own types in full, so that no sample gets by on usings of it.</summary>
+    private static string AsMethod(string className, IEnumerable<string> usings, string sample, string returns, string parameters)
     {
-        var lines = statements.Split('\n');
-        var usings = lines.TakeWhile(l => l.StartsWith("using ", StringComparison.Ordinal)).ToList();
+        var (shown, statements) = Guides.Parts(sample);
         return $$"""
-            {{string.Join('\n', usings.Distinct())}}
+            {{string.Join('\n', usings.Concat(shown).Distinct())}}
 
             internal static class {{className}}
             {
-                public static async Task RunAsync({{parameters}})
+                public static async {{returns}} RunAsync({{parameters}})
                 {
-            {{string.Join('\n', lines.Skip(usings.Count))}}
+            {{statements}}
                 }
             }
             """;
     }
+
+    /// <summary>Whether a sample registers services in the builder of its application, which a new web application has and a new console application has not.</summary>
+    private static bool HasBuilder(string statements) => statements.Contains("builder.", StringComparison.Ordinal);
 
     /// <summary>Whether a sample is a file of its own, rather than statements.</summary>
     private static bool IsFile(string sample) => $"\n{sample}".Contains("\nnamespace ", StringComparison.Ordinal);

@@ -51,6 +51,7 @@ internal sealed class PnPCoreSite(PnPContext context) : IDisposable
     public bool Has(Guid id) => _lists.ContainsKey(id);
 
     /// <summary>The list, which is loaded first if it is not yet.</summary>
+    /// <exception cref="SharePointListNotFoundException">The Site gives none with this id.</exception>
     public async Task<IList> GetListAsync(Guid id, CancellationToken cancellationToken)
     {
         if (_lists.TryGetValue(id, out var loaded))
@@ -60,7 +61,7 @@ internal sealed class PnPCoreSite(PnPContext context) : IDisposable
 
         cancellationToken.ThrowIfCancellationRequested();
         var list = await LoadAsync(id).ConfigureAwait(false)
-            ?? throw new InvalidOperationException($"List {id} does not exist on Site {Context.Uri}.");
+            ?? throw new SharePointListNotFoundException(id, Context.Uri);
         return _lists.GetOrAdd(id, list);
     }
 

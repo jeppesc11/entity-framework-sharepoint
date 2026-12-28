@@ -1,6 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Linq.Expressions;
-using System.Reflection;
 using SharePoint.Lists.Modeling;
 
 namespace SharePoint.Lists.Querying;
@@ -34,7 +33,7 @@ namespace SharePoint.Lists.Querying;
 /// only reads a customer's city would else leave a customer on the order that has nothing but a city.
 /// </para>
 /// </remarks>
-internal static class ProjectionTranslator
+internal static partial class ProjectionTranslator
 {
     public static LogicalQuery Translate(LogicalQuery source, LambdaExpression selector)
     {
@@ -52,12 +51,13 @@ internal static class ProjectionTranslator
         }
 
         var (ids, unfilled) = (Expression.Parameter(typeof(IReadOnlyList<int?>), "lookupIds"), Expression.Parameter(typeof(UnfilledNavigations), "unfilled"));
-        var body = new NullNavigations(paths, usage, ids, unfilled).Visit(selector.Body);
+        var sites = Expression.Parameter(typeof(Func<EntityModel, Uri>), "sites");
+        var body = new MissingValues(paths, usage, selector.Parameters[0], ids, unfilled, sites).Visit(selector.Body);
         return source with
         {
             Selection = usage.Own.Selection with { NavigationIds = usage.NavigationIds },
             Includes = usage.Own.Includes,
-            Projection = Expression.Lambda(body, selector.Parameters[0], ids, unfilled),
+            Projection = Expression.Lambda(body, selector.Parameters[0], ids, unfilled, sites),
         };
     }
 
@@ -366,118 +366,6 @@ internal static class ProjectionTranslator
             }
 
             read.IsWhole = true;
-        }
-    }
-
-    /// <summary>
-    /// Makes a member read through a navigation yield <c>null</c> where the navigation is <c>null</c>, as a LEFT join
-    /// does, so <c>r.Customer.Title</c> is <c>null</c> for an item that references no customer. A collection read that way is empty. A value
-    /// that cannot be <c>null</c> fails with a message saying how to project it. An id that a lookup holds is read as such, and a navigation
-    /// that is not filled is followed where the run has noted what it leads to. A part of a value in one of the library's own types, as in
-    /// <c>p.Link.Url</c>, is read as through a navigation, since an empty column has no such value.
-    /// </summary>
-    /// <param name="paths">Tells the expressions that yield Entities.</param>
-    /// <param name="usage">What the selector reads.</param>
-    /// <param name="lookupIds">The parameter that gives the ids of the lookups whose id is read through their navigation, in the same order.</param>
-    /// <param name="unfilled">The parameter that gives the <see cref="UnfilledNavigations"/> of the run.</param>
-    private sealed class NullNavigations(SelectorPaths paths, Usage usage, ParameterExpression lookupIds, ParameterExpression unfilled) : ExpressionVisitor
-    {
-        private static readonly ConstructorInfo InvalidOperation = typeof(InvalidOperationException).GetConstructor([typeof(string)])!;
-
-        private static readonly PropertyInfo LookupId = typeof(IReadOnlyList<int?>).GetProperty("Item")!;
-
-        protected override Expression VisitMember(MemberExpression node)
-        {
-            if (LookupIdOf(node) is { } id)
-            {
-                return Expression.Coalesce(id, CannotBeNull(node));
-            }
-
-            return HolderOf(node) is { } holder
-                ? IfThere(Visit(holder), Without(node), there => Read(there, node))
-                : Read(Visit(node.Expression), node);
-        }
-
-        /// <summary>A member of a navigation converted to a nullable type, e.g. <c>(int?)r.Ledger.Number</c>, is <c>null</c> where the navigation is.</summary>
-        protected override Expression VisitUnary(UnaryExpression node)
-        {
-            if (node.NodeType is not (ExpressionType.Convert or ExpressionType.ConvertChecked)
-                || !PropertyTypes.CanBeNull(node.Type)
-                || node.Operand is not MemberExpression member
-                || HolderOf(member) is not { } holder)
-            {
-                return base.VisitUnary(node);
-            }
-
-            return LookupIdOf(member) is { } id
-                ? node.Update(id)
-                : IfThere(Visit(holder), Expression.Default(node.Type), there => node.Update(Read(there, member)));
-        }
-
-        /// <summary>Reads a member.</summary>
-        /// <param name="from">What it is read of, as rewritten; <c>null</c> for a static one.</param>
-        /// <param name="node">The member, as the selector has it.</param>
-        private Expression Read(Expression? from, MemberExpression node)
-        {
-            var member = Expression.MakeMemberAccess(from, node.Member);
-            if (from is null || UnfilledOf(node) is not { } navigation)
-            {
-                return member;
-            }
-
-            var followed = Expression.Call(unfilled, nameof(UnfilledNavigations.Follow), null, from, Expression.Constant(navigation, typeof(Relationship)), member);
-            return Expression.Convert(followed, node.Type);
-        }
-
-        /// <summary>The navigation that a member of an Entity is, if it is not filled; <c>null</c> for one that is, and for any other member.</summary>
-        private Relationship? UnfilledOf(MemberExpression node) =>
-            paths.To(node) is [.., var navigation] path && usage.Own.Find(path.SkipLast(1)) is { } from && !from.IsFilled(navigation) ? navigation : null;
-
-        /// <summary>
-        /// What a member is read of, if it may not be there: an Entity that a navigation leads to, or an operator such as <c>FirstOrDefault</c> looks
-        /// for, or a column's value; <c>null</c> for a parameter, and for any other expression.
-        /// </summary>
-        private Expression? HolderOf(MemberExpression node) =>
-            node.Expression is { } holder and not ParameterExpression && (paths.ToOne(holder) is not null || IsColumnsValue(holder)) ? holder : null;
-
-        /// <summary>Whether an expression is what an Entity of the query holds for a column in one of the library's own types.</summary>
-        private bool IsColumnsValue(Expression expression) =>
-            expression is MemberExpression { Expression: { } entity } && OwnValueType.Of(expression.Type) is { IsSeveral: false } && paths.ToOne(entity) is not null;
-
-        /// <summary>The id that a lookup holds, or <c>null</c>, for a member that reads it through its navigation; <c>null</c> for any other.</summary>
-        private IndexExpression? LookupIdOf(MemberExpression node) =>
-            LookupReadForItsId(node, paths) is { } lookup
-                ? Expression.Property(lookupIds, LookupId, Expression.Constant(usage.NavigationIds.IndexOf(lookup)))
-                : null;
-
-        /// <summary>What a member is where that which it is read of is not there.</summary>
-        private Expression Without(MemberExpression node)
-        {
-            if (paths.To(node) is [.., MultiLookupRelationship several])
-            {
-                return Expression.Convert(Expression.New(typeof(List<>).MakeGenericType(several.Referenced.ClrType)), node.Type);
-            }
-
-            return PropertyTypes.CanBeNull(node.Type) ? Expression.Default(node.Type) : CannotBeNull(node);
-        }
-
-        private UnaryExpression CannotBeNull(MemberExpression node) =>
-            Expression.Throw(
-                Expression.New(InvalidOperation, Expression.Constant(
-                    $"The projection reads '{node}' of type {node.Type.Name}, but '{node.Expression}' is null for an item " +
-                    $"{(IsColumnsValue(node.Expression!) ? "whose column is empty" : "that references nothing")}. " +
-                    $"Project it as a nullable value, e.g. ({node.Type.Name}?){node}, " +
-                    $"or check '{node.Expression}' for null.")),
-                node.Type);
-
-        /// <summary>Reads something of an Entity if it is there. What yields it runs once.</summary>
-        private static BlockExpression IfThere(Expression entity, Expression without, Func<Expression, Expression> read)
-        {
-            var there = Expression.Variable(entity.Type);
-            return Expression.Block(
-                [there],
-                Expression.Assign(there, entity),
-                Expression.Condition(Expression.ReferenceEqual(there, Expression.Constant(null, entity.Type)), without, read(there)));
         }
     }
 }

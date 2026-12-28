@@ -41,6 +41,7 @@
   <ItemGroup>
     <Compile Include="..\SharePoint.ListContext.Scaffolding.Tests\Guides.cs" Link="Guides.cs" />
     <Compile Include="..\SharePoint.ListContext.Scaffolding.Tests\GuideSamples.cs" Link="GuideSamples.cs" />
+    <Compile Include="..\SharePoint.ListContext.Scaffolding.Tests\NewApplication.cs" Link="NewApplication.cs" />
   </ItemGroup>
 
   <!-- The random queries of the unit tests, without the SharePoint they simulate. -->

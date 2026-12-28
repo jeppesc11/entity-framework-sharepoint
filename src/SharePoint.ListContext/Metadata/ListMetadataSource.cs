@@ -26,7 +26,7 @@ internal sealed class ListMetadataSource(
     {
         var site = siteFor(entity.SiteRole);
         var list = await _cache.ResolveAsync(gateway, model, entity, site, cancellationToken).ConfigureAwait(false);
-        var schema = await _cache.GetSchemaAsync(gateway, site, list, lifetime, clock.GetUtcNow(), cancellationToken).ConfigureAwait(false);
+        var schema = await SchemaOfAsync(entity, site, _cache.GetSchemaAsync(gateway, site, list, lifetime, clock.GetUtcNow(), cancellationToken)).ConfigureAwait(false);
         if (!entity.IsCompleteIn(schema))
         {
             schema = await ReloadSchemaAsync(entity, cancellationToken).ConfigureAwait(false);
@@ -44,6 +44,19 @@ internal sealed class ListMetadataSource(
         var site = siteFor(entity.SiteRole);
         var now = clock.GetUtcNow();
         var list = await _cache.ResolveAsync(gateway, model, entity, site, cancellationToken).ConfigureAwait(false);
-        return await _cache.ReloadSchemaAsync(gateway, site, list, lifetime, now, cancellationToken).ConfigureAwait(false);
+        return await SchemaOfAsync(entity, site, _cache.ReloadSchemaAsync(gateway, site, list, lifetime, now, cancellationToken)).ConfigureAwait(false);
+    }
+
+    /// <summary>Waits for a schema. The List may be gone since its id was found, or have been found by somebody else, who may see it.</summary>
+    private static async Task<ListSchema> SchemaOfAsync(EntityModel entity, Uri site, Task<ListSchema> schema)
+    {
+        try
+        {
+            return await schema.ConfigureAwait(false);
+        }
+        catch (SharePointListNotFoundException missing)
+        {
+            throw new InvalidOperationException(entity.NoList(site), missing);
+        }
     }
 }

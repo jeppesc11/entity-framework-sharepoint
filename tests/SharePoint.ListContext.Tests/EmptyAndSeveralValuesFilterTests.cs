@@ -1,5 +1,6 @@
 using System.Linq.Expressions;
 using System.Xml.Linq;
+using Microsoft.Extensions.Primitives;
 using PnP.Core.Model.SharePoint;
 
 namespace SharePoint.Lists.Tests;
@@ -93,6 +94,52 @@ public sealed class EmptyAndSeveralValuesFilterTests
         var plan = await context.Pages.Where(filter).ToQueryPlanAsync();
 
         Assert.Contains($"<Where>{where}</Where>", Assert.Single(plan.Steps).Caml);
+    }
+
+    /// <summary>What an application calls a page by, which it compares with the page itself.</summary>
+    public sealed class PageName(string text)
+    {
+        public static bool operator ==(Page? page, PageName? name) => page?.Title == name?.Text;
+        public static bool operator !=(Page? page, PageName? name) => !(page == name);
+        public override bool Equals(object? other) => other is PageName name && name.Text == Text;
+        public override int GetHashCode() => Text.GetHashCode(StringComparison.Ordinal);
+
+        private string Text { get; } = text;
+    }
+
+    /// <summary>Each compares by an operator or a conversion of an application's own type, with what the message names.</summary>
+    public static TheoryData<Expression<Func<Page, bool>>, string> ByRulesOfAType()
+    {
+        var code = new OwnOperatorFilterTests.Code("5");
+        var number = new OwnOperatorFilterTests.Number(5);
+        StringValues color = default;
+        PageName? noName = null;
+        const string byCode = "by the rules of type Code itself", aNumber = "variable of type Int32? first";
+        return new()
+        {
+            { p => p.TagIds!.Any(id => id == code), byCode },
+            { p => !p.TagIds!.Any(id => 5 == id || code == id), aNumber },
+            { p => p.Crew!.Any(id => id == number), "by the rules of type Number itself" },
+            { p => p.Colors!.Any(c => c == color), "by the rules of type StringValues itself" },
+            { p => p.Tags!.Any(t => t.Id == code), byCode },
+            { p => p.Tags!.Any(t => t.Title != code), byCode },
+            { p => p.ParentId!.Value == code, aNumber },
+            { p => p.Parent!.Id == code, aNumber },
+            { p => p.Parent!.Title == code, byCode },
+            { p => p.Parent == noName, "a navigation can only be compared with null" },
+            { p => p.Parent != noName, "a navigation can only be compared with null" },
+        };
+    }
+
+    [Theory]
+    [MemberData(nameof(ByRulesOfAType))]
+    public async Task What_only_a_type_of_the_application_knows_is_not_asked_of_SharePoint(Expression<Func<Page, bool>> filter, string reason)
+    {
+        await using var context = Context();
+
+        var error = await Assert.ThrowsAsync<NotSupportedException>(() => context.Pages.Where(filter).ToQueryPlanAsync());
+
+        Assert.Contains(reason, error.Message);
     }
 
     /// <summary>However it is written, a column is asked in one condition whether it holds one of some ids.</summary>

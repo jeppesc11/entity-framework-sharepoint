@@ -86,6 +86,8 @@ public static class ListQueryableExtensions
     /// <summary>
     /// Makes something of each item, and reads only the columns that takes, also through navigations. An Entity that it returns has a navigation filled if that is
     /// included, or if the selector returns the related item as well, and then with the whole item. What the selector only reads of a related item is not on the Entity.
+    /// What is made of an empty column, or of an item that is not there, is <c>null</c> if it can be, and <c>false</c> if it is a condition. Any other value throws an
+    /// <see cref="InvalidOperationException"/> when the query runs: write <c>(int?)r.Title!.Length</c> for a <c>null</c>.
     /// </summary>
     /// <param name="source">The query.</param>
     /// <param name="selector">What to make of an item, e.g. <c>r => new { r.Title, r.Customer!.City }</c>.</param>
@@ -265,7 +267,7 @@ public static class ListQueryableExtensions
     /// <para>
     /// A <c>Select</c> needs no <c>Include</c>: it follows the navigations it reads the same way, and fetches by each only the
     /// columns it reads by that one, e.g. <c>Select(r => new { r.User.Email, r.Customer.Title })</c>. A member read through a
-    /// navigation that is <c>null</c> projects as <c>null</c>, except <c>r.Customer.Id</c>, which is the id the lookup holds,
+    /// navigation that is <c>null</c> projects as <c>null</c> if it can be, except <c>r.Customer.Id</c>, which is the id the lookup holds,
     /// also that of a deleted item. <c>Include</c> before a <c>Select</c> only loads navigations of an Entity the projection
     /// returns whole, as in Entity Framework.
     /// </para>
