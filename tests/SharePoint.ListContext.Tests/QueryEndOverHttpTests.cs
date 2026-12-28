@@ -56,7 +56,7 @@ public sealed class QueryEndOverHttpTests
     [Fact]
     public async Task A_query_that_runs_into_the_time_limit_has_no_answer_to_tell_of()
     {
-        await using var sharePoint = WithALimitOf(seconds: 1);
+        await using var sharePoint = WithALimitOf(TimeLimitTests.Seconds(1));
         await using var context = await OpenAsync(sharePoint);
         sharePoint.Takes = _ => TimeLimitTests.ForEver;
 
