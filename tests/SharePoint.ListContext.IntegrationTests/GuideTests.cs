@@ -230,6 +230,83 @@ public sealed class GuideTests(CrossSites sites, ITestOutputHelper log) : IDispo
         Assert.Equal((dueFirst, dueFirst), (startedWithPnPCore, startedHere));
     }
 
+    /// <summary>The sample of the guide to files that reads only what has changed, on Lists of its own, on the hub: it counts every change to them.</summary>
+    [TenantFact]
+    public async Task Only_what_has_changed_since_last_time_is_read_whatever_happened_to_it_and_what_is_gone_is_told()
+    {
+        await using var tenant = new Tenant(output: null);
+        using var site = await tenant.PnPContextAsync(sites.Hub);
+        var customers = await site.Web.Lists.AddAsync("ChangingCustomers", ListTemplateType.GenericList);
+        var customer = await customers.Items.AddAsync(Titled("Fabrikam"));
+        var list = await site.Web.Lists.AddAsync("ChangingOrders", ListTemplateType.GenericList);
+        await list.Fields.AddLookupAsync("Customer", new FieldLookupOptions { LookupListId = customers.Id, LookupFieldName = "Title" });
+
+        var (files, _) = await ScaffoldAsync(
+            $"dotnet listcontext scaffold --site Sales={sites.Hub} --list Lists/ChangingOrders=Order --list Lists/ChangingCustomers=Customer --context SalesContext --namespace Contoso.Sales --output Model");
+        var sample = Assert.Single(Guides.Samples(Guides.Files, "csharp"), s => s.Contains("class ChangedOrders", StringComparison.Ordinal));
+        var assembly = GuideSamples.Compile(Guides.Scaffolding, files, [sample.Replace("/Lists/Orders", "/Lists/ChangingOrders")]).Assembly;
+        var contextType = assembly.Type("Contoso.Sales.SalesContext");
+        await using var sales = new Tenant(log, services => ScaffoldTests.AddListContext(services, contextType, []));
+        await using var scope = sales.Scope();
+        dynamic changed = Activator.CreateInstance(
+            assembly.Type("Contoso.Sales.ChangedOrders"),
+            scope.ServiceProvider.GetRequiredService<IPnPContextFactory>(),
+            scope.ServiceProvider.GetRequiredService(typeof(IListContextFactory<>).MakeGenericType(contextType)))!;
+
+        // The token of the first time is made as the guide says.
+        var first = $"1;3;{list.Id};{DateTime.UtcNow.AddMinutes(-5).Ticks};-1";
+        var kept = await AddAsync("Kept");
+        var (edited, recycled, deleted, restored) = (await AddAsync("Edited"), await AddAsync("Recycled"), await AddAsync("Deleted"), await AddAsync("Restored"));
+        var token = await ChangedAsync(first, [kept.Id, edited.Id, recycled.Id, deleted.Id, restored.Id], []);
+
+        var added = await AddAsync("Added");
+        await EditAsync(edited, "Edited once");
+        await recycled.RecycleAsync();
+        var inBin = await restored.RecycleAsync();
+        await EditAsync(edited, "Edited twice");
+        await deleted.DeleteAsync();
+        await (await site.Web.RecycleBin.GetByIdAsync(inBin)).RestoreAsync();
+        var briefly = await AddAsync("Added and removed again");
+        await briefly.DeleteAsync();
+        token = await ChangedAsync(token, [edited.Id, restored.Id, added.Id], [recycled.Id, deleted.Id, briefly.Id]);
+
+        Assert.Equal(token, await ChangedAsync(token, [], []));
+
+        await EditAsync(customer, "Fabrikam, renamed");
+        Assert.Equal(token, await ChangedAsync(token, [], []));
+
+        // More than one answer holds, with something to find on either side of where the first one ends.
+        await EditAsync(kept, "Kept, edited");
+        foreach (var number in Enumerable.Range(1, 1001))
+        {
+            await list.Items.AddBatchAsync(Titled($"One of many, {number}"));
+        }
+
+        await site.ExecuteAsync();
+        await added.DeleteAsync();
+        var many = Enumerable.Range(briefly.Id + 1, 1001);
+        token = await ChangedAsync(token, [kept.Id, .. many], [added.Id]);
+        Assert.Equal(token, await ChangedAsync(token, [], []));
+
+        async Task<string> ChangedAsync(string since, IEnumerable<int> newOrChanged, IEnumerable<int> gone)
+        {
+            var changes = JsonSerializer.SerializeToElement((object)await changed.SinceAsync(sites.Hub, since));
+            Assert.Equal(newOrChanged.Order(), changes.GetProperty("NewOrChanged").EnumerateArray().Select(order => order.GetProperty("Id").GetInt32()).Order());
+            Assert.Equal(gone.Order(), changes.GetProperty("Gone").EnumerateArray().Select(id => id.GetInt32()).Order());
+            return changes.GetProperty("Token").GetString()!;
+        }
+
+        Task<IListItem> AddAsync(string title) => list.Items.AddAsync(Titled(title));
+
+        static Task EditAsync(IListItem item, string title)
+        {
+            item["Title"] = title;
+            return item.UpdateAsync();
+        }
+
+        static Dictionary<string, object> Titled(string title) => new() { ["Title"] = title };
+    }
+
     private static (string Words, string AndThen, string Printed)? ResultOf(string sample) =>
         Results.Where(r => sample.Contains(r.Words, StringComparison.Ordinal)).Select(r => ((string, string, string)?)r).SingleOrDefault();
 

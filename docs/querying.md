@@ -400,6 +400,7 @@ works on a List of any size, but how long it takes depends on whether an index h
   `&&` joins them to it.
 - SharePoint goes by the first indexed column in the filter, so put that one before any other that is indexed: `o.CustomerId == 1 && o.Modified > date` took one request, and
   `o.Modified > date && o.CustomerId == 1` two, since 7,996 of the orders were modified after that date.
+- A filter on `Modified` finds what is new or changed, but never what is gone. To copy a List to another system, read [only what has changed](files.md#only-what-has-changed).
 - `||` takes one request between conditions on the same indexed column, as in `o.CustomerId == 1 || o.CustomerId == 2`, but not between two columns, even if both are indexed.
 - A related column has no index here, however many lookups away. A filter on one, such as `o.Customer!.City == "Aarhus"`, takes one request only with an indexed condition beside it.
 - A lookup or person column with several values cannot be indexed, and need not be. To [ask for one of its values, for one of some, or for none at all](#lookups-with-several-values)

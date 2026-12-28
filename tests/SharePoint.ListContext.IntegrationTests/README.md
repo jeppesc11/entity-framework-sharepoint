@@ -92,6 +92,7 @@ which packing compares the libraries with.
 `GuideTests` make the Lists of the Playground's templates on the three Sites, scaffold them with the command of the guides, and run every sample of the guides
 on them, in the order they come in. Each that finds or saves something has to give what the test says. The sample for JSON takes columns that those Lists do not have, so
 it has a List of its own. The task that the guide to alternatives does twice changes the orders that the other samples look for, so it has Lists of its own too, on the hub. The guide's example of leaving the library is tried on them as well.
+The sample that reads only what has changed has two Lists of its own there, and adds over 1,000 items to one, since SharePoint gives at most that many changes in one answer.
 
 `TwoUsersTests` need two people, so they are skipped unless you name them. Each signs in in the browser, to a web application that then reads and saves on their behalf:
 
