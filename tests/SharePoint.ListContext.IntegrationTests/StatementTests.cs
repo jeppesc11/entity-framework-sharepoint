@@ -107,6 +107,19 @@ public sealed class StatementTests(CrossSites sites, ITestOutputHelper output) :
         Assert.Equal(10, (await context.Statements.FindAsync(found[0].Id))!.Doubled);
     }
 
+    /// <summary>As Excel does.</summary>
+    [TenantFact]
+    public async Task A_formula_takes_an_empty_column_for_0()
+    {
+        await using var context = Context();
+        await AddAsync(context, [new ItStatement { Title = "no amount" }]);
+
+        var statements = context.Statements.Where(s => s.Title == "no amount");
+
+        Assert.Equal(0, (await statements.SingleAsync()).Doubled);
+        Assert.True(await statements.Where(s => s.Doubled == 0).AnyAsync());
+    }
+
     [TenantFact]
     public async Task A_text_that_was_never_filled_or_was_emptied_is_found_as_it_is_read()
     {

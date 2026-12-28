@@ -79,7 +79,7 @@ dotnet pack -p:ApiCompatGenerateSuppressionFile=true
   change, so that whoever reviews that sees the break.
 - A break takes [a new minor version](#branches-and-releases).
 - Some breaks are not noticed: a default value that changes or goes away, and a value that may be `null` from now on. Say so in your pull request.
-- An application may have a method of its own by the name of a new extension method, such as `CountAsync`. Have the new one take an `IListQueryableBase<T>`, or their calls become
+- An application may have a method of its own by the name of a new extension method, such as `CountAsync`. Have the new one take an `IListQueryableBase<T>`, or its calls become
   ambiguous.
 
 ## What the packages hold

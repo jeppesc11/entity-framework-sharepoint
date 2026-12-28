@@ -142,7 +142,8 @@ An activity is called `query` and the List, or `save` and your context, and has 
 - With `AsAsyncEnumerable`, the activity lasts until your code has had the last item, with what your code does in between. The time in the log leaves that out. What your code
   sends in between does not belong to the query.
 - No tag has a value that you filter on or save, and none has the message of an exception.
-- A query that is [refused](querying.md#the-limits) can have an activity that failed, also where the log has no line: some are only refused once the library has begun with them.
+- A query that is [refused](querying.md#the-limits) can have an activity that failed, also where the log has no line: some are only refused once the library has begun with
+  them.
 
 ## When SharePoint is busy
 
@@ -160,12 +161,12 @@ for its answer when it leaves, so that a wait never cuts off what SharePoint is 
   [an Unknown Outcome](saving.md#when-no-answer-arrives), or has sent nothing if it was still opening the Site.
 - **An HTTP handler of your own did not pass the request on**: that is a `TimeoutException` too, and its message says so. SharePoint has not been asked anything then.
 
-Neither is an `OperationCanceledException`, so code that ignores a cancelled query misses neither. PnP.Core's `options.HttpRequests.Timeout`, in
+None of these is an `OperationCanceledException`, so code that ignores a cancelled query does not miss them. PnP.Core's `options.HttpRequests.Timeout`, in
 `AddPnPCore`, sets the limit: [a job can wait longer](sign-in.md#more-settings).
 
 **`AddListContext` takes .NET's resilience handlers, such as those of .NET Aspire, off `SharePointRestClient`**, the client that PnP.Core sends to SharePoint with. The standard
-one ends each try after 10 seconds, also that of a save which SharePoint is still working on. Put no other there that gives up or sends again. PnP.Core's options have the
-limits instead: the timeout above, and `options.HttpRequests.SharePointRest` for how often it tries again, which it does not after a 500 or 502.
+one ends each try after 10 seconds, also that of a save which SharePoint is still working on. Do not add another handler to that client that gives up, or that sends a request
+again. PnP.Core's options have the limits instead: the timeout above, and `options.HttpRequests.SharePointRest` for how often it tries again, which it does not after a 500 or 502.
 
 [Name your application](sign-in.md#more-settings) to be served first. [The Playground](../samples/SharePoint.ListContext.Playground/README.md#when-sharepoint-is-busy-slow-or-fails)
 lets you see it happen, with Dev Proxy.

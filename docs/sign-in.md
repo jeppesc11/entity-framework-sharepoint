@@ -53,7 +53,7 @@ var signIn = new InteractiveAuthenticationProvider(
 ```
 
 If a user closes that window, nobody tells your application, and a query waits for them. So let them [cancel it](production.md#cancelling-a-query), and the next one asks them
-again. Others who need the same Site at that moment wait for them no longer than [a request may take](production.md#when-sharepoint-is-busy).
+again. If others need the same Site meanwhile, they wait for that user at most as long as [a request may take](production.md#when-sharepoint-is-busy).
 
 ## With a certificate
 
