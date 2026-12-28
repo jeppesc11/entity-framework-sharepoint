@@ -131,7 +131,7 @@ public static class ListQueryableExtensions
         CancellationToken cancellationToken = default) =>
         [.. await source.ToListAsync(cancellationToken).ConfigureAwait(false)];
 
-    /// <summary>Runs the query and returns its Entities by a key of each. Two with the same key throw an <see cref="ArgumentException"/>.</summary>
+    /// <summary>Runs the query and returns its Entities by a key of each. Two with the same key throw an <see cref="ArgumentException"/>, which names the two and not the key.</summary>
     /// <param name="source">The query.</param>
     /// <param name="keySelector">The key, e.g. <c>r => r.Id</c>. It is worked out in memory, so any method can be used.</param>
     /// <param name="cancellationToken">Cancels the query.</param>
@@ -142,7 +142,7 @@ public static class ListQueryableExtensions
         where TKey : notnull =>
         ToDictionaryAsync(source, keySelector, comparer: null, cancellationToken);
 
-    /// <summary>Runs the query and returns its Entities by a key of each. Two with the same key throw an <see cref="ArgumentException"/>.</summary>
+    /// <summary>Runs the query and returns its Entities by a key of each. Two with the same key throw an <see cref="ArgumentException"/>, which names the two and not the key.</summary>
     /// <param name="source">The query.</param>
     /// <param name="keySelector">The key, e.g. <c>r => r.Title!</c>. It is worked out in memory, so any method can be used.</param>
     /// <param name="comparer">Tells which keys are the same, e.g. <see cref="StringComparer.OrdinalIgnoreCase"/>.</param>
@@ -156,7 +156,7 @@ public static class ListQueryableExtensions
         ToDictionaryAsync(source, keySelector, entity => entity, comparer, cancellationToken);
 
     /// <summary>
-    /// Runs the query and returns what is made of each Entity by a key of it. Two with the same key throw an <see cref="ArgumentException"/>. The query reads
+    /// Runs the query and returns what is made of each Entity by a key of it. Two with the same key throw an <see cref="ArgumentException"/>, which names the two and not the key. The query reads
     /// every column: with a <c>Select</c> before it, only those that it takes.
     /// </summary>
     /// <param name="source">The query.</param>
@@ -172,7 +172,7 @@ public static class ListQueryableExtensions
         ToDictionaryAsync(source, keySelector, elementSelector, comparer: null, cancellationToken);
 
     /// <summary>
-    /// Runs the query and returns what is made of each Entity by a key of it. Two with the same key throw an <see cref="ArgumentException"/>. The query reads
+    /// Runs the query and returns what is made of each Entity by a key of it. Two with the same key throw an <see cref="ArgumentException"/>, which names the two and not the key. The query reads
     /// every column: with a <c>Select</c> before it, only those that it takes.
     /// </summary>
     /// <param name="source">The query.</param>
@@ -190,9 +190,32 @@ public static class ListQueryableExtensions
     {
         ArgumentNullException.ThrowIfNull(keySelector);
         ArgumentNullException.ThrowIfNull(elementSelector);
-        var entities = await source.ToListAsync(cancellationToken).ConfigureAwait(false);
-        return entities.ToDictionary(keySelector, elementSelector, comparer);
+        var (entities, plan) = await ProviderOf(source).RunAsync<TEntity>(source.Expression, cancellationToken).ConfigureAwait(false);
+        var byKey = new Dictionary<TKey, TElement>(entities.Count, comparer);
+        for (var i = 0; i < entities.Count; i++)
+        {
+            if (keySelector(entities[i]) is not { } key)
+            {
+                throw new ArgumentNullException(nameof(keySelector), $"{Named(plan, "Item", "The result", entities, i)} has no key: it is null. Leave it out with a Where, or choose another key.");
+            }
+
+            // .NET's own error quotes the key, which may be personal.
+            if (!byKey.TryAdd(key, elementSelector(entities[i])))
+            {
+                var first = entities.FindIndex(entity => byKey.Comparer.Equals(keySelector(entity), key));
+                throw new ArgumentException(
+                    $"{Named(plan, "Items", "The results", entities, first, i)} have the same key. Choose a key that each has for itself, or use ToListAsync and then ToLookup.", nameof(keySelector));
+            }
+        }
+
+        return byKey;
     }
+
+    /// <summary>Items by their ids, or what a <c>Select</c> made of them, which need not tell of which it is, by their places in the result.</summary>
+    private static string Named<TEntity>(QueryPlan plan, string items, string results, List<TEntity> entities, params int[] places) =>
+        plan.Projection is null
+            ? $"{items} {string.Join(" and ", places.Select(place => plan.Root.IdProperty.GetValue(entities[place])))} of {Describe(plan)}"
+            : $"{results} {string.Join(" and ", places.Select(place => place + 1))} of the query on {Describe(plan)}";
 
     /// <summary>Runs the query with a row limit of 1 and returns the first Entity, or <c>default</c> if there is none.</summary>
     public static Task<TEntity?> FirstOrDefaultAsync<TEntity>(

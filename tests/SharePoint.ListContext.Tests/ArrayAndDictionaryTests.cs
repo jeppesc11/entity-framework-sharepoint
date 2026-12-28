@@ -54,9 +54,9 @@ public sealed class ArrayAndDictionaryTests
         Assert.Empty(await context.ProjectRequests.ToDictionaryAsync(r => r.Id));
     }
 
-    /// <summary>As in .NET and Entity Framework: to keep one of them would lose the other without a word.</summary>
+    /// <summary>As in .NET and Entity Framework: to keep one of them would lose the other without a word. The key itself may be personal, and is not in the message.</summary>
     [Fact]
-    public async Task A_key_that_two_items_share_throws_and_names_the_key()
+    public async Task A_key_that_two_items_share_throws_and_names_the_two()
     {
         var (gateway, _) = Two("Website", "WEBSITE");
         await using var context = Projects.Context(gateway);
@@ -64,7 +64,36 @@ public sealed class ArrayAndDictionaryTests
         Assert.Equal(2, (await context.ProjectRequests.ToDictionaryAsync(r => r.Title!)).Count);
         var error = await Assert.ThrowsAsync<ArgumentException>(() => context.ProjectRequests.ToDictionaryAsync(r => r.Title!, StringComparer.OrdinalIgnoreCase));
 
-        Assert.Contains("WEBSITE", error.Message);
+        Assert.Equal("keySelector", error.ParamName);
+        Assert.Contains($"Items 1 and 2 of Entity 'ProjectRequest' (List Lists/ProjectRequests on Site {Projects.CustomerSiteUrl}) have the same key.", error.Message);
+        Assert.DoesNotContain("WEBSITE", error.ToString(), StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>What a Select makes need not tell of which item it is.</summary>
+    [Fact]
+    public async Task Of_what_a_Select_makes_the_error_names_the_places_in_the_result()
+    {
+        var (gateway, _) = Two("Website", "WEBSITE");
+        await using var context = Projects.Context(gateway);
+        var query = context.ProjectRequests.Select(r => new { r.Title });
+
+        var shared = await Assert.ThrowsAsync<ArgumentException>(() => query.ToDictionaryAsync(r => r.Title!, StringComparer.OrdinalIgnoreCase));
+        var missing = await Assert.ThrowsAsync<ArgumentNullException>(() => query.ToDictionaryAsync(r => r.Title == "WEBSITE" ? null! : r.Title!));
+
+        Assert.Contains($"The results 1 and 2 of the query on Entity 'ProjectRequest' (List Lists/ProjectRequests on Site {Projects.CustomerSiteUrl}) have the same key.", shared.Message);
+        Assert.Contains($"The result 2 of the query on Entity 'ProjectRequest' (List Lists/ProjectRequests on Site {Projects.CustomerSiteUrl}) has no key: it is null.", missing.Message);
+    }
+
+    [Fact]
+    public async Task An_item_without_a_key_throws_and_is_named()
+    {
+        var (gateway, _) = Two("Website", "");
+        await using var context = Projects.Context(gateway);
+
+        var error = await Assert.ThrowsAsync<ArgumentNullException>(() => context.ProjectRequests.ToDictionaryAsync(r => string.IsNullOrEmpty(r.Title) ? null! : r.Title));
+
+        Assert.Equal("keySelector", error.ParamName);
+        Assert.Contains($"Item 2 of Entity 'ProjectRequest' (List Lists/ProjectRequests on Site {Projects.CustomerSiteUrl}) has no key: it is null.", error.Message);
     }
 
     [Fact]
