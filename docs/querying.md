@@ -39,7 +39,8 @@ Declare your variables, parameters and return types as that. With `var`, a line 
 here. For one you get as an `IQueryable`, call `AsListQueryable()` first. That matters most
 [in a file that uses Entity Framework Core too](#with-entity-framework-core-in-the-same-file).
 
-What is to be joined by `||` has to be one condition. A part of it that does not depend on the order, such as `city != null`, is decided before the query is sent:
+What is to be joined by `||` has to be one condition. For values that are only known when the query runs, such as several words,
+[write it with `Any`](#filters). A part of it that does not depend on the order, such as `city != null`, is decided before the query is sent:
 
 ```csharp
 string? city = "Aarhus";
@@ -147,7 +148,17 @@ There is nothing wrong with your `DbContext` then. Call `AsListQueryable()` on t
   whatever the property says. So with `bool Done`, `!o.Done` finds the orders where `Done` is empty too, and the query throws at the first of them, since it cannot be
   read. With `bool? Done`, `o.Done != true` finds them, and `o.Done == false` leaves them out.
 - A column with several values is asked [whether it holds one, one of some, or any](#lookups-with-several-values).
-- For "none of these", add a `Where` for each. That is for a few values, as [SharePoint takes only some hundreds of conditions](#many-conditions):
+- For each of several values that are known before the query runs, such as the words in a search box, ask with `Any` or `All`, as in the first sample below. The condition can be
+  any that a filter can have, and use several properties of each value: `pairs.Any(p => o.Stage == p.Stage && o.Customer!.City == p.City)`. For no values, `Any` finds nothing
+  and `All` everything, as in C#. Each word [is a condition](#many-conditions). Leave empty words out: one finds nothing, and so `All` would not either.
+- For "none of these", add a `Where` for each, as in the second. That is for a few values, as [SharePoint takes only some hundreds of conditions](#many-conditions):
+
+```csharp
+var words = "chairs lamps".Split(' ', StringSplitOptions.RemoveEmptyEntries);
+
+var withAnyWord = await context.Orders.Where(o => words.Any(w => o.Title!.Contains(w))).ToListAsync();
+var withEveryWord = await context.Orders.Where(o => words.All(w => o.Title!.Contains(w))).ToListAsync();
+```
 
 ```csharp
 IListQueryable<Order> rest = context.Orders;
@@ -164,7 +175,8 @@ var untouched = await rest.ToListAsync();
 SharePoint takes only some hundreds of conditions in one query. It has answered one with 150 `Where`s such as those above, and refused one with 300. What counts is what is sent:
 
 - Each comparison is a condition. `!=` is two on most columns, as it asks for the items where the column is empty too. On the id it is one. So a `Where` above is two.
-- `ids.Contains(o.Id)` and `titles.Contains(o.Title)` are one condition for each 500 values.
+- `ids.Contains(o.Id)` and `titles.Contains(o.Title)` are one condition for each 500 values. So is `ids.Any(id => id == o.Id)`. With any other condition, `Any` and `All` ask it
+  once for each value.
 - A [column with several values](#lookups-with-several-values) is asked for "none of these" with a condition for each value. So it is for "one of these" inside `||`, and always
   if it is a choice.
 
@@ -335,7 +347,7 @@ var withPlanned = await context.Shipments.Where(s => s.Orders!.Any(o => o.Stage 
 var withNothing = await context.Shipments.Where(s => !s.Orders!.Any()).ToListAsync();
 ```
 
-- For shipments that hold *all* of some orders, add a `Where` with `Contains` for each.
+- For shipments that hold *all* of some orders, use `ids.All(id => s.OrdersIds!.Contains(id))`.
 - The planned orders are found first, and then the shipments that hold one of them. A query can have one such `Any`, joined to its other conditions by `&&`, and it cannot be
   negated. For anything else, find the orders' ids yourself, and use `ids.Contains(id)`.
 - You cannot filter on how many there are, nor order by them.

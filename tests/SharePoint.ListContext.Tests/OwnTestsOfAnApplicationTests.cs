@@ -67,6 +67,17 @@ public sealed class OwnTestsOfAnApplicationTests
     }
 
     [Fact]
+    public void A_deviation_is_what_it_was_made_of_and_one_without_a_column_stops_more_than_Adds()
+    {
+        var column = new ModelDeviation(Site, "Lists/Notes", "Approver", "Nobody approves.", stopsOnlyAdds: true);
+        Assert.Equal((Site, "Lists/Notes", "Approver", true, "Nobody approves."), (column.Site, column.List, column.Column, column.StopsOnlyAdds, column.ToString()));
+
+        var list = new ModelDeviation(Site, "Lists/Notes", column: null, "No notes.");
+        Assert.Equal((null, false), (list.Column, list.StopsOnlyAdds));
+        Assert.Throws<ArgumentException>(() => new ModelDeviation(Site, "Lists/Notes", column: null, "No notes.", stopsOnlyAdds: true));
+    }
+
+    [Fact]
     public async Task An_override_of_SaveChangesAsync_that_calls_the_base_saves_as_before()
     {
         var (gateway, list) = Notes.Fake();

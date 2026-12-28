@@ -13,6 +13,7 @@ There are two ways to do it:
 | Who consents | You, or an administrator | An administrator |
 
 A web application can also sign in [as each of its users](#as-each-of-your-users), and an application can serve [several tenants](#several-tenants).
+All of this is for Microsoft's worldwide cloud: those of the US government and of China [sign in elsewhere](#in-another-cloud).
 
 ## In the browser
 
@@ -279,6 +280,45 @@ Then [bind each context](sites.md#one-model-many-sites) to the Site of its custo
   turns it off: SharePoint then refuses requests sooner, but one tenant does not hold up the others.
 
 **A real sign-in to two tenants has not been tried.** That each request has the token for its own host is tested with a simulated SharePoint, with many contexts on two hosts at the same time.
+
+## In another cloud
+
+Microsoft 365 for the US government (GCC High and DoD) and in China is in clouds of its own. Their Sites are on `sharepoint.us`, `sharepoint-mil.us` and `sharepoint.cn`, and they
+have other addresses to sign in at. Plain GCC is on `sharepoint.com`, and signs in as everybody else does.
+
+**Signing in to another cloud has not been tried, nor has the library been used there.** Only the worldwide cloud has. What is tested is that a provider made as below goes to the address
+that it is given.
+
+**The tool** only signs in to the worldwide cloud, and refuses a Site in another one. [Write the classes by hand](scaffolding.md#what-you-get), or call `Scaffolder`
+[from a program of your own](scaffolding.md#from-a-program-of-your-own), which signs in as below.
+
+**Your application** gives PnP.Core's provider the address in `AuthorityUri`. That is in its options: the constructors in the samples above take no address, and always go to
+`login.microsoftonline.com`. This is with [a certificate from two files](#a-certificate-from-somewhere-else):
+
+```csharp
+using System.Security.Cryptography.X509Certificates;
+using PnP.Core.Auth;
+using PnP.Core.Auth.Services.Builder.Configuration;
+
+var settings = builder.Configuration.GetSection("SignIn");
+builder.Services.AddPnPCore(options =>
+{
+    options.DefaultAuthenticationProvider = new X509CertificateAuthenticationProvider(
+        settings["ClientId"], settings["TenantId"], new PnPCoreAuthenticationX509CertificateOptions
+        {
+            AuthorityUri = new Uri("https://login.microsoftonline.us"),
+            Certificate = X509Certificate2.CreateFromPemFile(settings["CertificateFile"]!, settings["KeyFile"]),
+        });
+    options.HttpRequests.UserAgent = "NONISV|Contoso|Sales/1.0";
+    options.DisableTelemetry = true;
+});
+```
+
+- By [Microsoft's list](https://learn.microsoft.com/entra/identity-platform/authentication-national-cloud), the address is `https://login.microsoftonline.us` for the US government, and
+  `https://login.partner.microsoftonline.cn` for China. The app registration has to be made in the same cloud, in the portal that the list names.
+- In the browser, it is `PnPCoreAuthenticationInteractiveOptions`, with a `RedirectUri` besides, and [for each of your users](#as-each-of-your-users) `PnPCoreAuthenticationOnBehalfOfOptions`.
+
+If you have a tenant in one of these clouds, [please say how it went](https://github.com/jeppesc11/entity-framework-sharepoint/issues).
 
 ## In other ways
 

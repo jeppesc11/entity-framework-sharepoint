@@ -8,6 +8,8 @@ The tool signs in by itself with PnP.Core.Auth, as the developer's own app regis
 
 In the browser, neither id has to be given. The client id is read from the environment variables PnP PowerShell reads, `ENTRAID_APP_ID` and then `ENTRAID_CLIENT_ID`, so that an app registration made for that serves the tool too, with nothing more to set up. The tenant is told by the Sites' addresses, `contoso.onmicrosoft.com` for `contoso.sharepoint.com`, and asked for if they do not all tell the same one. The tool says which tenant and app registration it uses before the browser opens, so a default is never a silent guess. With a certificate both ids are given, since it belongs to one app registration.
 
+It signs in to Microsoft's worldwide cloud only. A Site on an address of the US government's clouds or of China's is refused before anybody is asked to sign in, and the error leads to `Scaffolder`, called from a program that signs in itself. There is no option for another cloud, since nobody here has a tenant in one to try it on.
+
 ## Considered Options
 
 - **Running the application's startup code to get its sign-in**, as `dotnet ef` does: no arguments for signing in, but the application has to exist, build and start before its model can be generated, and the tool would have to load it into its own process with whatever versions it references.

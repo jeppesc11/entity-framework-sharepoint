@@ -1,4 +1,5 @@
 using System.Collections;
+using System.Collections.Immutable;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Linq.Expressions;
@@ -21,17 +22,27 @@ internal sealed partial class PredicateTranslator
     private readonly LambdaExpression _predicate;
     private readonly ParameterExpression _parameter;
 
-    private PredicateTranslator(EntityModel entity, LambdaExpression predicate)
+    /// <summary>
+    /// The parameters of the conditions around the one that is translated which stand for a value known before the query runs, as <c>w</c> does in
+    /// <c>words.Any(w => ...)</c>, each with its value. The condition itself keeps them, since the errors show it, and a word that somebody searches for may be personal.
+    /// </summary>
+    private readonly ImmutableDictionary<ParameterExpression, ConstantExpression> _values;
+
+    private PredicateTranslator(EntityModel entity, LambdaExpression predicate, ImmutableDictionary<ParameterExpression, ConstantExpression> values)
     {
         _entity = entity;
         _predicate = predicate;
         _parameter = predicate.Parameters[0];
+        _values = values;
     }
 
     /// <summary>The filter that a predicate means; <c>null</c> for one that every item meets.</summary>
-    public static Filter? Translate(EntityModel entity, LambdaExpression predicate)
+    public static Filter? Translate(EntityModel entity, LambdaExpression predicate) =>
+        Translate(entity, predicate, ImmutableDictionary<ParameterExpression, ConstantExpression>.Empty);
+
+    private static Filter? Translate(EntityModel entity, LambdaExpression predicate, ImmutableDictionary<ParameterExpression, ConstantExpression> values)
     {
-        var translator = new PredicateTranslator(entity, predicate);
+        var translator = new PredicateTranslator(entity, predicate, values);
         try
         {
             new MultiLookupFinder(translator).Visit(predicate.Body);
@@ -115,6 +126,7 @@ internal sealed partial class PredicateTranslator
         ?? HoldsAny(call, negate)
         ?? LeadsToOne(call, negate)
         ?? HoldsOneOf(call, negate)
+        ?? OfEachValue(call, negate)
         ?? throw NoEquivalent(call, negate);
 
     /// <summary><c>t.Title.Contains("a")</c> or <c>t.Title.StartsWith("a")</c>; <c>null</c> for any other call.</summary>
@@ -146,6 +158,12 @@ internal sealed partial class PredicateTranslator
 
         if (text is null)
         {
+            // One of several texts: to leave out the condition on it would have Any find every item.
+            if (ParameterFinder.IsIn(argument, known: []))
+            {
+                throw Untranslatable(call, "one of the texts to look for is null; leave it out of the list");
+            }
+
             throw Untranslatable(call,
                 $"the text to look for is null; leave the condition out, as in text == null || {Written(target)}!.{call.Method.Name}(text)");
         }
@@ -204,7 +222,7 @@ internal sealed partial class PredicateTranslator
         }
 
         var ids = FilterColumn.LookupIdsOf(lookup);
-        if (Translate(lookup.Referenced, condition) is not { } onItem)
+        if (Translate(lookup.Referenced, condition, _values) is not { } onItem)
         {
             return new NullFilter(ids, IsNull: negate);
         }
@@ -303,7 +321,7 @@ internal sealed partial class PredicateTranslator
         };
 
     /// <summary>A value known before the query runs, or none for <c>null</c>, which no column holds; <c>null</c> for any other expression.</summary>
-    private static IReadOnlyList<object>? KnownValue(Expression expression)
+    private IReadOnlyList<object>? KnownValue(Expression expression)
     {
         if (!TryEvaluate(expression, out var value))
         {
@@ -318,8 +336,10 @@ internal sealed partial class PredicateTranslator
         KnownCollection(expression) is { } values ? [.. values.OfType<object>().Distinct()] : null;
 
     /// <summary>A collection known before the query runs; <c>null</c> for any other expression.</summary>
+    /// <param name="expression">The expression.</param>
+    /// <param name="isAllFoundByNone">Whether an empty collection finds every item, as it does with <c>All</c>, or none.</param>
     /// <exception cref="NotSupportedException">It is <c>null</c> itself. What is meant by that, only the application knows.</exception>
-    private IEnumerable? KnownCollection(Expression expression)
+    private IEnumerable? KnownCollection(Expression expression, bool isAllFoundByNone = false)
     {
         if (!TryEvaluate(expression, out var collection))
         {
@@ -328,7 +348,9 @@ internal sealed partial class PredicateTranslator
 
         var list = Written(expression);
         return collection is null
-            ? throw Untranslatable(expression, $"the list {list} is null; write {list} == null || ... where that is to find every item, or give an empty list to find none")
+            ? throw Untranslatable(expression,
+                $"the list {list} is null; " +
+                (isAllFoundByNone ? "give an empty list to find every item" : $"write {list} == null || ... where that is to find every item, or give an empty list to find none"))
             : collection as IEnumerable;
     }
 
@@ -387,7 +409,7 @@ internal sealed partial class PredicateTranslator
     /// <c>Contains</c>, <c>Enumerable.Contains</c>, or <c>MemoryExtensions.Contains</c>, which C# 14 binds for arrays. <c>null</c>
     /// for any other call.
     /// </summary>
-    private static (Expression Source, Expression Item)? ContainsIn(MethodCallExpression call)
+    private (Expression Source, Expression Item)? ContainsIn(MethodCallExpression call)
     {
         if (call.Method.Name != nameof(Enumerable.Contains))
         {
@@ -479,7 +501,7 @@ internal sealed partial class PredicateTranslator
         foreach (var part in PartsOf(chain))
         {
             // Where a part fails, C# throws. Here a guard to the right of it may still decide: what o.Title.Contains(text) || text == null asks for is plain.
-            if (failed is not null && ParameterFinder.IsIn(part))
+            if (failed is not null && ReadsItem(part))
             {
                 continue;
             }
@@ -557,7 +579,7 @@ internal sealed partial class PredicateTranslator
     /// A condition that does not depend on the item, such as <c>city == null</c> in <c>city == null || o.City == city</c>: every item meets it, or none
     /// does. <c>null</c> for any other.
     /// </summary>
-    private static Filter? Known(Expression condition, bool negate)
+    private Filter? Known(Expression condition, bool negate)
     {
         if (!TryEvaluate(condition, out var met))
         {
@@ -613,10 +635,10 @@ internal sealed partial class PredicateTranslator
     /// <c>StringValues</c> has an <c>==</c> with a <c>string</c>, or C# converts what is compared to the type. Either may do anything, such as take a value
     /// for <c>null</c>. <c>null</c> for any other comparison.
     /// </summary>
-    private static (Expression Compared, string Reason)? ByRulesOfAType(BinaryExpression comparison)
+    private (Expression Compared, string Reason)? ByRulesOfAType(BinaryExpression comparison)
     {
-        var (compared, value) = ParameterFinder.IsIn(comparison.Left) ? (comparison.Left, comparison.Right) : (comparison.Right, comparison.Left);
-        if (ParameterFinder.IsIn(value))
+        var (compared, value) = ReadsItem(comparison.Left) ? (comparison.Left, comparison.Right) : (comparison.Right, comparison.Left);
+        if (ReadsItem(value))
         {
             return null;
         }
@@ -1020,13 +1042,21 @@ internal sealed partial class PredicateTranslator
         };
     }
 
+    /// <summary>Whether an expression reads the Entity, or an item it leads to, so that its value is not known before the query runs.</summary>
+    private bool ReadsItem(Expression expression) => ParameterFinder.IsIn(expression, _values.Keys);
+
     /// <summary>Evaluates a part of the predicate that does not depend on the Entity, or on an item it leads to, such as a captured variable.</summary>
-    private static bool TryEvaluate(Expression expression, out object? value)
+    private bool TryEvaluate(Expression expression, out object? value)
     {
-        if (ParameterFinder.IsIn(expression))
+        if (ReadsItem(expression))
         {
             value = null;
             return false;
+        }
+
+        if (!_values.IsEmpty)
+        {
+            expression = new ValueFiller(_values).Visit(expression);
         }
 
         // To interpret what runs once takes less time than to compile it, but .NET's interpreter cannot handle a span.
@@ -1065,13 +1095,16 @@ internal sealed partial class PredicateTranslator
     /// <summary>Finds a parameter of a lambda around an expression, whose value only the items tell.</summary>
     private sealed class ParameterFinder : Finder
     {
-        /// <summary>The parameters of the lambdas in the expression itself.</summary>
+        /// <summary>The parameters of the lambdas in the expression itself, and those whose value is known.</summary>
         private readonly HashSet<ParameterExpression> _own = [];
         private bool _found;
 
-        public static bool IsIn(Expression expression)
+        /// <param name="expression">The expression.</param>
+        /// <param name="known">The parameters whose value is known.</param>
+        public static bool IsIn(Expression expression, IEnumerable<ParameterExpression> known)
         {
             var finder = new ParameterFinder();
+            finder._own.UnionWith(known);
             finder.Visit(expression);
             return finder._found;
         }
@@ -1087,6 +1120,12 @@ internal sealed partial class PredicateTranslator
             _found |= !_own.Contains(node);
             return node;
         }
+    }
+
+    /// <summary>Puts the values of the parameters that have one in their place.</summary>
+    private sealed class ValueFiller(ImmutableDictionary<ParameterExpression, ConstantExpression> values) : ExpressionVisitor
+    {
+        protected override Expression VisitParameter(ParameterExpression node) => values.GetValueOrDefault(node) ?? (Expression)node;
     }
 
     /// <summary>Finds a span, which C# 14 makes of an array for <c>Contains</c>, <c>SequenceEqual</c> and any other method that takes one.</summary>
