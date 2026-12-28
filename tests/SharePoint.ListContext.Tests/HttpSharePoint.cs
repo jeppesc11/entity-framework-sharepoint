@@ -94,6 +94,9 @@ internal sealed partial class HttpSharePoint : HttpMessageHandler, IAsyncDisposa
     /// <summary>When set, the response to a batch ends after this many answers, without the line that closes the last: it is cut short on its way.</summary>
     public int? AnswersAtMost { get; set; }
 
+    /// <summary>Which requests of a batch are carried out without an answer. The response is complete all the same, with the line that closes the last answer.</summary>
+    public Func<BatchedRequest, bool> LeavesOut { get; set; } = _ => false;
+
     /// <summary>When set, a batch is answered with this page instead of by SharePoint, as by a proxy that wants the user to sign in.</summary>
     public string? Page { get; set; }
 
@@ -260,6 +263,11 @@ internal sealed partial class HttpSharePoint : HttpMessageHandler, IAsyncDisposa
         foreach (var asked in requests.Take(AnswersAtMost ?? requests.Count))
         {
             var (status, json) = Answer(asked);
+            if (LeavesOut(asked))
+            {
+                continue;
+            }
+
             answers.Append("--batchresponse_1\r\nContent-Type: application/http\r\nContent-Transfer-Encoding: binary\r\n\r\n");
             answers.Append($"HTTP/1.1 {(int)status} {status}\r\nCONTENT-TYPE: application/json;odata=minimalmetadata;streaming=true;charset=utf-8\r\n\r\n{Selected(status, json, Uri.UnescapeDataString(asked.Url))}\r\n");
         }
