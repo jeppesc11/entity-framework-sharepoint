@@ -472,6 +472,7 @@ public sealed partial class DocumentationTests : IDisposable
         ["go before `Take`"] = """await context.Orders.Take(5).Where(o => o.Stage == "Planned").ToListAsync();""",
         ["No `Join`"] = "await Queryable.Skip(context.Orders, 1).AsListQueryable().ToListAsync();",
         ["compares a column as it is"] = """await context.Orders.Where(o => !o.Title!.Contains("a")).ToListAsync();""",
+        ["A date in a filter"] = "await context.Orders.Where(o => o.DueDate < new DateTime(2026, 12, 31)).ToListAsync();",
         ["half an emoji"] = """await context.Orders.Where(o => o.Title == "\ud83d").ToListAsync();""",
         ["the items without a related one"] = "await context.Orders.Where(o => o.Product == null).ToListAsync();",
         ["One `Select`"] = "await context.Orders.Select(o => new { o.Title }).Select(o => o.Title).ToListAsync();",
@@ -482,7 +483,7 @@ public sealed partial class DocumentationTests : IDisposable
     };
 
     /// <summary>What <c>LookupColumnThresholdTests</c>, <c>OwnValueTypeTests</c> and <c>ReverseWalkTests</c> hold.</summary>
-    private static readonly IReadOnlyList<string> LimitsPastTheModel = ["looks up 12 columns", "Of a hyperlink", "across one relationship"];
+    private static readonly IReadOnlyList<string> LimitsPastTheModel = ["looks up 12 columns", "a hyperlink", "across one relationship"];
 
     [Fact]
     public async Task What_the_guide_says_is_refused_is_and_each_limit_is_said_to_be_SharePoints_or_the_librarys()
