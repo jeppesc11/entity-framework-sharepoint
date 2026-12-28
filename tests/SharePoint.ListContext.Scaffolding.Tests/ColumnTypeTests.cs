@@ -236,6 +236,54 @@ public sealed class ColumnTypeTests
         Assert.True(await SavesAsync(orders, code, readOnly: ["Customer", "Topics"]));
     }
 
+    /// <summary>Only its forms make SharePoint refuse an item without a required column, so the library does, unless the column has a default value.</summary>
+    [Theory]
+    [InlineData(
+        "TaxonomyFieldTypeMulti",
+        "To update one whole, mark each as only read with HasReadOnlyColumn(e => e.Value). " +
+        "Value is required, so none can be added then either, unless it has a default value: make new items with PnP.Core.")]
+    [InlineData(
+        "Lookup",
+        "To update one whole, mark each as only read with HasReadOnlyColumn(e => e.Value), or scaffold the List Value points at too. " +
+        "Value is required, so none can be added then either, unless it has a default value: scaffold the List it points at instead.")]
+    [InlineData(
+        "User",
+        "Mark it as only read with HasReadOnlyColumn(e => e.Value), or ValidateModelAsync fails. The column is required, so items can then only be added through the model if it has a default value.")]
+    public async Task The_warning_says_that_doing_what_it_says_does_not_make_an_item_with_a_required_column_one_to_add(string columnType, string advice)
+    {
+        var customers = Selected.List("CustomerSite", "Lists/Customers", [new("Title", "Title", "Text")], Guid.NewGuid());
+        ColumnSchema value = new("Value", "Value", columnType) { Required = true, LookupList = columnType == "Lookup" ? customers.Schema.Id : null };
+        var orders = Orders([value, .. columnType == "User" ? [new ColumnSchema("ValueId", "Value no.", "Number")] : Array.Empty<ColumnSchema>()]) with
+        {
+            SiteLists = [new SiteList(customers.Schema.Id, customers.Schema.Url)],
+        };
+
+        var code = CodeGenerator.Generate([orders], Options);
+
+        Assert.EndsWith(advice, code.Warnings[0]);
+        Assert.False(await SavesAsync(orders, code, hasDefaults: false, readOnly: "Value"));
+        Assert.True(await SavesAsync(orders, code, hasDefaults: true, readOnly: "Value"));
+        if (columnType == "Lookup")
+        {
+            Assert.Empty(CodeGenerator.Generate([orders, customers], Options).Warnings);
+        }
+    }
+
+    /// <summary>Scaffolding the List of a lookup is no way out for the other column.</summary>
+    [Fact]
+    public void The_warning_about_several_required_columns_gives_the_way_out_that_works_for_all()
+    {
+        var customers = new SiteList(Guid.NewGuid(), "Lists/Customers");
+        var orders = Orders(
+            new ColumnSchema("Customer", "Customer", "Lookup") { LookupList = customers.Id, Required = true },
+            new ColumnSchema("Topics", "Topics", "TaxonomyFieldTypeMulti") { Required = true },
+            new ColumnSchema("Tags", "Tags", "TaxonomyFieldTypeMulti"));
+
+        Assert.EndsWith(
+            " Customer and Topics are required, so none can be added then either, unless they have default values: make new items with PnP.Core.",
+            CodeGenerator.Generate([orders with { SiteLists = [customers] }], Options).Warnings[0]);
+    }
+
     [Fact]
     public async Task System_columns_are_part_of_the_model_when_asked_for_and_the_Entity_is_still_saved_whole()
     {
@@ -264,11 +312,19 @@ public sealed class ColumnTypeTests
     /// </summary>
     /// <param name="orders">The List the model is generated from.</param>
     /// <param name="code">The generated code.</param>
+    /// <param name="hasDefaults">Whether every column has a default value.</param>
     /// <param name="readOnly">Properties the developer marks as only read.</param>
-    private static async Task<bool> SavesAsync(SelectedList orders, ScaffoldedCode code, params string[] readOnly)
+    private static async Task<bool> SavesAsync(SelectedList orders, ScaffoldedCode code, bool hasDefaults = false, params string[] readOnly)
     {
         var gateway = new FakeSharePointGateway();
-        gateway.AddList(Site, orders.Schema);
+        var list = gateway.AddList(Site, orders.Schema);
+        if (hasDefaults)
+        {
+            var columns = list.Columns.Select(c => c with { DefaultValue = "1" }).ToList();
+            list.Columns.Clear();
+            list.Columns.AddRange(columns);
+        }
+
         var assembly = GeneratedAssembly.Compile(code.Files, $$"""
             using System.Threading.Tasks;
             using Contoso.Portal;
@@ -302,7 +358,7 @@ public sealed class ColumnTypeTests
             Assert.Equal(2, await assembly.RunAsync(context));
             return true;
         }
-        catch (InvalidOperationException refused) when (refused.Message.Contains("does not write"))
+        catch (InvalidOperationException refused) when (refused.Message.Contains("does not write") || refused.Message.Contains("the model marks it read-only"))
         {
             Assert.Empty(gateway.WriteBatches);
             return false;

@@ -130,10 +130,23 @@ internal static class CodeGenerator
         }
 
         var lookups = notWritten.Where(p => ListOf(entity.List, p.Column) is { IsDocumentLibrary: false }).Select(p => p.Name).ToList();
+        var required = notWritten.Where(p => p.Column.Required).Select(p => p.Name).ToList();
         return $"Entity {entity.Name} (List {entity.List.Schema.Url} in Site Role {entity.List.SiteRole}) cannot be added, nor updated without naming the properties to write, " +
             $"since the library does not write {Joined(notWritten.Select(p => $"{p.Name} ({ColumnTypes.NotWritten(p.Column)})"))}. " +
-            $"To do either, mark each as only read with {Joined(notWritten.Select(p => $"HasReadOnlyColumn(e => e.{p.Name})"))}" +
-            (lookups.Count == 0 ? "." : $", or scaffold the {(lookups.Count == 1 ? "List" : "Lists")} {Joined(lookups)} {(lookups.Count == 1 ? "points" : "point")} at too.");
+            $"To {(required.Count == 0 ? "do either" : "update one whole")}, mark each as only read with {Joined(notWritten.Select(p => $"HasReadOnlyColumn(e => e.{p.Name})"))}" +
+            (lookups.Count == 0 ? "." : $", or scaffold the {(lookups.Count == 1 ? "List" : "Lists")} {Joined(lookups)} {(lookups.Count == 1 ? "points" : "point")} at too.") +
+            (required.Count == 0 ? "" : $" {StillNotAdded(required, areLookups: required.All(lookups.Contains))}");
+    }
+
+    /// <summary>
+    /// What the warning about an Entity says of its required columns: the library adds no item that leaves one empty, as it does with one that is only read, unless SharePoint fills
+    /// in a default value. Whether the column has one is not read.
+    /// </summary>
+    private static string StillNotAdded(List<string> required, bool areLookups)
+    {
+        var isOne = required.Count == 1;
+        return $"{Joined(required)} {(isOne ? "is" : "are")} required, so none can be added then either, unless {(isOne ? "it has a default value" : "they have default values")}: " +
+            (areLookups ? $"scaffold the {(isOne ? "List it points" : "Lists they point")} at instead." : "make new items with PnP.Core.");
     }
 
     /// <summary>
@@ -166,7 +179,8 @@ internal static class CodeGenerator
     {
         var (written, column) = (property.Ids?.Name ?? property.Name, property.Column.InternalName);
         return $"{entity.Name}.{written} cannot be written: SharePoint calls the id of column '{column}' '{column}Id', and the List has another column of that " +
-            $"name, which it would write instead. Mark it as only read with HasReadOnlyColumn(e => e.{written}), or ValidateModelAsync fails.";
+            $"name, which it would write instead. Mark it as only read with HasReadOnlyColumn(e => e.{written}), or ValidateModelAsync fails." +
+            (property.Column.Required ? " The column is required, so items can then only be added through the model if it has a default value." : "");
     }
 
     /// <summary>The List a lookup column points at, if it is on the column's own Site: SharePoint also takes one that is not.</summary>
