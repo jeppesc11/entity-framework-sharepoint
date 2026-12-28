@@ -50,16 +50,16 @@ internal static partial class Names
     public static IReadOnlyList<string> Entities(IReadOnlyList<SelectedList> lists, ScaffoldOptions options, EarlierNames earlier, List<string> warnings)
     {
         var wanted = lists.Select(WantedBy).ToList();
-        var reserved = earlier.Elsewhere
-            .Select(e => new TakenName(e.Name, $"the Entity of {Of(e)} in {e.ContextName}"))
-            .Concat(earlier.DevelopersTypes[options.Namespace])
-            .ToList();
+        var developers = earlier.DevelopersTypes[options.Namespace].ToList();
+        var reserved = earlier.Elsewhere.Select(e => new TakenName(e.Name, $"the Entity of {Of(e)} in {e.ContextName}")).Concat(developers).ToList();
         if (wanted.Exists(n => n.Wanted == Key))
         {
             reserved.Add(new TakenName(Key, "a property every Entity has"));
         }
 
-        var given = UniqueNames.Of(wanted, TakenFromEntities(options), reserved, earlier.Entities.Select(e => new TakenName(e.Name, Of(e))));
+        // A class that is called like a type of the developer's already was there before that, and keeps its name. Any other cannot be, not even if the command asks for it.
+        var taken = developers.Where(type => !earlier.Entities.Any(e => e.Name.Equals(type.Name, StringComparison.OrdinalIgnoreCase)));
+        var given = UniqueNames.Of(wanted, [.. TakenFromEntities(options), .. taken], reserved, earlier.Entities.Select(e => new TakenName(e.Name, Of(e))));
         warnings.AddRange(WarningsOf(wanted, given, ""));
         return given.Select(n => n.Name).ToList();
 

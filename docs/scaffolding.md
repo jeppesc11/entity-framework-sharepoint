@@ -319,7 +319,8 @@ folder of the manifest.
   properties stay on their columns.
 - **What your own part of a class has, no new property is called.** With a `Total` of yours in `Order.Own.cs`, the property of a new column `Total` is `Total2`, with a warning. The
   tool only sees the files in the folder that it writes to, so keep yours there.
-- **Nor is a new class called what a type of yours is**, in the same namespace. With an `enum Regions` of yours, the class of a new List `Regions` is `Regions2`, with a warning.
+- **Nor is a new class called what a type of yours is**, in the same namespace. With an `enum Regions` of yours, the class of a new List `Regions` is `Regions2`, with a warning, also
+  if the command asks for `Regions`.
 - When two of you scaffold on branches of their own, git may leave a conflict in the generated files. Take one side of all of them whole, and scaffold again. The tool refuses files
   that have a conflict in them.
 - When a List or a column is gone, a new one can get its name. **Read the warning that says so**: code using the name may still compile, but now reads something else.
