@@ -292,6 +292,31 @@ public sealed class GuardedFilterTests
         await FoundAsCSharpDoesAsync(filter(new Notes()));
     }
 
+    private sealed class Search
+    {
+        public string? Title { get; set; }
+    }
+
+    /// <summary>Of a query that is put together step by step, as of one with <c>&amp;&amp;</c>.</summary>
+    [Fact]
+    public async Task What_one_Where_decides_counts_for_the_next()
+    {
+        var (gateway, _, _) = Accounts.Fake();
+        await using var context = Accounts.Context(gateway);
+        int[] none = [];
+        Search? form = null;
+        var nothing = context.Orders.Where(o => none.Contains(o.Id));
+
+        Assert.Empty(await context.Orders.Where(o => form != null).Where(o => o.Title == form!.Title).ToListAsync());
+        Assert.Empty(await context.Orders.Where(o => form != null).OrderBy(o => o.Title).Where(o => o.Title == form!.Title).ToListAsync());
+        await Assert.ThrowsAsync<NullReferenceException>(() => context.Orders.Where(o => form == null).Where(o => o.Title == form!.Title).ToListAsync());
+
+        // Neither looks for the accounts first, whichever comes first. With an Or to a column of the order, that is refused.
+        Assert.Single((await nothing.Where(o => o.Account!.Tier == AccountTier.Gold).ToQueryPlanAsync()).Steps);
+        Assert.Single((await context.Orders.Where(o => o.Account!.Tier == AccountTier.Gold).Where(o => none.Contains(o.Id)).ToQueryPlanAsync()).Steps);
+        Assert.Single((await nothing.Where(o => o.Account!.Tier == AccountTier.Gold || o.Title == "a").ToQueryPlanAsync()).Steps);
+    }
+
     private static Expression<Func<Colleague, bool>> Not(Expression<Func<Colleague, bool>> filter) =>
         Expression.Lambda<Func<Colleague, bool>>(Expression.Not(filter.Body), filter.Parameters);
 

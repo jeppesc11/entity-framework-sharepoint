@@ -53,23 +53,96 @@ public sealed class WrongCommandTests : IDisposable
         AssertRefusedAtOnce("'Order' is asked for as the Entity of 2 Lists: Sales:Lists/Orders, Sales:Lists/Customers. Give each its own name.");
     }
 
-    /// <summary>
-    /// Giving each its own name would be no way out, and the class has one file, not two that are in each other's way. Which options name one List is told when it is
-    /// found, as it is of those with different names.
-    /// </summary>
+    /// <summary>One of them without a name is enough: the class would get one or the other.</summary>
     [Theory]
-    [InlineData("lists/orders=Order")]
-    [InlineData("Lists/%4Frders=Order")]
-    [InlineData("lists/orders=ORDER")]
-    [InlineData("lists/orders=Purchase")]
-    public async Task Two_options_that_name_one_List_are_not_taken_for_two_Lists(string again)
+    [InlineData("Lists/Orders", "Lists/Orders=Order")]
+    [InlineData("Lists/Orders=Order", "lists/orders=Order")]
+    [InlineData("Lists/Orders=Order", "Lists/%4Frders=Order")]
+    [InlineData("Lists/Orders=Order", "Sales:/lists/orders=ORDER")]
+    [InlineData("Lists/Orders=Order", "lists/orders=Purchase")]
+    public async Task Two_options_that_name_one_List_are_refused_before_anybody_signs_in(string one, string other)
     {
-        Assert.Equal(0, await RunAsync("--site", Sales, "--list", "Lists/Orders=Order"));
+        Assert.Equal(1, await RunAsync("--site", Sales, "--list", one, "--list", other));
 
-        Assert.Equal(1, await RunAsync("--site", Sales, "--list", "Lists/Orders=Order", "--list", again, "--force"));
+        AssertRefusedAtOnce($"--list {one} and --list {other} name the same List. Give one of them.");
+    }
 
-        Assert.EndsWith(
-            $"error: List Lists/Orders on Site https://contoso.sharepoint.com/sites/sales-denmark is named by more than one --list.{Environment.NewLine}", _error.ToString());
+    /// <summary>Two warnings can give the same advice, and every Site has a List of its own at an address.</summary>
+    [Fact]
+    public async Task The_same_option_twice_and_the_same_URL_on_two_Sites_are_no_List_that_is_named_twice()
+    {
+        Assert.Equal(0, await RunAsync("--site", Sales, "--list", "Lists/Orders=Order", "--list", "Lists/Orders=Order"));
+        Assert.Equal(0, await RunAsync("--site", Sales, "--site", Hub, "--context", "BothContext", "--list", "Sales:Lists/Customers=Customer", "--list", "Hub:Lists/Customers=Client"));
+    }
+
+    [Theory]
+    [InlineData("Sales=https://contoso.sharepoint.com/sites/sales/SitePages/Home.aspx")]
+    [InlineData("Sales=https://contoso.sharepoint.com/sites/sales/_layouts/15/viewlsts.ASPX?view=14")]
+    [InlineData("Sales=https://contoso.sharepoint.com/sites/sales?web=1")]
+    [InlineData("Sales=https://contoso.sharepoint.com/sites/sales#top")]
+    public async Task The_address_of_a_page_is_refused_as_a_Site_before_anybody_signs_in(string site)
+    {
+        Assert.Equal(1, await RunAsync("--site", site));
+
+        AssertRefusedAtOnce($"--site {site} is the address of a page. Give that of its Site, up to its name, e.g. Sales=https://contoso.sharepoint.com/sites/customer-1.");
+    }
+
+    /// <summary>Between quotes too, a shell reads these as its own, and the options that the tool prints have the Site Role in them.</summary>
+    [Theory]
+    [InlineData("US$")]
+    [InlineData("`Sales")]
+    [InlineData("\"Sales\"")]
+    [InlineData("Sales!")]
+    [InlineData("“Sales”")]
+    public async Task A_Site_Role_that_no_shell_takes_in_quotes_is_refused(string siteRole)
+    {
+        const string url = "https://contoso.sharepoint.com/sites/sales";
+
+        Assert.Equal(1, await RunAsync("--site", $"{siteRole}={url}"));
+
+        AssertRefusedAtOnce(
+            $"--site {siteRole}={url} has a Site Role that cannot be written in a --list, since a shell reads $, `, ! and double quotes as its own. Call the Site something else.");
+    }
+
+    /// <summary>What a shell reads as its own only outside of quotes is put between them.</summary>
+    [Theory]
+    [InlineData("R&D")]
+    [InlineData("Sales (old); 'x'")]
+    public async Task What_to_write_instead_is_in_quotes_if_a_shell_reads_the_Site_Role_as_its_own(string siteRole)
+    {
+        Assert.Equal(1, await RunAsync(
+            "--site", $"{siteRole}=https://contoso.sharepoint.com/sites/sales", "--site", Hub, "--list", "https://contoso.sharepoint.com/sites/sales/Lists/Orders/AllItems.aspx=Order"));
+
+        Assert.EndsWith($" Write --list \"{siteRole}:Lists/Orders=Order\" instead.{Environment.NewLine}", _error.ToString());
+    }
+
+    /// <summary>The folder need not exist, but it must be possible to make it.</summary>
+    [Theory]
+    [InlineData("")]
+    [InlineData("Model")]
+    [InlineData("Model/Sales")]
+    public async Task A_file_where_the_folder_should_be_is_refused_before_anybody_signs_in(string below)
+    {
+        await File.WriteAllTextAsync(PathOf("notes"), "Mine");
+
+        Assert.Equal(1, await RunAsync("--site", Sales, "--output", Path.Combine(PathOf("notes"), below)));
+
+        AssertRefusedAtOnce($"Nothing was written, since {PathOf("notes")} is a file. Give a folder with --output.");
+    }
+
+    [Fact]
+    public async Task A_drive_that_is_not_there_is_refused_before_anybody_signs_in()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var free = Enumerable.Range('D', 'Z' - 'D' + 1).Select(letter => $"{(char)letter}:\\").First(drive => !Directory.Exists(drive));
+
+        Assert.Equal(1, await RunAsync("--site", Sales, "--output", $"{free}Model"));
+
+        AssertRefusedAtOnce($"Nothing was written, since there is no {free}. Give a folder with --output.");
     }
 
     [Theory]
@@ -314,7 +387,7 @@ public sealed class WrongCommandTests : IDisposable
         _error.GetStringBuilder().Clear();
         _signedIn = false;
         return ScaffoldCommand.RunAsync(
-            ["scaffold", .. arguments, "--output", _folder, .. arguments.Contains("--namespace") ? Array.Empty<string>() : ["--namespace", "Contoso.Sales"]],
+            ["scaffold", .. arguments, .. arguments.Contains("--output") ? Array.Empty<string>() : ["--output", _folder], .. arguments.Contains("--namespace") ? Array.Empty<string>() : ["--namespace", "Contoso.Sales"]],
             _output,
             _error,
             variable => variable == Guides.ClientIdVariable ? "app" : null,

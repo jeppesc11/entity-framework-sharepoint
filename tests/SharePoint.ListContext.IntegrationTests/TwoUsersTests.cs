@@ -155,7 +155,7 @@ public sealed class TwoUsersTests(CrossSites sites, ITestOutputHelper output) : 
         builder.Logging.ClearProviders().AddProvider(new TestOutputLoggerProvider(output)).SetMinimumLevel(LogLevel.Warning);
         builder.Services.AddHttpContextAccessor();
         builder.Services.AddPnPCore(options => options.DisableTelemetry = true);
-        builder.Services.AddListContext<ItSignedNotesContext>(factoryLifetime, configure: options => options.BindSiteRole("Hub", sites.Hub));
+        builder.Services.AddListContext<ItSignedNotesContext>(options => options.BindSiteRole("Hub", sites.Hub), factoryLifetime);
         signInUsers(builder.Services);
         await using var application = builder.Build();
         application.MapPost("/notes", SaveAndReadAsync);

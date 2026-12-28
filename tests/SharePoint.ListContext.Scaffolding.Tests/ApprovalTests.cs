@@ -107,14 +107,62 @@ public sealed class ApprovalTests
         var own = new ColumnSchema("ModerationStatus", "Moderation status", "Text");
         var before = CodeGenerator.Generate([Orders(requiresApproval: false, Status, own)], Options);
 
-        var after = CodeGenerator.Generate([Orders(requiresApproval: true, Status, own)], Options, EarlierNames.In(before.Files, Options.ContextName));
-        var again = CodeGenerator.Generate([Orders(requiresApproval: true, Status, own)], Options, EarlierNames.In(after.Files, Options.ContextName));
+        var after = CodeGenerator.Generate([Orders(requiresApproval: true, Status, own)], Options, before.Files);
+        var again = CodeGenerator.Generate([Orders(requiresApproval: true, Status, own)], Options, after.Files);
 
         Assert.Contains("public string? ModerationStatus { get; set; }", after.Files[0].Content);
         Assert.Contains("public int? ModerationStatus2 { get; set; }", after.Files[0].Content);
         Assert.Contains(after.Warnings, warning => warning.EndsWith("filter with Where(e => e.ModerationStatus2 == 0).", StringComparison.Ordinal));
         Assert.Equal(after.Files, again.Files);
         GeneratedAssembly.Compile(after.Files);
+    }
+
+    /// <summary>Before the tool generated one, a developer who needed the status wrote the property and its mapping.</summary>
+    [Fact]
+    public async Task The_status_that_a_developer_mapped_goes_on_beside_the_generated_one()
+    {
+        var orders = Orders(requiresApproval: true, Title, Status);
+        const string own = """
+            using SharePoint.Lists;
+
+            namespace Contoso.Portal;
+
+            public partial class Order
+            {
+                /// <summary>Mine.</summary>
+                public int? ModerationStatus { get; set; }
+            }
+
+            public partial class PortalContext
+            {
+                partial void OnModelCreatingPartial(ListModelBuilder model) =>
+                    model.Entity<Order>().HasColumnName(e => e.ModerationStatus, "_ModerationStatus").HasReadOnlyColumn(e => e.ModerationStatus);
+            }
+            """;
+        var gateway = new FakeSharePointGateway();
+        gateway.AddList(Site, orders.Schema).Rows.Add(
+            new SharePointRow(1, new Dictionary<string, object?> { ["Title"] = "Chairs", ["_ModerationStatus"] = 0, ["owshiddenversion"] = 1 }));
+
+        var code = CodeGenerator.Generate([orders], Options, [new ScaffoldedFile("Order.Own.cs", own)]);
+
+        var assembly = GeneratedAssembly.Compile(code.Files, own, """
+            using System.Threading.Tasks;
+            using Contoso.Portal;
+            using SharePoint.Lists;
+
+            internal static class Program
+            {
+                public static async Task<object> RunAsync(PortalContext context)
+                {
+                    Order order = await context.Orders.Where(e => e.ModerationStatus == 0 && e.ModerationStatus2 == 0).SingleAsync();
+                    context.Orders.Update(order);
+                    await context.SaveChangesAsync();
+                    return (order.ModerationStatus, order.ModerationStatus2);
+                }
+            }
+            """);
+        await using var context = assembly.CreateContext("Contoso.Portal.PortalContext", new ListContextOptions().UseGateway(gateway));
+        Assert.Equal(((int?)0, (int?)0), await assembly.RunAsync(context));
     }
 
     private static SelectedList Orders(bool requiresApproval, params ColumnSchema[] columns)

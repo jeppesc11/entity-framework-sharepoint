@@ -384,7 +384,7 @@ public sealed class ScaffoldCommandTests : IDisposable
     {
         _reader.Sites["kunde æ"] = _reader.Sites["hub"] = [new SiteList(Guid.NewGuid(), "Lists/Clients")];
 
-        Assert.Equal(0, await RunAsync([.. Arguments(), "--no-onconfiguring", "--site", HubSite, "--site", "Kunde \"A\"=https://contoso.sharepoint.com/sites/kunde æ"]));
+        Assert.Equal(0, await RunAsync([.. Arguments(), "--no-onconfiguring", "--site", HubSite, "--site", "Kunde \\A=https://contoso.sharepoint.com/sites/kunde æ"]));
 
         var printed = _output.ToString();
         var json = printed[printed.IndexOf("\"PortalContext\": {", StringComparison.Ordinal)..(printed.LastIndexOf('}') + 1)];
@@ -393,7 +393,7 @@ public sealed class ScaffoldCommandTests : IDisposable
             [
                 ("CustomerSite", "https://contoso.sharepoint.com/sites/customer-1"),
                 ("Hub", "https://contoso.sharepoint.com/sites/hub"),
-                ("Kunde \"A\"", "https://contoso.sharepoint.com/sites/kunde%20%C3%A6"),
+                ("Kunde \\A", "https://contoso.sharepoint.com/sites/kunde%20%C3%A6"),
             ],
             section.RootElement.GetProperty("PortalContext").GetProperty("SiteRoles").EnumerateObject().Select(r => (r.Name, r.Value.GetString()!)));
         Assert.Contains("AddListContext<PortalContext>(configuration.GetSection(\"PortalContext\"))", printed);
@@ -426,7 +426,6 @@ public sealed class ScaffoldCommandTests : IDisposable
                 .. Arguments(),
                 "--list", "CustomerSite:Shared Documents",
                 "--list", "CustomerSite:Lists/Missing",
-                "--list", "CustomerSite:lists/orders=Again",
                 "--site", "Gone=https://contoso.sharepoint.com/sites/gone",
                 "--site", "Empty=https://contoso.sharepoint.com/sites/empty",
             ]);
@@ -436,7 +435,6 @@ public sealed class ScaffoldCommandTests : IDisposable
             [
                 "error: List Shared Documents on Site https://contoso.sharepoint.com/sites/customer-1 is a document library, which cannot be scaffolded.",
                 "error: List Lists/Missing on Site https://contoso.sharepoint.com/sites/customer-1 was not found, or you have no access to it.",
-                "error: List Lists/Orders on Site https://contoso.sharepoint.com/sites/customer-1 is named by more than one --list.",
                 "error: Site https://contoso.sharepoint.com/sites/gone was not found.",
                 "error: Site https://contoso.sharepoint.com/sites/empty has no List to scaffold.",
             ],

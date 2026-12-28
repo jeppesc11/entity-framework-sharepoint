@@ -121,17 +121,18 @@ internal sealed class ColumnReader(EntityModel entity, Uri site, SiteTimeZone? z
     {
         try
         {
-            if (value is not (double or float or decimal) || !PropertyTypes.IsWholeNumber(targetType))
+            var isWhole = PropertyTypes.IsWholeNumber(targetType);
+            if (value is not (double or float or decimal) || !(isWhole || targetType == typeof(decimal)))
             {
                 return Convert.ChangeType(value, targetType, CultureInfo.InvariantCulture);
             }
 
-            // As a decimal, a double has the digits that SharePoint keeps and shows (NumberColumns.Digits). The number that it holds itself is another one past 2^53:
-            // 370734000012345984 for 370734000012346000, which a filter would not find, and no save would take back.
-            var number = Convert.ToDecimal(value, CultureInfo.InvariantCulture);
+            // The number that a double holds itself is another one than SharePoint shows, which a filter would not find: 1234.5599999999999454303178936 for 1234.56. Past 2^53 that is
+            // so of whole numbers too, 370734000012345984 for 370734000012346000, and no save would take that back.
+            var number = value as decimal? ?? NumberColumns.DecimalOf(Convert.ToDouble(value, CultureInfo.InvariantCulture));
 
             // Convert rounds a fractional number into an integral type; losing the fraction silently is never right.
-            return number % 1 != 0
+            return isWhole && number % 1 != 0
                 ? throw Unfit(" It has a fraction, which would be lost.")
                 : Convert.ChangeType(number, targetType, CultureInfo.InvariantCulture);
         }

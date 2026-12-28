@@ -13,12 +13,13 @@ Most of it is as you know it. This is what is not:
 | Saving an order together with its new customer | Save the customer first, then set `CustomerId`: only the id is saved, never `Customer` |
 | `customer.Orders` | Relationships go one way: `context.Orders.Where(o => o.CustomerId == customer.Id)` |
 | `OnDelete` | [A setting of the lookup column](saving.md#when-a-customer-is-removed), which the library neither reads nor changes. Without it, the orders stay when their customer is removed, and keep its id |
-| `Join` | `Include`, `ThenInclude`, or a related column in a `Where` or `Select`: those are joins |
+| `Join`, `LeftJoin`, `RightJoin`, `GroupJoin` | `Include`, `ThenInclude`, or a related column in a `Where` or `Select`: those are joins |
 | Many-to-many, as `shipment.Orders` | [A lookup with several values](querying.md#lookups-with-several-values). From the other side: `context.Shipments.Where(s => s.OrdersIds!.Contains(order.Id))` |
 | `Include(s => s.Orders!.Where(...))` | `Include` them all, or filter them in a `Select`, as in `new { s.Title, Planned = s.Orders!.Where(o => o.Stage == "Planned").ToList() }` |
 | `AsSplitQuery`, `AsSingleQuery` | Nothing to choose: SharePoint joins what it can, the rest is fetched separately, and [the log says](querying.md#seeing-what-is-sent) which it was |
-| `string.IsNullOrEmpty(o.Title)`, `IsNullOrWhiteSpace` | `o.Title == null`, or `o.Title != null` for `!`: that asks whether the column is empty |
+| `string.IsNullOrWhiteSpace(o.Title)` | `string.IsNullOrEmpty(o.Title)`: CAML has nothing for a text of spaces alone |
 | `StringComparison`, `ToLower` | Leave them out of a filter: SharePoint [ignores case](querying.md#filters) |
+| A query inside a filter, as in `Where(o => active.Contains(o.CustomerId!.Value))` | Filter by the relationship, as in `o.Customer!.Status == "Active"`. Or run the other query first, with `ToListAsync`, and use `ids.Contains(o.CustomerId!.Value)` |
 | More than one `Select` | One, which makes everything that you need: it runs in memory, so it can call any method |
 | `OrderBy` on a related column | Order in memory, after `ToListAsync` |
 | `GroupBy`, `Count`, `Sum`, `Max`, `Distinct` | The compiler stops you, and says what to write instead. Read the columns you need, and [do it in memory](querying.md#instead-of-the-linq-methods-join-groupby-count-and-skip) |

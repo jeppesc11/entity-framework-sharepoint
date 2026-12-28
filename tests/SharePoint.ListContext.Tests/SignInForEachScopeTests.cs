@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -289,6 +290,35 @@ public sealed class SignInForEachScopeTests : IAsyncDisposable
         Assert.Contains("circular dependency", error.Message);
     }
 
+    /// <summary>That each compiles is the test too: an overload can make a call to another ambiguous. The last ones have the order of Entity Framework's <c>AddDbContextFactory</c>.</summary>
+    [Fact]
+    public void The_factory_has_the_lifetime_that_it_is_registered_with_in_whatever_way_and_is_a_singleton_without()
+    {
+        var configuration = new ConfigurationBuilder().Build();
+        static void Bind(ListContextOptions options) => options.BindSiteRole("CustomerSite", HttpSharePoint.Site);
+
+        AssertLifetime(ServiceLifetime.Singleton, services => services.AddListContext<NotesContext>());
+        AssertLifetime(ServiceLifetime.Singleton, services => services.AddListContext<NotesContext>(options => Bind(options)));
+        AssertLifetime(ServiceLifetime.Singleton, services => services.AddListContext<NotesContext>(configure: null));
+        AssertLifetime(ServiceLifetime.Singleton, services => services.AddListContext<NotesContext>(configuration));
+        AssertLifetime(ServiceLifetime.Singleton, services => services.AddListContext<NotesContext>(configuration, options => Bind(options)));
+        AssertLifetime(ServiceLifetime.Scoped, services => services.AddListContext<NotesContext>(ServiceLifetime.Scoped));
+        AssertLifetime(ServiceLifetime.Scoped, services => services.AddListContext<NotesContext>(factoryLifetime: ServiceLifetime.Scoped));
+        AssertLifetime(ServiceLifetime.Scoped, services => services.AddListContext<NotesContext>(ServiceLifetime.Scoped, configuration));
+        AssertLifetime(ServiceLifetime.Scoped, services => services.AddListContext<NotesContext>(ServiceLifetime.Scoped, configuration, options => Bind(options)));
+        AssertLifetime(ServiceLifetime.Scoped, services => services.AddListContext<NotesContext>(ServiceLifetime.Scoped, configure: options => Bind(options)));
+        AssertLifetime(ServiceLifetime.Scoped, services => services.AddListContext<NotesContext>(options => Bind(options), ServiceLifetime.Scoped));
+        AssertLifetime(ServiceLifetime.Scoped, services => services.AddListContext<NotesContext>(configure: options => Bind(options), factoryLifetime: ServiceLifetime.Scoped));
+        AssertLifetime(ServiceLifetime.Scoped, services => services.AddListContext<NotesContext>(null, ServiceLifetime.Scoped));
+
+        static void AssertLifetime(ServiceLifetime expected, Action<IServiceCollection> register)
+        {
+            var services = new ServiceCollection();
+            register(services);
+            Assert.Equal(expected, Assert.Single(services, service => service.ServiceType == typeof(IListContextFactory<NotesContext>)).Lifetime);
+        }
+    }
+
     private static void AssertSaysWhatToDo(InvalidOperationException error, Registered registered)
     {
         var ofScope = registered switch
@@ -299,6 +329,7 @@ public sealed class SignInForEachScopeTests : IAsyncDisposable
         };
         Assert.Contains($"'NotesContext' would sign in as whoever used the application first, whoever uses it now. {ofScope} is registered for each scope", error.Message);
         Assert.Contains("AddListContext<NotesContext>(factoryLifetime: ServiceLifetime.Scoped)", error.Message);
+        Assert.Contains("AddListContext<NotesContext>(options => ..., ServiceLifetime.Scoped)", error.Message);
     }
 
     /// <summary>Two users, one of whom comes twice, each in scopes of their own.</summary>
@@ -335,7 +366,7 @@ public sealed class SignInForEachScopeTests : IAsyncDisposable
         var sharePoint = ReusedConnectionTests.Serving(HttpSharePoint.ForListContexts(
             services =>
             {
-                services.AddListContext<NotesContext>(factoryLifetime, configure: options => options.BindSiteRole("CustomerSite", HttpSharePoint.Site));
+                services.AddListContext<NotesContext>(options => options.BindSiteRole("CustomerSite", HttpSharePoint.Site), factoryLifetime);
                 register(services);
             },
             isDevelopment));

@@ -225,6 +225,8 @@ service. No connection is then handed on to anybody else, which costs two more r
 builder.Services.AddListContext<SalesContext>(factoryLifetime: ServiceLifetime.Scoped);
 ```
 
+If you bind its Sites in code, that comes first, as in Entity Framework Core's `AddDbContextFactory`: `AddListContext<SalesContext>(options => ..., ServiceLifetime.Scoped)`.
+
 ## Several tenants
 
 If each of your customers has a tenant of its own, one application can still serve them all. PnP.Core has one default provider, and gives it the address with every request. So let that

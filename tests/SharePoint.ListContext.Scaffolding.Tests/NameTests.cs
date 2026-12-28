@@ -206,6 +206,7 @@ public sealed class NameTests
     [InlineData("PortalContext", "PortalContext2", "PortalContext2")]
     [InlineData("ListSet", "ListSet2", "ListSet")]
     [InlineData("DateTime", "DateTime2", "DateTime")]
+    [InlineData("DateOnly", "DateOnly2", "DateOnly")]
     [InlineData("HyperlinkValue", "HyperlinkValue2", "HyperlinkValue")]
     [InlineData("TermValue", "TermValue2", "TermValue")]
     [InlineData("LookupItemValue", "LookupItemValue2", "LookupItemValue")]

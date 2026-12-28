@@ -4,8 +4,9 @@ using System.Reflection;
 namespace SharePoint.Lists.Modeling;
 
 /// <summary>
-/// Gives the properties of an Entity what a query has read. A class may keep an id and its navigation in step in their setters, so that setting the one writes or
-/// empties the other. A property that holds the value already is therefore left alone: setting it again would only take away what the query has read into the other.
+/// Gives a property of an Entity what a query has read, where the Entity may have been given the same before, or what goes with it. A class may keep an id and its navigation in
+/// step in their setters, so that setting the one writes or empties the other. A property that holds the value already is therefore left alone: setting it again would only take
+/// away what the query has read into the other.
 /// </summary>
 internal static class HeldValues
 {
@@ -21,18 +22,25 @@ internal static class HeldValues
         }
     }
 
-    private static bool Holds(PropertyInfo property, object instance, object? value)
+    /// <summary>Reads a property, unless its getter throws. That of a navigation may do so while it is empty, as Entity Framework's documentation has it.</summary>
+    /// <param name="property">The property.</param>
+    /// <param name="instance">The Entity.</param>
+    /// <param name="held">What it holds; <c>null</c> also if the getter throws.</param>
+    public static bool TryRead(this PropertyInfo property, object instance, out object? held)
     {
         try
         {
-            return IsSame(property.GetValue(instance), value);
+            held = property.GetValue(instance);
+            return true;
         }
         catch (TargetInvocationException)
         {
-            // The getter of a navigation may throw while that is not filled, as Entity Framework's documentation has it.
+            held = null;
             return false;
         }
     }
+
+    private static bool Holds(PropertyInfo property, object instance, object? value) => property.TryRead(instance, out var held) && IsSame(held, value);
 
     /// <summary>
     /// Whether the two are the same value. Entities are the same as one instance only, whatever their class takes for equal. Dates count as another value if they are

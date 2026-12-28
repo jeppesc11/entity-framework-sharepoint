@@ -18,16 +18,14 @@ internal sealed partial class PredicateTranslator
             return null;
         }
 
-        var asksAll = call.Method.Name == nameof(Enumerable.All);
-        if (KnownCollection(source, isAllFoundByNone: asksAll) is not { } known)
+        // De Morgan: !values.Any(a) is values.All(!a), and !values.All(a) is values.Any(!a).
+        var isAll = (call.Method.Name == nameof(Enumerable.All)) != negate;
+        if (KnownCollection(source, isAllFoundByNone: isAll) is not { } known)
         {
             return null;
         }
 
         var values = known.Cast<object?>().Select(value => WithValue(each, value)).ToList();
-
-        // De Morgan: !values.Any(a) is values.All(!a), and !values.All(a) is values.Any(!a).
-        var isAll = asksAll != negate;
         if (!isAll && values is [var first, ..] && first.EqualIn(condition.Body, negate) is var (column, compared))
         {
             return In(column, [.. values.Select(one => one.TryEvaluate(compared, out var value) ? value : null)], call);
