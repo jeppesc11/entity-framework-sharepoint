@@ -45,7 +45,7 @@ public sealed class ForgottenUpdateAnalyzer : DiagnosticAnalyzer
             var shared = Functions.SharedIn(whole.OriginalOperation);
             foreach (var function in Functions.In(whole))
             {
-                lost.UnionWith(FunctionWalk.LostIn(function, shared, library, code.Compilation));
+                lost.UnionWith(FunctionWalk.LostIn(function, shared, library, code.Compilation, code.CancellationToken));
             }
         }
 

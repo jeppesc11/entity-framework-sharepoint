@@ -1,3 +1,5 @@
+using System.Diagnostics;
+
 namespace SharePoint.Lists.Analyzers.Tests;
 
 /// <summary>What the analyzer finds: an item that a method reads and changes, and that no Update takes before it saves.</summary>
@@ -639,6 +641,41 @@ public sealed class ForgottenUpdateTests
     public async Task Nothing_is_reported_if_another_part_of_the_code_may_register_the_item(string file) =>
         Assert.Empty(await Application.WarningsOfAsync(
             file.Replace("READ", "var order = await context.Orders.FirstAsync(); order.Stage = \"Closed\";", StringComparison.Ordinal)));
+
+    /// <summary>The time once grew with the third power of the columns, since each may throw: almost a minute for these. An editor goes through them again and again.</summary>
+    [Fact]
+    public async Task An_import_of_many_columns_takes_no_long_build()
+    {
+        var columns = Enumerable.Range(1, 300).ToList();
+        var watch = Stopwatch.StartNew();
+        var warnings = await Application.WarningsOfAsync($$"""
+            public class Employee { public int Id { get; set; } {{string.Concat(columns.Select(column => $"public string? C{column} {{ get; set; }} "))}} }
+
+            internal class Import(ListContext context)
+            {
+                public async Task RunAsync(IReadOnlyList<Dictionary<string, string?>> rows)
+                {
+                    foreach (var row in rows)
+                    {
+                        try
+                        {
+                            var employee = await context.Set<Employee>().FirstAsync();
+                            {{string.Concat(columns.Select(column => $"employee.C{column} = row[\"C{column}\"] ?? \"\"; "))}}
+                        }
+                        catch (FormatException wrong)
+                        {
+                            Console.WriteLine(wrong.Message);
+                        }
+                    }
+
+                    await context.SaveChangesAsync();
+                }
+            }
+            """);
+
+        Assert.StartsWith("What is set in 'Employee.C1', 'Employee.C2', ", Assert.Single(warnings).Message, StringComparison.Ordinal);
+        Assert.InRange(watch.Elapsed, TimeSpan.Zero, TimeSpan.FromSeconds(15));
+    }
 
     /// <summary>What the guide to saving says is missed. The rest of it is in the tests above.</summary>
     [Theory]

@@ -11,16 +11,24 @@ internal static class ControlFlow
     /// <param name="function">The function.</param>
     /// <param name="start">What may be so where it starts.</param>
     /// <param name="after">What may be so after an operation, by what may be so before it.</param>
+    /// <param name="cancellationToken">Stops it, as an editor does once the code is another.</param>
     public static ImmutableHashSet<Fact> Follow(
-        ControlFlowGraph function, ImmutableHashSet<Fact> start, Func<ImmutableHashSet<Fact>, IOperation, ImmutableHashSet<Fact>> after)
+        ControlFlowGraph function,
+        ImmutableHashSet<Fact> start,
+        Func<ImmutableHashSet<Fact>, IOperation, ImmutableHashSet<Fact>> after,
+        CancellationToken cancellationToken)
     {
         // What may be so where each block starts, as far as is known yet. More is found out when a way leads back to a block.
         var starts = new ImmutableHashSet<Fact>?[function.Blocks.Length];
-        var waiting = new Queue<int>();
+
+        // In the order of the code, and each once. Else every assignment in a try would send its catch, and all that comes after that, through once more.
+        var waiting = new SortedSet<int>();
         Reach(0, start);
         while (waiting.Count > 0)
         {
-            var block = function.Blocks[waiting.Dequeue()];
+            cancellationToken.ThrowIfCancellationRequested();
+            var block = function.Blocks[waiting.Min];
+            waiting.Remove(block.Ordinal);
             var known = starts[block.Ordinal]!;
             ReachHandlers(block, known);
             foreach (var operation in OperationsOf(block))
@@ -43,7 +51,7 @@ internal static class ControlFlow
             if (all.Count != starts[block]?.Count)
             {
                 starts[block] = all;
-                waiting.Enqueue(block);
+                waiting.Add(block);
             }
         }
 

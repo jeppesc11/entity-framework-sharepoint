@@ -15,6 +15,7 @@ internal sealed class FunctionWalk
 
     private readonly LibraryTypes _library;
     private readonly Compilation _compilation;
+    private readonly CancellationToken _cancellationToken;
 
     /// <summary>The changes that a save has come after.</summary>
     private readonly HashSet<Change> _saved = [];
@@ -40,12 +41,13 @@ internal sealed class FunctionWalk
     /// <summary>What may be so at the place that the walk has come to.</summary>
     private ImmutableHashSet<Fact> _known = ImmutableHashSet<Fact>.Empty;
 
-    private FunctionWalk(ControlFlowGraph function, ISet<ISymbol> shared, LibraryTypes library, Compilation compilation)
+    private FunctionWalk(ControlFlowGraph function, ISet<ISymbol> shared, LibraryTypes library, Compilation compilation, CancellationToken cancellationToken)
     {
         _function = function;
         _shared = shared;
         _library = library;
         _compilation = compilation;
+        _cancellationToken = cancellationToken;
     }
 
     /// <summary>The changes that are not saved in a function.</summary>
@@ -53,10 +55,12 @@ internal sealed class FunctionWalk
     /// <param name="shared">The variables that more than one function uses.</param>
     /// <param name="library">The library's types.</param>
     /// <param name="compilation">The application.</param>
-    public static IReadOnlyList<Change> LostIn(ControlFlowGraph function, ISet<ISymbol> shared, LibraryTypes library, Compilation compilation)
+    /// <param name="cancellationToken">Stops the walk.</param>
+    public static IReadOnlyList<Change> LostIn(
+        ControlFlowGraph function, ISet<ISymbol> shared, LibraryTypes library, Compilation compilation, CancellationToken cancellationToken)
     {
-        var walk = new FunctionWalk(function, shared, library, compilation);
-        ControlFlow.Follow(function, ImmutableHashSet<Fact>.Empty, walk.After);
+        var walk = new FunctionWalk(function, shared, library, compilation, cancellationToken);
+        ControlFlow.Follow(function, ImmutableHashSet<Fact>.Empty, walk.After, cancellationToken);
         return walk._saved.Where(change => !walk._taken.Contains(change.Items)).ToList();
     }
 
@@ -292,7 +296,7 @@ internal sealed class FunctionWalk
                 Hold(parameter, CanHold(parameter.Type, items.Read.Entity) ? [items] : Nothing);
             }
 
-            known = known.Union(ControlFlow.Follow(_function, _known, After));
+            known = known.Union(ControlFlow.Follow(_function, _known, After, _cancellationToken));
         }
 
         var returnsIt = _returnsIt;
