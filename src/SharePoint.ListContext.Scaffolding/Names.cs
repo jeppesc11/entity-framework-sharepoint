@@ -47,31 +47,8 @@ internal static partial class Names
     /// <param name="options">What else the generated code is called.</param>
     /// <param name="earlier">What the names stand for in the files that were generated earlier.</param>
     /// <param name="warnings">Where a warning is added about every name that got a number, or stood for something else.</param>
-    /// <exception cref="ScaffoldingException">A name asked for cannot be used, or was asked for twice.</exception>
     public static IReadOnlyList<string> Entities(IReadOnlyList<SelectedList> lists, ScaffoldOptions options, EarlierNames earlier, List<string> warnings)
     {
-        var asked = lists.Where(l => l.EntityName is not null).ToLookup(l => l.EntityName!, StringComparer.OrdinalIgnoreCase);
-        if (asked.FirstOrDefault(g => g.Count() > 1) is { } twice)
-        {
-            throw new ScaffoldingException(
-                $"'{twice.Key}' is asked for as the Entity of {twice.Count()} Lists: {string.Join(", ", twice.Select(l => $"{l.SiteRole}:{l.Schema.Url}"))}. Give each its own name.");
-        }
-
-        List<TakenName> taken =
-        [
-            TakenBy(options), .. TypesInUse.Select(n => new TakenName(n, "a type the generated code uses")),
-            .. DeviceNames.Select(n => new TakenName(n, "a name no file can have on Windows")),
-        ];
-        foreach (var list in lists.Where(l => l.EntityName is not null))
-        {
-            if (!IsClassName(list.EntityName!) || list.EntityName == Key || taken.Exists(t => t.Name.Equals(list.EntityName, StringComparison.OrdinalIgnoreCase)))
-            {
-                throw new ScaffoldingException(
-                    $"'{list.EntityName}' cannot name the Entity of List {list.Schema.Url} in Site Role {list.SiteRole}: it is not a C# class name " +
-                    $"with a capital letter, or is taken. Give the Entity another name with {list.SiteRole}:{list.Schema.Url}=Name.");
-            }
-        }
-
         var wanted = lists.Select(WantedBy).ToList();
         var reserved = earlier.Elsewhere.Select(e => new TakenName(e.Name, $"the Entity of {Of(e)} in {e.ContextName}")).ToList();
         if (wanted.Exists(n => n.Wanted == Key))
@@ -79,7 +56,7 @@ internal static partial class Names
             reserved.Add(new TakenName(Key, "a property every Entity has"));
         }
 
-        var given = UniqueNames.Of(wanted, taken, reserved, earlier.Entities.Select(e => new TakenName(e.Name, Of(e))));
+        var given = UniqueNames.Of(wanted, TakenFromEntities(options), reserved, earlier.Entities.Select(e => new TakenName(e.Name, Of(e))));
         warnings.AddRange(WarningsOf(wanted, given, ""));
         return given.Select(n => n.Name).ToList();
 
@@ -150,6 +127,13 @@ internal static partial class Names
 
     private static IEnumerable<TakenName> InEveryClass => ObjectMembers.Select(n => new TakenName(n, "a member every class has"));
 
+    /// <summary>What no Entity can be called, whichever its List is.</summary>
+    private static IReadOnlyList<TakenName> TakenFromEntities(ScaffoldOptions options) =>
+    [
+        TakenBy(options), .. TypesInUse.Select(n => new TakenName(n, "a type the generated code uses")),
+        .. DeviceNames.Select(n => new TakenName(n, "a name no file can have on Windows")),
+    ];
+
     private static TakenName TakenBy(ScaffoldOptions options) => new(options.ContextName, "the List Context");
 
     private static string Of(SelectedList list) => $"List {list.Schema.Url} in Site Role {list.SiteRole}";
@@ -183,9 +167,11 @@ internal static partial class Names
     private static bool IsListContextName(string name) =>
         IsClassName(name) && !TypesInUse.Concat(DeviceNames).Contains(name, StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>Checks the names the developer chose for the List Context and the namespace.</summary>
-    /// <exception cref="ScaffoldingException">One is not a C# name, or hides what the generated code uses.</exception>
-    public static void Check(ScaffoldOptions options)
+    /// <summary>Checks the names the developer chose. What SharePoint has makes no difference to them, so this can be done before it is asked.</summary>
+    /// <param name="options">What the generated code is called.</param>
+    /// <param name="asked">The names asked for Entities, one for each List that has one.</param>
+    /// <exception cref="ScaffoldingException">One is not a C# name, hides what the generated code uses, or is asked for twice.</exception>
+    public static void Check(ScaffoldOptions options, IReadOnlyList<AskedName> asked)
     {
         if (!IsListContextName(options.ContextName))
         {
@@ -202,6 +188,20 @@ internal static partial class Names
         if (parts.FirstOrDefault(TypesInUse.Contains) is { } type)
         {
             throw new ScaffoldingException($"'{options.Namespace}' cannot be the namespace: its '{type}' hides the type {type}, which the generated code uses.");
+        }
+
+        if (asked.GroupBy(a => a.Name, StringComparer.OrdinalIgnoreCase).FirstOrDefault(g => g.Count() > 1) is { } twice)
+        {
+            throw new ScaffoldingException(
+                $"'{twice.Key}' is asked for as the Entity of {twice.Count()} Lists: {string.Join(", ", twice.Select(a => $"{a.SiteRole}:{a.ListUrl}"))}. Give each its own name.");
+        }
+
+        var taken = TakenFromEntities(options).Select(t => t.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (asked.FirstOrDefault(a => !IsClassName(a.Name) || a.Name == Key || taken.Contains(a.Name)) is { } unusable)
+        {
+            throw new ScaffoldingException(
+                $"'{unusable.Name}' cannot name the Entity of List {unusable.ListUrl} in Site Role {unusable.SiteRole}: it is not a C# class name " +
+                $"with a capital letter, or is taken. Give the Entity another name with {unusable.SiteRole}:{unusable.ListUrl}=Name.");
         }
     }
 
@@ -269,3 +269,9 @@ internal static partial class Names
     /// </summary>
     private static bool IsClassName(string name) => CSharpText.IsIdentifier(name) && !name.All(char.IsAsciiLetterLower);
 }
+
+/// <summary>A name the developer asked for as the Entity of a List.</summary>
+/// <param name="Name">The name.</param>
+/// <param name="SiteRole">The Site Role the List is in.</param>
+/// <param name="ListUrl">The List's web-relative URL.</param>
+internal sealed record AskedName(string Name, string SiteRole, string ListUrl);

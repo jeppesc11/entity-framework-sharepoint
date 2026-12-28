@@ -11,6 +11,17 @@ internal sealed partial record ScaffoldArguments(
     bool Force,
     SignIn SignIn)
 {
+    /// <summary>
+    /// The files whose names the command tells, each once: those of the classes that it names, and the List Context's. What else is written depends on the Lists.
+    /// </summary>
+    public IEnumerable<string> KnownFiles =>
+        Sites.SelectMany(s => s.Lists)
+            .Select(l => l.EntityName)
+            .OfType<string>()
+            .Append(Options.ContextName)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Select(ScaffoldedFile.NameOf);
+
     public static readonly string Usage =
         $"""
         Scaffolds the Entities and the List Context of SharePoint.ListContext from existing SharePoint Lists.
@@ -40,6 +51,7 @@ internal sealed partial record ScaffoldArguments(
           --certificate-thumbprint <value>   Signs in as the app registration itself, with its certificate in your
                                              certificate store or the machine's. If left out, you sign in in the browser.
           --help                             Shows this text.
+          --version                          Shows which version of the tool this is.
 
         It only reads from SharePoint, and never takes a password or client secret. It keeps no token when it ends.
 
@@ -73,13 +85,15 @@ internal sealed partial record ScaffoldArguments(
         var lists = new List<string>();
         var values = ValuesOf(arguments, new() { ["--site"] = sites, ["--list"] = lists });
         var requested = SitesOf(sites, lists);
+        var options = new ScaffoldOptions(values.GetValueOrDefault("--context") ?? Names.ListContext(requested.Select(s => s.SiteRole)), Required(values, "--namespace"))
+        {
+            SystemColumns = values.ContainsKey("--system-columns"),
+            SuppressOnConfiguring = values.ContainsKey("--no-onconfiguring"),
+        };
+        Names.Check(options, [.. requested.SelectMany(NamesAskedIn)]);
         return new ScaffoldArguments(
             requested,
-            new ScaffoldOptions(values.GetValueOrDefault("--context") ?? Names.ListContext(requested.Select(s => s.SiteRole)), Required(values, "--namespace"))
-            {
-                SystemColumns = values.ContainsKey("--system-columns"),
-                SuppressOnConfiguring = values.ContainsKey("--no-onconfiguring"),
-            },
+            options,
             values.GetValueOrDefault("--output", "."),
             values.ContainsKey("--force"),
             SignInOf(values, requested, environment));
@@ -196,6 +210,12 @@ internal sealed partial record ScaffoldArguments(
             throw new ScaffoldingException($"--site gives Site Role {twice.Last().SiteRole} more than once: each Site needs a Site Role of its own.");
         }
 
+        var addresses = listValues.Select(value => ListAddress.ProblemIn(value, sites)).OfType<string>().ToList();
+        if (addresses.Count > 0)
+        {
+            throw new ScaffoldingException(addresses);
+        }
+
         var lists = listValues.Select(value => ListOf(value, sites)).ToLookup(l => l.Role, l => l.List);
         return sites
             .Select(site =>
@@ -207,6 +227,16 @@ internal sealed partial record ScaffoldArguments(
             })
             .ToList();
     }
+
+    /// <summary>
+    /// The names asked for a Site's Entities, one for each List. Two options that name the same one, in another casing or percent-encoded, are reported when it is
+    /// found.
+    /// </summary>
+    private static IEnumerable<AskedName> NamesAskedIn(RequestedSite site) =>
+        site.Lists
+            .Where(l => l.EntityName is not null)
+            .DistinctBy(l => Uri.UnescapeDataString(l.Url), StringComparer.OrdinalIgnoreCase)
+            .Select(l => new AskedName(l.EntityName!, site.SiteRole, l.Url));
 
     /// <summary>
     /// A <c>--site</c>: <c>Role=url</c>. A colon would end the Site Role, both in a <c>--list</c> and in configuration.

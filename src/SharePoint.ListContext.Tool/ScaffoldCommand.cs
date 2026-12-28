@@ -1,3 +1,4 @@
+using System.Reflection;
 using Microsoft.Identity.Client;
 using SharePoint.Lists.Scaffolding;
 
@@ -6,6 +7,10 @@ namespace SharePoint.Lists.Tool;
 /// <summary><c>dotnet listcontext scaffold</c>: reads the Lists, generates their code and writes the files, in that order.</summary>
 internal static class ScaffoldCommand
 {
+    /// <summary>The version of the tool's package. The build adds the commit after a <c>+</c>, which NuGet does not have.</summary>
+    private static readonly string Version =
+        typeof(ScaffoldCommand).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion.Split('+')[0];
+
     /// <summary>Runs the tool. Every failure is printed as an error; nothing is written to disk unless all went well.</summary>
     /// <param name="arguments">The command line.</param>
     /// <param name="output">Where the files written are listed.</param>
@@ -22,9 +27,22 @@ internal static class ScaffoldCommand
             return 0;
         }
 
-        if (arguments is not ["scaffold", ..])
+        if (arguments.Contains("--version"))
+        {
+            await output.WriteLineAsync(Version);
+            return 0;
+        }
+
+        if (arguments is [])
         {
             await error.WriteLineAsync(ScaffoldArguments.Usage);
+            return 1;
+        }
+
+        if (arguments[0] != "scaffold")
+        {
+            // What was typed is not repeated: it may be a secret.
+            await error.WriteLineAsync("error: The only command is scaffold, as in dotnet listcontext scaffold. Pass --help to see its options.");
             return 1;
         }
 
@@ -51,6 +69,7 @@ internal static class ScaffoldCommand
     /// <summary>Scaffolds as the command line says, and reports what was written.</summary>
     private static async Task ScaffoldAsync(ScaffoldArguments scaffold, TextWriter output, TextWriter error, Func<SignIn, Scaffolder> signIn)
     {
+        OutputFolder.Check(scaffold.Output, scaffold.KnownFiles, scaffold.Force);
         if (scaffold.SignIn is BrowserSignIn browser)
         {
             // It names what it signs in with, which may be defaults the developer did not think of.
