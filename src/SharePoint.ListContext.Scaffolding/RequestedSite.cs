@@ -20,6 +20,9 @@ public sealed record RequestedSite(string SiteRole, Uri Url, IReadOnlyList<Reque
 }
 
 /// <summary>A List to scaffold.</summary>
-/// <param name="Url">The List's web-relative URL, e.g. <c>Lists/Orders</c>, in any casing.</param>
+/// <param name="Url">
+/// The List's web-relative URL, e.g. <c>Lists/Orders</c>, in any casing. It may be percent-encoded, as the browser gives it. So a <c>%</c> that is part of the URL itself, with the code of a
+/// character after it, is written <c>%25</c>.
+/// </param>
 /// <param name="EntityName">The name of its Entity; <c>null</c> to name it after the last part of the URL.</param>
 public sealed record RequestedList(string Url, string? EntityName = null);

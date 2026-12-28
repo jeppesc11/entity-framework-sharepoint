@@ -236,12 +236,20 @@ internal static partial class Names
     }
 
     /// <summary>
-    /// The capital of a letter, or the letter itself, if there is none that .NET takes for one: on Linux and macOS the capitals come from the operating
-    /// system, which may know letters that the compiler does not. A Georgian letter stays as it is too: its capital is new in Unicode 11, and the compiler that
-    /// runs on .NET Framework refuses it (tried). Georgian text does not start its words with one either.
+    /// The capital of a letter, or the letter itself, if there is none that every compiler takes for one. .NET gets its capitals from the operating system, which may know letters
+    /// that the compiler does not, so the same List would get another name on another machine.
     /// </summary>
     private static char CapitalOf(char letter) =>
-        char.ToUpperInvariant(letter) is var capital && char.IsLetter(capital) && capital is not (>= '\u1C90' and <= '\u1CBF') ? capital : letter;
+        char.ToUpperInvariant(letter) is var capital && char.IsLetter(capital) && IsOfUnicode8(capital) ? capital : letter;
+
+    /// <summary>
+    /// Whether a capital was in Unicode by version 8. The C# compiler that runs on .NET Framework knows no later one, and refuses a name that has it (tried with
+    /// every capital that .NET 11 has, on Visual Studio's compiler: it takes all that are let through here, and none of the others).
+    /// Some letters had no capital then, though they are older: the Georgian ones, which got theirs in Unicode 11, and some of phonetic alphabets, such as <c>U+0282</c>, which got
+    /// <c>U+A7C5</c> in Unicode 12. Those capitals are where version 8 had room left, and so will new ones be: that room is left out here, and not only what is in it by now.
+    /// </summary>
+    private static bool IsOfUnicode8(char capital) =>
+        capital is < '\u1C80' or (>= '\u1D00' and < '\uA7B8' and not ('\u2C2F' or '\uA7AE' or '\uA7AF')) or >= '\uFF00';
 
     /// <summary>Whether a character is an accent or the like, written on the letter before it.</summary>
     private static bool IsMark(char c) =>

@@ -1,3 +1,5 @@
+using PnP.Core.Model.SharePoint;
+
 namespace SharePoint.Lists.Tests;
 
 /// <summary>
@@ -40,17 +42,27 @@ public sealed class PlanWithoutConnectionTests
         await AssertNeedsConnectionAsync(visits => visits.Where(v => v.Day == new DateOnly(2026, 12, 28)).ToQueryPlanAsync());
         await AssertNeedsConnectionAsync(visits => visits.Where(v => v.Seller == 12).ToQueryPlanAsync());
         await AssertNeedsConnectionAsync(visits => visits.Where(v => v.Seller == null).ToQueryPlanAsync());
+        await AssertNeedsConnectionAsync(visits => visits.Where(v => v.Hotel == null).ToQueryPlanAsync());
+        await AssertNeedsConnectionAsync(visits => visits.Where(v => v.Car != null).ToQueryPlanAsync());
+    }
+
+    [Fact]
+    public async Task A_filter_on_an_Optional_Column_or_an_order_by_one_needs_a_connection()
+    {
+        await AssertNeedsConnectionAsync(visits => visits.Where(v => v.Note == "Bring samples").ToQueryPlanAsync());
+        await AssertNeedsConnectionAsync(visits => visits.OrderBy(v => v.Note).ToQueryPlanAsync());
     }
 
     /// <summary>It is the filter that needs it: such a column can be read without.</summary>
     [Fact]
-    public async Task An_enum_a_day_and_a_person_can_be_selected_without_a_connection()
+    public async Task What_a_filter_needs_a_connection_for_can_be_selected_without()
     {
         await using var context = Create();
 
-        var plan = await context.Visits.Select(v => new { v.Kind, v.Day, v.Seller }).ToQueryPlanAsync();
+        var plan = await context.Visits.Select(v => new { v.Kind, v.Day, v.Seller, v.Hotel, v.Car, v.Note }).ToQueryPlanAsync();
 
-        Assert.Contains("""<FieldRef Name="Kind" /><FieldRef Name="Day" /><FieldRef Name="Seller" />""", Assert.Single(plan.Steps).Caml);
+        Assert.Contains(
+            """<FieldRef Name="Kind" /><FieldRef Name="Day" /><FieldRef Name="Seller" /><FieldRef Name="Hotel" /><FieldRef Name="Car" /><FieldRef Name="Note" />""", Assert.Single(plan.Steps).Caml);
     }
 
     [Fact]
@@ -95,6 +107,9 @@ public sealed class PlanWithoutConnectionTests
         public VisitKind? Kind { get; set; }
         public DateOnly? Day { get; set; }
         public int? Seller { get; set; }
+        public LookupItemValue? Hotel { get; set; }
+        public IFieldLookupValue? Car { get; set; }
+        public string? Note { get; set; }
         public int? CustomerId { get; set; }
         public VisitedCustomer? Customer { get; set; }
     }
@@ -112,7 +127,8 @@ public sealed class PlanWithoutConnectionTests
 
         protected override void OnModelCreating(ListModelBuilder model)
         {
-            model.Entity<Visit>().ToList("Lists/Visits").InSiteRole("Sales").HasOne(v => v.Customer).ViaLookup("Customer", v => v.CustomerId);
+            model.Entity<Visit>().ToList("Lists/Visits").InSiteRole("Sales").HasOptionalColumn(v => v.Note)
+                .HasOne(v => v.Customer).ViaLookup("Customer", v => v.CustomerId);
             model.Entity<VisitedCustomer>().ToList("Lists/Customers").InSiteRole("Sales");
         }
     }

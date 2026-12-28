@@ -178,18 +178,19 @@ internal static class WrittenValues
     }
 
     /// <summary>
-    /// A person value (<see cref="IFieldUserValue"/>) without a user's id: one of an empty column has the id -1, but 0 is that of
+    /// A person value (<see cref="IFieldUserValue"/>) without a user's id. One of an empty column has the id -1, a multi-person column's too, so
+    /// that stands for nobody, but only alone: beside others it would be left out without a word. And 0 is that of
     /// a principal PnP.Core has not loaded, and SharePoint stores whatever it is given.
     /// </summary>
     private static string? NobodyKnown(PendingChange change, WrittenColumn column)
     {
-        IEnumerable<IFieldValue> values = column.Property.GetValue(change.Entity) switch
+        IReadOnlyList<IFieldValue> values = column.Property.GetValue(change.Entity) switch
         {
             IFieldUserValue person => [person],
-            IFieldValueCollection collection => collection.Values,
+            IFieldValueCollection collection => [.. collection.Values],
             _ => [],
         };
-        return values.OfType<IFieldUserValue>().All(person => person.LookupId is > 0 or -1)
+        return values.OfType<IFieldUserValue>().All(person => person.LookupId > 0 || (person.LookupId == -1 && values.Count == 1))
             ? null
             : $"property '{change.Model.Name}.{column.Property.Name}', written to column '{column.ColumnName}', holds a person without a user id. " +
               "Get the id with EnsureUsersAsync, and create the value as new FieldUserValue(id).";

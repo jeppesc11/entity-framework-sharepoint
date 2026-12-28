@@ -15,8 +15,6 @@ internal static class InvalidChanges
     /// <exception cref="InvalidChangeException">A change is invalid; the message names its Entity, item and property.</exception>
     public static void ThrowIfAny(ListContext context, IReadOnlyList<PendingChange> queue)
     {
-        // First, since what an error says to do about one of two changes leaves the other registered.
-        ThrowIfTwoForOneItem(queue.Select(change => (change, context.SiteFor(change.Model.SiteRole), change.Model.List)));
         foreach (var change in queue)
         {
             var site = context.SiteFor(change.Model.SiteRole);
@@ -61,6 +59,17 @@ internal static class InvalidChanges
             }
         }
     }
+
+    /// <summary>The refusal of a change of an object that belongs to another List than the one it is registered for.</summary>
+    /// <param name="change">The change.</param>
+    /// <param name="own">The Entity that the object is, by its own class.</param>
+    /// <param name="site">The Site of the List that the change is registered for.</param>
+    /// <param name="ownSite">The Site of the List that the object belongs to.</param>
+    public static InvalidChangeException OfAnotherList(PendingChange change, EntityModel own, Uri site, Uri ownSite) =>
+        new(change.Entity, propertyName: null, change.MessageOf(site,
+            $"the object is a {own.Name}, whose items are in List {own.List} on Site {ownSite}, where an id is that of another item. It belongs to ListSet<{own.Name}>. " +
+            "The change stays registered, so call DiscardPendingChange(entity) first, and then register it there. If an item of List " +
+            $"{change.Model.List} is meant, register an object of class {change.Model.Name} itself."));
 
     /// <summary>
     /// An Update naming a system column, which SharePoint sets itself. A whole Add or Update leaves them out, so an Entity

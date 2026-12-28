@@ -53,6 +53,21 @@ public sealed class ScaffolderTests
         Assert.Equal(0, reader.Reads);
     }
 
+    /// <summary>That a program can make one with only what is public, <see cref="PublicSurfaceTests"/> shows.</summary>
+    [Fact]
+    public void An_exception_that_a_program_makes_for_its_own_tests_says_what_the_librarys_does()
+    {
+        var cause = new TimeoutException();
+        var one = new ScaffoldingException("Site https://contoso.sharepoint.com/ was not found.", cause);
+        var several = new ScaffoldingException(["List Lists/Orders was not found.", "List Lists/Clients was not found."]);
+
+        Assert.Equal(["Site https://contoso.sharepoint.com/ was not found."], one.Problems);
+        Assert.Equal((one.Problems[0], cause), (one.Message, one.InnerException));
+        Assert.Equal(["List Lists/Orders was not found.", "List Lists/Clients was not found."], several.Problems);
+        Assert.Equal(several.Problems, several.Message.Split(Environment.NewLine));
+        Assert.Throws<ArgumentException>(() => new ScaffoldingException([]));
+    }
+
     private static RequestedSite Site(string siteRole) => new(siteRole, new Uri("https://contoso.sharepoint.com/sites/hub"), []);
 
     private sealed class StubReader : ISchemaReader

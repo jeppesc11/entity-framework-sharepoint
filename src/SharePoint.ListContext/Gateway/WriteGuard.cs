@@ -10,6 +10,10 @@ namespace SharePoint.Lists.Gateway;
 /// <see cref="WriteGuardHandler"/> through the async flow, so a write is told apart from the reads that run concurrently in
 /// other flows. The handler records here what came of each attempt.
 /// </summary>
+/// <remarks>
+/// The application's own code runs in the flow too, such as a sign-in, an HTTP handler and a logger, and what it sends over PnP.Core comes by the same handlers. So a request is the
+/// batch only if it says what the batch does (<see cref="IsForAsync"/>).
+/// </remarks>
 internal sealed partial class WriteScope : IDisposable
 {
     private static readonly AsyncLocal<WriteScope?> Latest = new();
@@ -18,9 +22,9 @@ internal sealed partial class WriteScope : IDisposable
     private int _unrefused;
     private volatile bool _ended;
 
-    private readonly IReadOnlyList<string?> _ifMatch;
+    private readonly IReadOnlyList<RestRequest> _requests;
 
-    private WriteScope(IReadOnlyList<string?> ifMatch) => _ifMatch = ifMatch;
+    private WriteScope(IReadOnlyList<RestRequest> requests) => _requests = requests;
 
     /// <summary>The write being sent in this async flow, if any.</summary>
     public static WriteScope? Current => Latest.Value is { _ended: false } write ? write : null;
@@ -56,8 +60,16 @@ internal sealed partial class WriteScope : IDisposable
     public bool IsComplete { get; private set; }
 
     /// <summary>Marks the rest of the calling async flow as sending a write batch.</summary>
-    /// <param name="ifMatch">The <c>If-Match</c> header that PnP.Core was given for each request of the batch, in their order; <c>null</c> for one without.</param>
-    public static WriteScope Begin(IReadOnlyList<string?> ifMatch) => Latest.Value = new WriteScope(ifMatch);
+    /// <param name="requests">The requests of the batch as PnP.Core was given them, in their order.</param>
+    public static WriteScope Begin(IReadOnlyList<RestRequest> requests) => Latest.Value = new WriteScope(requests);
+
+    /// <summary>
+    /// Whether a request in this flow is the batch, and not one of the application's. The object says nothing of that: PnP.Core makes it, and an HTTP handler may send a copy.
+    /// </summary>
+    public async Task<bool> IsForAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+        request.Method == HttpMethod.Post &&
+        request.RequestUri?.AbsolutePath.EndsWith("/$batch", StringComparison.OrdinalIgnoreCase) == true &&
+        RequestsInBatch.AreAllAmong(await BodyOfAsync(request, cancellationToken).ConfigureAwait(false), _requests);
 
     /// <summary>An attempt is about to leave.</summary>
     /// <exception cref="WriteOutcomeUnknownException">The batch was sent before and not refused: it must not be resent.</exception>
@@ -71,7 +83,7 @@ internal sealed partial class WriteScope : IDisposable
                 "SharePoint carried it out is unknown, and it is not resent.");
         }
 
-        if (_ifMatch.Any(VersionsSent.IsVersion) && !VersionsSent.AreIn(await BodyOfAsync(request, cancellationToken).ConfigureAwait(false), _ifMatch))
+        if (_requests.Any(sent => VersionsSent.IsVersion(sent.IfMatch)) && !VersionsSent.AreIn(await BodyOfAsync(request, cancellationToken).ConfigureAwait(false), _requests))
         {
             IsHeldBack = true;
             throw VersionsSent.Missing(request.RequestUri);
@@ -127,14 +139,14 @@ internal sealed partial class WriteScope : IDisposable
 /// PnP.Core's retry handler from resending one that SharePoint may have carried out (ADR 0005): a resent Add can create a duplicate. It sits inside the retry handler, so it sees every attempt. Inside a <see cref="WriteScope"/>, a failed send
 /// and an answer that does not tell what SharePoint did, such as a <c>504</c>, become a <see cref="WriteOutcomeUnknownException"/>, and a
 /// send that a time limit ended a <see cref="TimeoutException"/>, neither of which the retry handler retries; a refusal passes through, so
-/// the retry handler resends it after the Throttle Gate. Outside a write scope, requests pass untouched: reads keep PnP.Core's retries.
+/// the retry handler resends it after the Throttle Gate. Any other request passes untouched: reads keep PnP.Core's retries.
 /// </summary>
 /// <param name="limit">PnP.Core's time limit, for what the error says of it.</param>
 internal sealed class WriteGuardHandler(TimeLimit limit) : DelegatingHandler
 {
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
-        if (WriteScope.Current is not { } scope)
+        if (WriteScope.Current is not { } scope || !await scope.IsForAsync(request, cancellationToken).ConfigureAwait(false))
         {
             return await base.SendAsync(request, cancellationToken).ConfigureAwait(false);
         }
