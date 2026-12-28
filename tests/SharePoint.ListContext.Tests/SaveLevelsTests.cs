@@ -236,6 +236,24 @@ public sealed partial class SaveLevelsTests : IAsyncDisposable
         Assert.EndsWith($"Add of Note to List Lists/Notes: Unknown, {reason}, request id {Id}", Written()[0].Message, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task The_Error_of_changes_that_a_response_breaks_off_before_has_the_id_of_the_request()
+    {
+        await using var sharePoint = ReusedConnectionTests.Serving(HttpSharePoint.ForListContexts());
+        await using var context = await TimeLimitTests.OpenAsync(sharePoint, options => options.UseLoggerFactory(_loggerFactory));
+        sharePoint.AnswersAtMost = 1;
+        context.Notes.AddRange([new Note { Title = "Secret 1" }, new Note { Title = "Secret 2" }]);
+
+        await Assert.ThrowsAsync<SaveChangesException>(() => context.SaveChangesAsync());
+
+        Assert.EndsWith(
+            Lines(
+                $"Add of Note to List Lists/Notes: Unknown, no id in the response, 201, request id {Id}",
+                $"Add of Note to List Lists/Notes: Unknown, WriteOutcomeUnknownException, 200, request id {Id}"),
+            Written()[0].Message,
+            StringComparison.Ordinal);
+    }
+
     /// <summary>An Add, an Update of note 5 and a Remove of note 6.</summary>
     private async Task RegisterAsync()
     {

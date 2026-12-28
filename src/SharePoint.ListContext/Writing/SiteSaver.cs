@@ -151,6 +151,7 @@ internal sealed class SiteSaver(ListContext context, Uri site, IReadOnlyList<IRe
                 "They are not sent again.");
         }
 
+        // The gateway answers for every change, also for those that a response broke off before. If it does not, it is at fault, and not SharePoint.
         var answered = responses.Count(response => response is not WriteResponse.Unanswered);
         return answered == sent
             ? null

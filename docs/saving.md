@@ -426,7 +426,7 @@ Some answers do not tell either, and the `InnerException` says what came:
   more if it overwrites, and the delete fails, since the item is gone.
 - **An answer that is not as expected**, which SharePoint is not known to give. An `Add` that is answered without the id of its item is `Unknown`, and the other changes keep their
   outcomes. If it has the id but no version, it is `Succeeded`, and you have to read the item again before you update it. If a response has fewer answers than the batch has changes,
-  nobody can tell which are missing, so all of them are `Unknown`.
+  nobody can tell which are missing, so all of them are `Unknown`. If it broke off on its way, the answers that came whole count, and the other changes are `Unknown`.
 
 [The log](#what-the-log-says) has them too, each with the id of its item, in case your application did not note the exception.
 

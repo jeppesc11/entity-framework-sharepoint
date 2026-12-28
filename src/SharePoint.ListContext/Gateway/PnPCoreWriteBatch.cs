@@ -107,8 +107,21 @@ internal static class PnPCoreWriteBatch
             throw TooFewAnswers(write, requests.Count);
         }
 
-        return requests.Select((request, i) => ResponseTo(request, answers[i], i < write.Answers.Count ? write.Answers[i] : null, write.RequestId)).ToList();
+        return requests
+            .Select((request, i) => i < write.Answers.Count
+                ? ResponseTo(request, answers[i], write.Answers[i], write.RequestId)
+                : new WriteResponse.Lost(CutOff(write, requests.Count)))
+            .ToList();
     }
+
+    /// <summary>Why the changes that a response ends before have no answer. Those that came are those of the changes before them.</summary>
+    private static WriteOutcomeUnknownException CutOff(WriteScope write, int changes) =>
+        new(
+            $"The response to a batch of {changes} changes " +
+            (write.Answers.Count == 0 ? "has no answer of SharePoint's" : $"broke off after {write.Answers.Count} answers") +
+            (write.RequestId is { } id ? $" (request id {id})" : "") +
+            ". So whether SharePoint carried out the changes without an answer is unknown, and they are not sent again.",
+            answer: new SharePointAnswer((int)HttpStatusCode.OK, null, write.RequestId));
 
     /// <summary>
     /// Why no answer in a complete response counts. They come in the order of the writes, and say nothing else of whose they are. Of a response that was cut short, it is the end that is
@@ -123,14 +136,14 @@ internal static class PnPCoreWriteBatch
 
     /// <summary>
     /// What came of a write, by what PnP.Core noted of the answer and by the status the answer had. The status alone tells a
-    /// refusal without JSON, and a write not answered, from a deletion carried out: SharePoint answers that with an empty <c>200</c>
+    /// refusal without JSON from a deletion carried out: SharePoint answers that with an empty <c>200</c>
     /// (verified on a tenant), of which PnP.Core notes nothing either.
     /// </summary>
     /// <param name="request">The write.</param>
     /// <param name="answer">What PnP.Core noted.</param>
-    /// <param name="status">The status; <c>null</c> if the response has no answer to the write.</param>
+    /// <param name="status">The status.</param>
     /// <param name="requestId">The id that SharePoint gave the batch. The answer to a write has none of its own.</param>
-    private static WriteResponse ResponseTo(WriteRequest request, RestAnswer answer, HttpStatusCode? status, string? requestId)
+    private static WriteResponse ResponseTo(WriteRequest request, RestAnswer answer, HttpStatusCode status, string? requestId)
     {
         if (answer.Refusal is { } refusal)
         {
@@ -139,9 +152,8 @@ internal static class PnPCoreWriteBatch
 
         return status switch
         {
-            null => new WriteResponse.Unanswered(),
             >= HttpStatusCode.OK and < HttpStatusCode.Ambiguous => CarriedOut(request, answer, new SharePointAnswer((int)status, null, requestId)),
-            { } failed => AnsweredWith(new SharePointError((int)failed, null, ReasonIn(null)) { RequestId = requestId }, request),
+            _ => AnsweredWith(new SharePointError((int)status, null, ReasonIn(null)) { RequestId = requestId }, request),
         };
     }
 
@@ -217,19 +229,19 @@ internal static class PnPCoreWriteBatch
         };
 
     /// <summary>
-    /// The item an Add made. An answer cut off before the end of its JSON does not tell which that is, and one without an id not even that there is one. Nothing is thrown for it, since that
-    /// would lose the answers to the other writes of the batch. Without a version that can be read, the item is known all the same, and its Item Version is not.
+    /// The item an Add made. An answer without JSON, or cut off before the end of it, does not tell which that is, and one without an id not even that there is one. Nothing is thrown for it,
+    /// since that would lose the answers to the other writes of the batch. Without a version that can be read, the item is known all the same, and its Item Version is not.
     /// </summary>
     private static WriteResponse Added(RestAnswer answer, SharePointAnswer said)
     {
-        if (answer.Json is null)
+        if (answer.Json is not { } json)
         {
-            return new WriteResponse.Unanswered();
+            return new WriteResponse.Unidentified(said);
         }
 
         try
         {
-            using var item = answer.Read();
+            using var item = JsonDocument.Parse(json);
             return item.RootElement.TryGetProperty("Id", out var id) && id.ValueKind == JsonValueKind.Number && id.TryGetInt32(out var itemId) && itemId > 0
                 ? new WriteResponse.Succeeded(itemId, VersionOf(item.RootElement))
                 : new WriteResponse.Unidentified(said);
