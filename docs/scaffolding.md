@@ -167,6 +167,8 @@ public partial class Order
   is a valid C# name, but you cannot order by it. If a choice is renamed, keep its old name with the same value, as in `enum Step { New = 1, Planned = 1, Closed = 2 }`: items
   from before still hold it. Both are then read as `Step.Planned`, a filter on that finds both, and a save writes the one that the column has.
 - **A calculated column** is read, filtered and ordered by like any other, and never written. A text of no characters is `null`, as in every other column of text.
+  So is one whose formula fails for the item, as `=[Price]/[Quantity]` does where the quantity is 0, and the log [warns of it](production.md#of-a-query). No filter finds
+  that item by the column but `!= null`: neither `== null` nor `!= 5` does.
 - **Hyperlinks, terms, and lookups to a List that is not scaffolded** are small records of the library's. A `HyperlinkValue` has a `Url` and a `Description`, a `TermValue` a
   `TermId` and a `Label`, and a `LookupItemValue` a `LookupId`, the item's id, and a `LookupValue`, what the lookup shows of it. Where the column is empty, the property is
   `null`, or a list without any if the column takes several.

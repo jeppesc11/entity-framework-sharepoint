@@ -88,6 +88,12 @@ internal sealed class QueryItem(int id, object instance, bool isReadPartly, Unfi
             return;
         }
 
+        // One that holds nothing is not set to nothing: its getter may throw then, and its setter may write the id, or take no null.
+        if (referenced is null && relationship.HeldBy(Instance) is null)
+        {
+            return;
+        }
+
         if (relationship is LogicalRelationship logical)
         {
             SetWithKey(logical, referenced);

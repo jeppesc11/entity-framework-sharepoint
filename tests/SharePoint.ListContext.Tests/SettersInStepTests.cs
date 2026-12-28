@@ -187,6 +187,44 @@ public sealed class SettersInStepTests
     }
 
     [Fact]
+    public async Task A_navigation_whose_getter_throws_while_it_is_empty_leaves_the_id_and_the_key_that_lead_nowhere()
+    {
+        var (gateway, lists) = Setters.Fake();
+        lists.Orders.Row(1, ("owshiddenversion", 3), ("OrderCustomer", Lookup(6)), ("Customer_owshiddenversion", null), ("ItemNumber", 200d));
+        lists.Stock.Row(7, ("Name", "Chair"), ("Number", 100d));
+        await using var context = new ThrowingContext(Setters.Options(gateway));
+
+        var order = await context.Keeping.Include(o => o.Customer).Include(o => o.Item).SingleAsync(o => o.Id == 1);
+        var beside = await context.Keeping.Select(o => new { Order = o, o.Customer, o.Item }).FirstAsync();
+
+        Assert.Equal((6, 200), (order.CustomerId, order.ItemNumber));
+        Assert.Equal((6, 200), (beside.Order.CustomerId, beside.Order.ItemNumber));
+        Assert.Throws<InvalidOperationException>(() => order.Customer);
+
+        context.Keeping.Update(order);
+        await context.SaveChangesAsync();
+        var body = Assert.Single(Assert.Single(gateway.WriteBatches).Requests).Body;
+        Assert.Contains("\"OrderCustomerId\":6", body);
+        Assert.Contains("\"ItemNumber\":200", body);
+    }
+
+    [Fact]
+    public async Task A_navigation_that_takes_no_null_is_included_where_an_order_has_no_customer()
+    {
+        var (gateway, lists) = Setters.Fake();
+        lists.Orders
+            .Row(1, ("OrderCustomer", Lookup(5)), ("Customer_City", new Projected(5, "Odense")))
+            .Row(2, ("OrderCustomer", NoLookup()));
+        lists.Customers.Row(5, ("City", "Odense"));
+        await using var context = new ThrowingContext(Setters.Options(gateway));
+
+        var orders = await context.Demanding.Include(o => o.Customer).ToListAsync();
+
+        Assert.Equal("Odense", orders[0].Customer.City);
+        Assert.Throws<InvalidOperationException>(() => orders[1].Customer);
+    }
+
+    [Fact]
     public async Task A_Select_reads_through_a_navigation_whose_getter_throws_while_it_is_empty()
     {
         var (gateway, lists) = Setters.Fake();

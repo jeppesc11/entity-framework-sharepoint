@@ -14,7 +14,8 @@ namespace SharePoint.Lists.Execution;
 /// <param name="entity">The Entity.</param>
 /// <param name="site">The Site its List is on.</param>
 /// <param name="zone">The Site's time zone, needed if the Entity has a property holding a day.</param>
-internal sealed class ColumnReader(EntityModel entity, Uri site, SiteTimeZone? zone)
+/// <param name="failed">Leaves out what a formula that fails gives.</param>
+internal sealed class ColumnReader(EntityModel entity, Uri site, SiteTimeZone? zone, FailedFormulas failed)
 {
     private readonly Dictionary<Type, Dictionary<string, object>> _enumMembers = [];
 
@@ -26,6 +27,14 @@ internal sealed class ColumnReader(EntityModel entity, Uri site, SiteTimeZone? z
     {
         var propertyType = column.Property.PropertyType;
         var targetType = PropertyTypes.WithoutNull(propertyType);
+        if (value is FailedFormula && !PropertyTypes.CanBeNull(propertyType))
+        {
+            throw new InvalidOperationException(
+                $"The formula of column '{column.ColumnName}' fails for item {itemId} in List {entity.List} on Site {site}, so it has no value there, " +
+                $"but property '{entity.Name}.{column.Property.Name}' of type {propertyType.Name} cannot hold null. Make the property nullable.");
+        }
+
+        value = failed.LeaveOut(value, entity, itemId, column.ColumnName);
 
         // Only a calculated column gives a text of no characters. SharePoint finds it as an empty one, as it does what a text column was emptied with, which is null
         // (verified on a tenant).

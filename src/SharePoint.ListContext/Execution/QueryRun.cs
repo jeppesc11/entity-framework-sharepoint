@@ -19,10 +19,11 @@ namespace SharePoint.Lists.Execution;
 /// <param name="gateway">The gateway to SharePoint.</param>
 /// <param name="versions">The List Context's Item Versions, where the version of every Entity the run materializes is recorded.</param>
 /// <param name="unsendable">Leaves out the keys that no query can carry.</param>
+/// <param name="failed">Leaves out what formulas that fail give.</param>
 /// <param name="sentBefore">The number of item requests that an earlier attempt has sent, which count too.</param>
 /// <param name="cancellationToken">Cancels the run.</param>
 internal sealed class QueryRun(
-    QueryPlan plan, ListMetadataSource metadata, ISharePointGateway gateway, ItemVersions versions, UnsendableKeys unsendable, int sentBefore,
+    QueryPlan plan, ListMetadataSource metadata, ISharePointGateway gateway, ItemVersions versions, UnsendableKeys unsendable, FailedFormulas failed, int sentBefore,
     CancellationToken cancellationToken)
 {
     private readonly QueryItems _items = new(versions);
@@ -126,7 +127,8 @@ internal sealed class QueryRun(
 
         return keys;
 
-        object? KeyIn(SharePointRow row) => unsendable.LeaveOut(walk.KeyIn(row), walk.Entity, row.Id, walk.Relationship.ReferencedColumn);
+        object? KeyIn(SharePointRow row) =>
+            unsendable.LeaveOut(failed.LeaveOut(walk.KeyIn(row), walk.Entity, row.Id, walk.Relationship.ReferencedColumn), walk.Entity, row.Id, walk.Relationship.ReferencedColumn);
     }
 
     /// <summary>
@@ -196,7 +198,7 @@ internal sealed class QueryRun(
         var found = await ListOfAsync(step.Entity).ConfigureAwait(false);
         var readsDays = step.Entity.HasDays || step.Joins.Any(join => join.Relationship.Referenced.HasDays);
         var zone = readsDays ? await gateway.GetTimeZoneAsync(step.Site, cancellationToken).ConfigureAwait(false) : null;
-        var materializer = new Materializer(step, selection, found, _items, zone);
+        var materializer = new Materializer(step, selection, found, _items, zone, failed);
 
         // Joins come parent first, so a join continued with ThenInclude goes to its parent join's materializer.
         // Keyed by path, which is unique per join and survives the planner copying a join record.

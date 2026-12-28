@@ -290,21 +290,24 @@ internal sealed class PnPCoreSharePointGateway(Func<IPnPContextFactory> contextF
         var snapshot = new Dictionary<string, object?>(values.Count, StringComparer.OrdinalIgnoreCase);
         foreach (var (key, value) in values)
         {
-            snapshot[key] = ContentTypeIdOf(value) ?? (texts.Contains(key) ? TypedTexts.In(value) : null) ?? value;
+            snapshot[key] = OfCsom(value) ?? (texts.Contains(key) ? TypedTexts.In(value) : null) ?? value;
         }
 
         return snapshot;
     }
 
     /// <summary>
-    /// The text of a content type id, or <c>null</c> for any other value: PnP.Core does not know the type, and leaves it as the
-    /// object CSOM answers with (verified on a tenant).
+    /// What an object is that CSOM answers with, and PnP.Core leaves as it is since it does not know the type (verified on a tenant): the text of a content type id, or a
+    /// <see cref="FailedFormula"/>. <c>null</c> for any other value.
     /// </summary>
-    private static string? ContentTypeIdOf(object? value) =>
-        value is System.Dynamic.ExpandoObject and IDictionary<string, object?> csom &&
-        csom.TryGetValue("_ObjectType_", out var type) && type?.ToString() == "SP.ContentTypeId" &&
-        csom.TryGetValue("StringValue", out var id)
-            ? id?.ToString()
+    private static object? OfCsom(object? value) =>
+        value is System.Dynamic.ExpandoObject and IDictionary<string, object?> csom && csom.TryGetValue("_ObjectType_", out var type)
+            ? type?.ToString() switch
+            {
+                "SP.ContentTypeId" => csom.TryGetValue("StringValue", out var id) ? id?.ToString() : null,
+                "SP.FieldCalculatedErrorValue" => new FailedFormula(),
+                _ => null,
+            }
             : null;
 
     private int TimesForgotten(Uri site) => metadataScope.TimesForgotten(site);

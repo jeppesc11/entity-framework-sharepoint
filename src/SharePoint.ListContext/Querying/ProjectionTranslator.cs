@@ -212,7 +212,15 @@ internal static partial class ProjectionTranslator
                     return;
                 case MemberExpression { Expression: { } from }:
                     ReadBy(paths.To(entities)!);
-                    VisitPartly(from);
+                    if (paths.To(from) is null)
+                    {
+                        Visit(from); // An object of an anonymous type, as after a let.
+                    }
+                    else
+                    {
+                        VisitPartly(from);
+                    }
+
                     return;
                 case MethodCallExpression call:
                     VisitOperator(call);
@@ -268,6 +276,11 @@ internal static partial class ProjectionTranslator
 
         protected override Expression VisitMethodCall(MethodCallExpression node)
         {
+            if (QueriesInSelect.RefusalOf(node) is { } inner)
+            {
+                throw new NotSupportedException(inner);
+            }
+
             if (_compared.RefusalOf(node) is { } reason)
             {
                 throw new NotSupportedException(reason);
@@ -337,8 +350,8 @@ internal static partial class ProjectionTranslator
                 throw new NotSupportedException(reason);
             }
 
-            // r.Customer == null only needs to know whether there is one.
-            if (ComparedWithNull(node) is { } other && paths.ToOne(other) is not null)
+            // r.Customer == null only needs to know whether there is one, and p.Topics == null whether there are any.
+            if (ComparedWithNull(node) is { } other && paths.To(other) is not null)
             {
                 VisitPartly(other);
                 return node;

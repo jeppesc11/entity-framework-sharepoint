@@ -352,7 +352,7 @@ public static class UnsupportedQueryableExtensions
 
     /// <summary>Not supported: the compiler says what to do instead.</summary>
     [Obsolete(UnsupportedOperators.Join, error: true)]
-    public static IListQueryable<TResult> GroupJoin<TEntity, TInner, TKey, TResult>(
+    public static IUnsupportedGroupJoin<TResult> GroupJoin<TEntity, TInner, TKey, TResult>(
         this IListQueryable<TEntity> source,
         IEnumerable<TInner> inner,
         Expression<Func<TEntity, TKey>> outerKeySelector,
@@ -360,6 +360,36 @@ public static class UnsupportedQueryableExtensions
         Expression<Func<TEntity, IEnumerable<TInner>, TResult>> resultSelector,
         IEqualityComparer<TKey>? comparer = null) =>
         throw new NotSupportedException(UnsupportedOperators.Join);
+
+    /// <summary>Not supported: the compiler says what to do instead.</summary>
+    [Obsolete(UnsupportedOperators.SelectMany, error: true)]
+    public static IListQueryable<TResult> SelectMany<TEntity, TResult>(
+        this IListQueryable<TEntity> source,
+        Expression<Func<TEntity, IEnumerable<TResult>>> selector) =>
+        throw new NotSupportedException(UnsupportedOperators.SelectMany);
+
+    /// <summary>Not supported: the compiler says what to do instead.</summary>
+    [Obsolete(UnsupportedOperators.SelectMany, error: true)]
+    public static IListQueryable<TResult> SelectMany<TEntity, TResult>(
+        this IListQueryable<TEntity> source,
+        Expression<Func<TEntity, int, IEnumerable<TResult>>> selector) =>
+        throw new NotSupportedException(UnsupportedOperators.SelectMany);
+
+    /// <summary>Not supported: the compiler says what to do instead.</summary>
+    [Obsolete(UnsupportedOperators.SelectMany, error: true)]
+    public static IListQueryable<TResult> SelectMany<TEntity, TCollection, TResult>(
+        this IListQueryable<TEntity> source,
+        Expression<Func<TEntity, IEnumerable<TCollection>>> collectionSelector,
+        Expression<Func<TEntity, TCollection, TResult>> resultSelector) =>
+        throw new NotSupportedException(UnsupportedOperators.SelectMany);
+
+    /// <summary>Not supported: the compiler says what to do instead.</summary>
+    [Obsolete(UnsupportedOperators.SelectMany, error: true)]
+    public static IListQueryable<TResult> SelectMany<TEntity, TCollection, TResult>(
+        this IListQueryable<TEntity> source,
+        Expression<Func<TEntity, int, IEnumerable<TCollection>>> collectionSelector,
+        Expression<Func<TEntity, TCollection, TResult>> resultSelector) =>
+        throw new NotSupportedException(UnsupportedOperators.SelectMany);
 
     /// <summary>Not supported: the compiler says what to do instead.</summary>
     [Obsolete(UnsupportedOperators.Distinct, error: true)]
@@ -479,6 +509,20 @@ public static class UnsupportedQueryableExtensions
     [Obsolete(UnsupportedOperators.Include, error: true)]
     public static IListQueryable<TEntity> Include<TEntity>(this IListQueryable<TEntity> source, string navigationPropertyPath) =>
         throw new NotSupportedException(UnsupportedOperators.Include);
+}
+
+/// <summary>
+/// Stands for what <c>GroupJoin</c> would give. A left join in query syntax goes on from there with a <c>from</c>, which here is no error of its own beside that of the join.
+/// There is never one.
+/// </summary>
+/// <typeparam name="TEntity">What the join makes of an item.</typeparam>
+[EditorBrowsable(EditorBrowsableState.Never)]
+public interface IUnsupportedGroupJoin<TEntity> : IListQueryable<TEntity>
+{
+    /// <summary>Not supported, as the <c>GroupJoin</c> before it.</summary>
+    IListQueryable<TResult> SelectMany<TCollection, TResult>(
+        Expression<Func<TEntity, IEnumerable<TCollection>>> collectionSelector,
+        Expression<Func<TEntity, TCollection, TResult>> resultSelector);
 }
 
 /// <summary>

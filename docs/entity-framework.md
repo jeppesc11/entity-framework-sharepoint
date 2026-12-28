@@ -23,7 +23,8 @@ Most of it is as you know it. This is what is not:
 | `string.IsNullOrWhiteSpace(o.Title)` | `string.IsNullOrEmpty(o.Title)`: CAML has nothing for a text of spaces alone |
 | `StringComparison`, `ToLower` | Leave them out of a filter: SharePoint [ignores case](querying.md#filters) |
 | A query inside a filter, as in `Where(o => active.Contains(o.CustomerId!.Value))` | Filter by the relationship, as in `o.Customer!.Status == "Active"`. Or run the other query first, with `ToListAsync`, and use `ids.Contains(o.CustomerId!.Value)` |
-| More than one `Select` | One, which makes everything that you need: it runs in memory, so it can call any method |
+| A query inside a `Select`, as in `new { c.Title, Orders = context.Orders.Count(o => o.CustomerId == c.Id) }` | A column of a related item, as in `o.Customer!.City`. Or read both Lists, and [match them in memory](querying.md#inner-and-right-joins) |
+| More than one `Select`, or a `let` before it | One `Select`, which makes everything that you need: it runs in memory, so it can call any method |
 | `OrderBy` on a related column | Order in memory, after `ToListAsync` |
 | `GroupBy`, `Count`, `Sum`, `Max`, `Distinct` | The compiler stops you, and says what to write instead. Read the columns you need, and [do it in memory](querying.md#instead-of-the-linq-methods-join-groupby-count-and-skip) |
 | `Skip` | `Take`, and [a filter that goes on](querying.md#instead-of-the-linq-methods-join-groupby-count-and-skip) from the last item you have |

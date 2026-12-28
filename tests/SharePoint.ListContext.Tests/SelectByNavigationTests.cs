@@ -133,6 +133,19 @@ public sealed class SelectByNavigationTests
     }
 
     [Fact]
+    public async Task To_ask_whether_the_items_of_a_lookup_with_several_values_are_null_reads_no_more_of_them()
+    {
+        var (_, _, context) = Fake();
+        await using var _1 = context;
+        var query = context.Deals.Select(d => d.Partners == null ? 0 : d.Partners.Count);
+
+        var plan = await query.ToQueryPlanAsync();
+
+        Assert.Equal(["ID", "owshiddenversion"], FieldsOf(plan.Steps[1].Caml));
+        Assert.Equal([2, 0, 2], await query.ToListAsync());
+    }
+
+    [Fact]
     public async Task Each_operator_on_the_items_of_a_lookup_with_several_values_has_what_its_lambdas_read()
     {
         var (_, _, context) = Fake();
