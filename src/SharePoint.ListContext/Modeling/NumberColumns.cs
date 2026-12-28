@@ -1,6 +1,8 @@
+using System.Globalization;
+
 namespace SharePoint.Lists.Modeling;
 
-/// <summary>Which numbers a Number or Currency column cannot hold, whatever its settings.</summary>
+/// <summary>What a Number or Currency column keeps of a number, and which it cannot hold, whatever its settings.</summary>
 internal static class NumberColumns
 {
     /// <summary>How many digits of a number SharePoint gives back (verified on a tenant).</summary>
@@ -8,6 +10,19 @@ internal static class NumberColumns
 
     /// <summary>The first whole number with more digits than that.</summary>
     private const decimal TooLong = 1_000_000_000_000_000;
+
+    /// <summary>
+    /// A number that was read, with the digits that SharePoint keeps. .NET's own conversion depends on its version: it rounds to 15 digits before .NET 11, and not at all
+    /// since, which gives the digits that a <c>double</c> has beside those of the number it stands for.
+    /// </summary>
+    /// <exception cref="OverflowException">It is too large for a <c>decimal</c>.</exception>
+    public static decimal DecimalOf(double read)
+    {
+        var number = decimal.Parse(read.ToString($"G{Digits}", CultureInfo.InvariantCulture), NumberStyles.Float, CultureInfo.InvariantCulture);
+
+        // The nought of a number that is too small for a decimal has a sign, or many decimals, which would be shown.
+        return number == 0 ? 0 : number;
+    }
 
     /// <summary>Whether a value is NaN or an infinity.</summary>
     public static bool IsNotFinite(object value) =>
