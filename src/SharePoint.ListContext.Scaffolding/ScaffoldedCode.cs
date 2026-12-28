@@ -1,3 +1,5 @@
+using System.Text.RegularExpressions;
+
 namespace SharePoint.Lists.Scaffolding;
 
 /// <summary>What <see cref="Scaffolder"/> generated: the files, not yet written anywhere.</summary>
@@ -8,7 +10,7 @@ public sealed record ScaffoldedCode(IReadOnlyList<ScaffoldedFile> Files, IReadOn
 /// <summary>A generated file.</summary>
 /// <param name="Name">The file's name, e.g. <c>Order.cs</c>.</param>
 /// <param name="Content">The C# code, with <c>\n</c> line endings on every platform.</param>
-public sealed record ScaffoldedFile(string Name, string Content)
+public sealed partial record ScaffoldedFile(string Name, string Content)
 {
     /// <summary>What the file of a generated class is called.</summary>
     internal static string NameOf(string className) => $"{className}.cs";
@@ -22,5 +24,28 @@ public sealed record ScaffoldedFile(string Name, string Content)
     /// </summary>
     /// <param name="file">The file's text, from its start.</param>
     internal static bool IsGenerated(TextReader file) =>
-        CSharpText.Header.ReplaceLineEndings("\n").Split('\n').All(line => file.ReadLine() == line);
+        HeaderLines.All(line => file.ReadLine() == line);
+
+    /// <summary>
+    /// Refuses generated files in which git left a conflict. Its two sides may say different things of a name, and what the file reads as with both is not certain to be what either said.
+    /// </summary>
+    /// <param name="files">The files. A developer's own may have a conflict.</param>
+    /// <exception cref="ScaffoldingException">One of them has one.</exception>
+    internal static void RefuseConflicts(IEnumerable<ScaffoldedFile> files)
+    {
+        // The header itself can be in the conflict, so a line of it anywhere counts.
+        var conflicts = files.Where(f => f.Content.Contains(HeaderLines[1], StringComparison.Ordinal) && ConflictMarker().IsMatch(f.Content)).Select(f => f.Name).ToList();
+        if (conflicts.Count > 0)
+        {
+            throw new ScaffoldingException(
+                $"Nothing was written, since git left a conflict in {string.Join(", ", conflicts)}, so it is not certain which names your code uses. " +
+                "Take one side of every generated file whole, the same side for all of them, and run the tool again.");
+        }
+    }
+
+    private static readonly string[] HeaderLines = CSharpText.Header.ReplaceLineEndings("\n").Split('\n');
+
+    /// <summary>What git puts at the start of a line around each side. Nothing that is generated begins a line so.</summary>
+    [GeneratedRegex(@"^(<{7}|\|{7}|={7}|>{7})( |\r?$)", RegexOptions.Multiline | RegexOptions.CultureInvariant)]
+    private static partial Regex ConflictMarker();
 }

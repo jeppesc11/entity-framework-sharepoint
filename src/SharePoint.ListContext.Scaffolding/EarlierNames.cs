@@ -53,8 +53,10 @@ internal sealed class EarlierNames
     /// <param name="files">The files.</param>
     /// <param name="contextName">The name of the List Context that is generated now.</param>
     /// <param name="lists">The Lists that it is generated from.</param>
+    /// <exception cref="ScaffoldingException">Git left a conflict in a generated file.</exception>
     public static EarlierNames In(IReadOnlyList<ScaffoldedFile> files, string contextName, IReadOnlyList<SelectedList> lists)
     {
+        ScaffoldedFile.RefuseConflicts(files);
         var byOrigin = files.ToLookup(f => f.WasGenerated);
         var generated = byOrigin[true].Select(f => f.Content).ToList();
         var siteRoles = lists.Select(l => l.SiteRole).ToHashSet(StringComparer.OrdinalIgnoreCase);

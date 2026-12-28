@@ -41,20 +41,15 @@ internal static class OutputFolder
     }
 
     /// <summary>
-    /// Fails as <see cref="Read"/> and <see cref="Write"/> would, as far as it can be told before there is anything to write: for whoever would have to sign in to
+    /// Fails as <see cref="Write"/> would, as far as it can be told before there is anything to write: for whoever would have to sign in to
     /// find out.
     /// </summary>
     /// <param name="folder">The folder, which need not exist.</param>
     /// <param name="names">The names of files that will be written.</param>
-    /// <param name="force">Whether files the tool generated before are read, and then replaced.</param>
-    /// <exception cref="ScaffoldingException">A file cannot be read, or may not be replaced.</exception>
+    /// <param name="force">Whether files the tool generated before are replaced.</param>
+    /// <exception cref="ScaffoldingException">A file may not be replaced.</exception>
     public static void Check(string folder, IEnumerable<string> names, bool force)
     {
-        if (force)
-        {
-            Read(folder);
-        }
-
         var targets = TargetsIn(folder, names);
         try
         {

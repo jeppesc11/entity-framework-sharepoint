@@ -7,7 +7,7 @@ internal static class CodeGenerator
     /// <param name="lists">The Lists.</param>
     /// <param name="options">What the generated code is called.</param>
     /// <param name="files">The C# files in the folder that the new ones are for; <c>null</c> for an empty folder.</param>
-    /// <exception cref="ScaffoldingException">A name asked for cannot be used in C#.</exception>
+    /// <exception cref="ScaffoldingException">A name asked for cannot be used in C#, or git left a conflict in a generated file.</exception>
     public static ScaffoldedCode Generate(IReadOnlyList<SelectedList> lists, ScaffoldOptions options, IReadOnlyList<ScaffoldedFile>? files = null)
     {
         var earlier = EarlierNames.In(files ?? [], options.ContextName, lists);

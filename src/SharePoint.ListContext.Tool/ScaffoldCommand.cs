@@ -69,6 +69,8 @@ internal static class ScaffoldCommand
     /// <summary>Scaffolds as the command line says, and reports what was written.</summary>
     private static async Task ScaffoldAsync(ScaffoldArguments scaffold, TextWriter output, TextWriter error, Func<SignIn, Scaffolder> signIn)
     {
+        // Read again after the sign-in, in which they may change: whatever is wrong with them is told before it.
+        ScaffoldedFile.RefuseConflicts(FilesBeside(scaffold));
         OutputFolder.Check(scaffold.Output, scaffold.KnownFiles, scaffold.Force);
         if (scaffold.SignIn is BrowserSignIn browser)
         {
