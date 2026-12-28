@@ -14,6 +14,31 @@ You need the .NET 10 SDK and the runtimes of .NET 8 and ASP.NET Core 8, but no S
 [The coding standards](docs/agents/coding-standards.md) say what a change has to pass. [Decisions](docs/adr) tell why the library is built this way, and
 [the glossary](GLOSSARY.md) what its words mean.
 
+## The way of a query
+
+1. [`ListQueryProvider`](src/SharePoint.ListContext/Querying/ListQueryProvider.cs) gets the expression when a method such as `ToListAsync` ends the query.
+2. [`QueryTranslator`](src/SharePoint.ListContext/Querying/QueryTranslator.cs) turns it into a `LogicalQuery`, with
+   [`PredicateTranslator`](src/SharePoint.ListContext/Querying/PredicateTranslator.cs) for a `Where` and
+   [`ProjectionTranslator`](src/SharePoint.ListContext/Querying/ProjectionTranslator.cs) for a `Select`. Most of what SharePoint cannot do is refused here, before anything is sent.
+3. [`QueryPlanner`](src/SharePoint.ListContext/Planning/QueryPlanner.cs) decides what SharePoint joins and what is fetched separately, and writes the CAML. The result is the
+   [`QueryPlan`](src/SharePoint.ListContext/QueryPlan.cs) that `ToQueryPlanAsync` gives.
+4. [`QueryExecutor`](src/SharePoint.ListContext/Execution/QueryExecutor.cs) has the plan made, and runs its steps through
+   [`ISharePointGateway`](src/SharePoint.ListContext/Gateway/ISharePointGateway.cs), the only place that talks to SharePoint.
+5. [`Materializer`](src/SharePoint.ListContext/Execution/Materializer.cs) makes Entities of the rows, and a
+   [`NavigationFiller`](src/SharePoint.ListContext/Execution/NavigationFiller.cs) fills in what was fetched separately.
+
+For a save, [`ChangePlanner`](src/SharePoint.ListContext/Writing/ChangePlanner.cs) makes the requests, and [`ChangeSaver`](src/SharePoint.ListContext/Writing/ChangeSaver.cs) sends them through the same gateway.
+
+Most tests ask the public API over [a fake gateway](tests/SharePoint.ListContext.Tests/FakeSharePointGateway.cs), and see what is sent and what comes back.
+[Random queries](tests/SharePoint.ListContext.Tests/RandomQueries/RandomQueryTests.cs) against a simulated SharePoint have to return what the same query does in memory, and
+[the tests on a tenant](tests/SharePoint.ListContext.IntegrationTests/README.md) hold both to what SharePoint does.
+
+## Who runs what
+
+You run all that takes no tenant. [The coding standards](docs/agents/coding-standards.md#done) say what that is, and which changes have to pass the tests on a tenant too.
+Those make and delete Sites, so your pull request may come without them: say that they have not run. The maintainer reads the change, runs them, and writes in the pull
+request what came of it.
+
 ## Other versions of PnP.Core
 
 The library is built and tested with the lowest version of PnP.Core that it takes, `PnPCoreVersion` in [`Directory.Build.props`](Directory.Build.props). What runs on a tenant has a
