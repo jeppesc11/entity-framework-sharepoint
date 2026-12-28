@@ -7,9 +7,8 @@ namespace SharePoint.Lists.Validation;
 
 /// <summary>Checks the model against the concrete Sites a <see cref="ListContext"/> binds.</summary>
 /// <remarks>
-/// Lists and schemas are read from each Site directly, bypassing the metadata cache in both directions: the cache holds
-/// one schema per Site Role, taken from whichever Site was queried first, so it cannot tell whether this Site drifted;
-/// and a drifted Site's schema must not become the Site Role's cached schema.
+/// Lists and schemas are read from each Site directly, not from the metadata cache, which may hold them as they were before the
+/// Site was changed.
 /// </remarks>
 internal static class ModelValidator
 {

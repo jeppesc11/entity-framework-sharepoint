@@ -41,7 +41,7 @@ public sealed class SwitchSiteTests(ITestOutputHelper output) : IAsyncLifetime
 
     public async Task DisposeAsync() => await _tenant.DisposeAsync();
 
-    /// <summary>The schema of the Site used first serves the other one too, so each Site is the first once.</summary>
+    /// <summary>Each Site is the first once: what was read of one must make no difference to the other.</summary>
     [TenantTheory]
     [InlineData("ProjectAlpha", "ProjectCharlie")]
     [InlineData("ProjectCharlie", "ProjectAlpha")]

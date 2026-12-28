@@ -4,17 +4,17 @@ using SharePoint.Lists.Modeling;
 
 namespace SharePoint.Lists.Metadata;
 
-/// <summary>A List resolved on the Site a List Context reads it from, with the schema of that List in its Site Role.</summary>
+/// <summary>A List resolved on the Site a List Context reads it from, with the schema it has there.</summary>
 internal sealed record ListMetadata(Uri Site, ResolvedList List, ListSchema Schema);
 
 /// <summary>
 /// The process-wide cache of List schemas and list ids, outside any <see cref="ListContext"/>, so that creating a List
 /// Context per Site stays cheap and disposing one clears nothing. A List Context reads it through its
-/// <see cref="ListMetadataSource"/>. It holds:
+/// <see cref="ListMetadataSource"/>. It holds, per (Site, List):
 /// <list type="bullet">
-/// <item>the List schema per (model, Site Role, List), fetched once and reused for every Site in that Site Role, until it
-/// is older than the List Context reading it accepts; per Site for a List with Optional Columns, which not every Site has;</item>
-/// <item>the list id per (Site, List), resolved for all Lists of the Site's Site Role in one batched request the first
+/// <item>the List schema, used until it is older than the List Context reading it accepts. It never stands for the List of
+/// another Site in the same Site Role, since either may have been changed after they were made alike (ADR 0004);</item>
+/// <item>the list id, resolved for all Lists of the Site's Site Role in one batched request the first
 /// time a query touches the Site (ADR 0003).</item>
 /// </list>
 /// </summary>
@@ -29,8 +29,8 @@ internal sealed class ListMetadataCache
     private static readonly ConditionalWeakTable<object, ListMetadataCache> Caches = new();
 
     private readonly object _sync = new();
-    private readonly Dictionary<SchemaKey, SchemaEntry> _schemas = [];
-    private readonly HashSet<SchemaKey> _loadedBefore = [];
+    private readonly Dictionary<ListOnSite, SchemaEntry> _schemas = [];
+    private readonly HashSet<ListOnSite> _loadedBefore = [];
     private readonly Dictionary<ListOnSite, SharedTask<IReadOnlyList<ResolvedList>>> _resolutions = [];
 
     /// <summary>Returns the cache shared by every gateway instance with the same scope as this one.</summary>
@@ -89,20 +89,18 @@ internal sealed class ListMetadataCache
     }
 
     /// <summary>
-    /// Returns the schema of an Entity's List in its Site Role: the cached one unless it is older than
-    /// <paramref name="lifetime"/>, else one read again from <paramref name="site"/>, which concurrent callers share.
+    /// Returns the schema of a List on a Site: the cached one unless it is older than <paramref name="lifetime"/>, else one
+    /// read again, which concurrent callers share.
     /// </summary>
     public Task<ListSchema> GetSchemaAsync(
         ISharePointGateway gateway,
-        ListModel model,
-        EntityModel entity,
         Uri site,
         ResolvedList list,
         TimeSpan lifetime,
         DateTimeOffset now,
         CancellationToken cancellationToken)
     {
-        var key = KeyOf(model, entity, site);
+        var key = new ListOnSite(site, list.Identity);
         return SharedTask.WaitAsync(FindOrKeep, cancellationToken);
 
         (SharedTask<ListSchema> Work, bool IsOwn) FindOrKeep()
@@ -114,51 +112,39 @@ internal sealed class ListMetadataCache
                     return (kept.Load, IsOwn: false);
                 }
 
-                // Every Site in a Site Role is provisioned with the same Lists, so the first Site's schema serves all.
                 // Once the schema was loaded, only one read from SharePoint again will do, not one a connection still holds.
                 var again = !_loadedBefore.Add(key);
                 var load = new SharedTask<ListSchema>(
                     _ => gateway.LoadSchemaAsync(site, list, again, CancellationToken.None), failed => EvictSchema(key, failed));
-                _schemas[key] = new SchemaEntry(load, site, now);
+                _schemas[key] = new SchemaEntry(load, now);
                 return (load, IsOwn: true);
             }
         }
     }
 
     /// <summary>
-    /// Reads the schema of an Entity's List again from <paramref name="site"/>, whatever is cached. It replaces the cached
-    /// schema if that came from the same Site, or lacks a column the Entity maps and the one read has. Otherwise it does not,
-    /// so a Site that drifted from its Site Role never sets it for the others.
+    /// Reads the schema of a List on a Site again, whatever is cached. It replaces the cached schema, unless that was read later
+    /// than <paramref name="now"/>.
     /// </summary>
     public async Task<ListSchema> ReloadSchemaAsync(
         ISharePointGateway gateway,
-        ListModel model,
-        EntityModel entity,
         Uri site,
         ResolvedList list,
         DateTimeOffset now,
         CancellationToken cancellationToken)
     {
         var schema = await gateway.LoadSchemaAsync(site, list, again: true, cancellationToken).ConfigureAwait(false);
-        var key = KeyOf(model, entity, site);
+        var key = new ListOnSite(site, list.Identity);
         lock (_sync)
         {
-            if (_schemas.TryGetValue(key, out var cached) && cached.LoadedAt <= now &&
-                (cached.Site == site || (LacksColumn(cached, entity) && entity.IsCompleteIn(schema))))
+            if (_schemas.TryGetValue(key, out var cached) && cached.LoadedAt <= now)
             {
-                _schemas[key] = new SchemaEntry(new SharedTask<ListSchema>(schema), site, now);
+                _schemas[key] = new SchemaEntry(new SharedTask<ListSchema>(schema), now);
             }
         }
 
         return schema;
     }
-
-    private static SchemaKey KeyOf(ListModel model, EntityModel entity, Uri site) =>
-        new(model, entity.SiteRole, entity.List, model.VariesBySite(entity.SiteRole, entity.List) ? site : null);
-
-    /// <summary>Whether a cached schema is loaded and lacks a column the Entity maps.</summary>
-    private static bool LacksColumn(SchemaEntry cached, EntityModel entity) =>
-        cached.Load.TryGetResult(out var loaded) && !entity.IsCompleteIn(loaded);
 
     /// <summary>Removes the entries still holding a resolution, for the Lists <paramref name="which"/> selects.</summary>
     private void EvictResolutions(SharedTask<IReadOnlyList<ResolvedList>> resolution, Func<ListIdentity, bool> which)
@@ -172,7 +158,7 @@ internal sealed class ListMetadataCache
         }
     }
 
-    private void EvictSchema(SchemaKey key, SharedTask<ListSchema> failed)
+    private void EvictSchema(ListOnSite key, SharedTask<ListSchema> failed)
     {
         lock (_sync)
         {
@@ -183,11 +169,9 @@ internal sealed class ListMetadataCache
         }
     }
 
-    /// <summary>A List's schema, the Site it was read from, and when.</summary>
-    private sealed record SchemaEntry(SharedTask<ListSchema> Load, Uri Site, DateTimeOffset LoadedAt);
+    /// <summary>A List's schema, and when it was read.</summary>
+    private sealed record SchemaEntry(SharedTask<ListSchema> Load, DateTimeOffset LoadedAt);
 
-    /// <summary>What a schema is kept for: a List in a Site Role, of one Site only (<paramref name="Site"/>) if it varies by Site.</summary>
-    private sealed record SchemaKey(ListModel Model, string SiteRole, ListIdentity List, Uri? Site);
-
+    /// <summary>What a schema and an id are kept for, whichever model names the List.</summary>
     private sealed record ListOnSite(Uri Site, ListIdentity List);
 }
