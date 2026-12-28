@@ -110,6 +110,7 @@ public sealed class InMemoryJoinTests
     [InlineData(null)]
     [InlineData("")]
     [InlineData("   ")]
+    [InlineData("\u200E")]
     public async Task No_request_is_sent_to_the_Referenced_List_when_no_item_holds_a_key(string? empty)
     {
         var (gateway, engagements, clients, _) = Fake();
@@ -160,6 +161,10 @@ public sealed class InMemoryJoinTests
                 data.Add(language, "ĳs 7", "IJS 7");
                 data.Add(language, "Σ 7", "ς 7");
                 data.Add(language, "K\u00E1 7", "Ka\u0301 7");
+                data.Add(language, "Þor 7", "THOR 7");
+                data.Add(language, "Thor 7", "þor 7");
+                data.Add(language, "C-100\u200E", "C-100"); // Marks and joiners that nobody sees, as they come along from Outlook or Excel.
+                data.Add(language, "C-100", "\u202AC-\u2060100\u202C ");
             }
 
             data.Add("English", "Kærby", "Kaerby");
@@ -234,6 +239,36 @@ public sealed class InMemoryJoinTests
 
         Assert.Equal([null, 70], together.Select(e => e.Client?.Id));
         Assert.Equal([null, 70], apart.Select(e => e.Client?.Id));
+    }
+
+    /// <summary>
+    /// Characters that count as nothing to SharePoint, so that it finds either by the other, as <c>TextKeyTests</c> hold on a tenant. A reader takes them for two all the same, and so whoever
+    /// points at the one is not given the other.
+    /// </summary>
+    [Theory]
+    [InlineData("Mureș", "Mureț")]
+    [InlineData("Mureș", "Mure")]
+    [InlineData("Mure", "Mures\u0326")]
+    [InlineData("STRAẞE", "STRAE")]
+    [InlineData("5 ₿", "5")]
+    [InlineData("Straße 🔴", "Strasse 🟢")]
+    [InlineData("🔴", "🟢")]
+    [InlineData("🔴", " ")] // Its number is read as none.
+    public async Task Keys_that_SharePoint_finds_for_each_other_but_a_reader_tells_apart_lead_each_to_its_own_item(string one, string other)
+    {
+        var (gateway, engagements, clients, _) = Fake();
+        engagements.Row(1, ("Title", "E1"), ("ClientNumber", one), ("LedgerNumber", null));
+        clients.Row(71, ("Title", "Fabrikam"), ("ClientNumber", other), ("Revenue", null));
+        await using var context = Context(gateway);
+        var query = context.Engagements.Include(e => e.Client);
+
+        var ofTheOther = Assert.Single(await query.ToListAsync());
+        clients.Row(70, ("Title", "Contoso"), ("ClientNumber", one), ("Revenue", null));
+        var ofItsOwn = Assert.Single(await query.ToListAsync());
+
+        Assert.Null(ofTheOther.Client);
+        Assert.Equal(70, ofItsOwn.Client?.Id);
+        Assert.Equal(4, gateway.CamlRequests.Count());
     }
 
     /// <summary>SharePoint does not say by which key it found an item, so it is asked once more, for as little as can be.</summary>
@@ -328,6 +363,7 @@ public sealed class InMemoryJoinTests
 
     [Theory]
     [InlineData("C-100", "C-100", "c-100 ")]
+    [InlineData("C-100", "C-100", "c-100\u200E")]
     [InlineData("Cœur 7", "Coeur 7", "COEUR 7 ")]
     [InlineData("œﬁ", "oefi", "œfi")]
     public async Task Two_items_that_one_key_leads_to_alike_fail_the_query(string key, string one, string other)
@@ -352,13 +388,14 @@ public sealed class InMemoryJoinTests
     [InlineData("Danish")]
     public async Task However_keys_are_written_each_leads_where_it_does_alone(string language)
     {
-        string[] parts = ["æ", "ae", "AE", "œ", "oe", "2", "²", "ﬁ", "fi", "ß", "ss", "ς", "Σ"];
+        string[] parts = ["æ", "ae", "AE", "œ", "oe", "2", "²", "ﬁ", "fi", "ß", "ss", "ς", "Σ", "Þ", "th", "ș", "ț", "s\u0326", "🔴", "🟢", "\u200E"];
         var compares = SharePointText.In(language);
         var failed = 0;
-        for (var seed = 0; seed < 500; seed++)
+        for (var seed = 0; seed < 2000; seed++)
         {
             var random = new Random(seed);
             var (gateway, engagements, clients, _) = Fake(language);
+            var few = Enumerable.Range(0, 5).Select(_ => random.Pick(parts)).ToList(); // Of all of them, hardly two keys would be alike.
             var referencing = Enumerable.Range(0, 6).Select(_ => Key()).ToList();
             var referenced = Enumerable.Range(0, random.Next(1, 5)).Select(_ => Key()).ToList();
             referencing.ForEach(key => engagements.Row(engagements.Rows.Count + 1, ("Title", "E"), ("ClientNumber", key), ("LedgerNumber", null)));
@@ -378,17 +415,22 @@ public sealed class InMemoryJoinTests
 
             Assert.Equal(expected.Select(found => found.Cast<int?>().SingleOrDefault()), (await query.ToListAsync()).Select(e => e.Client?.Id));
 
-            string Key() => random.Pick(parts) + random.Pick(parts) + (random.Next(4) == 0 ? " " : "");
+            string Key() => random.Pick(few) + random.Pick(few) + (random.Next(4) == 0 ? " " : "");
 
             List<int> ClientsOf(string key)
             {
-                var ids = Enumerable.Range(1, referenced.Count).ToList();
-                var alike = ids.FindAll(id => string.Equals(referenced[id - 1].TrimEnd(), key.TrimEnd(), StringComparison.OrdinalIgnoreCase));
-                return alike.Count > 0 ? alike : ids.FindAll(id => compares.Equals(referenced[id - 1], key));
+                var ids = Written(key) == "" ? [] : Enumerable.Range(1, referenced.Count).ToList();
+                var alike = ids.FindAll(id => string.Equals(Written(referenced[id - 1]), Written(key), StringComparison.OrdinalIgnoreCase));
+                return alike.Count > 0 ? alike : ids.FindAll(id => compares.Equals(Told(referenced[id - 1]), Told(key)));
             }
         }
 
-        Assert.InRange(failed, 1, 250);
+        static string Written(string key) => key.Replace("\u200E", "").TrimEnd();
+
+        // What SharePoint would find if it told apart what a reader does.
+        static string Told(string key) => key.Replace("ș", "<1>").Replace("s\u0326", "<1>").Replace("ț", "<2>").Replace("🔴", "<3>").Replace("🟢", "<4>");
+
+        Assert.InRange(failed, 1, 1000);
     }
 
     /// <summary>Nobody knows all that SharePoint takes for one text. Of ø and oe, it has been tried that it does not.</summary>
@@ -431,7 +473,7 @@ public sealed class InMemoryJoinTests
     }
 
     /// <summary>
-    /// English and Danish Sites disregard spaces at the end, and nobody has tried the others. Should one not, an engagement whose key is
+    /// Sites in all ten languages that were tried disregard spaces at the end. Should one in another language not, an engagement whose key is
     /// written just like the client's must not lose it because another one writes it differently.
     /// </summary>
     [Fact]

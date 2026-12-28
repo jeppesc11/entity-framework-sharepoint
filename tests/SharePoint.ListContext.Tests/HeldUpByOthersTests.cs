@@ -196,6 +196,55 @@ public sealed class HeldUpByOthersTests
         Assert.Single(await hers);
     }
 
+    /// <summary>Whoever waited for the same answer goes on by themselves once it has come, whatever keeps the others, and whoever of them asked first.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_sign_in_that_blocks_its_thread_once_the_Lists_are_found_blocks_none_who_waited_for_them_too(bool annIsFirst)
+    {
+        var user = new AsyncLocal<string>();
+        var areFound = false;
+        using var goesOn = new ManualResetEventSlim();
+        var provider = new ExternalAuthenticationProvider((Uri _, string[] _) =>
+        {
+            if (Volatile.Read(ref areFound) && user.Value == "Ann")
+            {
+                goesOn.Wait(Patience);
+            }
+
+            return "token";
+        });
+        await using var sharePoint = SigningInWith(provider);
+        var isAsked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var answers = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        sharePoint.AnswersAfter = url => url == "_api/$batch" && isAsked.TrySetResult() ? answers.Task : Task.CompletedTask;
+        var asked = new Dictionary<string, Task<List<Note>>>();
+        foreach (var name in annIsFirst ? new[] { "Ann", "Bo", "Cleo" } : ["Bo", "Ann", "Cleo"])
+        {
+            asked[name] = Task.Run(() => QueryAsync(name));
+            await isAsked.Task.WaitAsync(Patience);
+            await Task.Delay(200); // Until they wait for the first, in this order.
+        }
+
+        Volatile.Write(ref areFound, true);
+        answers.SetResult();
+        var others = Task.WhenAll(asked["Bo"], asked["Cleo"]);
+        var areLetGo = await Task.WhenAny(others, Task.Delay(Patience / 4)) == others;
+
+        var isHeld = !asked["Ann"].IsCompleted;
+        goesOn.Set();
+        Assert.True(areLetGo);
+        Assert.True(isHeld);
+        Assert.All(await Task.WhenAll(asked.Values), notes => Assert.Single(notes));
+
+        async Task<List<Note>> QueryAsync(string name)
+        {
+            user.Value = name;
+            await using var context = sharePoint.CreateListContext();
+            return await context.Notes.ToListAsync();
+        }
+    }
+
     /// <summary>A List Context sends a Site one request at a time, but nobody else is to wait for its queries.</summary>
     [Theory]
     [InlineData(false)]

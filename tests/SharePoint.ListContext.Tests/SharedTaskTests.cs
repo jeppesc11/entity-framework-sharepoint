@@ -35,6 +35,38 @@ public sealed class SharedTaskTests
         }
     }
 
+    /// <summary>
+    /// Whoever has waited in vain asks for all else that it needs by itself. What the application starts meanwhile, such as in its sign-in, goes on in the same flow, but has not waited for
+    /// anybody.
+    /// </summary>
+    [Fact]
+    public async Task What_is_started_while_somebody_asks_alone_shares_the_work_of_others_again_after_that()
+    {
+        var goesOn = new TaskCompletionSource();
+        var started = Task.FromResult("");
+
+        var (itself, within) = await SharedTask.WaitAsync(FailsForAnother, AskAloneAsync, Timeout.InfiniteTimeSpan, CancellationToken.None);
+        goesOn.SetResult();
+
+        Assert.Equal(("alone", "alone", "shared"), (itself, within, await started));
+
+        async Task<(string, string)> AskAloneAsync()
+        {
+            started = Task.Run(async () =>
+            {
+                await goesOn.Task;
+                return await FromAnotherAsync();
+            });
+            return ("alone", await FromAnotherAsync());
+        }
+
+        static Task<string> FromAnotherAsync() =>
+            SharedTask.WaitAsync(() => (new SharedTask<string>("shared"), IsOwn: false), () => Task.FromResult("alone"), Timeout.InfiniteTimeSpan, CancellationToken.None);
+
+        static (SharedTask<(string, string)> Work, bool IsOwn) FailsForAnother() =>
+            (new SharedTask<(string, string)>(_ => Task.FromException<(string, string)>(new GivenUpException()), _ => { }), IsOwn: false);
+    }
+
     /// <summary>An application may act on <see cref="TaskScheduler.UnobservedTaskException"/>, and can do nothing about this one.</summary>
     [Fact]
     public async Task A_failure_that_every_caller_has_stopped_waiting_for_is_not_reported_as_unobserved() =>

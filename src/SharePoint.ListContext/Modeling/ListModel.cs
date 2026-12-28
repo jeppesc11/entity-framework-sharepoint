@@ -472,15 +472,24 @@ internal sealed record KeyProperty(PropertyInfo Property, string ColumnName)
 /// </summary>
 internal sealed class KeyComparer : IEqualityComparer<object>
 {
-    /// <summary>Tells which keys are one on every Site: spaces at the end of a text do not count (verified on a tenant, on an English and a Danish Site).</summary>
-    public static readonly KeyComparer OnEverySite = new(text => text.TrimEnd(' '));
+    /// <summary>
+    /// Tells which keys are one on every Site, and to a reader too: spaces at the end of a text do not count, nor do characters that nobody sees (verified on a tenant, on Sites in ten
+    /// languages).
+    /// </summary>
+    public static readonly KeyComparer OnEverySite = new(Seen);
 
     /// <summary>
     /// Tells which keys may be one on some Site. It takes more texts for one than any Site was seen to: those with one compatibility form in Unicode, as
     /// <c>ﬁ</c> and <c>fi</c> have, <c>²</c> and <c>2</c>, or an accent that is a character of its own and one that is not; and <c>æ</c> and <c>ae</c>,
-    /// <c>œ</c> and <c>oe</c>, <c>ß</c> and <c>ss</c>.
+    /// <c>œ</c> and <c>oe</c>, <c>ß</c> and <c>ss</c>, <c>þ</c> and <c>th</c>. But it tells those apart that a reader takes for two, though they differ in <see cref="IgnoredCharacters"/> alone.
     /// </summary>
     public static readonly KeyComparer OnSomeSite = new(Folded);
+
+    /// <summary>
+    /// Tells by which keys SharePoint may find an item, on some Site: those that may be one with the item's own but for <see cref="IgnoredCharacters"/>. It finds <c>Mureț</c> by
+    /// <c>Mureș</c>, though nobody who points at the one means the other.
+    /// </summary>
+    public static readonly KeyComparer ButForIgnored = new(text => Folded(IgnoredCharacters.LeaveOut(HasForms(text) ? text.Normalize(NormalizationForm.FormC) : text)));
 
     /// <summary>
     /// Tells which keys SharePoint need not be asked for twice: those that differ in case alone. It is asked for each other way to write one, since it may tell
@@ -499,21 +508,25 @@ internal sealed class KeyComparer : IEqualityComparer<object>
     public int GetHashCode(object value) =>
         value is string text ? StringComparer.OrdinalIgnoreCase.GetHashCode(_folded(text)) : value.GetHashCode();
 
+    private static string Seen(string text) => IgnoredCharacters.LeaveOutUnseen(text).TrimEnd(' ');
+
+    /// <summary>Whether a text may have other forms in Unicode. .NET has none of a text that is not Unicode, such as one with half an emoji, and throws. No request can carry such a key either.</summary>
+    private static bool HasForms(string text) => !Ascii.IsValid(text) && UnsendableText.In(text) is null;
+
     private static string Folded(string text)
     {
-        // .NET has no form of a text that is not Unicode, such as one with half an emoji, and throws. No request can carry such a key either.
-        if (Ascii.IsValid(text) || UnsendableText.In(text) is not null)
+        if (!HasForms(text))
         {
-            return text.TrimEnd(' ');
+            return Seen(text);
         }
 
         // Decomposed, so that a letter below is found under an accent too. An application without the data of any culture (InvariantGlobalization) gets the text
         // as it is: there, an item found by a key that differs in more than the letters below fails the query, unless the key that is its own is asked for too.
-        return text.Normalize(NormalizationForm.FormKD)
+        return Seen(text).Normalize(NormalizationForm.FormKD)
             .Replace("æ", "ae", StringComparison.OrdinalIgnoreCase)
             .Replace("œ", "oe", StringComparison.OrdinalIgnoreCase)
             .Replace("ß", "ss", StringComparison.OrdinalIgnoreCase)
-            .Replace("ẞ", "ss", StringComparison.Ordinal)
+            .Replace("þ", "th", StringComparison.OrdinalIgnoreCase)
             .TrimEnd(' ');
     }
 }

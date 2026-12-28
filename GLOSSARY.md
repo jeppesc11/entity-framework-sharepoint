@@ -43,7 +43,7 @@ A Relationship backed by a SharePoint lookup column. Both Lists are on the same 
 _Avoid_: Lookup join
 
 **Logical Relationship**:
-A Relationship declared only in the model, by matching a column value on one List to a unique column value on another. It needs no lookup column and may span Sites. Two texts match if the Site of the other List takes them for one: it disregards case and spaces at the end, and more by its language, as an English one takes `æ` for `ae` and a Danish one does not.
+A Relationship declared only in the model, by matching a column value on one List to a unique column value on another. It needs no lookup column and may span Sites. Two texts match if the Site of the other List takes them for one: it disregards case and spaces at the end, and more by its language, as an English one takes `æ` for `ae` and a Danish one does not. Texts that it finds for each other only since some characters count as nothing to it, as `Mureș` and `Mureț`, do not match.
 _Avoid_: Virtual relationship, soft key, cross-site lookup
 
 **Referencing List**:

@@ -26,7 +26,11 @@ namespace SharePoint.Lists;
 /// <typeparam name="T">What the work gives.</typeparam>
 internal sealed class SharedTask<T>
 {
-    private readonly TaskCompletionSource<T> _done = new();
+    /// <summary>
+    /// What everybody waits for. They go on each by themselves, and not one after another on the thread that has the result: the next thing that one of them does may be to block it, as in a
+    /// sign-in of their own.
+    /// </summary>
+    private readonly TaskCompletionSource<T> _done = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly Action _giveUp;
 
     /// <summary>What starts the work, until somebody has.</summary>
@@ -168,12 +172,6 @@ internal static class SharedTask
     /// </summary>
     private const int MostInVain = 2;
 
-    /// <summary>
-    /// How many times the caller has done so. It goes along in the flow, since what it asks for itself may need something that is shared too: finding the Lists of a Site takes that the
-    /// Site is open.
-    /// </summary>
-    private static readonly AsyncLocal<int> WaitedInVain = new();
-
     /// <inheritdoc cref="WaitAsync{T}(Func{ValueTuple{SharedTask{T}, bool}}, Func{Task{T}}, Func{T, bool}, TimeSpan, CancellationToken)" />
     public static Task<T> WaitAsync<T>(
         Func<(SharedTask<T> Work, bool IsOwn)> findOrKeep, Func<Task<T>> askAlone, TimeSpan longest, CancellationToken cancellationToken) =>
@@ -195,8 +193,8 @@ internal static class SharedTask
     public static async Task<T> WaitAsync<T>(
         Func<(SharedTask<T> Work, bool IsOwn)> findOrKeep, Func<Task<T>> askAlone, Func<T, bool> willDo, TimeSpan longest, CancellationToken cancellationToken)
     {
-        var inVain = WaitedInVain.Value;
-        while (inVain < MostInVain)
+        using var inVain = WaitsInVain.Begin();
+        while (inVain.Count < MostInVain)
         {
             cancellationToken.ThrowIfCancellationRequested();
             var (work, isOwn) = findOrKeep();
@@ -217,10 +215,33 @@ internal static class SharedTask
                 // Another's, so it says nothing of what this caller would get.
             }
 
-            WaitedInVain.Value = ++inVain;
+            inVain.CountOne();
         }
 
         cancellationToken.ThrowIfCancellationRequested();
         return await askAlone().UnlessCancelled(cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// How many times a caller has waited in vain. It goes along in the flow, since what the caller asks for itself may need something that is shared too: finding the Lists of a Site takes
+    /// that the Site is open. It ends with the waiting: what the application has started meanwhile has waited for nobody.
+    /// </summary>
+    private sealed class WaitsInVain : FlowMark<WaitsInVain>, IDisposable
+    {
+        private WaitsInVain(int count) => Count = count;
+
+        public int Count { get; private set; }
+
+        /// <summary>Goes on from what the calling async flow has waited in vain already.</summary>
+        public static WaitsInVain Begin() => new(Current?.Count ?? 0);
+
+        /// <summary>Counts one more, for the rest of the calling async flow too.</summary>
+        public void CountOne()
+        {
+            Count++;
+            Mark();
+        }
+
+        public void Dispose() => End();
     }
 }

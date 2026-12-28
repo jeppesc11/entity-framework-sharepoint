@@ -52,7 +52,7 @@ public sealed class ReferenceNavigationBuilder<TEntity, TRelated>
     /// not). The referenced key must be unique on the Referenced List: a key held by two items fails the query. Text is
     /// compared as SharePoint does it: keys that differ only in case or in spaces at the end are one, and so may others be, by the
     /// language of the Site of <typeparamref name="TRelated"/>'s List: an English one takes <c>æ</c> for <c>ae</c>, and a Danish one
-    /// does not. An item whose key is written alike goes before one whose key is not. Should SharePoint find an item by a key
+    /// does not. Two that differ in characters which count as nothing to SharePoint, such as emojis, are not one. An item whose key is written alike goes before one whose key is not. Should SharePoint find an item by a key
     /// that the library cannot tell to be the same as its own, the query fails too. So it is safest to write a key alike in both Lists.
     /// </summary>
     /// <typeparam name="TReferencingKey">The type of the referencing key.</typeparam>

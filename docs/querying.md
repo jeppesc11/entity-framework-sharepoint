@@ -180,8 +180,9 @@ Call `AsListQueryable()` on the query first, or declare it as an `IListQueryable
 - A value whose type has an `==` of its own is refused, such as the `StringValues` that `Request.Query["city"]` gives. Put it in a `string?` first, which is `null` where the
   parameter is missing.
 - Text is compared as SharePoint does it, without regard to upper and lower case or to spaces at the end: `o.Title == "chairs"` finds `Chairs` too. Nor does it tell `ß` from
-  `ss`, or `œ` from `oe`. The rest depends on the language of the Site: an English one finds `Kærby` by `Kaerby`, and a Danish one does not. In memory they all differ, so group
-  by a text with `StringComparer.OrdinalIgnoreCase`.
+  `ss`, or `œ` from `oe`. An emoji and the Romanian `ș` and `ț` count as nothing, so `== "Mureș"` finds `Mureț` too, and so does a filter on a related item that has `Mureș` as its
+  key. [A navigation by key](scaffolding.md#your-own-code) does tell the two apart. The rest depends on the language of the Site: an English one finds `Kærby` by
+  `Kaerby`, and a Danish one does not. In memory they all differ, so group by a text with `StringComparer.OrdinalIgnoreCase`.
 - Every text contains the empty one, as in C#: `o.Title!.Contains("")` finds the orders that have a title.
 - White space counts too: `o.Title!.Contains(" ")` finds `red chairs`. A text of spaces or tabs alone SharePoint gives back as `null`, so `o.Title == " "` finds nothing.
 - A line break is looked for as it is. A text of several lines from a form in a browser has `\r\n`, and does not find one that was saved with `\n`. Look for one line at a time to

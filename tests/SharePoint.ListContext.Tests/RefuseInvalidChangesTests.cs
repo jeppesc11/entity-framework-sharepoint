@@ -446,6 +446,8 @@ public sealed class RefuseInvalidChangesTests
     [InlineData("Strasse 1", "Straße 1")]
     [InlineData("Cœur 7", "COEUR 7")]
     [InlineData("ﬁn 7", "fin 7")]
+    [InlineData("Þor 7", "Thor 7")]
+    [InlineData("C-001\u200E", "C-001")]
     public async Task An_Entity_and_the_item_that_Include_found_by_its_key_agree_though_the_two_write_it_otherwise(string referencing, string referenced)
     {
         var (gateway, engagements, clients, _) = Engagements.Fake();
