@@ -257,6 +257,18 @@ public sealed class ScaffoldAgainTests : IDisposable
         Assert.Equal(order, Read("Order.cs"));
     }
 
+    /// <summary>A folder may have a character in its name that ends a line. What follows it would look like a message of its own.</summary>
+    [Fact]
+    public async Task The_warning_about_a_file_that_is_left_over_is_on_one_line()
+    {
+        var folder = Path.Combine(_folder, "Model\u2028error");
+        await ScaffoldAsync("Order", "PortalContext", "--output", folder);
+
+        Assert.Equal(0, await ScaffoldAsync("Purchase", "PortalContext", "--output", folder, "--force"));
+
+        Assert.StartsWith($"warning: {Path.Combine(_folder, "Model error", "Order.cs")} was generated before", _error.ToString());
+    }
+
     [Fact]
     public async Task A_generated_file_replaced_under_a_name_in_another_casing_is_not_reported_as_left_over()
     {
@@ -268,18 +280,46 @@ public sealed class ScaffoldAgainTests : IDisposable
         Assert.Equal(sameFile, _error.ToString() == "");
     }
 
-    /// <summary>A file name longer than any file system takes makes the second file fail.</summary>
+    /// <summary>
+    /// A file name longer than any file system takes makes the second file fail. The first would be a class without a List Context, and in the way of the command that is mended.
+    /// </summary>
     [Fact]
-    public async Task A_failure_while_writing_says_which_file_failed_and_which_were_written()
+    public async Task If_a_new_file_cannot_be_written_none_is()
     {
         var tooLong = new string('C', 300);
 
-        Assert.NotEqual(0, await ScaffoldAsync("Order", tooLong));
+        Assert.Equal(1, await ScaffoldAsync("Order", tooLong));
 
-        Assert.Equal(["Order.cs"], Files());
+        Assert.Empty(Files());
+        Assert.StartsWith($"error: Nothing was written: {PathOf($"{tooLong}.cs")} could not be created: ", _error.ToString());
+
+        Assert.Equal(0, await ScaffoldAsync());
+    }
+
+    /// <summary>
+    /// Once the first file is replaced, the old ones cannot be had back. Here somebody has locked where the new content would go, which is past the end of the file, so that it can still
+    /// be read. Only Windows keeps others out by that.
+    /// </summary>
+    [Fact]
+    public async Task A_failure_while_replacing_says_which_file_failed_and_which_were_written()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        await ScaffoldAsync();
+        _columns.AddRange(Enumerable.Range(1, 2000).Select(i => new ColumnSchema($"Column_{i}", $"Column {i}", "Text")));
+        using (var other = new FileStream(PathOf("PortalContext.cs"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+        {
+            other.Lock(100_000, 1);
+
+            Assert.Equal(1, await ScaffoldAsync("--force"));
+        }
+
         var error = _error.ToString();
-        Assert.Contains($"{tooLong}.cs", error);
-        Assert.Contains($"these files were written: {PathOf("Order.cs")}", error);
+        Assert.StartsWith($"error: Writing {PathOf("PortalContext.cs")} failed, so it may be incomplete: ", error);
+        Assert.EndsWith($" Before that, these files were written: {PathOf("Order.cs")}.{Environment.NewLine}", error);
     }
 
     [Fact]
@@ -383,7 +423,7 @@ public sealed class ScaffoldAgainTests : IDisposable
                 "--list", $"Lists/Orders={entity}",
                 "--context", context,
                 "--namespace", "Contoso.Portal",
-                "--output", _folder,
+                .. more.Contains("--output") ? Array.Empty<string>() : ["--output", _folder],
                 "--tenant-id", "contoso.onmicrosoft.com",
                 "--client-id", "11111111-2222-3333-4444-555555555555",
                 "--certificate-thumbprint", "ABCDEF",

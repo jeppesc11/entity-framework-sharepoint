@@ -46,7 +46,7 @@ Run it in the folder of your project.
 | `--list <[Role:]url[=Name]>` | [A List to scaffold](#which-lists). Once for each List. |
 | `--namespace <name>` | Required. The namespace of the classes. |
 | `--output <folder>` | Where to write the files. If you leave it out, that is the current folder. |
-| `--context <name>` | The name of the context. If you leave it out, it is called after the Site Role, such as `SalesContext`, or `ModelContext` if there are several. |
+| `--context <name>` | The name of the context. If you leave it out, it is called after the Site Role, such as `SalesContext`, or `ModelContext` if there are several. With `--force`, it keeps the name that it has in the folder. |
 | `--system-columns` | Includes the columns `Created`, `Modified`, `Author` and `Editor`. |
 | `--no-onconfiguring` | Leaves [the Sites out of the code](sites.md#without-sites-in-the-code). |
 | `--force` | Replaces the files it wrote before, when you [scaffold again](#scaffolding-again). |
@@ -61,7 +61,8 @@ Run it in the folder of your project.
   `--list "Lists/Support cases=SupportCase"`. Characters that your shell or the tool reads as its own, such as `$` and `=`, can be percent-encoded:
   `--list "Lists/Budget %24year"`. A `%` in the URL itself is `%25`. The options that the tool prints are written that way.
 - A class that you do not name is called what the List's URL is called: `Orders`, not `Order`.
-- With several Sites, start with the Site Role: `--list Sales:Lists/Orders=Order`.
+- With several Sites, start with the Site Role: `--list Sales:Lists/Orders=Order`. A Site Role has no colon, and none of `$`, `` ` ``, `!` and double quotes, which a shell reads as
+  its own.
 - A Site without a `--list` has every visible List scaffolded that is not a document library. That includes the Events calendar that comes with new communication Sites, and
   has several columns that are left out, each with a warning. In a calendar, a recurring event is one item, not one for each date.
 - `--list "Sales:*"` asks for the same Lists, and lets you name some beside it: `--list Sales:Lists/Orders=Order` to name a class, or the URL of a hidden List to include
@@ -303,8 +304,20 @@ folder of the manifest.
 - **Names stay.** A List or a column that is in the files keeps the names it has there, and so your code goes on using the same one. If a column called `DueDate` is added
   next to `Due_x0020_Date`, the old one is still `DueDate`, and the new one is `DueDate2`, with a warning. The same goes for classes and sets, when somebody adds a List or
   you add a Site to the command. A property that is called after a display name stays when that changes, and so does a class that you named, if you leave its name out.
+- They also stay when you give a Site another Site Role, as long as the context binds its Sites itself. If you give a List's new address, name its class as before, and its
+  properties stay on their columns.
+- **What your own part of a class has, no new property is called.** With a `Total` of yours in `Order.Own.cs`, the property of a new column `Total` is `Total2`, with a warning. The
+  tool only sees the files in the folder that it writes to, so keep yours there.
+- When two of you scaffold on branches of their own, git may leave a conflict in the generated files. Take one side of all of them whole, and scaffold again. The tool refuses files
+  that have a conflict in them.
 - When a List or a column is gone, a new one can get its name. **Read the warning that says so**: code using the name may still compile, but now reads something else.
 - To give a class another name, put it in the command: `--list Lists/Orders=Order`. To have all names given anew, delete the generated files first.
+- The context keeps its name too, unless you give another with `--context`. If the folder does not tell which one the command is for, the tool asks for `--context` before you sign in:
+  when there are several contexts, or the one there has none of the Sites in the command.
+- **Two contexts in one folder share the classes of the Lists that both have.** Scaffold both again when such a List has changed, each with its own command. A context that does not
+  know a new property can fail its queries, and the tool warns about that.
+- **One kind of class does lose its name**: one that 0.1.1 called `TermValue`, `HyperlinkValue` or `LookupItemValue`, which are types of the library's now. It gets a number, and a
+  warning has you delete the old file. Do that: the old class hides the library's type, and the context throws when it is first used.
 - A generated file whose List is no longer scaffolded is reported, never deleted.
 - To learn at startup that a List no longer fits your classes, call `await context.ValidateModelAsync()`. It throws, and names every column that is gone or has another
   type. `GetModelDeviationsAsync` returns the same as a list, for [an overview of many Sites](sites.md#an-overview-of-many-sites).
@@ -315,6 +328,11 @@ folder of the manifest.
   whatever yours is.
 
 ### Files that 0.1.1 or an earlier version wrote
+
+**Remove the properties that you wrote for calculated columns, and then scaffold.** Those versions left the columns out, and the tool generates them now. The one for `Total` is then
+called `Total`, as yours was, and your code goes on. If you leave yours in, the generated one is `Total2` beside it, with a warning, and both work. The same goes for a
+`ModerationStatus` of your own, in a List that requires approval. If your part of the class is in another folder than the generated one, the tool does not see it, and the class does
+not build until you remove yours.
 
 These have PnP.Core's types for hyperlinks, terms, and lookups to a List that is not scaffolded: `IFieldUrlValue?`, `IFieldTaxonomyValue?`, `IFieldLookupValue?` and
 `IFieldValueCollection?`. They work as before until you scaffold again. Then the properties keep their names, but get [the library's own types](#column-types). Update the package
@@ -346,7 +364,8 @@ what to change:
   there a many-to-many: a List that connects two others has a lookup to each, and `Include` takes both.
 - The library does not write a managed metadata column with several terms, nor a lookup that is a value instead of a navigation. An Entity with one cannot be added,
   nor updated without naming the columns. The warning says what to do: scaffold the lookup's List too, or mark the property with `HasReadOnlyColumn` in
-  `OnModelCreatingPartial`. PnP.Core [writes several terms](files.md#what-the-library-does-not-do).
+  `OnModelCreatingPartial`. If the column is required and has no default value, only the first lets you add items. PnP.Core
+  [writes several terms](files.md#what-the-library-does-not-do), so make new items with it where such a column is required.
 - A lookup or person column `X` cannot be written if its List also has a column `XId`: SharePoint would write that one instead. The library refuses to, and the tool warns
   about it.
 - The tool only signs in to Microsoft's worldwide cloud, and refuses a Site in [another one](sign-in.md#in-another-cloud).
