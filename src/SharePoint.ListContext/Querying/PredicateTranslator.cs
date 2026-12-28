@@ -129,13 +129,13 @@ internal sealed partial class PredicateTranslator
         ?? OfEachValue(call, negate)
         ?? throw NoEquivalent(call, negate);
 
-    /// <summary><c>t.Title.Contains("a")</c> or <c>t.Title.StartsWith("a")</c>; <c>null</c> for any other call.</summary>
+    /// <summary><c>t.Title.Contains("a")</c> or <c>t.Title.StartsWith("a")</c>, or either with a <c>char</c>; <c>null</c> for any other call.</summary>
     private Filter? TextMatch(MethodCallExpression call, bool negate)
     {
         if (call.Method.DeclaringType != typeof(string)
             || call.Method.Name is not (nameof(string.Contains) or nameof(string.StartsWith))
             || call is not { Object: { } target, Arguments: [var argument, ..] arguments }
-            || argument.Type != typeof(string)
+            || (argument.Type != typeof(string) && argument.Type != typeof(char))
             || ColumnOf(target) is not { } column)
         {
             return null;
@@ -151,12 +151,12 @@ internal sealed partial class PredicateTranslator
             throw Untranslatable(call, $"{IgnoresCase}write {Written(target)}!.{call.Method.Name}({Written(argument)})");
         }
 
-        if (!TryEvaluate(argument, out var text))
+        if (!TryEvaluate(argument, out var sought))
         {
             throw Untranslatable(call, $"the text to look for must be a value known before the query runs; {InMemory}");
         }
 
-        if (text is null)
+        if (sought?.ToString() is not { } text)
         {
             // One of several texts: to leave out the condition on it would have Any find every item.
             if (ParameterFinder.IsIn(argument, known: []))
@@ -174,7 +174,7 @@ internal sealed partial class PredicateTranslator
         }
 
         // In C#, and in Entity Framework, every text has the empty one in it. SharePoint finds it in none (verified on a tenant).
-        if (text is "")
+        if (text.Length == 0)
         {
             return new NullFilter(column, IsNull: false);
         }

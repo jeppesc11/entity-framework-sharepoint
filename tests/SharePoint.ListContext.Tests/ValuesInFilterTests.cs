@@ -24,6 +24,17 @@ public sealed class ValuesInFilterTests
         Assert.Equal($"<And>{Chairs}{Lamps}</And>", await WhereOfAsync(c => c.Products.Where(p => Words.All(w => p.Title!.Contains(w)))));
     }
 
+    /// <summary>.NET's analyzers advise a <c>char</c> for a text of one character.</summary>
+    [Fact]
+    public async Task A_char_is_looked_for_as_the_text_of_it()
+    {
+        var letter = 'a';
+
+        Assert.Equal(await WhereOfAsync(c => c.Products.Where(p => p.Title!.StartsWith("a"))), await WhereOfAsync(c => c.Products.Where(p => p.Title!.StartsWith('a'))));
+        Assert.Equal(await WhereOfAsync(c => c.Products.Where(p => p.Title!.Contains("a"))), await WhereOfAsync(c => c.Products.Where(p => p.Title!.Contains(letter))));
+        Assert.Contains("write p.Title!.Contains('a')", await RefusalOfAsync(c => c.Products.Where(p => p.Title!.Contains('a', StringComparison.Ordinal))));
+    }
+
     [Fact]
     public async Task For_no_values_Any_finds_nothing_and_All_finds_everything()
     {

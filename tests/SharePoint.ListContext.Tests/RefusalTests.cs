@@ -25,6 +25,8 @@ public sealed class RefusalTests
         var customer = customers[0];
         var text = "a";
         string? noText = null;
+        var kind = Kind.Rush;
+        var day = new DateOnly(2026, 1, 1);
         var (from, to) = (new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc), new DateTime(2027, 1, 1, 0, 0, 0, DateTimeKind.Utc));
         DateTime[] days = [from];
 
@@ -59,6 +61,10 @@ public sealed class RefusalTests
             { o => !text.Equals(o.Title), "write text == o.Title", o => !(text == o.Title) },
             { o => Equals(o.Stage, text), "write o.Stage == text", o => o.Stage == text },
             { o => o.Id.Equals(5), "write o.Id == 5", o => o.Id == 5 },
+            { o => Equals(o.Kind, kind), "write o.Kind == kind", o => o.Kind == kind },
+            { o => o.Kind!.Equals(Kind.Rush), "write o.Kind == Kind.Rush", o => o.Kind == Kind.Rush },
+            { o => Equals(o.Paid, true), "write o.Paid == true", o => o.Paid == true },
+            { o => Equals(o.Customer, customer), "write o.CustomerId!.Value == id", o => o.CustomerId!.Value == 1 },
 
             // A condition compared with true or false.
             { o => o.DueDate.HasValue == false, "write !o.DueDate.HasValue", o => !o.DueDate.HasValue },
@@ -66,6 +72,16 @@ public sealed class RefusalTests
             { o => o.Title!.Contains("a") == true, "write o.Title!.Contains(\"a\")", o => o.Title!.Contains("a") },
             { o => !(o.Title!.Contains("a") == false), "write !o.Title!.Contains(\"a\")", o => o.Title!.Contains("a") },
             { o => o.Title!.Contains("a") == false, $"CAML cannot negate Contains or BeginsWith; {InMemory}", null },
+
+            { o => !o.Paid == true, "write o.Paid == false", o => o.Paid == false },
+            { o => !o.Paid != true, "write o.Paid != false", o => o.Paid != false },
+            { o => false == !o.Paid, "write o.Paid == true", o => o.Paid == true },
+
+            // A cast that changes the value.
+            { o => (int)o.Total! == 5, "a cast to int may change which items match; ask of o.Total itself", o => o.Total == 5 },
+            { o => (int?)o.Total > 5.5, "a cast to int may change which items match; ask of o.Total itself", o => o.Total > 5.5 },
+            { o => ids.Contains((int)o.Total!), "a cast to int may change which items match; ask of o.Total itself", o => o.Total == 1 || o.Total == 2 },
+            { o => ((int)o.Total!).Equals(5), "a cast to int may change which items match; ask of o.Total itself", o => o.Total == 5 },
 
             // Whether there is any text.
             { o => string.IsNullOrWhiteSpace(o.Title), "write string.IsNullOrEmpty(o.Title)", o => string.IsNullOrEmpty(o.Title) },
@@ -95,6 +111,8 @@ public sealed class RefusalTests
             { o => o.DueDate!.Value.Date.AddDays(3) > from, Dates, null },
             { o => (from - o.DueDate!.Value).TotalDays > 3, Dates, o => o.DueDate < from.AddDays(-3) },
             { o => days.Contains(o.DueDate!.Value.Date), Dates, null },
+            { o => DateOnly.FromDateTime(o.DueDate!.Value) == day, Dates, o => o.DueDate >= from && o.DueDate < to },
+            { o => DateOnly.FromDateTime(o.DueDate!.Value).Year == 2026, Dates, o => o.DueDate >= from && o.DueDate < to },
 
             // What nothing in CAML comes to.
             { o => o.Title!.EndsWith("a"), $"CAML has no equivalent; {InMemory}", null },
@@ -103,6 +121,7 @@ public sealed class RefusalTests
             { o => !o.Title!.ToLower().Contains("a"), $"CAML cannot negate Contains or BeginsWith; {InMemory}", null },
             { o => o.Title!.Contains(o.Stage!), InMemory, null },
             { o => o.Title!.Contains(noText!), "the text to look for is null; leave the condition out, as in text == null || o.Title!.Contains(text)", o => noText == null || o.Title!.Contains(noText) },
+            { o => DateOnly.FromDateTime(from) == DateOnly.Parse(o.Title!), $"with a value; {InMemory}", null },
             { o => o.Title == o.Stage, $"with a value; {InMemory}", null },
             { o => o.Title!.ToLower() == o.Stage!.ToLower(), $"with a value; {InMemory}", null },
             { o => o.Title!.Equals(o.Stage), InMemory, null },
@@ -229,10 +248,16 @@ public sealed class RefusalTests
         gateway.AddList(Site, "Lists/Customers")
             .Column("City", FieldType.Text).Column("Status", FieldType.Choice).Column("CustomerCountry", FieldType.Lookup);
         gateway.AddList(Site, "Lists/Orders")
-            .Column("Title", FieldType.Text).Column("Stage", FieldType.Text).Column("Total", FieldType.Number).Column("Paid", FieldType.Boolean)
+            .Column("Title", FieldType.Text).Column("Stage", FieldType.Text).Column("Total", FieldType.Number).Column("Paid", FieldType.Boolean).Column("Kind", FieldType.Choice)
             .Column("DueDate", FieldType.DateTime).Column("ProductNumber", FieldType.Number).Column("OrderCustomer", FieldType.Lookup);
         gateway.AddList(Site, "Lists/Shipments").Column("ShipmentOrders", FieldType.Lookup, allowsMultipleValues: true);
         return (gateway, new SalesContext(new ListContextOptions().BindSiteRole("Sales", new Uri(Site)).UseGateway(gateway)));
+    }
+
+    public enum Kind
+    {
+        Normal,
+        Rush,
     }
 
     public sealed class Country
@@ -265,6 +290,7 @@ public sealed class RefusalTests
         public string? Stage { get; set; }
         public double? Total { get; set; }
         public bool? Paid { get; set; }
+        public Kind? Kind { get; set; }
         public DateTime? DueDate { get; set; }
         public int? CustomerId { get; set; }
         public Customer? Customer { get; set; }
