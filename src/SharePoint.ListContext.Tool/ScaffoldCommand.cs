@@ -8,7 +8,7 @@ namespace SharePoint.Lists.Tool;
 internal static class ScaffoldCommand
 {
     /// <summary>The version of the tool's package. The build adds the commit after a <c>+</c>, which NuGet does not have.</summary>
-    private static readonly string Version =
+    internal static readonly string Version =
         typeof(ScaffoldCommand).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion.Split('+')[0];
 
     /// <summary>Runs the tool. Every failure is printed as an error; nothing is written to disk unless all went well.</summary>
