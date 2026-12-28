@@ -151,6 +151,9 @@ public partial class Order
 
 - **A List that requires approval** also gives its class an `int? ModerationStatus`, which is only read, and a warning, since
   [a query may return items that are not approved](querying.md#lists-that-require-approval).
+- **A number** keeps about 15 digits, whichever type its property has. Keep a longer code, such as an 18-digit pallet number, in a text column: a `long`, a `ulong` or a
+  `decimal` with a whole number of more than 15 digits, not counting the zeros at its end, [is refused](saving.md#what-is-refused) when you save it. So is `long.MaxValue` for "no
+  limit", for which `null` does. A number with a fraction, such as `1m / 3`, is saved with the digits that the column keeps.
 - **Multiple lines** hold HTML if the column allows formatting, both when you read them and when you save them. HTML-encode plain text for such a column: SharePoint drops
   what follows a `<` otherwise, without an error.
 - **Choices** are text, since a choice such as `In progress` cannot be an enum member. In a class that you write yourself, an enum works for a column with one value, if every choice
@@ -331,7 +334,7 @@ what to change:
   there a many-to-many: a List that connects two others has a lookup to each, and `Include` takes both.
 - The library does not write a managed metadata column with several terms, nor a lookup that is a value instead of a navigation. An Entity with one cannot be added,
   nor updated without naming the columns. The warning says what to do: scaffold the lookup's List too, or mark the property with `HasReadOnlyColumn` in
-  `OnModelCreatingPartial`.
+  `OnModelCreatingPartial`. PnP.Core [writes several terms](files.md#what-the-library-does-not-do).
 - A lookup or person column `X` cannot be written if its List also has a column `XId`: SharePoint would write that one instead. The library refuses to, and the tool warns
   about it.
 - The tool does not read your application's configuration or sign-in, does not merge with changes made in the generated files, and does not create or change Lists.

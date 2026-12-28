@@ -42,6 +42,7 @@ internal static class WrittenValues
                 NoId(change, column, found)
                 ?? NobodyKnown(change, column)
                 ?? Unsendable(change, column)
+                ?? TooLongANumber(change, column, found)
                 ?? NoChoiceOfTheColumn(change, column, found));
 
         Refusal? OfChange(string? reason) => reason is null ? null : new Refusal.OfChange(reason, column.Property.Name);
@@ -207,14 +208,30 @@ internal static class WrittenValues
             DateTime { Kind: DateTimeKind.Unspecified } =>
                 "its Kind is DateTimeKind.Unspecified, so it could be any of several instants and is never guessed at. " +
                 "Give it Kind Utc or Local, e.g. with DateTime.SpecifyKind, or read it from a ListContext, which gives Utc",
-            double number when !double.IsFinite(number) => "it is not a finite number, which no column holds",
-            float number when !float.IsFinite(number) => "it is not a finite number, which no column holds",
+            { } number when NumberColumns.IsNotFinite(number) => "it is not a finite number, which no column holds",
             Enum choice when !Enum.IsDefined(choice.GetType(), choice) => $"it is a number that names no member of {choice.GetType().Name}, so it is no choice",
             HyperlinkValue link when string.IsNullOrWhiteSpace(link.Url) => $"it is a hyperlink without an address. {setToNull}",
             TermValue term when term.TermId == Guid.Empty => $"it is a term without an id, by which a term is saved. {setToNull}",
             _ => null,
         };
         return reason is null ? null : $"property '{change.Model.Name}.{column.Property.Name}', written to column '{column.ColumnName}', {reason}.";
+    }
+
+    /// <summary>
+    /// A whole number with more digits than its column keeps, such as a pallet number: another would be saved, and <see cref="long.MaxValue"/> as one so large that no
+    /// query could read it as a <c>long</c> again.
+    /// </summary>
+    private static string? TooLongANumber(PendingChange change, WrittenColumn column, ColumnSchema? found)
+    {
+        if (found is not { Type: FieldType.Number or FieldType.Currency or FieldType.Integer } || !NumberColumns.IsTooLong(column.Property.GetValue(change.Entity)))
+        {
+            return null;
+        }
+
+        return $"property '{change.Model.Name}.{column.Property.Name}', written to column '{column.ColumnName}', holds a whole number of more than " +
+            $"{NumberColumns.Digits} digits, not counting the zeros at its end. SharePoint keeps about {NumberColumns.Digits} digits of a number, so another one would " +
+            "be saved. Keep a long code in a text column and a string property" +
+            (change.Kind == ChangeKind.Update ? ", or name the columns that the Update writes, without this one." : ".");
     }
 
     /// <summary>
