@@ -31,15 +31,24 @@ public sealed class ItShownStatement
     public IFieldLookupValue? Engagement { get; set; }
 }
 
+/// <summary>The same with its number as a whole one.</summary>
+public sealed class ItCountedStatement
+{
+    public int Id { get; set; }
+    public long? Amount { get; set; }
+}
+
 public sealed class ItStatementsContext(ListContextOptions options) : ListContext(options)
 {
     public ListSet<ItStatement> Statements { get; set; } = null!;
     public ListSet<ItShownStatement> Shown { get; set; } = null!;
+    public ListSet<ItCountedStatement> Counted { get; set; } = null!;
 
     protected override void OnModelCreating(ListModelBuilder model)
     {
         model.Entity<ItTypedEngagement>().ToList("Lists/ItEngagements").InSiteRole("CustomerSite");
         model.Entity<ItShownStatement>().ToList("Lists/ItStatements").InSiteRole("CustomerSite");
+        model.Entity<ItCountedStatement>().ToList("Lists/ItStatements").InSiteRole("CustomerSite");
         model.Entity<ItStatement>()
             .ToList("Lists/ItStatements")
             .InSiteRole("CustomerSite")
@@ -145,6 +154,21 @@ public sealed class StatementTests(CrossSites sites, ITestOutputHelper output) :
         await using var reader = Context();
         Assert.Equal(370734000012346000, (await reader.Statements.FindAsync(whole.Id))!.Amount);
         Assert.Equal(123456789012346, (await reader.Statements.FindAsync(fraction.Id))!.Amount);
+    }
+
+    [TenantFact]
+    public async Task A_long_whole_number_is_found_by_what_was_read_of_it_and_can_be_saved_again()
+    {
+        await using var context = Context();
+        var added = new ItStatement { Title = "long number in a long", Amount = 370734000012345675 };
+        await AddAsync(context, [added]);
+
+        await using var reader = Context();
+        var read = (await reader.Counted.FindAsync(added.Id))!;
+        Assert.Equal(370734000012346000, read.Amount);
+        Assert.Contains(await reader.Counted.Where(s => s.Amount == read.Amount).ToListAsync(), s => s.Id == added.Id);
+        reader.Counted.Update(read);
+        Assert.Equal(1, await reader.SaveChangesAsync());
     }
 
     [TenantFact]
