@@ -158,8 +158,8 @@ public sealed class SelectProjectionTests
         var error = await Assert.ThrowsAsync<InvalidOperationException>(
             () => context.Engagements.Select(e => new { e.Title, e.Ledger!.LedgerNumber }).ToListAsync());
 
-        Assert.Contains("'e.Ledger.LedgerNumber' of type Int32", error.Message);
-        Assert.Contains("(Int32?)e.Ledger.LedgerNumber", error.Message);
+        Assert.Contains("'e.Ledger.LedgerNumber' of type int", error.Message);
+        Assert.Contains("(int?)e.Ledger.LedgerNumber", error.Message);
 
         // Projected as nullable, it is null.
         var result = await context.Engagements.Select(e => new { e.Title, Number = (int?)e.Ledger!.LedgerNumber }).ToListAsync();
@@ -539,8 +539,8 @@ public sealed class SelectProjectionTests
         relations.Row(2, ("RelationCustomer", Relations.NoLookup()));
         var error = await Assert.ThrowsAsync<InvalidOperationException>(() => query.ToListAsync());
 
-        Assert.Contains("'r.Customer.Id' of type Int32", error.Message);
-        Assert.Contains("(Int32?)r.Customer.Id", error.Message);
+        Assert.Contains("'r.Customer.Id' of type int", error.Message);
+        Assert.Contains("(int?)r.Customer.Id", error.Message);
     }
 
     [Fact]
