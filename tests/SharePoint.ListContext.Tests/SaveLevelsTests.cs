@@ -114,6 +114,26 @@ public sealed partial class SaveLevelsTests : IAsyncDisposable
             Written());
     }
 
+    /// <summary>No item was read for it, so nobody was faster, and an application that only looks for Version Conflicts would not hear of it.</summary>
+    [Fact]
+    public async Task An_Add_that_is_refused_with_a_Save_Conflict_is_a_Warning()
+    {
+        await RegisterAsync();
+        var conflict = new SharePointError(409, "-2130575305, Microsoft.SharePoint.SPException", "Secret");
+        (_list.RefusesAdd, _list.RefusesChange) = (_ => conflict, _ => conflict);
+
+        await Assert.ThrowsAsync<SaveChangesException>(() => _context.SaveChangesAsync());
+
+        Assert.Equal(
+            [
+                (LogLevel.Warning, Lines(
+                    $"SharePoint refused 1 of 3 changes in write batch 1 of 1 {To}:",
+                    "Add of Note to List Lists/Notes: Failed, 409 -2130575305, Microsoft.SharePoint.SPException")),
+                (LogLevel.Information, Ended("ended", succeeded: 1, failed: 2, conflicts: 1)),
+            ],
+            Written());
+    }
+
     [Fact]
     public async Task Changes_that_SharePoint_refuses_since_it_throttles_are_a_Warning()
     {

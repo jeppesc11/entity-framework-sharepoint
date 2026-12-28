@@ -63,7 +63,7 @@ public sealed class ChangeResult
     // parameter now, becomes a property to set.
 
     /// <summary>
-    /// Makes the result of a change, for an application's own tests. It is a Version Conflict if it <see cref="ChangeOutcome.Failed"/> with the status <c>412</c>:
+    /// Makes the result of a change, for an application's own tests. It is a Version Conflict if it <see cref="ChangeOutcome.Failed"/> with the status <c>412</c>, and is no Add:
     /// <c>new ChangeResult(order, ChangeKind.Update, "Lists/Orders", site, ChangeOutcome.Failed, new SharePointError(412, null, "Changed."))</c>.
     /// </summary>
     /// <param name="entity">The Entity the change was registered for.</param>
@@ -119,13 +119,14 @@ public sealed class ChangeResult
 
     /// <summary>
     /// Whether the change <see cref="ChangeOutcome.Failed"/> as a Version Conflict: SharePoint refused it because the item changed
-    /// after it was read, or because somebody else saved it at the very same moment. Nothing was overwritten; read the item again to update it.
+    /// after it was read, or because somebody else saved it at the very same moment. Nothing was overwritten; read the item again to update it. An
+    /// <see cref="ChangeKind.Add"/> never is, whatever its <see cref="Error"/>: no item was read for it, and there is none to read again.
     /// </summary>
     /// <remarks>
     /// The status of its <see cref="Error"/> is <c>412</c> then. Of two saves at the very same moment, it may also be <c>409</c> with a <see cref="SharePointError.Code"/> that starts
     /// with <c>-2130575305</c> or <c>-2130246326</c>, SharePoint's "Save Conflict".
     /// </remarks>
-    public bool IsVersionConflict => Outcome == ChangeOutcome.Failed && Error is { IsVersionConflict: true };
+    public bool IsVersionConflict => Outcome == ChangeOutcome.Failed && Kind != ChangeKind.Add && Error is { IsConflict: true };
 
     /// <summary>The id of the item, for the text of the result; <c>null</c> if it has none, or if an application's own test made the result.</summary>
     internal int? ItemId { get; init; }
@@ -242,8 +243,11 @@ public sealed class SharePointError
     /// <summary>All that SharePoint answered but its message, which may quote the values sent.</summary>
     internal SharePointAnswer Answer => new(StatusCode, Code, RequestId);
 
-    /// <summary>Whether SharePoint refused the change because the item is not at the version it was read at, or no longer was when it came to saving.</summary>
-    internal bool IsVersionConflict => StatusCode == 412 || (StatusCode == 409 && SaveConflicts.Contains(Number));
+    /// <summary>
+    /// Whether SharePoint gives it when the item is not at the version it was read at, or no longer was when it came to saving. <see cref="ChangeResult.IsVersionConflict"/> knows whether the
+    /// change had such an item.
+    /// </summary>
+    internal bool IsConflict => StatusCode == 412 || (StatusCode == 409 && SaveConflicts.Contains(Number));
 
     /// <summary>Whether SharePoint may take the change if it is sent again, or say then what is wrong with it.</summary>
     internal bool IsWorthAnotherTry => StatusCode == 500 && Number == NoNumberOfItsOwn;
