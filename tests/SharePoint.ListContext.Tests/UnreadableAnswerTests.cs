@@ -28,7 +28,7 @@ public sealed class UnreadableAnswerTests
         Assert.Equal([11, 12, 13], notes.Select(note => note.Id));
         sharePoint.Answer = _ => (HttpStatusCode.NoContent, "");
         context.Notes.Update(notes[1], note => note.Title);
-        Assert.Contains("its Item Version is unknown", (await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync())).Message);
+        Assert.Contains("its Item Version is unknown", (await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync())).Message);
         Assert.True(context.DiscardPendingChange(notes[1]));
         context.Notes.Update(notes[2], note => note.Title);
         Assert.Equal(1, await context.SaveChangesAsync());

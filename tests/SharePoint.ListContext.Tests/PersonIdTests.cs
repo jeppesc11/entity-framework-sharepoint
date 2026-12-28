@@ -219,10 +219,10 @@ public sealed class PersonIdTests
         await using var context = new PersonValueAssignmentsContext(Options(gateway));
         var assignment = new PersonValueAssignment { Title = "a", Owner = new FieldUserValue(0) };
         context.Assignments.Add(assignment);
-        Assert.Contains("a person without a user id", (await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync())).Message);
+        Assert.Contains("a person without a user id", (await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync())).Message);
 
         assignment.Owner = Nobody();
-        Assert.Contains("leaves required column 'Owner' empty", (await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync())).Message);
+        Assert.Contains("leaves required column 'Owner' empty", (await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync())).Message);
         Assert.Empty(gateway.WriteBatches);
 
         assignment.Owner = Person(1);

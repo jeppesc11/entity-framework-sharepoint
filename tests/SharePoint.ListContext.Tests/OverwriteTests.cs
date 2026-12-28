@@ -65,7 +65,7 @@ public sealed class OverwriteTests
 
         // Checked again, it is refused rather than sent with a version that may skip somebody's change.
         context.Jobs.Update(job, j => j.Stage);
-        Assert.Contains("pass overwrite: true", (await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync())).Message);
+        Assert.Contains("pass overwrite: true", (await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync())).Message);
     }
 
     [Fact]
@@ -94,6 +94,6 @@ public sealed class OverwriteTests
         context.DiscardPendingChange(gone);
 
         context.Jobs.Update(new Job { Stage = "Closed" }, j => j.Stage, overwrite: true);
-        await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+        await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
     }
 }

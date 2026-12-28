@@ -100,7 +100,7 @@ public sealed class RemoveEntitiesTests
         context.Notes.Add(new Note { Title = "Would be sent first" });
         context.Notes.Remove(new Note { Id = 4 }, permanently: true);
 
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+        var error = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
 
         Assert.Contains("delete Note item 4", error.Message);
         Assert.Contains("Lists/Notes", error.Message);
@@ -147,7 +147,7 @@ public sealed class RemoveEntitiesTests
         await using var context = Notes.Context(gateway);
         context.Notes.Remove(new Note { Title = "Not added yet" }, permanently);
 
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+        var error = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
 
         Assert.Contains(permanently ? "Cannot permanently delete Note" : "Cannot recycle Note", error.Message);
         Assert.Contains("Id is 0", error.Message);
@@ -193,7 +193,7 @@ public sealed class RemoveEntitiesTests
         Assert.False(context.TryGetVersion(task, out _));
         task.Title = "Edited after removal";
         context.Tasks.Update(task);
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+        var error = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
         Assert.Contains("Item Version is unknown", error.Message);
         Assert.Single(gateway.WriteBatches);
     }

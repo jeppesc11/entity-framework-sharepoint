@@ -136,9 +136,9 @@ public sealed class OwnValueTypeTests
     public async Task A_hyperlink_without_an_address_and_a_term_without_an_id_are_refused_before_anything_is_sent_and_not_taken_for_none()
     {
         const string none = "Set it to null to leave the column empty.";
-        await RefusesAsync(new Page { Link = new HyperlinkValue(null!, "Apollo") }, "Link", "it is a hyperlink without an address", none);
-        await RefusesAsync(new Page { Link = new HyperlinkValue(" ") }, "Link", "it is a hyperlink without an address", none);
-        await RefusesAsync(new Page { Department = new TermValue(Guid.Empty, "Cloud") }, "Department", "it is a term without an id", none);
+        await RefusesAsync<InvalidChangeException>(new Page { Link = new HyperlinkValue(null!, "Apollo") }, "Link", "it is a hyperlink without an address", none);
+        await RefusesAsync<InvalidChangeException>(new Page { Link = new HyperlinkValue(" ") }, "Link", "it is a hyperlink without an address", none);
+        await RefusesAsync<InvalidChangeException>(new Page { Department = new TermValue(Guid.Empty, "Cloud") }, "Department", "it is a term without an id", none);
     }
 
     [Fact]
@@ -146,15 +146,16 @@ public sealed class OwnValueTypeTests
     {
         var terms = new[] { new TermValue(Cloud, "Cloud") };
         var item = new LookupItemValue(7, "Apollo");
-        await RefusesAsync(new Page { Topics = terms }, "Topics", "maps to multi-value managed metadata column 'Topics'", "HasReadOnlyColumn(e => e.Topics)");
-        await RefusesAsync(new Page { Topics = [] }, "Topics", "maps to multi-value managed metadata column 'Topics'");
-        await RefusesAsync(new Page { Project = item }, "Project", "maps to Lookup column 'Project'", "HasReadOnlyColumn(e => e.Project)");
-        await RefusesAsync(new Page(), "Project", "maps to Lookup column 'Project'");
-        await RefusesAsync(new Page { Projects = [item] }, "Projects", "maps to multi-value Lookup column 'Projects'");
+        await RefusesAsync<InvalidOperationException>(new Page { Topics = terms }, "Topics", "maps to multi-value managed metadata column 'Topics'", "HasReadOnlyColumn(e => e.Topics)");
+        await RefusesAsync<InvalidOperationException>(new Page { Topics = [] }, "Topics", "maps to multi-value managed metadata column 'Topics'");
+        await RefusesAsync<InvalidOperationException>(new Page { Project = item }, "Project", "maps to Lookup column 'Project'", "HasReadOnlyColumn(e => e.Project)");
+        await RefusesAsync<InvalidOperationException>(new Page(), "Project", "maps to Lookup column 'Project'");
+        await RefusesAsync<InvalidOperationException>(new Page { Projects = [item] }, "Projects", "maps to multi-value Lookup column 'Projects'");
     }
 
     /// <summary>Tries to save one column of an item that is there, by its name alone, beside another item that could be saved.</summary>
-    private static async Task RefusesAsync(Page page, string column, params string[] said)
+    private static async Task RefusesAsync<TException>(Page page, string column, params string[] said)
+        where TException : Exception
     {
         var (gateway, pages) = Fake();
         pages.Row(1);
@@ -171,7 +172,7 @@ public sealed class OwnValueTypeTests
         };
         context.Pages.Update(page, named, overwrite: true);
 
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+        var error = await Assert.ThrowsAsync<TException>(() => context.SaveChangesAsync());
 
         Assert.All([$"Page.{column}'", .. said], part => Assert.Contains(part, error.Message));
         Assert.Empty(gateway.WriteBatches);
