@@ -19,6 +19,7 @@ internal static class OrdersWithPnPCore
                 new("Title", "Title", "Text"),
                 new("Due_x0020_Date", "Due Date", "DateTime"),
                 new("Stage", "Stage", "Choice") { Choices = ["Planned", "In progress", "Closed"] },
+                new("ProductNumber", "Product number", "Text"),
                 new("Customer", "Customer", "Lookup") { LookupList = Customers },
             ]) with { EntityName = "Order" },
         Selected.List("Sales", "Lists/Customers", [new("Title", "Title", "Text"), new("City", "City", "Text")], Customers) with { EntityName = "Customer" },
@@ -41,7 +42,7 @@ internal static class OrdersWithPnPCore
         sharePoint.NextPages = [.. nextPages.Select(Items)];
         return sharePoint;
 
-        static string Items(int[] ids) => string.Join(',', ids.Select(id => $$"""{"_ObjectType_":"SP.ListItem","Id":{{id}},"Stage":"Planned","owshiddenversion":7}"""));
+        static string Items(int[] ids) => string.Join(',', ids.Select(id => $$"""{"_ObjectType_":"SP.ListItem","Id":{{id}},"Title":"Chairs","Due_x0020_Date":null,"Stage":"Planned","ProductNumber":null,"Customer":null,"owshiddenversion":7}"""));
     }
 
     /// <summary>What each query had set, by the names that CSOM has for it.</summary>
@@ -51,12 +52,12 @@ internal static class OrdersWithPnPCore
     private static Dictionary<string, string> PropertiesIn(XElement request) =>
         request.Descendants().Where(element => element.Name.LocalName == "Property").ToDictionary(p => p.Attribute("Name")!.Value, p => p.Value);
 
-    /// <summary>The model that the tool writes of the two Lists, with a sample that is a file, and with code of a test's own.</summary>
-    public static GeneratedAssembly Compile(string sample, string code)
+    /// <summary>The model that the tool writes of the two Lists, with samples that are files, and with code of a test's own.</summary>
+    public static GeneratedAssembly Compile(IReadOnlyList<string> samples, string code)
     {
         const string implicitUsings = "global using System; global using System.Collections.Generic; global using System.Linq; global using System.Threading.Tasks;";
         const string noComments = "#pragma warning disable CS1591"; // A sample need not have the XML comments that the generated files are checked for.
         return GeneratedAssembly.Compile(
-            CodeGenerator.Generate(Lists, new ScaffoldOptions("SalesContext", "Contoso.Sales")).Files, implicitUsings, $"{noComments}\n{sample}", code);
+            CodeGenerator.Generate(Lists, new ScaffoldOptions("SalesContext", "Contoso.Sales")).Files, [implicitUsings, .. samples.Select(sample => $"{noComments}\n{sample}"), code]);
     }
 }

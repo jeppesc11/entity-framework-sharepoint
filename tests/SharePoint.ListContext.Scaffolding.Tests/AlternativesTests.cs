@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using Microsoft.Extensions.DependencyInjection;
@@ -11,7 +12,8 @@ namespace SharePoint.Lists.Scaffolding.Tests;
 
 /// <summary>
 /// The task that the guide to alternatives does twice: with PnP.Core alone, which is the real one here, over a stubbed connection, and with this library, on a fake
-/// SharePoint. If one of these goes red with another version of PnP.Core, the guide has to follow. <c>GuideTests</c> does the task on a tenant.
+/// SharePoint. And its example of leaving the library again, which has PnP.Core send the CAML of that task's query. If one of these goes red with another version of
+/// PnP.Core, the guide has to follow. <c>GuideTests</c> does all of it on a tenant.
 /// </summary>
 public sealed partial class AlternativesTests
 {
@@ -83,10 +85,53 @@ public sealed partial class AlternativesTests
         Assert.All(sharePoint.Batched, request => Assert.Equal(["*"], request.IfMatch)); // That is whichever version it has by then.
     }
 
+    /// <summary>The CAML that it sends is that of the query: <c>DocumentationTests</c> holds it to what <c>ToQueryPlanAsync</c> prints.</summary>
+    [Fact]
+    public async Task The_example_of_leaving_reads_the_orders_of_every_page_with_their_dates_and_customers_into_the_same_classes()
+    {
+        await using var sharePoint = await OrdersWithPnPCore.SharePointWithAsync([]);
+        sharePoint.Items = """
+            {"_ObjectType_":"SP.ListItem","Id":3,"owshiddenversion":7,"Title":"Chairs","Due_x0020_Date":"\/Date(1796166000000)\/","Stage":"Planned","ProductNumber":"P-1",
+             "Customer":{"_ObjectType_":"SP.FieldLookupValue","LookupId":8,"LookupValue":"Fabrikam"},
+             "Customer_Title":{"_ObjectType_":"SP.FieldLookupValue","LookupId":8,"LookupValue":"Fabrikam"},
+             "Customer_City":{"_ObjectType_":"SP.FieldLookupValue","LookupId":8,"LookupValue":"Aarhus"}}
+            """;
+        sharePoint.NextPages =
+        [
+            """{"_ObjectType_":"SP.ListItem","Id":5,"owshiddenversion":7,"Title":"Samples","Due_x0020_Date":null,"Stage":"Planned","ProductNumber":null,"Customer":null,"Customer_Title":null,"Customer_City":null}""",
+        ];
+
+        var orders = await ReadAfterLeavingAsync(sharePoint);
+
+        Assert.Equal(
+            [
+                """{"Id":3,"Title":"Chairs","DueDate":"2026-12-01T23:00:00Z","Stage":"Planned","ProductNumber":"P-1","CustomerId":8,"Customer":{"Id":8,"Title":"Fabrikam","City":"Aarhus"}}""",
+                """{"Id":5,"Title":"Samples","DueDate":null,"Stage":"Planned","ProductNumber":null,"CustomerId":null,"Customer":null}""",
+            ],
+            orders.Select(order => JsonSerializer.Serialize(order)));
+        Assert.All(OrdersWithPnPCore.QueriesTo(sharePoint), query => Assert.Equal(("true", "true"), (query["AllowIncrementalResults"], query["DatesInUtc"])));
+    }
+
+    /// <summary>As the query does, whose <c>Take</c> SharePoint sees only as the size of a page.</summary>
+    [Fact]
+    public async Task The_example_of_leaving_reads_no_more_orders_than_the_query_takes()
+    {
+        await using var sharePoint = await OrdersWithPnPCore.SharePointWithAsync([1, 2, 3, 4, 5, 6], [7, 8, 9, 10, 11, 12], [13]);
+
+        Assert.Equal(10, (await ReadAfterLeavingAsync(sharePoint)).Count);
+        Assert.Equal(2, OrdersWithPnPCore.QueriesTo(sharePoint).Count);
+    }
+
     private static async Task StartWithPnPCoreAsync(HttpSharePoint sharePoint)
     {
         dynamic orders = Activator.CreateInstance(Compile().Type("Contoso.Sales.PlannedOrders"), sharePoint.Services.GetRequiredService<IPnPContextFactory>())!;
         await (Task)orders.StartAsync(HttpSharePoint.Site);
+    }
+
+    private static async Task<IReadOnlyList<object>> ReadAfterLeavingAsync(HttpSharePoint sharePoint)
+    {
+        dynamic orders = Activator.CreateInstance(Compile().Type("Contoso.Sales.OrdersByCaml"), sharePoint.Services.GetRequiredService<IPnPContextFactory>())!;
+        return await (dynamic)orders.PlannedInAarhusAsync(HttpSharePoint.Site);
     }
 
     private static async Task<CamlQueryRequest> QueryOfThisLibraryAsync()
@@ -101,10 +146,10 @@ public sealed partial class AlternativesTests
         return Assert.Single(gateway.CamlRequests);
     }
 
-    /// <summary>The model that the tool writes of the Lists, with both versions of the guide.</summary>
+    /// <summary>The model that the tool writes of the Lists, with both versions of the guide, and what it says to leave with.</summary>
     private static GeneratedAssembly Compile() =>
         OrdersWithPnPCore.Compile(
-            SampleWith("IPnPContextFactory"),
+            [SampleWith("class PlannedOrders"), SampleWith("class OrdersByCaml")],
             $$"""
             using Contoso.Sales;
             using SharePoint.Lists;

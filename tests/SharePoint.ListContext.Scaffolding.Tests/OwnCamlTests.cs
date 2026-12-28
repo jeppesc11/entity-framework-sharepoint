@@ -28,7 +28,7 @@ public sealed class OwnCamlTests
         """;
 
     private static readonly GeneratedAssembly Assembly =
-        OrdersWithPnPCore.Compile(Guides.Samples(Guides.Querying, "csharp").Single(sample => sample.Contains("class OrdersByTitle", StringComparison.Ordinal)), Update);
+        OrdersWithPnPCore.Compile([Guides.Samples(Guides.Querying, "csharp").Single(sample => sample.Contains("class OrdersByTitle", StringComparison.Ordinal))], Update);
 
     private readonly FakeSharePointGateway _gateway = new();
 
