@@ -328,6 +328,35 @@ public sealed class KeptNamesTests : IDisposable
             product.GetProperties().Where(property => property.Name is not ("Id" or "Title" or "Seller")).Select(property => (property.Name, property.PropertyType)));
     }
 
+    /// <summary>
+    /// The library has had a type of this name since the version after 0.1.1, and the files use it. A class of the same name would hide it, so it is one of the few that cannot stay,
+    /// and the developer is told, since code that uses the class no longer compiles.
+    /// </summary>
+    [Fact]
+    public async Task A_class_of_0_1_1_that_is_called_as_a_type_the_library_has_now_gets_a_number_and_a_warning()
+    {
+        await File.WriteAllTextAsync(Path.Combine(_folder, "SalesContext.cs"), Renamed(WrittenBy011.Context));
+        await File.WriteAllTextAsync(Path.Combine(_folder, "TermValue.cs"), Renamed(WrittenBy011.Entity));
+        _sites.Add(Sales, "Lists/Term value", new("Due_x0020_Date", "Due Date", "DateTime"), new("field_7", "Case no", "Text"), new("Category", "Category", "TaxonomyFieldType"));
+
+        await ScaffoldAsync("--site", SalesSite);
+
+        Assert.Collection(
+            _warnings,
+            warning => Assert.Equal(
+                "warning: TermValue2 is the Entity of List Lists/Term value in Site Role Sales. It is not called TermValue, since TermValue is a type the generated code uses.",
+                warning),
+            warning => Assert.Contains("TermValue.cs was generated before, but not this time", warning));
+        File.Delete(Path.Combine(_folder, "TermValue.cs")); // As the warning says, since it hides the library's type.
+        Assert.Equal(["SalesContext.cs", "TermValue2.cs"], Files().Select(file => file.Name));
+        var names = NamesIn("SalesContext");
+        Assert.Equal(("Sales:Lists/Term value", "Sales:Lists/Term value"), (names["TermValue2"], names["context.TermValue"]));
+        Assert.Equal(typeof(TermValue), GeneratedAssembly.Compile(Files()).Type("Contoso.Sales.TermValue2").GetProperty("Category")!.PropertyType);
+
+        static string Renamed(string file) =>
+            file.Replace("Lists/SupportCases", "Lists/Term value", StringComparison.Ordinal).Replace("SupportCases", "TermValue", StringComparison.Ordinal);
+    }
+
     /// <summary>The tool made names with these capitals until the compiler on .NET Framework was found to refuse them. Code on .NET uses them.</summary>
     [Fact]
     public async Task A_Georgian_name_keeps_the_capital_that_an_earlier_version_gave_it()

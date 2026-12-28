@@ -74,7 +74,8 @@ internal sealed class LogicalJoinFiller(KeyedStep step, LogicalJoin join, StepRe
 
     /// <summary>
     /// The error for an item that SharePoint found by one of the keys, though it holds none of them as the library compares them. Were it passed over,
-    /// the items that point at it would seem to point at none.
+    /// the items that point at it would seem to point at none. That still happens to a key that is asked for together with the item's own, since SharePoint
+    /// does not say by which key it found an item. Nothing warns of it: only SharePoint knows whether the two are one to it.
     /// </summary>
     private InvalidOperationException KeyNotAskedFor(SharePointRow row)
     {

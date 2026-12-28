@@ -15,6 +15,6 @@ The model itself is as before (ADR 0004): it places Lists in Site Roles, and nam
 
 ## Consequences
 
-- An application that forgets to bind a Site Role that varies uses the Site that was scaffolded, where it failed before. The README says so where it shows how to bind one, and `--no-onconfiguring` brings the error back.
+- An application that forgets to bind a Site Role that varies uses the Site that was scaffolded, where it failed before. The guide to Sites (`docs/sites.md`) says so where it shows how to bind one, and `--no-onconfiguring` brings the error back.
 - The Sites' URLs are in the source code. They are no secrets, as the password in a connection string is, so the generated code has no `#warning`.
 - What a scaffolded List Context needs of the library now includes `OnConfiguring`, so the packages have to be of versions that both have it.

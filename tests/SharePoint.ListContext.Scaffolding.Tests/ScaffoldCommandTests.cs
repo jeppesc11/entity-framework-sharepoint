@@ -526,6 +526,25 @@ public sealed class ScaffoldCommandTests : IDisposable
         Assert.Equal(["Lists/Orders", list], _reader.Read.Select(r => r.List));
     }
 
+    /// <summary>The address of the one is what the tool prints for the other, whose `=` or `%` is encoded.</summary>
+    [Theory]
+    [InlineData("Lists/A=B", "Lists/A%3DB")]
+    [InlineData("Lists/A%3DB", "Lists/A=B")]
+    [InlineData("Lists/A%3DB", "Lists/A%253DB")]
+    public async Task The_option_that_adds_a_List_never_adds_another_whose_own_address_looks_encoded(string list, string other)
+    {
+        var asked = new SiteList(Guid.NewGuid(), list) { Hidden = true };
+        _reader.Sites["customer-1"] = [.. _reader.Sites["customer-1"], new SiteList(Guid.NewGuid(), other) { Hidden = true }, asked];
+        _reader.Columns.Add(new ColumnSchema("Year", "Year", "Lookup") { LookupList = asked.Id });
+        Assert.Equal(0, await RunAsync(Arguments()));
+        var option = Assert.Single(Regex.Matches(_error.ToString(), "is not scaffolded: scaffold it too, with --list \"([^\"]+)\"\\.")).Groups[1].Value;
+
+        _reader.Read.Clear();
+        Assert.Equal(0, await RunAsync([.. Arguments(), "--force", "--list", option]));
+
+        Assert.Equal(["Lists/Orders", list], _reader.Read.Select(r => r.List));
+    }
+
     [Fact]
     public async Task Lists_whose_columns_cannot_be_read_give_an_error_each_and_no_files()
     {

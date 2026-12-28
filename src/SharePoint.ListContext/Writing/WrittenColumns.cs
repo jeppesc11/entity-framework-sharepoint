@@ -83,13 +83,15 @@ internal sealed class WrittenColumns
 
     /// <summary>
     /// Every property of an Entity an Update can name: its mapped columns, then the id properties of its lookups, then
-    /// the ids properties of its multi-value lookups. Not those the model marks read-only.
+    /// the ids properties of its multi-value lookups. Not those the model marks read-only. Two navigations over one lookup column
+    /// can share an id property, which is written to it once all the same.
     /// </summary>
     public static IEnumerable<WrittenColumn> Writable(EntityModel model) =>
         model.Columns.Select(c => new WrittenColumn(c.Property, c.ColumnName, WrittenAs.Value))
             .Concat(model.LookupsWithIdProperty.Select(l => new WrittenColumn(l.IdProperty!, l.LookupColumn, WrittenAs.LookupId)))
             .Concat(model.MultiLookupsWithIdProperty.Select(l => new WrittenColumn(l.IdProperty!, l.LookupColumn, WrittenAs.LookupIds)))
-            .Where(c => !model.ReadOnlyColumns.Contains(c.ColumnName));
+            .Where(c => !model.ReadOnlyColumns.Contains(c.ColumnName))
+            .Distinct();
 
     /// <summary>
     /// The other properties that are mapped to a column, of those that <see cref="Writable"/> gives. If there is one, no error may advise to mark the

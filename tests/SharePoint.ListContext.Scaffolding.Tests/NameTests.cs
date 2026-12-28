@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Reflection;
+using System.Text.RegularExpressions;
 using SharePoint.Lists.Gateway;
 using SharePoint.Lists.Tests;
 
@@ -11,6 +12,23 @@ public sealed class NameTests
     private const string Site = "https://contoso.sharepoint.com/sites/customer-1";
 
     private static readonly ScaffoldOptions Options = new("PortalContext", "Contoso.Portal");
+
+    /// <summary>What <see cref="char.ToUpperInvariant"/> makes of a letter and .NET Framework 4.8 knows, in ranges that also have the small letters in between.</summary>
+    private static readonly IReadOnlyList<(char First, char Last)> CapitalsOfUnicode8 =
+    [
+        ('\u0041', '\u005A'), ('\u00C0', '\u00DE'), ('\u0100', '\u012E'), ('\u0132', '\u0136'), ('\u0139', '\u0147'), ('\u014A', '\u017D'),
+        ('\u0181', '\u018B'), ('\u018E', '\u0198'), ('\u019C', '\u01A9'), ('\u01AC', '\u01B8'), ('\u01BC', '\u01BC'), ('\u01C4', '\u01C4'),
+        ('\u01C7', '\u01C7'), ('\u01CA', '\u01CA'), ('\u01CD', '\u01DB'), ('\u01DE', '\u01EE'), ('\u01F1', '\u01F1'), ('\u01F4', '\u0232'),
+        ('\u023A', '\u023E'), ('\u0241', '\u024E'), ('\u0370', '\u0372'), ('\u0376', '\u0376'), ('\u037F', '\u037F'), ('\u0386', '\u03AB'),
+        ('\u03CF', '\u03CF'), ('\u03D8', '\u03EE'), ('\u03F7', '\u03FA'), ('\u03FD', '\u042F'), ('\u0460', '\u0480'), ('\u048A', '\u04CD'),
+        ('\u04D0', '\u052E'), ('\u0531', '\u0556'), ('\u10A0', '\u10C7'), ('\u10CD', '\u10CD'), ('\u13A0', '\u13F5'), ('\u1E00', '\u1E94'),
+        ('\u1EA0', '\u1EFE'), ('\u1F08', '\u1F0F'), ('\u1F18', '\u1F1D'), ('\u1F28', '\u1F2F'), ('\u1F38', '\u1F3F'), ('\u1F48', '\u1F4D'),
+        ('\u1F59', '\u1F5F'), ('\u1F68', '\u1F6F'), ('\u1F88', '\u1F8F'), ('\u1F98', '\u1F9F'), ('\u1FA8', '\u1FAF'), ('\u1FB8', '\u1FBC'),
+        ('\u1FC8', '\u1FCC'), ('\u1FD8', '\u1FDB'), ('\u1FE8', '\u1FEC'), ('\u1FF8', '\u1FFC'), ('\u2132', '\u2132'), ('\u2183', '\u2183'),
+        ('\u2C00', '\u2C2E'), ('\u2C60', '\u2C64'), ('\u2C67', '\u2C72'), ('\u2C75', '\u2C75'), ('\u2C7E', '\u2CE2'), ('\u2CEB', '\u2CED'),
+        ('\u2CF2', '\u2CF2'), ('\uA640', '\uA66C'), ('\uA680', '\uA69A'), ('\uA722', '\uA72E'), ('\uA732', '\uA76E'), ('\uA779', '\uA786'),
+        ('\uA78B', '\uA78D'), ('\uA790', '\uA792'), ('\uA796', '\uA7AD'), ('\uA7B0', '\uA7B6'), ('\uFF21', '\uFF3A'),
+    ];
 
     /// <summary>The internal names are the ones SharePoint gave these display names on the tenant.</summary>
     [Theory]
@@ -39,6 +57,32 @@ public sealed class NameTests
     [InlineData("ToString", "ToString2")]
     public async Task A_name_the_Entity_has_already_gets_a_number(string internalName, string property) =>
         Assert.Equal([property], await MappedPropertiesAsync(Orders(new ColumnSchema(internalName, internalName, "Text"))));
+
+    /// <summary>
+    /// Every letter that .NET knows, against the capitals that .NET Framework 4.8 does: those of Unicode 8, as its own <c>CharUnicodeInfo</c> has them. The C# compiler of Visual Studio
+    /// runs on it, and refuses a name with any other. What .NET takes for a capital grows with Unicode, so a later .NET may bring one that is to be left alone too.
+    /// </summary>
+    [Fact]
+    public void A_property_starts_with_a_capital_if_the_compiler_on_NET_Framework_knows_it_and_with_the_letter_itself_if_not()
+    {
+        var letters = Enumerable.Range(0, char.MaxValue + 1).Select(code => (char)code).Where(char.IsLetter).ToList();
+        var columns = letters.Select(letter => new ColumnSchema($"_x{(int)letter:X4}_{(int)letter:X4}", "Letter", "Text")).ToArray();
+
+        var entity = CodeGenerator.Generate([Orders(columns)], Options).Files[0].Content;
+
+        var names = Regex.Matches(entity, @"public string\? (\w+) ").Select(match => match.Groups[1].Value).ToList();
+        Assert.Equal(letters.Select(letter => $"{InName(letter)}{(int)letter:X4}"), names);
+        Assert.Contains("ʂ0282", names); // Its capital, U+A7C5, came with Unicode 12.
+        Assert.Contains("Ø00F8", names);
+
+        static string InName(char letter)
+        {
+            // Some are another way to write a letter, which C# has instead, or one with an accent, which is left out. A few are for a letter that no name can have.
+            var written = string.Concat(letter.ToString().Normalize().Where(char.IsLetter));
+            var capital = written.Length == 0 ? '\0' : char.ToUpperInvariant(written[0]);
+            return CapitalsOfUnicode8.Any(range => capital >= range.First && capital <= range.Last) ? capital + written[1..] : written;
+        }
+    }
 
     /// <summary>
     /// The property was called without a number until the other column came, and code using it would go on compiling, now with
