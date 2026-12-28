@@ -14,6 +14,10 @@ internal static class HoldingTypes
             INamedTypeSymbol { IsGenericType: true } generic => InGeneric(generic, entity, compilation),
             { IsValueType: true } => false,
 
+            // Which class a type parameter is shows only when the code runs.
+            { TypeKind: TypeKind.TypeParameter } => true,
+            _ when entity.TypeKind is TypeKind.TypeParameter => true,
+
             // A type of .NET's own that does not say what it holds, such as IEnumerator, can hold anything.
             _ => IsDotNet(type) || IsRelated(type, entity, compilation),
         };

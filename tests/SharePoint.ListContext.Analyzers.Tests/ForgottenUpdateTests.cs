@@ -315,6 +315,8 @@ public sealed class ForgottenUpdateTests
     [InlineData("System.Collections.IEnumerable any = orders; foreach (Order one in any) { context.Orders.Update(one); }")]
     [InlineData("var last = orders.Aggregate((a, b) => a.Id > b.Id ? a : b); context.Orders.Update(last);")]
     [InlineData("var last = orders.MaxBy(o => o.Id); context.Orders.Update(last!);")]
+    [InlineData("if (orders is [_, ..] some) { context.Orders.UpdateRange(some); }")]
+    [InlineData("context.Orders.UpdateRange(orders switch { [_, ..] some => some, _ => [] });")]
     public async Task Nothing_is_reported_if_the_list_that_the_item_came_in_is_registered(string registration)
     {
         Assert.Empty(await Application.WarningsInAsync($$"""
@@ -463,6 +465,27 @@ public sealed class ForgottenUpdateTests
                 }
             }
             """)).Message);
+
+    /// <summary>Which Entity it is may turn out only when the code runs.</summary>
+    [Theory]
+    [InlineData("foreach (var item in items) { if (item is Order order) { context.Orders.Update(order); } }")]
+    [InlineData("foreach (var item in items) { if (item is TOther other) { context.Set<TOther>().Update(other); } }")]
+    [InlineData("context.Orders.UpdateRange(items.OfType<Order>());")]
+    public async Task Nothing_is_reported_if_an_item_of_any_Entity_is_registered_as_one_of_its_own(string registration) =>
+        Assert.Empty(await Application.WarningsOfAsync($$"""
+            internal interface IHasStage { string? Stage { get; set; } }
+
+            internal class Stages<T, TOther>(SalesContext context) where T : class, IHasStage, new() where TOther : class, new()
+            {
+                public async Task CloseAsync()
+                {
+                    var items = await context.Set<T>().ToListAsync();
+                    foreach (var item in items) { item.Stage = "Closed"; }
+                    {{registration}}
+                    await context.SaveChangesAsync();
+                }
+            }
+            """));
 
     /// <summary>An item that is shown after it was saved is the usual end of a web request.</summary>
     [Theory]
