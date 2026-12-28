@@ -605,6 +605,15 @@ due date has no index:
 Expected requests: 1 (one per step, and one per further page of a step's items, or 5,000 items to look through)
 ```
 
+The plan has words of its own:
+
+- *Server Join*: SharePoint joins the related items, in the same request.
+- *In-Memory Join*: the library fetches the related items in a request of its own, once it knows their ids or keys.
+- *Follow-up fetch*: the same, for the columns of a joined item that a join cannot bring.
+- *Reverse Walk*: the library [finds the related items first](#related-items), for a filter.
+
+Errors call a relationship by a lookup column a *Lookup Relationship*, and [one of your own](scaffolding.md#your-own-code) a *Logical Relationship*.
+
 While your application runs, [the log](production.md#what-the-log-says) can have the plan of every query, and what every save sends.
 
 Queries go to SharePoint through CSOM, and saves through its REST API. The first query on a Site also opens it, and reads which columns its Lists have. A context that is disposed

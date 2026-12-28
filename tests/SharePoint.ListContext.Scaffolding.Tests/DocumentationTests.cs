@@ -434,6 +434,18 @@ public sealed partial class DocumentationTests : IDisposable
         Assert.Contains(Assert.Single(Guides.All.SelectMany(g => Guides.Samples(g, "text")), s => s.StartsWith("1. ", StringComparison.Ordinal)), printed);
     }
 
+    /// <summary>The guide leads to the plan, and so do the log and CONTRIBUTING.md, so its words have to be explained somewhere: each kind of step, and what SharePoint joins in one.</summary>
+    [Fact]
+    public void The_guide_to_querying_explains_each_word_of_a_Query_Plan()
+    {
+        var explained = Explained().Matches(Guides.Prose(Guides.Querying)).Select(word => word.Groups[1].Value.Replace(" ", "", StringComparison.Ordinal).Replace("-", "", StringComparison.Ordinal));
+
+        Assert.Equal(
+            Enum.GetNames<QueryPlanStepKind>().Except([nameof(QueryPlanStepKind.Query)]).Append("ServerJoin").Order(StringComparer.OrdinalIgnoreCase),
+            explained.Order(StringComparer.OrdinalIgnoreCase),
+            StringComparer.OrdinalIgnoreCase);
+    }
+
     [Fact]
     public async Task The_warning_the_guide_shows_of_an_order_is_what_the_first_query_of_the_README_gives_once_the_List_is_half_as_large_as_it_may_be()
     {
@@ -1088,6 +1100,10 @@ public sealed partial class DocumentationTests : IDisposable
     /// <summary>A tag of an activity, with the backticks around it left out.</summary>
     [GeneratedRegex(@"(?<=`)(db|sharepoint|error)\.[a-z_.]+(?=`)")]
     private static partial Regex Tag();
+
+    /// <summary>A word that an item of a list explains.</summary>
+    [GeneratedRegex(@"^- \*([^*]+)\*: ", RegexOptions.Multiline)]
+    private static partial Regex Explained();
 
     [GeneratedRegex("--[a-z]+(-[a-z]+)*")]
     private static partial Regex Option();
