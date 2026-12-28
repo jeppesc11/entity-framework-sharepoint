@@ -112,6 +112,8 @@ internal sealed class StepReader(ISharePointGateway gateway, QueryPlanStep step,
         string? pagingInfo = null;
         do
         {
+            // The Site may not be open yet, since what its Lists are like is kept for the process. If it does not open, or the caller has gone, there is no request to count.
+            await gateway.ConnectAsync(step.Site, cancellationToken).ConfigureAwait(false);
             sent.CountRequest();
             var page = await FetchPageAsync(caml, pagingInfo, cancellationToken).ConfigureAwait(false);
             yield return page;

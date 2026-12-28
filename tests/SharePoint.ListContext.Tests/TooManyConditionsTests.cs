@@ -156,7 +156,7 @@ public sealed class TooManyConditionsTests
     public async Task A_query_of_many_conditions_that_SharePoint_refuses_tells_how_many_and_what_to_write_instead(int conditions)
     {
         await using var sharePoint = ReusedConnectionTests.Serving(HttpSharePoint.ForListContexts());
-        sharePoint.RefusesQueries = "Cannot complete this action.\n\nPlease try again.";
+        sharePoint.RefusesQueriesWith = "Cannot complete this action.";
         await using var context = sharePoint.CreateListContext();
 
         var error = await Assert.ThrowsAsync<NotSupportedException>(() => WithoutIds(context.Notes, conditions).ToListAsync());
@@ -173,7 +173,7 @@ public sealed class TooManyConditionsTests
     public async Task An_error_to_a_query_of_few_conditions_comes_out_as_PnP_Core_gives_it()
     {
         await using var sharePoint = ReusedConnectionTests.Serving(HttpSharePoint.ForListContexts());
-        sharePoint.RefusesQueries = "Cannot complete this action.";
+        sharePoint.RefusesQueriesWith = "Cannot complete this action.";
         await using var context = sharePoint.CreateListContext();
 
         await Assert.ThrowsAsync<CsomServiceException>(() => WithoutIds(context.Notes, 100).ToListAsync());

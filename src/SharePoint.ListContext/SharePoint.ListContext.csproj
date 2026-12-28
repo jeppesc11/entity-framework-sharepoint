@@ -36,6 +36,12 @@
     <EmbeddedResource Include="Gateway\TimeZones.txt" LogicalName="TimeZones.txt" />
   </ItemGroup>
 
+  <!-- The analyzer that finds a forgotten Update comes in the package, where the compiler looks for it (ADR 0015). The library itself does not use it. -->
+  <ItemGroup>
+    <ProjectReference Include="..\SharePoint.ListContext.Analyzers\SharePoint.ListContext.Analyzers.csproj" ReferenceOutputAssembly="false" PrivateAssets="all" />
+    <None Include="..\SharePoint.ListContext.Analyzers\bin\$(Configuration)\netstandard2.0\SharePoint.ListContext.Analyzers.dll" Pack="true" PackagePath="analyzers/dotnet/cs" Visible="false" />
+  </ItemGroup>
+
   <ItemGroup>
     <InternalsVisibleTo Include="SharePoint.ListContext.Tests" />
     <InternalsVisibleTo Include="SharePoint.ListContext.IntegrationTests" />

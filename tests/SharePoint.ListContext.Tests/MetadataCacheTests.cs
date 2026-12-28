@@ -295,6 +295,31 @@ public sealed class MetadataCacheTests
         Assert.Equal("Contoso", Assert.Single(await waiting).Title);
     }
 
+    /// <summary>SharePoint may have failed for everybody, and then hundreds would send requests at once.</summary>
+    [Fact]
+    public async Task When_the_schema_could_not_be_read_for_one_all_who_wait_share_the_second_answer()
+    {
+        var gateway = Portal.Fake(1);
+        var answer = new TaskCompletionSource();
+        var refused = gateway.ForAnotherListContext();
+        refused.LoadsSchemaAfter = answer.Task;
+        refused.FailNextSchema = true;
+        await using var ann = Portal.Context(refused);
+        var failing = ann.Customers.ToListAsync();
+        var contexts = Enumerable.Range(0, 10).Select(_ => Portal.Context(gateway.ForAnotherListContext())).ToList();
+        var waiting = contexts.Select(context => context.Customers.ToListAsync()).ToList();
+
+        answer.SetResult();
+
+        await Assert.ThrowsAsync<HttpRequestException>(() => failing);
+        Assert.All(await Task.WhenAll(waiting), found => Assert.Equal("Contoso", Assert.Single(found).Title));
+        Assert.Equal(2, gateway.SchemaRequests.Count());
+        foreach (var context in contexts)
+        {
+            await context.DisposeAsync();
+        }
+    }
+
     [Fact]
     public async Task A_failed_resolution_is_not_cached()
     {

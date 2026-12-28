@@ -24,5 +24,5 @@ A List Context signs in as the scope that it is created in, such as a web reques
 
 - A List Context that is not disposed hands on nothing. A scoped service is disposed by its scope.
 - A connection is not handed on before the last request on it is answered: a List Context that was cancelled may leave one behind.
-- What List Contexts share, such as the ids of the Lists of a Site, is asked for once, by the one that needed it first and as its user, whoever else waits for it.
+- What List Contexts share, such as the ids of the Lists of a Site, is asked for once, by the one that needed it first and as its user, whoever else waits for it. SharePoint may refuse that user alone, so nobody is refused for it: those who wait share a second attempt, by one of them, and if that is refused too, each asks for itself. Not at once, since hundreds would send requests at the same moment if SharePoint failed for everybody. Up to version 0.1.1 the second refusal went to all of them, also to those who have access.
 - Whether what signs in belongs to a scope is read from how it is registered. A delegate does not show what it asks for: if an `IPnPContextFactory` is registered as transient with one that asks for something scoped, only .NET's own check finds it.

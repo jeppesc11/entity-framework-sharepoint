@@ -287,13 +287,16 @@ public sealed class StatementTests(CrossSites sites, ITestOutputHelper output) :
     }
 
     [TenantFact]
-    public async Task An_address_that_is_no_Sites_gives_PnP_Cores_exception_with_404()
+    public async Task An_address_that_is_no_Sites_gives_PnP_Cores_exception_with_404_which_the_log_has_with_the_id_of_the_request()
     {
         await using var context = Context(new Uri($"{sites.Customer1}-nosuchsite"));
 
         var error = await Assert.ThrowsAsync<SharePointRestServiceException>(() => context.Statements.ToListAsync());
 
         Assert.Equal(404, ((SharePointRestError)error.Error).HttpResponseCode);
+        Assert.Matches(
+            @"failed after \d+ ms: SharePointRestServiceException\. Requests sent: 0\. SharePoint answered with status 404, request id [0-9a-f-]{36}\.",
+            ((Xunit.Sdk.TestOutputHelper)output).Output);
     }
 
     private ItStatementsContext Context(Uri? site = null) => _tenant.Context<ItStatementsContext>(bind => bind.BindSiteRole("CustomerSite", site ?? sites.Customer1));
