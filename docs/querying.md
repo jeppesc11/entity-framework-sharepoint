@@ -357,6 +357,9 @@ If SharePoint throttles your application, it answers 429 or 503, and says how lo
 answer, and are sent again. So a query that takes long need not hang: each wait is logged as a warning in the category `SharePoint.Lists.Throttling`. After 10 times in vain,
 a query throws PnP.Core's `ServiceException`, and a save a `SaveChangesException`.
 
+Nor does a query wait for ever if the connection goes silent, as when a firewall drops it. Each request ends after 100 seconds, however much of its answer has come. The query
+then fails, and the next one asks again. PnP.Core's `options.HttpRequests.Timeout`, in `AddPnPCore`, sets the limit.
+
 [Name your application](sign-in.md#two-more-settings) to be served first. [The Playground](../samples/SharePoint.ListContext.Playground/README.md#when-sharepoint-is-busy-slow-or-fails)
 lets you see it happen, with Dev Proxy.
 
