@@ -3,8 +3,10 @@ using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Linq.Expressions;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 using SharePoint.Lists.Modeling;
+using SharePoint.Lists.Planning;
 
 namespace SharePoint.Lists.Querying;
 
@@ -30,9 +32,16 @@ internal sealed class PredicateTranslator
     public static Filter? Translate(EntityModel entity, LambdaExpression predicate)
     {
         var translator = new PredicateTranslator(entity, predicate);
-        new MultiLookupFinder(translator).Visit(predicate.Body);
-        var filter = translator.Translate(predicate.Body, negate: false);
-        return filter == Filter.Everything ? null : filter;
+        try
+        {
+            new MultiLookupFinder(translator).Visit(predicate.Body);
+            var filter = translator.Translate(predicate.Body, negate: false);
+            return filter == Filter.Everything ? null : filter;
+        }
+        catch (InsufficientExecutionStackException) when (PartsIn(predicate.Body) is > ConditionLimit.Most and var parts)
+        {
+            throw ConditionLimit.Passed(entity, parts);
+        }
     }
 
     /// <summary>
@@ -58,7 +67,7 @@ internal sealed class PredicateTranslator
     }
 
     /// <summary>Finds any member chain from the parameter that passes through a multi-value lookup's navigation where no filter can use it.</summary>
-    private sealed class MultiLookupFinder(PredicateTranslator translator) : ExpressionVisitor
+    private sealed class MultiLookupFinder(PredicateTranslator translator) : Finder
     {
         protected override Expression VisitMember(MemberExpression node)
         {
@@ -77,8 +86,11 @@ internal sealed class PredicateTranslator
     /// Translates a boolean expression, or its negation when <paramref name="negate"/> is set: CAML has no <c>Not</c>,
     /// so negation is pushed down to the leaves (De Morgan, inverted comparisons, IsNull/IsNotNull).
     /// </summary>
-    private Filter Translate(Expression expression, bool negate) =>
-        expression switch
+    /// <exception cref="InsufficientExecutionStackException">It is nested deeper than the stack is. To go on would end the process.</exception>
+    private Filter Translate(Expression expression, bool negate)
+    {
+        RuntimeHelpers.EnsureSufficientExecutionStack();
+        return expression switch
         {
             UnaryExpression { NodeType: ExpressionType.Not } not when not.Type == typeof(bool) => Translate(not.Operand, !negate),
             BinaryExpression { NodeType: ExpressionType.AndAlso or ExpressionType.OrElse } logical => Logical(logical, negate),
@@ -92,6 +104,7 @@ internal sealed class PredicateTranslator
             MethodCallExpression call => Method(call, negate),
             _ => throw Untranslatable(expression, "CAML has no equivalent"),
         };
+    }
 
     /// <summary>A method call, by the first of these that recognises it.</summary>
     private Filter Method(MethodCallExpression call, bool negate) =>
@@ -188,6 +201,7 @@ internal sealed class PredicateTranslator
             return Holds(ids, known, negate);
         }
 
+        ConditionLimit.ThrowIfPassed(lookup.Referenced, onItem);
         if (negate)
         {
             throw Untranslatable(call,
@@ -202,13 +216,29 @@ internal sealed class PredicateTranslator
 
     /// <summary>The ids that a condition on an item asks it to have one of; <c>null</c> if it asks for anything else.</summary>
     private static IReadOnlyList<object>? IdsIn(Filter condition) =>
-        condition switch
+        InAny(condition.Alternatives, part => part switch
         {
-            OrFilter or => IdsIn(or.Left) is { } left && IdsIn(or.Right) is { } right ? [.. left.Union(right)] : null,
             ComparisonFilter { Operator: ComparisonOperator.Eq } one when one.Column == FilterColumn.Id => [one.Value],
             InFilter some when some.Column == FilterColumn.Id => some.Values,
-            _ => condition == Filter.Nothing ? [] : null,
-        };
+            _ => part == Filter.Nothing ? [] : null,
+        });
+
+    /// <summary>The different values that some parts have between them; <c>null</c> if one of the parts has none to give.</summary>
+    private static List<object>? InAny<T>(IEnumerable<T> parts, Func<T, IReadOnlyList<object>?> valuesOf)
+    {
+        var all = new List<object>();
+        foreach (var part in parts)
+        {
+            if (valuesOf(part) is not { } values)
+            {
+                return null;
+            }
+
+            all.AddRange(values);
+        }
+
+        return [.. all.Distinct()];
+    }
 
     /// <summary>
     /// <c>t.TagIds.Any(id => ids.Contains(id))</c> or <c>ids.Any(id => t.TagIds.Contains(id))</c>: whether a column holding several values
@@ -243,8 +273,7 @@ internal sealed class PredicateTranslator
     private static IReadOnlyList<object>? ValuesFor(ParameterExpression one, Expression condition) =>
         condition switch
         {
-            BinaryExpression { NodeType: ExpressionType.OrElse } or =>
-                ValuesFor(one, or.Left) is { } left && ValuesFor(one, or.Right) is { } right ? [.. left.Union(right)] : null,
+            BinaryExpression { NodeType: ExpressionType.OrElse } or => InAny(PartsOf(or), part => ValuesFor(one, part)),
             BinaryExpression { NodeType: ExpressionType.Equal } equal when StripConversions(equal.Left) == one => KnownValue(equal.Right),
             BinaryExpression { NodeType: ExpressionType.Equal } equal when StripConversions(equal.Right) == one => KnownValue(equal.Left),
             MethodCallExpression call when ContainsIn(call) is { } contains && StripConversions(contains.Item) == one => KnownValues(contains.Source),
@@ -436,18 +465,51 @@ internal sealed class PredicateTranslator
         return joined;
     }
 
-    /// <summary>The parts of a chain, from left to right: <c>a</c>, <c>b</c> and <c>c</c> of <c>a || b || c</c>, which C# takes for <c>(a || b) || c</c>.</summary>
+    /// <summary>
+    /// The parts of a chain, from left to right: <c>a</c>, <c>b</c> and <c>c</c> of <c>a || b || c</c>, which C# takes for <c>(a || b) || c</c>, and of <c>a || (b || c)</c>.
+    /// </summary>
     private static IEnumerable<Expression> PartsOf(BinaryExpression chain)
     {
-        var parts = new Stack<Expression>();
-        Expression rest = chain;
-        while (rest is BinaryExpression joined && joined.NodeType == chain.NodeType)
+        var rest = new Stack<Expression>([chain]);
+        while (rest.TryPop(out var part))
         {
-            parts.Push(joined.Right);
-            rest = joined.Left;
+            if (part is BinaryExpression joined && joined.NodeType == chain.NodeType)
+            {
+                rest.Push(joined.Right);
+                rest.Push(joined.Left);
+            }
+            else
+            {
+                yield return part;
+            }
+        }
+    }
+
+    /// <summary>How many parts an expression has that <c>&amp;&amp;</c> and <c>||</c> join, however deep they are nested, also inside an <c>Any</c>.</summary>
+    private static int PartsIn(Expression expression)
+    {
+        var parts = 0;
+        var rest = new Stack<Expression>([expression]);
+        while (rest.TryPop(out var part))
+        {
+            switch (part)
+            {
+                case BinaryExpression { NodeType: ExpressionType.AndAlso or ExpressionType.OrElse } joined:
+                    rest.Push(joined.Right);
+                    rest.Push(joined.Left);
+                    break;
+                case UnaryExpression { NodeType: ExpressionType.Not } not:
+                    rest.Push(not.Operand);
+                    break;
+                case MethodCallExpression { Arguments: [_, LambdaExpression condition] }:
+                    rest.Push(condition.Body);
+                    break;
+                default:
+                    parts++;
+                    break;
+            }
         }
 
-        parts.Push(rest);
         return parts;
     }
 
@@ -861,8 +923,30 @@ internal sealed class PredicateTranslator
             $"'{part}' cannot be translated ({reason}). Filters are never evaluated in memory; rewrite the filter " +
             "using comparisons, null checks, string Contains/StartsWith and Contains on a local collection.");
 
+    /// <summary>
+    /// Looks through an expression that may have thousands of parts: through those of a chain one after another, and not from each into the next, which would use up the stack.
+    /// </summary>
+    private abstract class Finder : ExpressionVisitor
+    {
+        public override Expression? Visit(Expression? node)
+        {
+            RuntimeHelpers.EnsureSufficientExecutionStack();
+            return base.Visit(node);
+        }
+
+        protected override Expression VisitBinary(BinaryExpression node)
+        {
+            foreach (var part in PartsOf(node))
+            {
+                Visit(part);
+            }
+
+            return node;
+        }
+    }
+
     /// <summary>Finds a parameter of a lambda around an expression, whose value only the items tell.</summary>
-    private sealed class ParameterFinder : ExpressionVisitor
+    private sealed class ParameterFinder : Finder
     {
         /// <summary>The parameters of the lambdas in the expression itself.</summary>
         private readonly HashSet<ParameterExpression> _own = [];

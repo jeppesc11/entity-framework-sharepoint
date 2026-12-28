@@ -118,7 +118,7 @@ skip in memory. On [a large List](#large-lists), only the order of the id works.
   whatever the property says. So with `bool Done`, `!o.Done` finds the orders where `Done` is empty too, and the query throws at the first of them, since it cannot be
   read. With `bool? Done`, `o.Done != true` finds them, and `o.Done == false` leaves them out.
 - A column with several values is asked [whether it holds one, one of some, or any](#lookups-with-several-values).
-- For "none of these", add a `Where` for each. SharePoint takes about 150 conditions in one query, and answers more with "Cannot complete this action":
+- For "none of these", add a `Where` for each. That is for a few values, as [SharePoint takes only some hundreds of conditions](#many-conditions):
 
 ```csharp
 IListQueryable<Order> rest = context.Orders;
@@ -129,6 +129,20 @@ foreach (var stage in new[] { "In progress", "Closed" })
 
 var untouched = await rest.ToListAsync();
 ```
+
+### Many conditions
+
+SharePoint takes only some hundreds of conditions in one query. It has answered one with 150 `Where`s such as those above, and refused one with 300. What counts is what is sent:
+
+- Each comparison is a condition. `!=` is two on most columns, as it asks for the items where the column is empty too. On the id it is one. So a `Where` above is two.
+- `ids.Contains(o.Id)` and `titles.Contains(o.Title)` are one condition for each 500 values.
+- A [column with several values](#lookups-with-several-values) is asked for "none of these" with a condition for each value. So it is for "one of these" inside `||`, and always
+  if it is a choice.
+
+A query of more than 500 conditions throws a `NotSupportedException`, and is not sent. If SharePoint refuses one of more than 100, that throws a `NotSupportedException` too,
+which says how many there are. SharePoint's own error is its inner exception.
+
+So for "one of these", use `Contains`. For "none of these" with many values, read the columns that you need with a `Select`, and leave the items out in memory.
 
 ## Related items
 
