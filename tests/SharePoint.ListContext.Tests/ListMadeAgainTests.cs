@@ -279,29 +279,39 @@ public sealed class ListMadeAgainTests
     }
 
     /// <summary>
-    /// Such as an import that leaves it to a unique column to refuse what is there already. A new item for a List that is gone is answered with 404 (verified on a tenant). What a change of an
-    /// item is answered with then is not known, so for that the List is looked up, unless the answer is one that only a List that is there can give.
+    /// Such as an import that leaves it to a unique column to refuse what is there already, or an update of many items of which some are refused. SharePoint answers every kind of change with
+    /// 404 and one code if the List is gone, and one of an item that is gone with others (verified on a tenant).
     /// </summary>
     [Theory]
-    [InlineData(false, 400, "-2130575169, Microsoft.SharePoint.SPDuplicateValuesFoundException", false)]
-    [InlineData(false, 403, "-2147024891, System.UnauthorizedAccessException", false)]
-    [InlineData(false, 404, "-2130575322, Microsoft.SharePoint.SPException", true)]
-    [InlineData(true, 400, "-2130575169, Microsoft.SharePoint.SPDuplicateValuesFoundException", false)]
-    [InlineData(true, 400, "-2147467261, System.ArgumentNullException", true)]
-    [InlineData(true, 404, "-2130575338, System.ArgumentException", true)]
-    public async Task Only_after_a_change_that_may_have_failed_since_the_List_is_gone_is_it_looked_up_again(bool isUpdate, int status, string code, bool isLookedUp)
+    [InlineData(ChangeKind.Add, 404, "-2130575322, Microsoft.SharePoint.SPException", true)]
+    [InlineData(ChangeKind.Update, 404, "-2130575322, Microsoft.SharePoint.SPException", true)]
+    [InlineData(ChangeKind.Recycle, 404, "-2130575322, Microsoft.SharePoint.SPException", true)]
+    [InlineData(ChangeKind.Delete, 404, "-2130575322, Microsoft.SharePoint.SPException", true)]
+    [InlineData(ChangeKind.Add, 400, "-2130575169, Microsoft.SharePoint.SPDuplicateValuesFoundException", false)]
+    [InlineData(ChangeKind.Add, 403, "-2147024891, System.UnauthorizedAccessException", false)]
+    [InlineData(ChangeKind.Add, 404, "-2130575338, System.ArgumentException", false)]
+    [InlineData(ChangeKind.Update, 400, "-2130575169, Microsoft.SharePoint.SPDuplicateValuesFoundException", false)]
+    [InlineData(ChangeKind.Update, 400, "-2147467261, System.ArgumentNullException", false)]
+    [InlineData(ChangeKind.Update, 404, "-2130575338, System.ArgumentException", false)]
+    [InlineData(ChangeKind.Recycle, 400, "-2147024809, System.ArgumentException", false)]
+    [InlineData(ChangeKind.Delete, 404, "-2130575338, System.ArgumentException", false)]
+    public async Task Only_after_a_change_that_failed_since_the_List_is_gone_is_it_looked_up_again(ChangeKind kind, int status, string code, bool isLookedUp)
     {
         await using var sharePoint = ReusedConnectionTests.Serving(HttpSharePoint.ForListContexts());
         sharePoint.Items = """{"_ObjectType_":"SP.ListItem","Id":1,"Title":"A","owshiddenversion":3}""";
         await using var context = sharePoint.CreateListContext();
         var note = Assert.Single(await context.Notes.ToListAsync());
-        if (isUpdate)
+        switch (kind)
         {
-            context.Notes.Update(note);
-        }
-        else
-        {
-            context.Notes.Add(new Note { Title = "a" });
+            case ChangeKind.Add:
+                context.Notes.Add(new Note { Title = "a" });
+                break;
+            case ChangeKind.Update:
+                context.Notes.Update(note);
+                break;
+            default:
+                context.Notes.Remove(note, permanently: kind == ChangeKind.Delete);
+                break;
         }
 
         sharePoint.Answer = _ => ((HttpStatusCode)status, HttpSharePoint.Error(code, "Refused."));
