@@ -1,3 +1,4 @@
+using System.Linq.Expressions;
 using System.Xml.Linq;
 
 namespace SharePoint.Lists.Tests;
@@ -199,6 +200,21 @@ public sealed class ValuesInFilterTests
         Assert.Contains(" 5000 conditions", await RefusalOfAsync(c => c.Products.Where(p => words.Any(w => p.Title!.Contains(w)))));
         Assert.Contains(" 5000 conditions", await RefusalOfAsync(c => c.Products.Where(p => p.Categories!.Any(i => words.All(w => i.Title!.Contains(w))))));
         Assert.Contains(" 5000 conditions", await RefusalOfAsync(c => c.Products.Where(p => words.Any(w => p.Categories!.Any(i => i.Title!.Contains(w))))));
+    }
+
+    /// <summary>Its own refusal would have the filter in it, which would be as long, and once that part is mended the filter still has too many.</summary>
+    [Fact]
+    public async Task So_is_a_filter_of_too_many_parts_one_of_which_cannot_be_translated()
+    {
+        var product = Expression.Parameter(typeof(Product), "p");
+        var title = Expression.Property(product, nameof(Product.Title));
+        var endsWith = Expression.Call(title, nameof(string.EndsWith), null, Expression.Constant("z"));
+
+        Assert.Contains(" 5001 conditions", await RefusalOfAsync(c => c.Products.Where(WithTitles(5000))));
+        Assert.Contains("CAML has no equivalent", await RefusalOfAsync(c => c.Products.Where(WithTitles(499))));
+
+        Expression<Func<Product, bool>> WithTitles(int count) => Expression.Lambda<Func<Product, bool>>(
+            Enumerable.Range(1, count).Select(number => (Expression)Expression.Equal(title, Expression.Constant($"no {number}"))).Append(endsWith).Aggregate(Expression.OrElse), product);
     }
 
     /// <summary>The message a query is refused with, before anything is sent.</summary>

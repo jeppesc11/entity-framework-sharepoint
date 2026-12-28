@@ -50,8 +50,10 @@ internal sealed partial class PredicateTranslator
             NotFiniteNumbers.ThrowIfIn(entity, filter);
             return filter == Filter.Everything ? null : filter;
         }
-        catch (InsufficientExecutionStackException) when (PartsIn(predicate.Body) is > ConditionLimit.Most and var parts)
+        catch (Exception failure)
+            when (failure is InsufficientExecutionStackException or NotSupportedException && PartsIn(predicate.Body) is > ConditionLimit.Most and var parts)
         {
+            // Also in place of what is wrong with one part: that message quotes the filter, which is as long, and with the part mended there are still too many.
             throw ConditionLimit.Passed(entity, parts);
         }
     }
