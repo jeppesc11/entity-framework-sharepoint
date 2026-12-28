@@ -23,10 +23,13 @@ internal sealed class SelectorCode : ExpressionVisitor
     /// <summary>Whether an expression is a variable of a query expression, which the compiler reads of an object of its own.</summary>
     public static bool IsVariableOfQuery(MemberExpression member) => member.Expression switch
     {
-        ParameterExpression { Name: { } name } => name.StartsWith(CarriesOn, StringComparison.Ordinal),
+        ParameterExpression carrying => CarriesVariables(carrying),
         MemberExpression carrying => carrying.Member.Name.StartsWith(CarriesOn, StringComparison.Ordinal),
         _ => false,
     };
+
+    /// <summary>Whether a parameter is the object that takes the variables of a query expression on.</summary>
+    public static bool CarriesVariables(ParameterExpression one) => one.Name?.StartsWith(CarriesOn, StringComparison.Ordinal) == true;
 
     protected override Expression VisitUnary(UnaryExpression node)
     {

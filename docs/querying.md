@@ -26,7 +26,7 @@ own may be lifted one day.
 | No query carries half an emoji, or a control character other than a tab or a line break | SharePoint | Refused | [Take it out](#filters) |
 | Across a relationship of your own, no filter finds the items without a related one | SharePoint | Refused | [Look for `null` in memory](#related-items) |
 | An application uses so many resource units a minute, and a day | SharePoint | Its requests wait | [Send less](production.md#what-requests-cost) |
-| One `Select`, with `Where` and `OrderBy` before it | Library | Refused | [Make everything in one](#what-a-query-can-do) |
+| One `Select`, with `Where` and `OrderBy` before it, and no `let` | Library | Refused | [Make everything in one](#what-a-query-can-do) |
 | Queries are asynchronous | Library | `ToList()` and `foreach` throw | [`ToListAsync`](#what-a-query-can-do) |
 | A filter asks of a hyperlink, a term or a `LookupItemValue?` only whether it is `null` | Library | Refused | [Compare in memory](#filters) |
 | More than one relationship away, as in `o.Customer!.Country!.Title`, a filter takes only text, through lookups with one value | Library | Refused | [Find the ids first](#related-items) |
@@ -46,6 +46,8 @@ own may be lifted one day.
   [`CancellationToken`](production.md#cancelling-a-query), `AsAsyncEnumerable` with `.WithCancellation(token)`.
 - A `Select` runs in memory once its columns are there, so it can call any method of yours. If you hand a method the whole order, its `Customer` is `null` unless you `Include`
   it, or the `Select` returns both the order and its customer. An empty column does not end the query: see [what it gives](#empty-values-in-a-select).
+- C# makes a `Select` of a `let`, so a query on a List takes none: write what it stands for where it is used. On the items of a lookup with several values, inside the one
+  `Select`, it works.
 - You can start several queries at the same time on one context, as with `Task.WhenAll`. To run those on one Site in parallel, give each a context of its own.
 - For what LINQ cannot say here, there is [CAML of your own](files.md#caml-of-your-own).
 
