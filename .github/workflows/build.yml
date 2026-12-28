@@ -45,6 +45,14 @@ jobs:
       - name: Test
         run: dotnet test --configuration Release --no-build
 
+      # A minus is written as U+2212 in Swedish and with an invisible mark before it in Arabic, and in Thai "/_api" is not found in an address.
+      - name: Test under other cultures
+        run: |
+          for culture in sv-SE ar-SA th-TH; do
+            echo "Under $culture"
+            LISTCONTEXT_TEST_CULTURE=$culture dotnet test --configuration Release --no-build
+          done
+
       # Fails if something public is gone or was changed since the last release: see CONTRIBUTING.md.
       # NuGet shows the README, but knows nothing of the files it links to.
       - name: Pack

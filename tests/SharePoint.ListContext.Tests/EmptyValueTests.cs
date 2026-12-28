@@ -71,6 +71,23 @@ public sealed class EmptyValueTests
         AssertSays(await OrdersErrorAsync(o => o.Stage!.Length + o.Count!.Value), 2, "'o.Stage' or 'o.Count' is null", "(int?)(o.Stage.Length + o.Count.Value)");
     }
 
+    /// <summary>C# makes two casts of <c>(long?)</c>, one to <c>long</c> before it, and writes them itself for a property of type <c>long?</c>.</summary>
+    [Fact]
+    public async Task What_is_missing_is_null_as_a_wider_number_too()
+    {
+        await AssertOrdersAsync<long?>([7, null, 8], o => (long?)o.Customer!.Id);
+        await AssertOrdersAsync<decimal?>([7, null, 8], o => (decimal?)o.Customer!.Id);
+        await AssertOrdersAsync<double?>([7, null, 8], o => (double?)o.Customer!.Id);
+        await AssertOrdersAsync<long?>([2, null, null], o => (long?)o.Customer!.Rank!.Value);
+        await AssertOrdersAsync<decimal?>([2, null, null], o => o.Customer!.Rank);
+        await AssertOrdersAsync<double?>([2, null, null], o => (double?)o.Customer!.Rank!.Value);
+        await using var context = Context(Fake());
+
+        var rows = await context.Orders.Select(o => new Totals { Long = o.Customer!.Id, Decimal = o.Customer!.Id, Double = o.Customer!.Id }).ToListAsync();
+
+        Assert.Equal([(7, 7, 7), (null, null, null), (8, 8, 8)], rows.Select(row => (row.Long, row.Decimal, row.Double)));
+    }
+
     [Fact]
     public async Task What_is_read_through_a_navigation_goes_by_the_same_rules()
     {
@@ -331,6 +348,13 @@ public sealed class EmptyValueTests
     {
         public int? Length { get; set; }
         public string? City { get; set; }
+    }
+
+    public sealed class Totals
+    {
+        public long? Long { get; set; }
+        public decimal? Decimal { get; set; }
+        public double? Double { get; set; }
     }
 
     private sealed class SalesContext(ListContextOptions options) : ListContext(options)
