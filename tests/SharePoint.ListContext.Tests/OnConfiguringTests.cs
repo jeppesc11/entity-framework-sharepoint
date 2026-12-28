@@ -50,6 +50,17 @@ public sealed class OnConfiguringTests
         }
     }
 
+    [Fact]
+    public async Task A_Site_that_it_binds_without_https_is_refused_naming_the_Site_Role()
+    {
+        await using var services = new ServiceCollection().AddListContext<HttpSiteContext>(UseFake).BuildServiceProvider();
+
+        var error = Assert.Throws<ArgumentException>(() => services.GetRequiredService<IListContextFactory<HttpSiteContext>>().Create());
+
+        Assert.Contains("'Hub'", error.Message);
+        Assert.Contains("'http://contoso.sharepoint.com/sites/hub'", error.Message);
+    }
+
     [Theory]
     [InlineData(null, 2)] // The List Context's own five minutes are over by then, though not the ten there are without them.
     [InlineData(60, 1)]
@@ -110,5 +121,13 @@ public sealed class OnConfiguringTests
             model.Entity<Customer>().ToList("Lists/Customers").InSiteRole("Hub");
             model.Entity<ProjectRequest>().ToList("Lists/ProjectRequests").InSiteRole("CustomerSite");
         }
+    }
+
+    /// <summary>One written by hand, with a letter missing in the address of the hub.</summary>
+    private sealed class HttpSiteContext(ListContextOptions options) : ListContext(options)
+    {
+        protected override void OnConfiguring(ListContextOptions options) => options.BindSiteRole("Hub", new Uri("http://contoso.sharepoint.com/sites/hub"));
+
+        protected override void OnModelCreating(ListModelBuilder model) => model.Entity<Customer>().ToList("Lists/Customers").InSiteRole("Hub");
     }
 }

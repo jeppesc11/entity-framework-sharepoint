@@ -138,8 +138,9 @@ internal static class WrittenValues
 
     /// <summary>
     /// An id of 0 or less for a lookup or a person, alone or among others. No item and no person has one: it is that of an item not
-    /// saved yet, or of a property that was never set. SharePoint gives no error for an id that nothing has (verified on a tenant).
-    /// Person values are for <see cref="NobodyKnown"/>, as one of an empty column has the id -1.
+    /// saved yet, or of a property that was never set. SharePoint gives no error for an id that nothing has (verified on a tenant),
+    /// unless the lookup is set to enforce its relationship. Person values are for <see cref="NobodyKnown"/>, as one of an empty
+    /// column has the id -1.
     /// </summary>
     private static string? NoId(PendingChange change, WrittenColumn column, ColumnSchema? found)
     {

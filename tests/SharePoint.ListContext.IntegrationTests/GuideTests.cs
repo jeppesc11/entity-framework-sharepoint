@@ -1,7 +1,9 @@
 using System.Globalization;
 using System.Text;
+using System.Text.Json;
 using System.Xml.Linq;
 using Microsoft.Extensions.DependencyInjection;
+using PnP.Core;
 using PnP.Core.Model;
 using PnP.Core.Model.SharePoint;
 using PnP.Core.QueryModel;
@@ -88,7 +90,8 @@ public sealed class GuideTests(CrossSites sites, ITestOutputHelper log) : IDispo
             await ProvisionAsync(tenant, "sales-sweden", sites.Customer2);
         }
 
-        var files = await ScaffoldAsync();
+        var (files, warnings) = await ScaffoldAsync(HereInsteadOfContoso(Guides.Commands(Guides.Scaffolding).First()));
+        Assert.Empty(warnings);
         Assert.Equal(3, Guides.SamplesUsing(Guides.Scaffolding).Count(s => GuideSamples.IsGenerated(HereInsteadOfContoso(s), files)));
 
         // The one left out signs in in the browser.
@@ -132,6 +135,53 @@ public sealed class GuideTests(CrossSites sites, ITestOutputHelper log) : IDispo
         Assert.Contains(HereInsteadOfContoso(shown.Single(s => s.StartsWith("1. ", StringComparison.Ordinal))), plan);
     }
 
+    /// <summary>
+    /// The sample that takes PnP.Core's field values apart, on Lists of its own, since the Playground's have no such columns. They are on the Site that has
+    /// terms. One product has a value in every column, and one in none.
+    /// </summary>
+    [TenantFact]
+    public async Task The_sample_for_JSON_gives_the_parts_of_each_field_value_and_null_or_an_empty_list_where_there_is_none()
+    {
+        await using (var tenant = new Tenant(output: null))
+        {
+            await ProvisionProductsAsync(tenant);
+        }
+
+        var (files, _) = await ScaffoldAsync(
+            $"dotnet listcontext scaffold --site Sales={sites.Customer1} --list Lists/Products=Product --context SalesContext --namespace Contoso.Sales --output Model");
+        var assembly = GeneratedAssembly.Compile(files, $$"""
+            using System.Linq;
+            using System.Threading.Tasks;
+            using Contoso.Sales;
+            using PnP.Core.Model.SharePoint;
+            using SharePoint.Lists;
+
+            internal static class Program
+            {
+                public static async Task<object> RunAsync(SalesContext context)
+                {
+                    {{Guides.FieldValues}}
+                    return new object[] { products, await context.Products.ToListAsync() };
+                }
+            }
+            """);
+        var contextType = assembly.Type("Contoso.Sales.SalesContext");
+        await using var sales = new Tenant(log, services => ScaffoldTests.AddListContext(services, contextType, []));
+        await using var scope = sales.Scope();
+
+        var found = (object[])await assembly.RunAsync((ListContext)scope.ServiceProvider.GetRequiredService(contextType));
+
+        Assert.Equal(
+            [
+                """{"title":"Chairs","url":"https://contoso.com/chairs","description":"Our chairs","category":"Cloud","topics":["AI","Cloud"],"supplier":"Fabrikam","suppliers":["Fabrikam","Northwind"]}""",
+                """{"title":"Samples","url":null,"description":null,"category":null,"topics":[],"supplier":null,"suppliers":[]}""",
+            ],
+            ((IReadOnlyList<object>)found[0]).Select(product => JsonSerializer.Serialize(product, JsonSerializerOptions.Web)).Order(StringComparer.Ordinal));
+        var entities = (IReadOnlyList<object>)found[1];
+        Assert.Equal(2, entities.Count);
+        Assert.All(entities, product => Assert.Throws<ClientException>(() => JsonSerializer.Serialize(product, JsonSerializerOptions.Web)));
+    }
+
     private static (string Words, string AndThen, string Printed)? ResultOf(string sample) =>
         Results.Where(r => sample.Contains(r.Words, StringComparison.Ordinal)).Select(r => ((string, string, string)?)r).SingleOrDefault();
 
@@ -141,15 +191,15 @@ public sealed class GuideTests(CrossSites sites, ITestOutputHelper log) : IDispo
             .Replace("https://contoso.sharepoint.com/sites/sales-denmark", $"{sites.Customer1}")
             .Replace("https://contoso.sharepoint.com/sites/sales-sweden", $"{sites.Customer2}");
 
-    /// <summary>What the guides' command writes, signed in with the certificate of <see cref="TenantSettings"/>. It must not warn of anything.</summary>
-    private async Task<IReadOnlyList<Scaffolding.ScaffoldedFile>> ScaffoldAsync()
+    /// <summary>The files that a command writes, signed in with the certificate of <see cref="TenantSettings"/>, and what it warns of.</summary>
+    private async Task<(IReadOnlyList<Scaffolding.ScaffoldedFile> Files, string Warnings)> ScaffoldAsync(string command)
     {
         await using var tenant = new Tenant(output: null);
         var signIn = tenant.Configuration.GetSection("SignIn");
         var (printed, error) = (new StringWriter(), new StringWriter());
         var exitCode = await ScaffoldCommand.RunAsync(
             [
-                .. Guides.ArgumentsOf(HereInsteadOfContoso(Guides.Commands(Guides.Scaffolding).First()), _folder),
+                .. Guides.ArgumentsOf(command, _folder),
                 "--tenant-id", signIn["TenantId"]!,
                 "--client-id", signIn["ClientId"]!,
                 "--certificate-thumbprint", signIn["CertificateThumbprint"]!,
@@ -159,8 +209,37 @@ public sealed class GuideTests(CrossSites sites, ITestOutputHelper log) : IDispo
             _ => null,
             SharePointSignIn.With);
         log.WriteLine($"{printed}{error}");
-        Assert.Equal((0, ""), (exitCode, error.ToString()));
-        return Directory.GetFiles(_folder).Select(f => new Scaffolding.ScaffoldedFile(Path.GetFileName(f), File.ReadAllText(f))).ToList();
+        Assert.Equal(0, exitCode);
+        return (Directory.GetFiles(_folder).Select(f => new Scaffolding.ScaffoldedFile(Path.GetFileName(f), File.ReadAllText(f))).ToList(), error.ToString());
+    }
+
+    /// <summary>Makes products with a column of each type that is read as a field value of PnP.Core's, and the suppliers that two of them look up.</summary>
+    private async Task ProvisionProductsAsync(Tenant tenant)
+    {
+        using var site = await tenant.PnPContextAsync(sites.Customer1);
+        var suppliers = await site.Web.Lists.AddAsync("Suppliers", ListTemplateType.GenericList);
+        foreach (var title in new[] { "Fabrikam", "Northwind" })
+        {
+            await suppliers.Items.AddAsync(new Dictionary<string, object> { ["Title"] = title });
+        }
+
+        var products = await site.Web.Lists.AddAsync("Products", ListTemplateType.GenericList);
+        await products.Fields.AddUrlAsync("Link", new FieldUrlOptions { DisplayFormat = UrlFieldFormatType.Hyperlink });
+        var (termStore, termSet, terms) = (sites.Terms!.TermStoreId, sites.Terms.TermSetId, sites.Terms.Terms);
+        await products.Fields.AddTaxonomyAsync("Category", new FieldTaxonomyOptions { TermStoreId = termStore, TermSetId = termSet });
+        await products.Fields.AddTaxonomyMultiAsync("Topics", new FieldTaxonomyOptions { TermStoreId = termStore, TermSetId = termSet });
+        await products.Fields.AddLookupAsync("Supplier", new FieldLookupOptions { LookupListId = suppliers.Id, LookupFieldName = "Title" });
+        await products.Fields.AddLookupMultiAsync("Suppliers", new FieldLookupOptions { LookupListId = suppliers.Id, LookupFieldName = "Title" });
+        await products.Items.AddAsync(new Dictionary<string, object>
+        {
+            ["Title"] = "Chairs",
+            ["Link"] = new FieldUrlValue("https://contoso.com/chairs", "Our chairs"),
+            ["Category"] = new FieldTaxonomyValue(terms["Cloud"], "Cloud"),
+            ["Topics"] = new FieldValueCollection(new[] { "AI", "Cloud" }.Select(label => new FieldTaxonomyValue(terms[label], label))),
+            ["Supplier"] = new FieldLookupValue(1),
+            ["Suppliers"] = new FieldValueCollection(new[] { 1, 2 }.Select(id => new FieldLookupValue(id))),
+        });
+        await products.Items.AddAsync(new Dictionary<string, object> { ["Title"] = "Samples" });
     }
 
     /// <summary>Makes the Lists of one of the Playground's templates, with their columns and their items.</summary>

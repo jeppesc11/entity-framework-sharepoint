@@ -50,7 +50,23 @@ context.Shipments.Update(shipment, s => s.OrdersIds);
 await context.SaveChangesAsync();
 ```
 
-- Removing a customer leaves its orders as they are. They keep the id, and `Include` gives `null` for it.
+### When a customer is removed
+
+What becomes of its orders depends on a setting of their lookup column, `Customer`. So does whether you can save an order with an id that no customer has:
+
+| The setting | You remove a customer that has orders | You save an order whose `CustomerId` no customer has |
+|---|---|---|
+| None, as in a new column | The orders stay as they are. They keep the id, and `Include` gives `null` for it. | It is saved with that id, without an error. |
+| *Restrict delete* | SharePoint [refuses it](#what-is-refused), and nothing is lost. | SharePoint refuses it. |
+| *Cascade delete* | **SharePoint removes the orders too.** `SaveChangesAsync` does not say so: it counts the customer only. | SharePoint refuses it. |
+
+- You find the setting in SharePoint: open the settings of the List that has the lookup, here `Orders`, click the column, and look under *Relationship*. It has none if
+  *Enforce relationship behavior* is not ticked, and a lookup with several values never has one. The library neither reads the setting nor changes it.
+- If you want SharePoint to look after the relationship, choose *Restrict delete*: it loses nothing.
+- **The last two rows have not been tried yet.** They are what Microsoft writes of
+  [lookup columns](https://support.microsoft.com/en-us/office/create-list-relationships-by-using-lookup-columns-80a3e0a6-8016-41fb-ad09-8bf16d490632), and, for SharePoint 2010, of
+  [the check of the id](https://learn.microsoft.com/en-us/previous-versions/office/developer/sharepoint-2010/ff623048%28v=office.14%29). Nor has it been tried whether the orders that
+  *Cascade delete* removes are in the recycle bin, and come back when you restore the customer.
 
 ## Many at once
 
@@ -80,6 +96,7 @@ saved, the good changes neither. That goes for:
 - a choice that the column does not have, in exactly those letters
 - a `DateTime` that does not say whether it is UTC or local
 - an item whose [version is not known](#items-that-this-context-did-not-read)
+- an update of an object whose `Id` you [changed after it was read](#items-that-this-context-did-not-read)
 - a `Customer` that is not the one `CustomerId` names
 - an id of 0 or less for a customer or a person: a new customer's `Id` is 0 until [it is saved](#related-items), and an `int` of your own is 0 until you set it
 - a content type that the List does not have
@@ -112,8 +129,8 @@ catch (SaveChangesException failure)
 
 Either way, what was not saved stays registered, and the next save tries it again. Correct it, drop it with `context.DiscardPendingChange(entity)`, or go on with a new context.
 
-**Nobody checks** that a customer or a person with the id you set exists, only that the id is above 0. SharePoint saves it as it is, or leaves it out of a column with several
-values, without an error.
+**Nobody checks** that a customer or a person with the id you set exists, unless the lookup [is set to do so](#when-a-customer-is-removed). Otherwise SharePoint saves the id as it
+is, or leaves it out of a column with several values, without an error. The library itself refuses only an id of 0 or less.
 
 ## When somebody else was faster
 
@@ -204,6 +221,8 @@ public sealed class OrderEditor(IListContextFactory<SalesContext> contexts)
 
 - Check `IsVersionConflict`, not just that the change failed: it also fails if, for example, the order was deleted. That is not a conflict, and the exception goes on.
 - After a save, `order.Version` is the new version. Give it back to the form if that stays open, or the next save from it is refused.
+- You can also read the order again, and change that object. Then set its `Version` to the form's: that is what counts, not the version it was just read with. If the form
+  comes back without one, the save is refused either way.
 - A date from a form mostly does not say which time zone it is in, and is refused. Convert it from your user's to UTC first.
 
 ### In a web API
@@ -217,14 +236,26 @@ answers a client expects:
 | A change whose `Error.StatusCode` is `404`, or `400` for a `Remove` | `404 Not Found`: the item is not there |
 | An `InvalidOperationException` | `400 Bad Request`, if the values came from the client |
 
+A `400` for a `Remove` is no proof that the item is gone if a lookup with [*Restrict delete*](#when-a-customer-is-removed) may point at it. SharePoint refuses that too, and nobody has
+tried with which status. Read the item then, and answer `409 Conflict` if it is there.
+
 Every asynchronous method takes a `CancellationToken`. A save that is cancelled stops between two batches: what was sent by then is saved, and a `SaveChangesException` says which.
 If nothing was sent yet, it throws an `OperationCanceledException`, and nothing is saved.
 Give each request a context of its own, as a scoped service is: a second save on one context while the first runs is refused.
+
+**An Entity with a hyperlink, managed metadata or a lookup to a List that is not scaffolded can neither be returned as JSON nor received.** The types of those are PnP.Core's:
+`IFieldUrlValue?`, `IFieldTaxonomyValue?`, `IFieldLookupValue?`, `IFieldValueCollection?`, and the `IFieldUserValue?` that you add for a person. The serializer can neither write
+nor read them, and that goes for an empty hyperlink, term, lookup or person too. So return the parts that you need, with a `Select` such as
+`p => new { p.Title, p.Link!.Url, p.Link.Description }` for a hyperlink `Link`, and receive a record of your own, such as `OrderForm` above.
+[Scaffolding](scaffolding.md#as-json) has the `Select` for each type.
 
 ### Items that this context did not read
 
 A context knows the version of every item that it read or added. For any other object, such as one from a form or from another context, an update is refused, unless the object
 has its version, as above, or you overwrite on purpose.
+
+An object stays the item that it was read or saved as. If you give it another `Id`, an update is refused, as Entity Framework refuses to change a key: make a new object for
+another item.
 
 To write a few columns without reading the item first, pass `overwrite: true`. There is no version check then: if somebody else changed those columns, their change is lost,
 without an error. The columns must be named:
@@ -237,6 +268,8 @@ context.Orders.Update(new Order { Id = 5, Stage = "Closed" }, o => o.Stage, over
 
 `Remove(order)` moves the item to the recycle bin. It needs only the id, as in `Remove(new Order { Id = 5 })`, and checks no version. `Remove(order, permanently: true)` deletes
 the item for good, and needs its version, as an update does. The library does not look into the recycle bin: restore an item, or empty the bin, in SharePoint.
+
+What becomes of the items that point at the one you remove [depends on their lookup](#when-a-customer-is-removed). It may have SharePoint remove them too.
 
 ## When no answer arrives
 
