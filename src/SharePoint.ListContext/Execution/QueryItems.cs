@@ -10,12 +10,15 @@ internal sealed class QueryItems(ItemVersions versions)
     /// <summary>Paths that share instances have the same object as their Selection (<see cref="Planning.SharedItems"/>).</summary>
     private readonly Dictionary<Selection, SelectedItems> _selected = new(ReferenceEqualityComparer.Instance);
 
+    /// <summary>Where the navigations of the items lead that the <c>Select</c> alone goes by.</summary>
+    public UnfilledNavigations Unfilled { get; } = new();
+
     /// <summary>The items that the paths with a Selection lead to.</summary>
     public SelectedItems Of(Selection selection)
     {
         if (!_selected.TryGetValue(selection, out var items))
         {
-            _selected.Add(selection, items = new SelectedItems(selection, versions));
+            _selected.Add(selection, items = new SelectedItems(selection, versions, Unfilled));
         }
 
         return items;
@@ -28,7 +31,8 @@ internal sealed class QueryItems(ItemVersions versions)
 /// </summary>
 /// <param name="selection">What the query reads of them.</param>
 /// <param name="versions">The List Context's Item Versions.</param>
-internal sealed class SelectedItems(Selection selection, ItemVersions versions)
+/// <param name="unfilled">Where their navigations lead that the <c>Select</c> alone goes by.</param>
+internal sealed class SelectedItems(Selection selection, ItemVersions versions, UnfilledNavigations unfilled)
 {
     private readonly EntityModel _entity = selection.Entity;
     private readonly bool _areReadPartly = !selection.IsWhole;
@@ -46,16 +50,7 @@ internal sealed class SelectedItems(Selection selection, ItemVersions versions)
     }
 
     /// <summary>An item nothing else in the query reaches: it is not kept, so a streamed page is not kept alive for the rest of the run.</summary>
-    public QueryItem New(int id)
-    {
-        var item = new QueryItem(id, _entity.NewInstance(id), _areReadPartly);
-        if (_areReadPartly)
-        {
-            versions.RecordReadPartly(item.Instance);
-        }
-
-        return item;
-    }
+    public QueryItem New(int id) => new(id, _entity.NewInstance(id), _areReadPartly, unfilled);
 
     /// <summary>Remembers which item an instance is, and the Item Version of the row it is filled from, if the row carries one.</summary>
     public void Remember(QueryItem item, ItemVersion? version) => versions.Record(_entity, item.Instance, item.Id, version);
@@ -63,7 +58,7 @@ internal sealed class SelectedItems(Selection selection, ItemVersions versions)
     /// <summary>Remembers that an item is a folder.</summary>
     public void RememberFolder(int id) => versions.RecordFolder(_entity, id);
 
-    /// <summary>Remembers the ids an instance's multi-value lookups were read with, unless it is read partly, and so never updated whole.</summary>
+    /// <summary>Remembers the ids an instance's multi-value lookups were read with, unless it is read partly, and so never updated.</summary>
     public void RememberIds(QueryItem item, IReadOnlyList<MultiLookupRelationship> lookups)
     {
         if (lookups.Count > 0 && !item.IsReadPartly)

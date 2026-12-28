@@ -43,7 +43,7 @@ internal sealed class LogicalJoinFiller(KeyedStep step, LogicalJoin join, StepRe
 
             foreach (var (item, key) in referencing)
             {
-                item.SetNavigation(relationship, key is null ? null : _matches[key]?.Instance);
+                item.SetNavigation(join.Include, key is null ? null : _matches[key]?.Instance);
             }
         });
     }

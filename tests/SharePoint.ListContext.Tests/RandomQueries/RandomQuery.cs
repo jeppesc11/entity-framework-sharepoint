@@ -327,8 +327,8 @@ internal sealed class RandomQuery(ListModel model, RandomItems items, Random ran
             0 => Value(from, entity.IdProperty),
             1 when _singles[entity] is { Count: > 0 } singles => WithNull(Expression.Property(from, random.Pick(singles).Navigation)),
 
-            // The query's own Entity more rarely: whole, it holds whatever else the selector reads of it.
-            2 when from is not ParameterExpression || random.Next(4) == 0 => from,
+            // The query's own Entity more rarely: then every column of it is read, whatever else the selector names.
+            2 when from is not ParameterExpression || random.Next(2) == 0 => from,
             2 when SeveralOf(entity) is { } several => Expression.Property(from, several.Navigation),
             3 when SeveralOf(entity) is { IdProperty: { } ids } && random.Next(4) == 0 => Expression.Property(from, ids),
             _ => Value(from, random.Pick(ValuesOf(entity))),
