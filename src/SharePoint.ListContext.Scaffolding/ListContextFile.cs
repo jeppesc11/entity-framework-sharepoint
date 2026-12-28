@@ -149,7 +149,7 @@ internal static partial class ListContextFile
             """);
     }
 
-    /// <summary>Appends the statement that maps an Entity: its List, the columns not named like their property, and its navigations.</summary>
+    /// <summary>Appends the statement that maps an Entity: its List, the columns not named like their property, the one that is only read, and its navigations.</summary>
     private static void AppendMapping(StringBuilder code, ScaffoldedEntity entity)
     {
         code.Append(
@@ -166,6 +166,16 @@ internal static partial class ListContextFile
                 $$"""
 
                             .HasColumnName(e => e.{{property.Name}}, {{CSharpText.Literal(property.Column.InternalName)}})
+                """);
+        }
+
+        foreach (var status in entity.Properties.Where(p => p.Column.IsApprovalStatus))
+        {
+            code.Append(
+                CultureInfo.InvariantCulture,
+                $$"""
+
+                            .HasReadOnlyColumn(e => e.{{status.Name}})
                 """);
         }
 

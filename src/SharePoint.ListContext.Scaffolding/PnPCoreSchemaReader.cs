@@ -81,8 +81,12 @@ internal sealed class PnPCoreSchemaReader(IPnPContextFactory contexts) : ISchema
     {
         var list = await LoadAsync(context, site, found).ConfigureAwait(false);
         var fields = list.Fields.AsRequested().ToList();
-        var names = await NamesAsync(context, site, found, fields.Where(f => !f.Hidden), language).ConfigureAwait(false);
-        return new ListSchema(found.Id, found.Url, fields.Select(f => ColumnOf(f, names.GetValueOrDefault(f.Id, f.Title))).ToList());
+        var named = fields.Where(f => !f.Hidden || (list.EnableModeration && f.InternalName == ColumnSchema.ApprovalStatus));
+        var names = await NamesAsync(context, site, found, named, language).ConfigureAwait(false);
+        return new ListSchema(found.Id, found.Url, fields.Select(f => ColumnOf(f, names.GetValueOrDefault(f.Id, f.Title))).ToList())
+        {
+            RequiresApproval = list.EnableModeration,
+        };
     }
 
     /// <summary>
@@ -206,6 +210,7 @@ internal sealed class PnPCoreSchemaReader(IPnPContextFactory contexts) : ISchema
             list = await context.Web.Lists.GetByIdAsync(
                 found.Id,
                 l => l.Id,
+                l => l.EnableModeration,
                 l => l.Fields.QueryProperties(
                     f => f.Id, f => f.InternalName, f => f.Title,
                     f => f.TypeAsString, f => f.Hidden, f => f.ReadOnlyField, f => f.FromBaseType,
