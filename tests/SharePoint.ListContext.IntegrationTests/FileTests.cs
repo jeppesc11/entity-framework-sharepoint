@@ -113,6 +113,28 @@ public sealed class FileTests(CrossSites sites, ITestOutputHelper output) : IAsy
         Assert.Null(await site.Web.GetFileByServerRelativeUrlOrDefaultAsync($"{sites.Customer1.AbsolutePath}/Shared Documents/plain-one.txt"));
     }
 
+    /// <summary>Checked out by the app itself. <c>TwoUsersTests</c> has somebody else check a file out.</summary>
+    /// <remarks>Not verified on a tenant yet: that the app can go on changing a file that it has checked out itself is a guess, and the guide says that this has not been tried.</remarks>
+    [TenantFact]
+    public async Task A_file_that_the_app_has_checked_out_itself_is_updated()
+    {
+        using var site = await _tenant.PnPContextAsync(sites.Customer1);
+        var library = await site.Web.Lists.GetByServerRelativeUrlAsync($"{sites.Customer1.AbsolutePath}/Shared Documents", l => l.RootFolder);
+        using var content = new MemoryStream(Encoding.UTF8.GetBytes("checked out"));
+        var file = await library.RootFolder.Files.AddAsync("checked-out.txt", content);
+        await file.CheckoutAsync();
+        await using var context = _tenant.Context<ItFilesContext>();
+        var item = await context.Files.SingleAsync(f => f.FileName == "checked-out.txt");
+
+        item.Title = "Changed while it is checked out";
+        context.Files.Update(item, f => f.Title);
+        var failure = await Record.ExceptionAsync(() => context.SaveChangesAsync());
+        output.WriteLine($"The update: {failure?.ToString() ?? "saved"}");
+
+        Assert.Null(failure);
+        Assert.Equal(item.Title, (await context.Files.FindAsync(item.Id))!.Title);
+    }
+
     [TenantFact]
     public async Task An_attachment_that_PnP_Core_adds_gives_the_item_a_new_version()
     {

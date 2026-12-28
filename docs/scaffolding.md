@@ -331,7 +331,7 @@ what to change:
   there a many-to-many: a List that connects two others has a lookup to each, and `Include` takes both.
 - The library does not write a managed metadata column with several terms, nor a lookup that is a value instead of a navigation. An Entity with one cannot be added,
   nor updated without naming the columns. The warning says what to do: scaffold the lookup's List too, or mark the property with `HasReadOnlyColumn` in
-  `OnModelCreatingPartial`.
+  `OnModelCreatingPartial`. PnP.Core [writes several terms](files.md#what-the-library-does-not-do).
 - A lookup or person column `X` cannot be written if its List also has a column `XId`: SharePoint would write that one instead. The library refuses to, and the tool warns
   about it.
 - The tool does not read your application's configuration or sign-in, does not merge with changes made in the generated files, and does not create or change Lists.

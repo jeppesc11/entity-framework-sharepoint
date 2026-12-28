@@ -148,6 +148,13 @@ public sealed class GuideTests(CrossSites sites, ITestOutputHelper log) : IDispo
             Assert.Equal(GuideSamples.PrintedByStoppedHalfway, await halfway.RunAsync(halfway.Statements.Single(), factoryAgain));
         }
 
+        // Last, since the other samples look for the stages that the orders have.
+        dynamic corrections = Activator.CreateInstance(samples.Assembly.Type("Contoso.Sales.OrderCorrections"), scope.ServiceProvider.GetRequiredService<IPnPContextFactory>())!;
+        await (Task)corrections.SetStageAsync(sites.Customer1, new[] { 1, 2, 1_000_000 }, "Closed"); // The last one is not there.
+        using var denmark = await sales.PnPContextAsync(sites.Customer1);
+        var orders = await denmark.Web.Lists.GetByTitleAsync("Orders", l => l.Id);
+        Assert.Equal(["Closed", "Closed"], [(await orders.Items.GetByIdAsync(1))["Stage"], (await orders.Items.GetByIdAsync(2))["Stage"]]);
+
         // What the guides show of the log and of a Query Plan is what they give here too.
         var shown = Guides.All.SelectMany(guide => Guides.Samples(guide, "text")).ToList();
         Assert.All(shown.Single(s => s.StartsWith("Ran a query", StringComparison.Ordinal)).Split('\n'), line => Assert.Contains(recorded.Lines, l => l.EndsWith(line, StringComparison.Ordinal)));
