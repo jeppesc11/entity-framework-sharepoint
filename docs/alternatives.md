@@ -135,7 +135,7 @@ Code that you move to this library does some things otherwise:
 - **You write the rest again**: reading the values into the classes, asking for the pages after the first, joining what SharePoint cannot, which the plan has as further steps, and
   checking the version when you save.
 
-So keep the context behind classes of your own from the first day. Then there is one place to rewrite.
+So keep the context behind classes of your own from the first day. Then there is one place to rewrite, and [tests need it too](testing.md#put-an-interface-in-between).
 
 This is the query above without the library, read into the same classes. Its CAML is what `ToQueryPlanAsync` prints if you call it in place of `ToListAsync`, with the
 values that the query filters on:
