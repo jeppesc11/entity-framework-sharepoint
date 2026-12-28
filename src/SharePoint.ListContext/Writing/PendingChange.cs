@@ -114,6 +114,9 @@ internal sealed class PendingChange(ChangeKind kind, object entity, EntityModel 
     /// <summary>What the change is, in a message about two of them: e.g. <c>Recycle of Note</c>, or <c>Update of Note with overwrite: true</c>.</summary>
     public string Noun => $"{Kind.Noun()} of {Model.Name}{(Overwrites ? " with overwrite: true" : "")}{(IsRecursive ? " with recursive: true" : "")}";
 
+    /// <summary>The change in a list of several: e.g. <c>Update of Note item 3 to List Lists/Notes</c>.</summary>
+    public string Line => Kind.Line(Model.Name, ItemId, Model.List.ToString());
+
     /// <summary>What happened to the change, as the developer is told.</summary>
     /// <param name="site">The Site its List is on.</param>
     /// <param name="outcome">What happened.</param>

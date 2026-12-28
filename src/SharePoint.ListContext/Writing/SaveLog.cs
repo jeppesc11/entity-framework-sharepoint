@@ -216,7 +216,7 @@ internal sealed class SaveLog(ILogger logger, Uri site, IReadOnlyList<IReadOnlyL
         string.Join(Environment.NewLine, batch.Select((planned, i) => PerChange(planned.Change, outcome(i))));
 
     private static string PerChange(PendingChange change, string outcome) =>
-        $"{change.Kind} of {change.Model.Name}{(change.ItemId is { } id ? $" item {id}" : "")} to List {change.Model.List}: {outcome}";
+        $"{change.Line}: {outcome}";
 
     private static string OutcomeOf(WriteResponse response) =>
         response switch

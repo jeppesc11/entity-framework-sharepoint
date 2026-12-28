@@ -38,6 +38,17 @@ public sealed class OwnTestsOfAnApplicationTests
             outcome => Assert.Contains($"the outcome of this one is {outcome}", Assert.Throws<ArgumentException>(() => Change(outcome, error)).Message));
     }
 
+    /// <summary>A handler of the changes of any Entity goes by it, and its test makes one.</summary>
+    [Fact]
+    public void A_change_has_the_id_of_its_item_if_it_is_given_one()
+    {
+        var change = new ChangeResult(new Note(), ChangeKind.Update, "Lists/Notes", Site, ChangeOutcome.Unknown) { ItemId = 5 };
+
+        Assert.Equal((5, $"Update of Note item 5 to List Lists/Notes on Site {Site}: Unknown"), (change.ItemId, change.ToString()));
+        Assert.Null(new ChangeResult(new Note(), ChangeKind.Add, "Lists/Notes", Site, ChangeOutcome.NotSent).ItemId);
+        Assert.True(typeof(ChangeResult).GetProperty(nameof(ChangeResult.ItemId))!.GetMethod!.IsPublic);
+    }
+
     [Fact]
     public void The_exceptions_say_what_those_of_the_library_say()
     {
