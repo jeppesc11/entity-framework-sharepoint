@@ -222,7 +222,7 @@ public abstract class QueryPlanStep
 
     /// <summary>
     /// Whether an item may come back for more than one of the step's requests: where each asks for some of the ids that a column with several
-    /// values may hold, or for some texts, of which SharePoint may take two for one. The run takes it once.
+    /// values may hold, or for some texts, of which SharePoint may take two for one, or where an item that leads to nothing is asked for by its id too. The run takes it once.
     /// </summary>
     internal virtual bool MayRepeatItems => false;
 

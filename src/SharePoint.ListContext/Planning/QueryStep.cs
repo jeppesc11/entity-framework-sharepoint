@@ -23,7 +23,10 @@ internal sealed class QueryStep(EntityModel entity, Uri site, QueryRequests requ
 
     internal override KeyedFetch? KeyedFetch => (Requests as QueryRequests.PerWalkedKeys)?.Fetch;
 
-    internal override bool MayRepeatItems => Requests.AskedInParts is { HoldsSeveral: true } or { Kind: ValueKind.Text };
+    internal override bool MayRepeatItems => Requests.AskedInParts is { HoldsSeveral: true } or { Kind: ValueKind.Text } || AsksTwiceForItemThatIsGone;
+
+    /// <summary>Whether the id of an item that is gone is asked for by name in one request, while the first asks for all whose lookup leads to no item.</summary>
+    private bool AsksTwiceForItemThatIsGone => Requests is QueryRequests.PerWalkedKeys { Known.Count: > 0, Fetch.FirstChunkAlso: not null };
 
     private protected override string? Remark =>
         RefusedOrder is { } order ? $"Order: SharePoint refuses it once the List has more than 5,000 items, since {order.Why}. {order.Instead}" : null;

@@ -24,7 +24,7 @@ internal sealed record KeyedFetch(FilterColumn Key, IReadOnlyList<ViewField> Vie
 
     /// <summary>
     /// Items the first chunk also matches, besides those holding one of its keys; <c>null</c> for none. Only the first
-    /// chunk carries it, so no item comes back twice. With no keys at all, the first chunk is sent with this alone.
+    /// chunk carries it. With no keys at all, the first chunk is sent with this alone.
     /// </summary>
     public Filter? FirstChunkAlso { get; init; }
 
