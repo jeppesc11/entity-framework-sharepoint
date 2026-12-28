@@ -334,7 +334,7 @@ public sealed class LookupTests
 
         Assert.Equal("ReverseWalk, Query", steps);
         Assert.Equal(summary, SummaryOf(customer, condition.Split(' ', '!')[0]));
-        Assert.DoesNotContain("through a lookup, ", SummaryOf(customer, "Region"));
+        Assert.DoesNotContain("through a lookup, ", SummaryOf(customer, "Region"), StringComparison.Ordinal);
     }
 
     [Theory]

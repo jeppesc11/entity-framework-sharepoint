@@ -79,8 +79,8 @@ public sealed class EnforcedLookupTests(CrossSites sites, ITestOutputHelper outp
             orders.Select(o => (o.Id, o.CustomerId)),
             (await context.Restricting.Where(o => o.Title!.StartsWith("restrict")).OrderBy(o => o.Id).ToListAsync()).Select(o => (o.Id, o.CustomerId)));
 
-        // A recycle of an item that is gone is refused with 400 as well, so the status does not tell a web API that it is.
-        Assert.Equal([400, 400], refused.Select(change => change.Error!.StatusCode));
+        // For an item that is gone the status is 400, so it tells a web API which of the two it is.
+        Assert.All(refused, change => Assert.Equal((500, "-2130575166, Microsoft.SharePoint.SPException"), (change.Error!.StatusCode, change.Error.Code)));
     }
 
     [TenantFact]

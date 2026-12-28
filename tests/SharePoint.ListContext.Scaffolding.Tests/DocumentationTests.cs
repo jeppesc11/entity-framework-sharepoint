@@ -506,7 +506,7 @@ public sealed partial class DocumentationTests : IDisposable
         }
 
         Assert.Equal(2, Guides.LinesOfQueriesThatRan.Count);
-        Assert.Empty(Guides.LinesOfQueriesThatRan.Select(WithoutFigures).Except(Logged(services).Select(line => WithoutFigures(line.Message))));
+        Assert.Empty(Guides.LinesOfQueriesThatRan.Select(Guides.WithoutFigures).Except(Logged(services).Select(line => Guides.WithoutFigures(line.Message))));
     }
 
     /// <summary>One that ran is followed by one for which SharePoint answers in 21 parts, one that it refuses, one that its caller cancels, and one that its caller leaves.</summary>
@@ -532,8 +532,8 @@ public sealed partial class DocumentationTests : IDisposable
         var logged = Logged(services).ToList();
         Assert.Equal([.. LevelsInTable(), "Information"], logged.Select(line => $"{line.Level}"));
         Assert.Equal(
-            Assert.Single(Guides.Samples(Guides.Querying, "text"), sample => sample.Contains(" failed after ", StringComparison.Ordinal)).Split('\n').Select(WithoutFigures),
-            logged.Skip(1).Select(line => WithoutFigures(line.Message)));
+            Assert.Single(Guides.Samples(Guides.Querying, "text"), sample => sample.Contains(" failed after ", StringComparison.Ordinal)).Split('\n').Select(Guides.WithoutFigures),
+            logged.Skip(1).Select(line => Guides.WithoutFigures(line.Message)));
 
         // Its last row is for two of the queries: one that was cancelled, and one that was left.
         static IEnumerable<string> LevelsInTable() => Level().Matches(Guides.Prose(Guides.Querying)).Select(row => row.Groups[1].Value);
@@ -649,7 +649,8 @@ public sealed partial class DocumentationTests : IDisposable
         var logged = Logged(services).Where(entry => entry.Category == "SharePoint.Lists.Save").ToList();
         Assert.Equal([LogLevel.Warning, LogLevel.Information, LogLevel.Error, LogLevel.Information], logged.Select(line => line.Level));
         var lines = Guides.Samples(Guides.Saving, "text").ToList();
-        Assert.Equal(WithoutFigures(Assert.Single(lines, sample => sample.StartsWith("A save of", StringComparison.Ordinal))), WithoutFigures(logged[1].Message));
+        Assert.Equal(
+            Guides.WithoutFigures(Assert.Single(lines, sample => sample.StartsWith("A save of", StringComparison.Ordinal))), Guides.WithoutFigures(logged[1].Message));
         Assert.Equal(
             Assert.Single(lines, sample => sample.StartsWith("SharePoint refused", StringComparison.Ordinal)),
             $"{logged[0].Message}\n{logged[2].Message}".ReplaceLineEndings("\n"));
@@ -764,6 +765,7 @@ public sealed partial class DocumentationTests : IDisposable
     [Fact]
     public async Task The_class_for_Sites_whose_Lists_are_called_something_else_reads_and_saves_orders_there()
     {
+        System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureInfo.InvariantCulture;
         var samples = await ImportedSamplesAsync();
         await using var services = ImportedServices(samples.Assembly, out var orders);
 
@@ -917,10 +919,6 @@ public sealed partial class DocumentationTests : IDisposable
     private static IEnumerable<(LogLevel Level, string Category, string Message, EventId EventId)> Logged(IServiceProvider services) =>
         services.GetRequiredService<RecordingLoggerProvider>().Entries.Where(entry => entry.Level != LogLevel.Debug);
 
-    /// <summary>A line of the log without the time that the query took, and without the number of items, of which there are more on a tenant.</summary>
-    private static string WithoutFigures(string line) => Figures().Replace(line, "$1");
-
-    /// <summary>The environment as the guides have it set up.</summary>
     /// <summary>An application whose settings name a certificate that is in two files, as the guide to signing in has it.</summary>
     private HostApplicationBuilder ApplicationWithCertificateFiles()
     {
@@ -1073,15 +1071,12 @@ public sealed partial class DocumentationTests : IDisposable
     private static IEnumerable<string> Anchors(string document) =>
         Heading().Matches(Guides.Prose(document)).Select(m => Punctuation().Replace(m.Groups[1].Value.ToLowerInvariant(), "").Replace(' ', '-'));
 
-    /// <summary>The List Context's section of a settings file, without the comma after it.</summary>
     [GeneratedRegex(@"\.NET \d+")]
     private static partial Regex DotnetVersion();
 
+    /// <summary>The List Context's section of a settings file, without the comma after it.</summary>
     [GeneratedRegex(@"^  ""SalesContext"": \{$.*?^  \}", RegexOptions.Multiline | RegexOptions.Singleline)]
     private static partial Regex Section();
-
-    [GeneratedRegex(@"(in |after |Items: |Items until then: )\d+")]
-    private static partial Regex Figures();
 
     /// <summary>The level in a row of a table about the log.</summary>
     [GeneratedRegex(@"^\| [^|]+ \| `(Information|Warning|Error)` \|", RegexOptions.Multiline)]

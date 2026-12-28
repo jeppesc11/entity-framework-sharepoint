@@ -45,6 +45,7 @@ public sealed partial class AlternativesTests
     [Fact]
     public async Task The_version_for_PnP_Core_goes_on_until_it_has_ten_orders_and_starts_no_more()
     {
+        System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureInfo.InvariantCulture;
         await using var sharePoint = await OrdersWithPnPCore.SharePointWithAsync([1, 2, 3, 4], [], [5, 6, 7, 8, 9, 10, 11, 12], [13]);
 
         await StartWithPnPCoreAsync(sharePoint);

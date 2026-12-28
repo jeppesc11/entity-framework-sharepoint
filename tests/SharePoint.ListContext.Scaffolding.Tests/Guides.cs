@@ -95,6 +95,9 @@ internal static partial class Guides
     public static IReadOnlyList<string> LinesOfQueriesThatRan =>
         Samples(Querying, "text").Single(sample => sample.StartsWith("Ran a query", StringComparison.Ordinal) && !sample.Contains(" failed ", StringComparison.Ordinal)).Split('\n');
 
+    /// <summary>A line of the log without the time that the query or the save took, and without the number of items, of which there are more on a tenant.</summary>
+    public static string WithoutFigures(string line) => Figures().Replace(line, "$1");
+
     /// <summary>The commands of a document that scaffold.</summary>
     public static IEnumerable<string> Commands(string document) =>
         Samples(document, "sh").Where(s => s.StartsWith("dotnet listcontext scaffold", StringComparison.Ordinal));
@@ -126,6 +129,9 @@ internal static partial class Guides
 
     [GeneratedRegex(@" [\\`]\n *")]
     private static partial Regex GoesOn();
+
+    [GeneratedRegex(@"(in |after |Items: |Items until then: )\d+")]
+    private static partial Regex Figures();
 
     private static string ThisFolder([CallerFilePath] string path = "") => Path.GetDirectoryName(path)!;
 }

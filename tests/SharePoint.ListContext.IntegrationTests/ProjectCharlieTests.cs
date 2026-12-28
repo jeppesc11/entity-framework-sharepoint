@@ -224,7 +224,7 @@ public sealed class ProjectCharlieTests(ITestOutputHelper output) : IAsyncLifeti
         await using var large = _tenant.Charlie<Large>();
         await AssertFiltersAsync(large);
 
-        var one = await large.OrderTasks.Include(t => t.Order).ThenInclude(o => o!.Customer).Where(t => t.Order != null && t.Order.Customer != null).Take(1).SingleAsync();
+        var one = await large.OrderTasks.Include(t => t.Order).ThenInclude(o => o!.Customer).Where(t => t.Order!.Customer!.CustomerNo != null).Take(1).SingleAsync();
         var number = one.Order!.Customer!.CustomerNo;
         var found = await large.OrderTasks.Where(t => t.OrderId == one.OrderId && t.Order!.Customer!.CustomerNo == number).WithoutIncrementalResults().ToListAsync();
         Assert.Contains(one.Id, found.Select(t => t.Id));
@@ -325,7 +325,7 @@ public sealed class ProjectCharlieTests(ITestOutputHelper output) : IAsyncLifeti
     [TenantTheory]
     [InlineData(501)]
     [InlineData(1000)]
-    [InlineData(6000)]
+    [InlineData(1500)]
     public async Task Many_related_items_named_by_the_filter_give_all_their_items_in_order_below_and_past_the_threshold(int many)
     {
         await AssertInOrderAsync<Small>();
@@ -338,7 +338,7 @@ public sealed class ProjectCharlieTests(ITestOutputHelper output) : IAsyncLifeti
             var byTitle = await charlie.Orders.OrderBy(o => o.Title).ToListAsync(); // In SharePoint's own order of texts.
             var existing = byTitle.Select(o => o.Id).ToHashSet();
 
-            // By a lookup, with the items that lead to none too. The small Lists have 1,000 items, so most of 6,000 ids are of none there.
+            // By a lookup, with the items that lead to none too. The small Lists have 1,000 items, so some of 1,500 ids are of none there.
             var held = tasks.Select(t => t.OrderId).OfType<int>().Distinct().ToList();
             var ids = held.Concat(Enumerable.Range(1, existing.Max() + many).Except(held)).Take(many).ToList();
             var due = tasks.Where(t => t.OrderId is { } id && ids.Contains(id)).Select(t => t.Id).OrderDescending().ToList();

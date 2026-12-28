@@ -49,7 +49,7 @@ public sealed class BenchmarkSidesTests
 
             Assert.All(runs.Take(3), run => Assert.Equal(runs[0].Rows, run.Rows));
             Assert.NotEmpty(runs[0].Rows);
-            Assert.All(runs[0].Rows, row => Assert.DoesNotContain(" | -", row)); // Which is how an empty value is written.
+            Assert.All(runs[0].Rows, row => Assert.DoesNotContain(" | -", row, StringComparison.Ordinal)); // Which is how an empty value is written.
             requests.Add((comparison.Name, runs.Skip(1).Select(run => run.Requests)));
         }
 
@@ -73,6 +73,7 @@ public sealed class BenchmarkSidesTests
     [Fact]
     public async Task UpdateBatchAsync_checks_no_version_and_the_library_does()
     {
+        System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureInfo.InvariantCulture;
         await using var sharePoint = Serving();
         using var kept = await ByHand.OpenAsync(PnP(sharePoint), HttpSharePoint.Site);
         sharePoint.Items += "," + sharePoint.Items.Replace("\"Id\":1", "\"Id\":2", StringComparison.Ordinal); // PnP.Core sends one alone, and not in a batch.

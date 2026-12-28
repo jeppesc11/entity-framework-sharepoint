@@ -74,7 +74,7 @@ public sealed class GuideTests(CrossSites sites, ITestOutputHelper log) : IDispo
         ("overwrite: true);", "await context.SaveChangesAsync(); var five = await context.Orders.FindAsync(5); Print([five!.Title, five.Stage]);", "Shelves, Closed"),
         ("context.EnsureUsersAsync(", "Print([ids.Count]);", "0"),
         ("var packed =", "Print(packed.Where(s => s.Title == \"Aarhus\").Select(s => string.Join('+', s.OrdersIds!))); Print(titles.Order());",
-            "1+3+8\nAarhus: Chairs, Lamps, Cabinets, Copenhagen: Tables, Tables for the meeting room, Jutland: Shelves, Curtains, Chairs, Nothing packed yet: "),
+            "1+3+8\nAarhus: Chairs, Lamps, Cabinets, Copenhagen: Tables, Tables for the meeting room, Jutland: Shelves, Curtains, Chairs, Nothing packed yet: , Odense: Desks, Lamps"),
         ("Uri[] countries =", "Print(open.Single(o => o.country == countries[1]).orders.OrderBy(o => o.DueDate).Select(o => o.Title));", "Chairs, Lamps, Benches"),
         ("overview.AddRange(", "Print([overview.Count]);", "0"),
     ];
@@ -157,9 +157,10 @@ public sealed class GuideTests(CrossSites sites, ITestOutputHelper log) : IDispo
         var orders = await denmark.Web.Lists.GetByTitleAsync("Orders", l => l.Id);
         Assert.Equal(["Closed", "Closed"], [(await orders.Items.GetByIdAsync(1))["Stage"], (await orders.Items.GetByIdAsync(2))["Stage"]]);
 
-        // What the guides show of the log and of a Query Plan is what they give here too.
+        // What the guides show of the log and of a Query Plan is what they give here too, but for the time that a query takes and the items that it finds.
         var shown = Guides.All.SelectMany(guide => Guides.Samples(guide, "text")).ToList();
-        Assert.All(shown.Single(s => s.StartsWith("Ran a query", StringComparison.Ordinal)).Split('\n'), line => Assert.Contains(recorded.Lines, l => l.EndsWith(line, StringComparison.Ordinal)));
+        var logged = recorded.Lines.Select(Guides.WithoutFigures).ToList();
+        Assert.All(Guides.LinesOfQueriesThatRan.Select(HereInsteadOfContoso).Select(Guides.WithoutFigures), line => Assert.Contains(logged, l => l.EndsWith(line, StringComparison.Ordinal)));
         var plan = await samples.RunAsync(samples.StatementsWith("ToQueryPlanAsync"), factory);
         Assert.Contains(HereInsteadOfContoso(shown.Single(s => s.StartsWith("1. ", StringComparison.Ordinal))), plan);
     }
@@ -375,7 +376,7 @@ public sealed class GuideTests(CrossSites sites, ITestOutputHelper log) : IDispo
         var (files, _) = await ScaffoldAsync(
             $"dotnet listcontext scaffold --site Sales={sites.Hub} --list Lists/ChangingOrders=Order --list Lists/ChangingCustomers=Customer --context SalesContext --namespace Contoso.Sales --output Model");
         var sample = Assert.Single(Guides.Samples(Guides.Files, "csharp"), s => s.Contains("class ChangedOrders", StringComparison.Ordinal));
-        var assembly = GuideSamples.Compile(Guides.Scaffolding, files, [sample.Replace("/Lists/Orders", "/Lists/ChangingOrders")]).Assembly;
+        var assembly = GuideSamples.Compile(Guides.Scaffolding, files, [sample.Replace("/Lists/Orders", "/Lists/ChangingOrders").Replace("sales.Orders", "sales.ChangingOrders")]).Assembly;
         var contextType = assembly.Type("Contoso.Sales.SalesContext");
         await using var sales = new Tenant(log, services => ScaffoldTests.AddListContext(services, contextType, []));
         await using var scope = sales.Scope();
@@ -388,9 +389,11 @@ public sealed class GuideTests(CrossSites sites, ITestOutputHelper log) : IDispo
         var first = $"1;3;{list.Id};{DateTime.UtcNow.AddMinutes(-5).Ticks};-1";
         var kept = await AddAsync("Kept");
         var (edited, recycled, deleted, restored) = (await AddAsync("Edited"), await AddAsync("Recycled"), await AddAsync("Deleted"), await AddAsync("Restored"));
-        var token = await ChangedAsync(first, [kept.Id, edited.Id, recycled.Id, deleted.Id, restored.Id], []);
+        var (keptId, editedId, recycledId, deletedId, restoredId) = (kept.Id, edited.Id, recycled.Id, deleted.Id, restored.Id); // PnP.Core gives none for an item once it has removed it.
+        var token = await ChangedAsync(first, [keptId, editedId, recycledId, deletedId, restoredId], []);
 
         var added = await AddAsync("Added");
+        var addedId = added.Id;
         await EditAsync(edited, "Edited once");
         await recycled.RecycleAsync();
         var inBin = await restored.RecycleAsync();
@@ -398,8 +401,9 @@ public sealed class GuideTests(CrossSites sites, ITestOutputHelper log) : IDispo
         await deleted.DeleteAsync();
         await (await site.Web.RecycleBin.GetByIdAsync(inBin)).RestoreAsync();
         var briefly = await AddAsync("Added and removed again");
+        var brieflyId = briefly.Id;
         await briefly.DeleteAsync();
-        token = await ChangedAsync(token, [edited.Id, restored.Id, added.Id], [recycled.Id, deleted.Id, briefly.Id]);
+        token = await ChangedAsync(token, [editedId, restoredId, addedId], [recycledId, deletedId, brieflyId]);
 
         Assert.Equal(token, await ChangedAsync(token, [], []));
 
@@ -415,8 +419,8 @@ public sealed class GuideTests(CrossSites sites, ITestOutputHelper log) : IDispo
 
         await site.ExecuteAsync();
         await added.DeleteAsync();
-        var many = Enumerable.Range(briefly.Id + 1, 1001);
-        token = await ChangedAsync(token, [kept.Id, .. many], [added.Id]);
+        var many = Enumerable.Range(brieflyId + 1, 1001);
+        token = await ChangedAsync(token, [keptId, .. many], [addedId]);
         Assert.Equal(token, await ChangedAsync(token, [], []));
 
         async Task<string> ChangedAsync(string since, IEnumerable<int> newOrChanged, IEnumerable<int> gone)

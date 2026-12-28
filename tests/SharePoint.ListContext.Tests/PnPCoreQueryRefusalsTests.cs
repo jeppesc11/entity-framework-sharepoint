@@ -58,7 +58,7 @@ public sealed class PnPCoreQueryRefusalsTests
               "SchemaVersion": "15.0.0.0", "LibraryVersion": "16.0.26700.12000", "TraceCorrelationId": "44444444-4444-4444-4444-444444444444",
               "ErrorInfo": {
                 "ErrorMessage": "Refused.", "ErrorValue": null, "TraceCorrelationId": "44444444-4444-4444-4444-444444444444",
-                "ErrorCode": {{{code}}}, "ErrorTypeName": "{{{type}}}"
+                "ErrorCode": {{{code.ToString(System.Globalization.CultureInfo.InvariantCulture)}}}, "ErrorTypeName": "{{{type}}}"
               }
             }
             """);
