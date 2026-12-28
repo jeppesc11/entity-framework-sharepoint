@@ -22,7 +22,7 @@ public sealed class WriteGuardTests
         await using var pipeline = Pipeline.Create();
         pipeline.SharePoint.Next(new HttpResponseMessage(HttpStatusCode.GatewayTimeout));
 
-        using var scope = WriteScope.Begin();
+        using var scope = WriteScope.Begin([]);
         var error = await Assert.ThrowsAnyAsync<Exception>(() => pipeline.Client.SendAsync(Post(), CancellationToken.None));
 
         Assert.Equal(1, pipeline.SharePoint.Sent);
@@ -38,7 +38,7 @@ public sealed class WriteGuardTests
             "An error occurred while sending the request.",
             new IOException("Unable to read data from the transport connection.", new SocketException((int)SocketError.ConnectionReset))));
 
-        using var scope = WriteScope.Begin();
+        using var scope = WriteScope.Begin([]);
         var error = await Assert.ThrowsAnyAsync<Exception>(() => pipeline.Client.SendAsync(Post(), CancellationToken.None));
 
         Assert.Equal(1, pipeline.SharePoint.Sent);
@@ -54,7 +54,7 @@ public sealed class WriteGuardTests
         pipeline.SharePoint.Next(new TaskCanceledException(
             "The operation was canceled.", new TimeoutException("A connection could not be established within the configured ConnectTimeout.")));
 
-        using var scope = WriteScope.Begin();
+        using var scope = WriteScope.Begin([]);
         var error = await Assert.ThrowsAsync<WriteOutcomeUnknownException>(() => pipeline.Client.SendAsync(Post(), CancellationToken.None));
 
         Assert.Equal(1, pipeline.SharePoint.Sent);
@@ -69,7 +69,7 @@ public sealed class WriteGuardTests
         await using var pipeline = Pipeline.Create();
         pipeline.SharePoint.Next(Refused(refusal, TimeSpan.FromSeconds(1)));
 
-        using var scope = WriteScope.Begin();
+        using var scope = WriteScope.Begin([]);
         var started = DateTimeOffset.UtcNow;
         var response = await pipeline.Client.SendAsync(Post(), CancellationToken.None);
 
@@ -87,7 +87,7 @@ public sealed class WriteGuardTests
             pipeline.SharePoint.Next(Refused(HttpStatusCode.TooManyRequests, TimeSpan.Zero));
         }
 
-        using var scope = WriteScope.Begin();
+        using var scope = WriteScope.Begin([]);
         await Assert.ThrowsAnyAsync<Exception>(() => pipeline.Client.SendAsync(Post(), CancellationToken.None));
 
         Assert.Equal(3, pipeline.SharePoint.Sent);
@@ -101,7 +101,7 @@ public sealed class WriteGuardTests
         await using var pipeline = Pipeline.Create();
         pipeline.SharePoint.Next(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new BreaksOff()) });
 
-        using var scope = WriteScope.Begin();
+        using var scope = WriteScope.Begin([]);
         await Assert.ThrowsAsync<WriteOutcomeUnknownException>(() => pipeline.Client.SendAsync(Post(), CancellationToken.None));
 
         Assert.Equal(1, pipeline.SharePoint.Sent);
@@ -115,7 +115,7 @@ public sealed class WriteGuardTests
         pipeline.Hold(TimeSpan.FromMinutes(5));
         using var cancellation = new CancellationTokenSource();
 
-        using var scope = WriteScope.Begin();
+        using var scope = WriteScope.Begin([]);
         var sending = pipeline.Client.SendAsync(Post(), cancellation.Token);
         Assert.False(sending.IsCompleted);
         await cancellation.CancelAsync();
