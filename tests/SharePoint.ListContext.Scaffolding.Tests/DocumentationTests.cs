@@ -11,12 +11,14 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using PnP.Core;
 using PnP.Core.Auth;
+using PnP.Core.Auth.Services.Builder.Configuration;
 using PnP.Core.Model.SharePoint;
 using PnP.Core.Services;
 using PnP.Core.Services.Builder.Configuration;
 using SharePoint.Lists.Gateway;
 using SharePoint.Lists.Tests;
 using SharePoint.Lists.Tool;
+using IClientApplicationBase = Microsoft.Identity.Client.IClientApplicationBase;
 
 namespace SharePoint.Lists.Scaffolding.Tests;
 
@@ -269,7 +271,7 @@ public sealed partial class DocumentationTests : IDisposable
         var samples = GuideSamples.Compile(Guides.Scaffolding, (await ScaffoldAsync(Guides.Commands(Guides.Scaffolding).First())).Files, [.. registrations, Guides.SignInByHost]);
         await using var sales = Services(samples.Assembly, out var factory, out _);
 
-        Assert.Equal(5, samples.Statements.Count);
+        Assert.Equal(6, samples.Statements.Count);
         foreach (var statements in samples.Statements)
         {
             var application = ApplicationWithCertificateFiles();
@@ -309,6 +311,72 @@ public sealed partial class DocumentationTests : IDisposable
         Assert.Equal((ClientId, "contoso.onmicrosoft.com"), (signIn.ClientId, signIn.TenantId));
         Assert.Equal("CN=Contoso.Sales", signIn.Certificate.Subject);
         Assert.True(signIn.Certificate.HasPrivateKey);
+    }
+
+    /// <summary>Where a provider goes is asked of MSAL, which PnP.Core signs in with: nothing is sent.</summary>
+    [Fact]
+    public async Task The_sample_for_another_cloud_signs_in_at_the_address_that_it_gives_and_the_one_without_an_address_in_the_worldwide_cloud()
+    {
+        var samples = await CompiledAsync(Guides.Scaffolding);
+        await using var sales = Services(samples.Assembly, out var factory, out _);
+
+        Assert.Equal("https://login.microsoftonline.us/contoso.onmicrosoft.com/", await AddressInAsync("AuthorityUri = "));
+        Assert.Equal(
+            "https://login.microsoftonline.com/contoso.onmicrosoft.com/",
+            await AddressInAsync("DefaultAuthenticationProvider = new X509CertificateAuthenticationProvider(settings[\"ClientId\"], settings[\"TenantId\"], certificate)"));
+
+        async Task<string> AddressInAsync(string words)
+        {
+            var application = ApplicationWithCertificateFiles();
+            await samples.RunAsync(samples.StatementsWith(words), factory, application);
+            using var host = application.Build();
+            return AddressOf(host.Services.GetRequiredService<IOptions<PnPCoreOptions>>().Value.DefaultAuthenticationProvider);
+        }
+    }
+
+    [Theory]
+    [InlineData("https://login.microsoftonline.us")]
+    [InlineData("https://login.partner.microsoftonline.cn")]
+    public void The_options_that_the_guide_names_for_another_cloud_take_the_addresses_that_it_gives(string address)
+    {
+        var guide = Guides.Text(Guides.SigningIn);
+        Assert.Contains($"`{address}`", guide);
+        Assert.Contains($"`{nameof(PnPCoreAuthenticationInteractiveOptions)}`", guide);
+        Assert.Contains($"`{nameof(PnPCoreAuthenticationOnBehalfOfOptions)}`", guide);
+        using var key = RSA.Create(2048);
+        using var certificate = new CertificateRequest("CN=Contoso.Sales", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1)
+            .CreateSelfSigned(DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddDays(1));
+        var (tenant, authority) = ("contoso.onmicrosoft.com", new Uri(address));
+
+        Assert.All(
+            [
+                new InteractiveAuthenticationProvider(
+                    ClientId, tenant, new PnPCoreAuthenticationInteractiveOptions { AuthorityUri = authority, RedirectUri = new Uri("http://localhost") }),
+                new OnBehalfOfAuthenticationProvider(
+                    ClientId, tenant, new PnPCoreAuthenticationOnBehalfOfOptions { AuthorityUri = authority, Certificate = certificate }, () => "a token"),
+            ],
+            (IAuthenticationProvider signIn) => Assert.Equal($"{address}/{tenant}/", AddressOf(signIn)));
+    }
+
+    /// <summary>PnP.Core does not tell where a provider signs in, but the application that it holds of MSAL's does.</summary>
+    private static string AddressOf(IAuthenticationProvider signIn) =>
+        signIn.GetType().GetFields(BindingFlags.Instance | BindingFlags.NonPublic)
+            .Select(field => field.GetValue(signIn))
+            .OfType<IClientApplicationBase>()
+            .Single()
+            .Authority;
+
+    [Fact]
+    public async Task The_error_of_the_tool_about_another_cloud_leads_to_the_part_of_the_guide_about_it()
+    {
+        using var error = new StringWriter();
+        string[] command = ["scaffold", "--site", "Sales=https://contoso.sharepoint.us/sites/sales", "--namespace", "Contoso.Sales"];
+
+        Assert.Equal(1, await ScaffoldCommand.RunAsync(command, TextWriter.Null, error, _ => null, _ => throw new InvalidOperationException("It signs in.")));
+
+        var parts = error.ToString().TrimEnd().Split(' ')[^1].Split("/blob/main/")[1].Split('#');
+        Assert.Equal((Guides.SigningIn, "in-another-cloud"), (parts[0], parts[1]));
+        Assert.Contains(parts[1], Anchors(parts[0]));
     }
 
     /// <summary>

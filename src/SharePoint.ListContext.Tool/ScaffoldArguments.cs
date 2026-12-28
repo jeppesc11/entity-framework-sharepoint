@@ -53,6 +53,7 @@ internal sealed partial record ScaffoldArguments(
           --help                             Shows this text.
           --version                          Shows which version of the tool this is.
 
+        It only signs in to Microsoft's worldwide cloud, not to those of the US government (GCC High and DoD) and of China.
         It only reads from SharePoint, and never takes a password or client secret. It keeps no token when it ends.
 
         For signing in in the browser, the app registration needs:
@@ -66,6 +67,11 @@ internal sealed partial record ScaffoldArguments(
 
     /// <summary>The URL in a <c>--list</c> that asks for every visible List.</summary>
     private const string EveryVisibleList = "*";
+
+    /// <summary>What the Sites' hosts end with in the clouds that are known besides the worldwide one.</summary>
+    private static readonly string[] OtherClouds = [".sharepoint.us", ".sharepoint-mil.us", ".sharepoint.cn"];
+
+    private const string SigningInToAnotherCloud = "https://github.com/jeppesc11/entity-framework-sharepoint/blob/main/docs/sign-in.md#in-another-cloud";
 
     /// <summary>The options that take a value.</summary>
     private static readonly string[] OptionsWithValue =
@@ -205,6 +211,13 @@ internal sealed partial record ScaffoldArguments(
             throw new ScaffoldingException("Option --site is missing.");
         }
 
+        // Before anything else that may be wrong: no other option helps here.
+        var elsewhere = sites.Where(s => IsInAnotherCloud(s.Url)).Select(s => InAnotherCloud(s.Url)).ToList();
+        if (elsewhere.Count > 0)
+        {
+            throw new ScaffoldingException(elsewhere);
+        }
+
         // Configuration, where the Site Roles are bound to their Sites, does not tell casings apart.
         if (sites.GroupBy(s => s.SiteRole, StringComparer.OrdinalIgnoreCase).FirstOrDefault(g => g.Count() > 1) is { } twice)
         {
@@ -228,6 +241,16 @@ internal sealed partial record ScaffoldArguments(
             })
             .ToList();
     }
+
+    /// <summary>
+    /// Whether a Site is on an address of Microsoft 365 for the US government (GCC High, and DoD) or in China. Those sign in elsewhere than at login.microsoftonline.com, where this
+    /// tool does.
+    /// </summary>
+    private static bool IsInAnotherCloud(Uri site) => OtherClouds.Any(cloud => site.Host.EndsWith(cloud, StringComparison.OrdinalIgnoreCase));
+
+    private static string InAnotherCloud(Uri site) =>
+        $"Site {site} is in another cloud of Microsoft's, and this tool only signs in to the worldwide one. Write the classes by hand, or call Scaffolder, from the package " +
+        $"SharePoint.ListContext.Scaffolding, in a program that signs in itself. How: {SigningInToAnotherCloud}";
 
     /// <summary>
     /// The names asked for a Site's Entities, one for each List. Two options that name the same one, in another casing or percent-encoded, are reported when it is
