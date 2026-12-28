@@ -122,7 +122,7 @@ internal static class PnPCoreWriteBatch
         {
             null => new WriteResponse.Unanswered(),
             >= HttpStatusCode.OK and < HttpStatusCode.Ambiguous => CarriedOut(request, answer, new SharePointAnswer((int)status, null, requestId)),
-            { } failed => AnsweredWith(new SharePointError((int)failed, null, "SharePoint gave no reason.") { RequestId = requestId }, request),
+            { } failed => AnsweredWith(new SharePointError((int)failed, null, ReasonIn(null)) { RequestId = requestId }, request),
         };
     }
 
@@ -229,13 +229,19 @@ internal static class PnPCoreWriteBatch
 
     private static List<WriteResponse> Each(IReadOnlyList<WriteRequest> requests, WriteResponse response) => Enumerable.Repeat(response, requests.Count).ToList();
 
+    /// <summary>
+    /// What SharePoint said of a refusal, or that it said nothing. Of an answer without a body, some versions of PnP.Core note an empty message and some nothing at all: 1.19.51-nightly does
+    /// not on .NET 8, where it is the build for .NET Standard.
+    /// </summary>
+    private static string ReasonIn(string? message) => string.IsNullOrEmpty(message) ? "SharePoint gave no reason." : message;
+
     private static SharePointError ErrorOf(BatchResult refusal, string? requestId) =>
         refusal.Error is SharePointRestError error
             ? ErrorOf(error, (int)refusal.StatusCode, requestId)
-            : new SharePointError((int)refusal.StatusCode, refusal.Error?.Code, refusal.Error?.Message ?? refusal.ApiResponse ?? "") { RequestId = requestId };
+            : new SharePointError((int)refusal.StatusCode, refusal.Error?.Code, ReasonIn(refusal.Error?.Message ?? refusal.ApiResponse)) { RequestId = requestId };
 
     private static SharePointError ErrorOf(SharePointRestError error, int statusCode, string? requestId) =>
-        new(statusCode, SharePointAnswer.CodeOf(error), error.Message ?? "") { RequestId = requestId };
+        new(statusCode, SharePointAnswer.CodeOf(error), ReasonIn(error.Message)) { RequestId = requestId };
 
     /// <summary>By its type alone: the request holds the values it writes.</summary>
     private static UnreachableException Unknown(WriteRequest request) => new($"Unknown write request {request.GetType().Name}.");

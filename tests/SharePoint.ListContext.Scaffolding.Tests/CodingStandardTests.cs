@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
+using System.Xml.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -7,7 +8,7 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 namespace SharePoint.Lists.Scaffolding.Tests;
 
 /// <summary>
-/// The rules of <c>docs/agents/coding-standards.md</c> that no analyzer of the SDK checks, held against every file in <c>src</c>.
+/// The rules of <c>docs/agents/coding-standards.md</c> that no analyzer of the SDK checks, held against every file in <c>src</c>, and one for the project files.
 /// They are here since this project has the C# compiler already. A failure names each place, by file and line.
 /// </summary>
 public sealed partial class CodingStandardTests
@@ -82,6 +83,21 @@ public sealed partial class CodingStandardTests
 
     private static IEnumerable<T> All<T>() where T : SyntaxNode =>
         Files.SelectMany(file => file.GetRoot().DescendantNodes(descendIntoTrivia: true).OfType<T>());
+
+    /// <summary>The nightly tests give the whole solution another version by it, so a project that names its own would be tested with the old one without a word.</summary>
+    [Fact]
+    public void Every_project_takes_the_version_of_PnP_Core_from_one_property()
+    {
+        var versions = new[] { "src", "tests", "samples" }
+            .SelectMany(folder => Directory.EnumerateFiles(Path.Combine(Guides.Repository, folder), "*.csproj", SearchOption.AllDirectories))
+            .SelectMany(project => XDocument.Load(project).Descendants("PackageReference"))
+            .Where(package => package.Attribute("Include")!.Value.StartsWith("PnP.Core", StringComparison.Ordinal))
+            .Select(package => package.Attribute("Version")?.Value)
+            .ToList();
+
+        Assert.NotEmpty(versions);
+        Assert.All(versions, version => Assert.Equal("$(PnPCoreVersion)", version));
+    }
 
     private static void AssertNone(IEnumerable<SyntaxNode> nodes, string problem) => AssertNone(nodes.Select(node => node.GetLocation()), problem);
 

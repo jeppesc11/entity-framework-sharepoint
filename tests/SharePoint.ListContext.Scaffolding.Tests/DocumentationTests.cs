@@ -237,8 +237,21 @@ public sealed partial class DocumentationTests : IDisposable
         await samples.RunAsync(samples.StatementsWith("AddPnPCore"), factory, application);
 
         using var host = application.Build();
-        Assert.True(host.Services.GetRequiredService<IOptions<PnPGlobalSettingsOptions>>().Value.DisableTelemetry);
+        Assert.True(!PnPCoreCanSendUsageData || host.Services.GetRequiredService<IOptions<PnPGlobalSettingsOptions>>().Value.DisableTelemetry);
         Assert.Equal("NONISV|Contoso|Sales/1.0", host.Services.GetRequiredService<SharePointRestClient>().Client.DefaultRequestHeaders.UserAgent.ToString());
+    }
+
+    /// <summary>It sends them with Application Insights, which it does not have any more from 1.20 on.</summary>
+    private static bool PnPCoreCanSendUsageData => typeof(PnPContext).Assembly.GetReferencedAssemblies().Any(assembly => assembly.Name == "Microsoft.ApplicationInsights");
+
+    /// <summary>The version that sends none is the one that makes the setting obsolete.</summary>
+    [Fact]
+    public void The_guide_to_signing_in_says_from_which_version_on_PnP_Core_sends_no_usage_data()
+    {
+        var setting = typeof(PnPGlobalSettingsOptions).GetProperty("DisableTelemetry");
+
+        Assert.Equal(PnPCoreCanSendUsageData, setting is not null && setting.GetCustomAttribute<ObsoleteAttribute>() is null);
+        Assert.Contains("From PnP.Core 1.20 on it does nothing", Guides.Prose(Guides.SigningIn), StringComparison.Ordinal);
     }
 
     [Fact]
