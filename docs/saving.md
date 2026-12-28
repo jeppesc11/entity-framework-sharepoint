@@ -52,6 +52,8 @@ It is no warning, since code that saves at the end of every request often has no
 - Some are never written, whatever you set them to: those SharePoint fills in itself (`Created`, `Modified`, `Author`, `Editor`), those it calculates, and those that you mark in
   [`OnModelCreatingPartial`](scaffolding.md#your-own-code), with `model.Entity<Order>().HasReadOnlyColumn(o => o.ProductNumber)`. That goes for the column, whichever property you
   set.
+- **SharePoint sets `Modified` and `Editor` itself with every change.** If the application signs in as itself, it is the application that changed the item last, whoever asked for it.
+  PnP.Core can [leave them alone](files.md#what-the-library-does-not-do).
 - Nor is the status of an item in a [List that requires approval](querying.md#lists-that-require-approval): `Add` and `Update` leave it out, and neither approves anything.
   **What SharePoint makes of the status when you change an approved item has not been tried yet.** The item may have to be approved again, so try it on your List first.
 - A lookup with several values may have [items that SharePoint does not tell of](querying.md#lookups-with-several-values). So `Update(shipment)` leaves such a lookup out if its ids
@@ -117,6 +119,20 @@ await context.SaveChangesAsync();
 - A save makes one change for each item. Two updates of one object are one change, which writes the columns of both, or every column if one of them names none. `Remove` takes
   back an `Add` that is not saved yet, and nothing is sent. Any other two changes to one item in one save [are refused](#what-is-refused).
 - SharePoint still makes the changes one by one: 100 new items took about 9 seconds, and 100 updates 6.
+
+**Each change sets off what it would if somebody made it in the browser.** To correct 5,000 orders is not like an `UPDATE` in a database:
+
+- All of them were [changed today, by the application](#which-columns-are-written) if it signs in as itself.
+- Where the List keeps versions, each order gets one more.
+- Each change can start every flow that waits for one: Microsoft's trigger
+  [*When an item is created or modified*](https://learn.microsoft.com/en-us/connectors/sharepointonline/#when-an-item-is-created-or-modified) starts each time an item is modified.
+- [A rule](https://support.microsoft.com/en-us/sharepoint/lists/documents-and-library/create-a-rule-to-automate-a-list-or-library) of the List can send somebody a notification
+  when an item changes. Alerts did too: Microsoft
+  [retires them](https://support.microsoft.com/en-us/sharepoint/documents-and-library/manage-view-or-delete-sharepoint-alerts) from July 2026.
+
+**None of this has been tried yet.** The first two are what PnP.Core writes of
+[updating an item](https://pnp.github.io/pnpcore/using-the-sdk/listitems-intro.html), and the others what Microsoft writes. PnP.Core can also
+[save without a new version](files.md#what-the-library-does-not-do).
 
 ## What is refused
 
