@@ -30,7 +30,7 @@ dotnet pack -p:ApiCompatGenerateSuppressionFile=true
 
 - This writes it into `CompatibilitySuppressions.xml`, next to the project file, and the build passes. The file gets every break there is, so look through it. Commit it with your
   change, so that whoever reviews that sees the break.
-- A break comes only in a new minor version: in 0.2.0 after 0.1.1, never in 0.1.2. The notes of that release name it.
+- A break takes [a new minor version](#branches-and-releases).
 - Some breaks are not noticed: a default value that changes or goes away, and a value that may be `null` from now on. Say so in your pull request.
 
 ## Branches and releases
@@ -40,6 +40,12 @@ Work goes on in `dev`: branch from it, and open your pull request against it. `m
 To release, merge `dev` into `main`, and make a release on GitHub with a new tag on `main`, called after the version: `v0.2.0`, or `v0.2.0-beta.1` for a prerelease.
 [A workflow](.github/workflows/release.yml) then builds and tests what the tag is on, and puts its packages on NuGet. A tag that is on `dev` already is released when it
 is merged, unless the merge squashes its commit.
+
+Until 1.0, a release is a new minor version, such as 0.2.0 after 0.1.1, if it has any of these. Its notes name each. Without them, it can be 0.1.2.
+[What you can count on](docs/maintenance.md) promises that to those who use the library.
+
+- [A break in the public API](#changing-the-public-api), also one that `dotnet pack` does not notice.
+- A version of .NET that is left out. That can be one that Microsoft no longer supports, and no other. Change it in the README and in that guide too.
 
 Once NuGet has the new version, and unless it is a prerelease, bring `dev` up to it:
 
