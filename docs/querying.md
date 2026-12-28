@@ -3,6 +3,10 @@
 A query is LINQ on one of the context's sets, such as `context.Orders`. The library translates it to CAML, and SharePoint runs it. The examples use
 [the model from Scaffolding](scaffolding.md).
 
+```csharp
+var planned = await context.Orders.Where(o => o.Stage == "Planned").OrderBy(o => o.DueDate).ToListAsync();
+```
+
 ## The limits
 
 *Refused* means a `NotSupportedException` that says what to write instead: no filter is quietly evaluated in memory. SharePoint's limits hold for CAML too, and the library's
@@ -31,7 +35,7 @@ own may be lifted one day.
 | One `Any` with a condition on the items of a lookup with several values, without `!` | Library | Refused | [Find the ids first](#lookups-with-several-values) |
 | 1,500 related items found first, if the query is ordered, or 500 by a lookup with several values | Library | Refused once there are more | [Order in memory](#in-order-with-many-related-items) |
 | A relationship goes one way, and there is no lazy loading | Library | A customer has no `Orders`, and `Customer` is `null` | [Query the orders, or `Include`](#related-items) |
-| A context sends a Site one request at a time | Library | Queries wait for each other | [A context for each](#several-queries-at-once) |
+| A context sends a Site one request at a time | Library | Queries wait for each other | [A context for each](#what-a-query-can-do) |
 | A request gets 100 seconds, and 10 more tries | Library | A `ThrottledException` or a `TimeoutException` | [A longer limit](production.md#when-sharepoint-is-busy) |
 
 ## What a query can do
@@ -42,6 +46,8 @@ own may be lifted one day.
   [`CancellationToken`](production.md#cancelling-a-query), `AsAsyncEnumerable` with `.WithCancellation(token)`.
 - A `Select` runs in memory once its columns are there, so it can call any method of yours. If you hand a method the whole order, its `Customer` is `null` unless you `Include`
   it, or the `Select` returns both the order and its customer. An empty column does not end the query: see [what it gives](#empty-values-in-a-select).
+- You can start several queries at the same time on one context, as with `Task.WhenAll`. To run those on one Site in parallel, give each a context of its own.
+- For what LINQ cannot say here, there is [CAML of your own](files.md#caml-of-your-own).
 
 You can put a query together step by step, as for a search where every field may be left empty. It is an `IListQueryable<Order>`:
 
@@ -141,8 +147,8 @@ var next = await context.Orders
 Orders without a due date are not among these: ask for them on their own. On [a large List](#large-lists), this order is refused, since it is by two columns, unless the filter
 also has a condition on an indexed column that leaves at most 5,000 items. The order of the id always works.
 
-In the order of a text, a filter cannot ask for what comes after: the library does not translate `string.Compare`. Use [CAML of your own](#caml-of-your-own), or read as many as
-you need, and skip in memory.
+In the order of a text, a filter cannot ask for what comes after: the library does not translate `string.Compare`. Use [CAML of your own](files.md#caml-of-your-own), or read as
+many as you need, and skip in memory.
 
 ### With Entity Framework Core in the same file
 
@@ -177,9 +183,9 @@ Call `AsListQueryable()` on the query first, or declare it as an `IListQueryable
 - Any column can be compared with `null`, to find the items where it is empty, whatever its type. Otherwise an empty one counts as `null` does in C#: `o.Stage != "Closed"` finds
   the orders without a stage too, and `o.Customer!.City != "Aarhus"` those without a customer, while `o.DueDate < limit` leaves out those without a date.
 - Of a hyperlink, you can ask `p.Link == null`, but not `p.Link!.Url == url`. Where a column takes several terms, `p.Topics!.Any()` finds the items that have one.
-- **In a class that you write yourself, make every property but the id nullable.** [Any column can be empty](scaffolding.md#what-you-get), and a filter goes by the column,
-  whatever the property says. So with `bool Done`, `!o.Done` finds the orders where `Done` is empty too, and the query throws at the first of them, since it cannot be
-  read. With `bool? Done`, `o.Done != true` finds them, and `o.Done == false` leaves them out.
+- **A filter goes by the column, whatever the property says.** So with a `bool Done`, `!o.Done` finds the orders where `Done` is empty too, and the query throws at the first of
+  them, since it cannot be read. With a `bool? Done`, `o.Done != true` finds them, and `o.Done == false` leaves them out. So [make every property but the id
+  nullable](scaffolding.md#what-you-get).
 - A column with several values is asked [whether it holds one, one of some, or any](#lookups-with-several-values).
 - For each of several values that are known before the query runs, such as the words in a search box, ask with `Any` or `All`, as in the first sample below. The condition can be
   any that a filter can have, and use several properties of each value: `pairs.Any(p => o.Stage == p.Stage && o.Customer!.City == p.City)`. For no values, `Any` finds nothing
@@ -202,20 +208,15 @@ var untouched = await context.Orders.Where(o => !leftOut.Contains(o.Stage)).ToLi
 
 ### Many conditions
 
-A query has at most 500 conditions, however they are joined. SharePoint has answered 1,000, and refused 1,500. What counts is what is sent:
+A query has at most 500 conditions, however they are joined. What counts is what is sent:
 
-- Each comparison is a condition. `!=` is two on most columns, as it asks for the items where the column is empty too. On the id it is one.
-- `!leftOut.Contains(o.Stage)` is `!=` for each value, so it is four conditions above.
-- `ids.Contains(o.Id)` and `titles.Contains(o.Title)` are one condition for each 500 values. So is `ids.Any(id => id == o.Id)`. With any other condition, `Any` and `All` ask it
-  once for each value.
-- With a list of `DateOnly`, `Contains` is two conditions for each [run of days](#dates).
-- A [column with several values](#lookups-with-several-values) is asked for "none of these" with a condition for each value. So it is for "one of these" inside `||`, and always
-  if it is a choice.
+- `Contains` on a list is one condition for each 500 values, or two for each [run of days](#dates).
+- `!=` is two, as it asks for the empty ones too, and so is each value of a `Contains` with `!` before it. On the id it is one.
+- `Any` and `All` ask their condition once for each value, but an `Any` with `==` counts as `Contains`. A [column with several values](#lookups-with-several-values) is asked
+  once for each value too, for "none of these", inside `||`, and always if it is a choice.
 
-If SharePoint refuses a query of more than 100, the error says how many there are, and has SharePoint's own as its inner exception.
-
-So for "one of these", use `Contains`. For "none of these" with many values, read the columns that you need with a `Select`, and leave the items out in memory.
-For many days that do not follow each other, ask for all from the first to the last, and pick them in memory.
+For "none of these" with many values, read the columns that you need with a `Select`, and leave the items out in memory. For many days that do not follow each other, ask for
+all from the first to the last, and pick them in memory.
 
 ## Related items
 
@@ -248,11 +249,6 @@ customer that you find on an order is always whole.
 
 - `Include` keeps every item, like a left join: the navigation is `null` if the lookup is empty, if the item it points at is deleted or in the recycle bin, or if no item
   has the key. The lookup keeps the id of a deleted item: `o.CustomerId` has it, and so does `o.Customer!.Id` in a `Select`.
-- Your class may keep the two in step itself, with a `Customer` whose setter writes `CustomerId`, or a `CustomerId` whose setter empties `Customer`. You get both all the
-  same: a query leaves a navigation alone that already holds what it found, so it does not empty the id where the customer is gone. It sets
-  every id and column that it reads, also where your class gives a default for one that is empty.
-- A `Customer` whose getter throws while it is empty, as Entity Framework's documentation has it for one that is not nullable, can be queried and saved too. In a `Select` it is
-  `null` then, as any other.
 - For the orders of a customer, query the orders: `context.Orders.Where(o => o.CustomerId == customer.Id)`.
 - A filter can follow several lookups, as a `Select` can. If a customer had a lookup to its country, `o.Customer!.Country!.Title == "Denmark"` would be one request too. Where
   one of the lookups leads to no item, the column counts as empty. It has to be a line of text, or a calculated one that gives text and is compared as a whole. For anything
@@ -330,8 +326,7 @@ var cards = await context.Orders
 
 ### Inner and right joins
 
-The library always asks SharePoint for a left join. An inner one would leave out the orders without a customer, and nothing would say so. SharePoint cannot promise that there are
-none, even if the column is required, since only its forms enforce that. Nor is an inner join faster. If you want only the orders whose customer is there, say so:
+`Include` keeps every order, also one without a customer. If you want only those whose customer is there, say so:
 
 ```csharp
 var withCustomer = await context.Orders
@@ -436,88 +431,27 @@ id that no item has is left out: compare the counts if that matters.
 
 `Contains` works on other columns too, such as `titles.Contains(o.Title)`. On [a large List](#large-lists), it is faster if the column is indexed.
 
-## CAML of your own
+## Folders
 
-CAML can ask for things that LINQ cannot say here, such as an order whose title comes after another in the alphabet (`Gt`), or the events of a month (`DateRangesOverlap`). Send
-such a query through PnP.Core, which is set up already, and have it find the ids only. Then ask the library for the items with those ids. They are Entities like any other: you
-can `Include` what they look up, and save them, and an update of one that somebody else has changed since [is refused](saving.md#when-somebody-else-was-faster).
+- A query returns the items in every folder of a List, but not the folders themselves. To get those too, map the Entity with `Scope(ListScope.ItemsAndFolders)`
+  (SharePoint's `RecursiveAll`; the default is its `Recursive`). A folder looks like any item: add a `string? ContentTypeId`, which starts with `0x0120` for folders, to tell
+  them apart. Document sets come along either way. Theirs starts with `0x0120D520`. If you remove one of either kind,
+  [all that is in it goes with it](saving.md#a-folder-or-a-document-set).
+- A lookup can point at a folder. `Include` gives you that folder in either scope, though `FindAsync` with its id gives `null` in the default one.
 
-This finds the next 50 orders in the order of their titles, after the last one that you have:
+## Lists that require approval
 
-```csharp
-using System.Xml.Linq;
-using PnP.Core.Model.SharePoint;
-using PnP.Core.Services;
-using SharePoint.Lists;
+A List can require that somebody approves its items. **A query may then return items that nobody has approved**, and nothing says so. Microsoft writes that a pending item is,
+by default, [visible to its creator and to those who may manage the
+List](https://support.microsoft.com/en-us/office/how-versioning-works-in-lists-and-libraries-0f6cd105-974f-44a4-aadb-43ac5bdfd247). An application that signs in as itself, with
+full control, may be among those.
 
-namespace Contoso.Sales;
-
-public sealed class OrdersByTitle(IPnPContextFactory sites, SalesContext context)
-{
-    public async Task<IReadOnlyList<Order>> AfterAsync(string title, int id)
-    {
-        var ids = await IdsAfterAsync(title, id);
-        return await context.Orders
-            .Include(o => o.Customer)
-            .Where(o => ids.Contains(o.Id))
-            .OrderBy(o => o.Title).ThenBy(o => o.Id)
-            .ToListAsync();
-    }
-
-    private async Task<IReadOnlyList<int>> IdsAfterAsync(string title, int id)
-    {
-        var last = new XElement("Value", new XAttribute("Type", "Text"), title); // Writes a title with & or < as XML has it.
-        var view = $"""
-            <View Scope="Recursive">
-              <Query>
-                <Where>
-                  <Or>
-                    <Gt><FieldRef Name="Title" />{last}</Gt>
-                    <And>
-                      <Eq><FieldRef Name="Title" />{last}</Eq>
-                      <Gt><FieldRef Name="ID" /><Value Type="Counter">{id}</Value></Gt>
-                    </And>
-                  </Or>
-                </Where>
-                <OrderBy><FieldRef Name="Title" /><FieldRef Name="ID" /></OrderBy>
-              </Query>
-              <ViewFields><FieldRef Name="ID" /></ViewFields>
-              <RowLimit Paged="TRUE">50</RowLimit>
-            </View>
-            """;
-
-        var url = (await context.Orders.ToQueryPlanAsync()).Steps[0].Site;
-        using var site = await sites.CreateAsync(url);
-        var list = await site.Web.Lists.GetByServerRelativeUrlAsync($"{url.AbsolutePath}/Lists/Orders", l => l.Id);
-
-        var ids = new List<int>();
-        string? next = null;
-        do
-        {
-            var page = await list.LoadItemsByCamlQueryViaCsomAsync(new CamlQueryOptions { ViewXml = view, AllowIncrementalResults = true, PagingInfo = next });
-            ids.AddRange(page.Items.Select(item => item.Id));
-            next = page.PagingInfo;
-        }
-        while (next is not null && ids.Count < 50);
-
-        return ids.Take(50).ToList();
-    }
-}
-```
-
-Register the class with `builder.Services.AddTransient<OrdersByTitle>()`. The first page needs no CAML: it is
-`context.Orders.OrderBy(o => o.Title).ThenBy(o => o.Id).Take(50)`.
-
-- **The Site** is the one that the context uses, which the [Query Plan](#seeing-what-is-sent) says. If your code [binds it](sites.md), you know the address already.
-- **The `Query` goes before the `ViewFields`.** Otherwise SharePoint ignores `AllowIncrementalResults`, and refuses to look through more than 5,000 items.
-  Even with both, it refuses the order of the title on [a large List](#large-lists), unless a condition on an indexed column leaves at most 5,000 items.
-- **The ids can come in several pages**, and a page can have fewer than you asked for, or none, though there are more. So go on until `PagingInfo` is `null`, or until you have
-  enough.
-- **The order of the ids is lost** on the way, so the second query needs an `OrderBy` of its own.
-- **An item can change between the two queries.** You get it as it is by then, also if your CAML would no longer find it, and one that has been deleted is not there.
-- **`Membership` and `<UserID />`** ask for what belongs to one of my groups, or to me. That is whoever PnP.Core is signed in as, which can be [the app itself](sign-in.md) and not
-  the user in front of the screen. Neither has been tried yet.
-- **You cannot get each date of a recurring event.** They all have the id of the series, which is one item, so that is what you get.
+- To leave them out, filter by the status: `Where(o => o.ModerationStatus == 0)`. 0 is approved, 1 rejected, 2 pending, 3 a draft, and 4 scheduled.
+- The tool gives the property to the class of every List that requires approval, and warns about it. In a class that you write yourself, add an `int? ModerationStatus`, and map
+  it with `HasColumnName(o => o.ModerationStatus, "_ModerationStatus")` and `HasReadOnlyColumn(o => o.ModerationStatus)`.
+- `Include` does not look at the status of the items it fills in, so check the property there.
+- **What SharePoint does here has not been tried yet**: which of the items an application gets, and whether SharePoint takes the filter. So try both on your List, with a
+  pending item. If it refuses the filter, check the property once the items are read.
 
 ## Large Lists
 
@@ -622,29 +556,3 @@ While your application runs, [the log](production.md#what-the-log-says) can have
 
 Queries go to SharePoint through CSOM, and saves through its REST API. The first query on a Site also opens it, and reads which columns its Lists have. A context that is disposed
 hands that on to the next one on the Site, for up to two minutes. Neither the plan nor the log counts those requests, but the time has them.
-
-## Folders
-
-- A query returns the items in every folder of a List, but not the folders themselves. To get those too, map the Entity with `Scope(ListScope.ItemsAndFolders)`
-  (SharePoint's `RecursiveAll`; the default is its `Recursive`). A folder looks like any item: add a `string? ContentTypeId`, which starts with `0x0120` for folders, to tell
-  them apart. Document sets come along either way. Theirs starts with `0x0120D520`. If you remove one of either kind,
-  [all that is in it goes with it](saving.md#a-folder-or-a-document-set).
-- A lookup can point at a folder. `Include` gives you that folder in either scope, though `FindAsync` with its id gives `null` in the default one.
-
-## Lists that require approval
-
-A List can require that somebody approves its items. **A query may then return items that nobody has approved**, and nothing says so. Microsoft writes that a pending item is,
-by default, [visible to its creator and to those who may manage the
-List](https://support.microsoft.com/en-us/office/how-versioning-works-in-lists-and-libraries-0f6cd105-974f-44a4-aadb-43ac5bdfd247). An application that signs in as itself, with
-full control, may be among those.
-
-- To leave them out, filter by the status: `Where(o => o.ModerationStatus == 0)`. 0 is approved, 1 rejected, 2 pending, 3 a draft, and 4 scheduled.
-- The tool gives the property to the class of every List that requires approval, and warns about it. In a class that you write yourself, add an `int? ModerationStatus`, and map
-  it with `HasColumnName(o => o.ModerationStatus, "_ModerationStatus")` and `HasReadOnlyColumn(o => o.ModerationStatus)`.
-- `Include` does not look at the status of the items it fills in, so check the property there.
-- **What SharePoint does here has not been tried yet**: which of the items an application gets, and whether SharePoint takes the filter. So try both on your List, with a
-  pending item. If it refuses the filter, check the property once the items are read.
-
-## Several queries at once
-
-Queries may be started at the same time on one context, e.g. with `Task.WhenAll`. To run those on one Site in parallel, give each a context of its own.

@@ -8,7 +8,7 @@ using SharePoint.Lists.Tests;
 namespace SharePoint.Lists.Scaffolding.Tests;
 
 /// <summary>
-/// The sample in the guide to querying that finds orders with CAML of its own, sent by the real PnP.Core over a stubbed connection, and has the library read them,
+/// The sample in the guide to files that finds orders with CAML of its own, sent by the real PnP.Core over a stubbed connection, and has the library read them,
 /// from a fake SharePoint. Neither orders them: <c>GuideTests</c> runs the sample on a tenant.
 /// </summary>
 public sealed class OwnCamlTests
@@ -28,7 +28,7 @@ public sealed class OwnCamlTests
         """;
 
     private static readonly GeneratedAssembly Assembly =
-        OrdersWithPnPCore.Compile([Guides.Samples(Guides.Querying, "csharp").Single(sample => sample.Contains("class OrdersByTitle", StringComparison.Ordinal))], Update);
+        OrdersWithPnPCore.Compile([Guides.Samples(Guides.Files, "csharp").Single(sample => sample.Contains("class OrdersByTitle", StringComparison.Ordinal))], Update);
 
     private readonly FakeSharePointGateway _gateway = new();
 
