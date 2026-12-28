@@ -86,7 +86,8 @@ foreach (var stage in open.GroupBy(o => o.Stage))
 ```
 
 On .NET 10, you can also write `await query.AsAsyncEnumerable().CountAsync()`: after `AsAsyncEnumerable`, .NET has methods like these itself, and runs them in memory. If you only need
-to know whether there is one, use `AnyAsync`.
+to know whether there is one, use `AnyAsync`. It asks only that, whatever else the query says: it fetches nothing that you `Include`, runs no `Select`, and asks for no order. So it
+answers also where the order would be refused, as [on a large List](#large-lists) or [with more than 500 related items](#in-order-with-more-than-500-related-items).
 
 **Last**: order it the other way, and take the first: `context.Orders.OrderByDescending(o => o.Id).FirstOrDefaultAsync()`.
 

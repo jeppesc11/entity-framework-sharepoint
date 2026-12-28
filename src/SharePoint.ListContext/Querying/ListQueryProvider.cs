@@ -42,7 +42,7 @@ internal sealed class ListQueryProvider(ListContext context) : IQueryProvider
 
     /// <summary>Whether a query finds an item. It reads nothing of one, so one that its Entity cannot hold is found too.</summary>
     public async Task<bool> AnyAsync(Expression expression, CancellationToken cancellationToken) =>
-        (await RunAsync<object>(Translate(expression).ReadingNothing(), cancellationToken).ConfigureAwait(false)).Entities.Count > 0;
+        (await RunAsync<object>(Translate(expression).WhatDecidesWhetherAny(), cancellationToken).ConfigureAwait(false)).Entities.Count > 0;
 
     /// <summary>Plans and runs the query when enumeration starts, like <see cref="ToListAsync{TEntity}(Expression, CancellationToken)"/> does when awaited.</summary>
     public async IAsyncEnumerable<TEntity> AsAsyncEnumerable<TEntity>(

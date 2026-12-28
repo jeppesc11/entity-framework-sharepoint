@@ -225,6 +225,7 @@ public sealed class OptionalColumnTests
                  {
                      () => context.Rooms.Where(r => r.Color == "red").ToListAsync(),
                      () => context.Rooms.OrderBy(r => r.Color).ToListAsync(),
+                     () => context.Rooms.OrderBy(r => r.Color).AnyAsync(),
                      () => context.Rooms.Where(r => r.ContactId == 7).ToListAsync(),
                      () => context.Rooms.Where(r => r.Contact!.Title == "Ann").ToListAsync(),
                      () => context.People.Where(p => p.Phone == null).ToListAsync(),

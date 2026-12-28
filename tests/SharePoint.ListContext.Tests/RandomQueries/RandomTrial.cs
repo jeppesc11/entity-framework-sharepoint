@@ -96,6 +96,9 @@ internal sealed class RandomTrial : IAsyncDisposable
     /// <summary>Asks which items meet a condition, by their ids: nothing else is read, so there may be some that cannot be.</summary>
     public Task FindAsync() => OfRootAsync(nameof(FindAsync));
 
+    /// <summary>Asks whether there is an item, of a query that says more than the answer depends on. There may be some items that cannot be read.</summary>
+    public Task AnyAsync() => OfRootAsync(nameof(AnyAsync));
+
     public ValueTask DisposeAsync() => _context.DisposeAsync();
 
     public override string ToString() => $"number {_seed}: {_asked}";
@@ -188,6 +191,20 @@ internal sealed class RandomTrial : IAsyncDisposable
 
         Assert.Equal(meant.Select(IdOf), found);
         CheckLog?.Invoke(_root, found.Count, [], []);
+    }
+
+    private async Task AnyAsync<T>() where T : class
+    {
+        var (asked, meant) = Filtered<T>();
+        var query = Paths().Aggregate(asked.By(_query.Orderings(_root)), (query, path) => query.Include(path));
+        if (await RefusesAsync(query))
+        {
+            return;
+        }
+
+        var isThereOne = meant.Any();
+        Assert.Equal(isThereOne, await query.AnyAsync());
+        CheckLog?.Invoke(_root, isThereOne ? 1 : 0, [], []);
     }
 
     private int IdOf<T>(T entity) where T : class => _root.IdOf(entity);

@@ -273,8 +273,8 @@ public static class ListQueryableExtensions
     }
 
     /// <summary>
-    /// Runs the query with a row limit of 1 and tells whether it finds any item. It reads nothing of that but the id, whatever the query includes or
-    /// selects.
+    /// Runs the query with a row limit of 1 and tells whether it finds any item. It reads nothing of that but the id, and asks for no order, whatever the
+    /// query includes, selects or orders by.
     /// </summary>
     public static Task<bool> AnyAsync<TEntity>(
         this IListQueryable<TEntity> source,
@@ -283,7 +283,7 @@ public static class ListQueryableExtensions
 
     /// <summary>
     /// Runs the query, filtered by <paramref name="predicate"/>, with a row limit of 1 and tells whether it finds any item. It reads nothing of that but
-    /// the id, whatever the query includes or selects.
+    /// the id, and asks for no order, whatever the query includes, selects or orders by.
     /// </summary>
     public static Task<bool> AnyAsync<TEntity>(
         this IListQueryable<TEntity> source,

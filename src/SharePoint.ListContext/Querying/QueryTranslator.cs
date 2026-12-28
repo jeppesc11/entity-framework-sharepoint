@@ -15,6 +15,12 @@ internal sealed record LogicalQuery(EntityModel Root)
     /// <summary>The sort keys, most significant first.</summary>
     public IReadOnlyList<Ordering> Orderings { get; init; } = [];
 
+    /// <summary>
+    /// The sort keys that SharePoint is not asked for, since the answer does not depend on them (<see cref="WhatDecidesWhetherAny"/>). One that only a
+    /// schema tells is wrong is refused all the same.
+    /// </summary>
+    public IReadOnlyList<Ordering> OrderingsLeftOut { get; init; } = [];
+
     /// <summary>The most rows the query returns, or <c>null</c> for no limit.</summary>
     public int? RowLimit { get; init; }
 
@@ -44,8 +50,9 @@ internal sealed record LogicalQuery(EntityModel Root)
             .Prepend(Root)
             .Distinct();
 
-    /// <summary>The query that finds the same items, and reads nothing of them but the id, nor of what they lead to.</summary>
-    public LogicalQuery ReadingNothing() => this with { Selection = Selection.Nothing(Root), Includes = [], Projection = null };
+    /// <summary>The query that finds an item if this one does: in no order, reading nothing of it but the id, nor of what it leads to.</summary>
+    public LogicalQuery WhatDecidesWhetherAny() =>
+        this with { Orderings = [], OrderingsLeftOut = Orderings, Selection = Selection.Nothing(Root), Includes = [], Projection = null };
 }
 
 /// <summary>One included navigation, and the navigations included from its Entity in turn.</summary>
