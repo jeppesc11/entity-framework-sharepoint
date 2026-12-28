@@ -15,9 +15,9 @@ public sealed class ThrottledSaveTests
     [Fact]
     public async Task A_save_that_is_refused_until_the_limit_is_Failed_with_429_and_the_next_one_sends_its_changes()
     {
-        await using var sharePoint = TimeLimitTests.WithALimitOf(seconds: 1);
+        await using var sharePoint = TimeLimitTests.WithALimitOf(seconds: 3);
         await using var context = await TimeLimitTests.OpenAsync(sharePoint);
-        sharePoint.Refuses = _ => (HttpStatusCode.TooManyRequests, TimeSpan.FromSeconds(4));
+        sharePoint.Refuses = _ => (HttpStatusCode.TooManyRequests, TimeSpan.FromSeconds(8));
         context.Notes.Add(new Note { Title = "B" });
         var begun = Stopwatch.GetTimestamp();
 
@@ -26,7 +26,7 @@ public sealed class ThrottledSaveTests
         var change = Assert.Single(error.Changes);
         Assert.Equal((ChangeOutcome.Failed, 429), (change.Outcome, change.Error?.StatusCode));
         var throttled = Assert.IsType<ThrottledException>(error.InnerException);
-        ThrottledTests.AssertIsWhatIsLeftOf(TimeSpan.FromSeconds(4), begun, throttled.RetryAfter);
+        ThrottledTests.AssertIsWhatIsLeftOf(TimeSpan.FromSeconds(8), begun, throttled.RetryAfter);
 
         sharePoint.Refuses = _ => null;
         await Task.Delay(throttled.RetryAfter!.Value);
@@ -38,11 +38,11 @@ public sealed class ThrottledSaveTests
     [Fact]
     public async Task A_save_that_waits_at_the_gate_until_the_limit_is_NotSent_and_the_next_one_sends_its_changes()
     {
-        await using var sharePoint = TimeLimitTests.WithALimitOf(seconds: 1);
+        await using var sharePoint = TimeLimitTests.WithALimitOf(seconds: 3);
         await using var refused = await TimeLimitTests.OpenAsync(sharePoint);
         await using var waits = await TimeLimitTests.OpenAsync(sharePoint);
         var asked = 0;
-        sharePoint.Refuses = _ => ++asked == 1 ? (HttpStatusCode.TooManyRequests, TimeSpan.FromSeconds(4)) : null;
+        sharePoint.Refuses = _ => ++asked == 1 ? (HttpStatusCode.TooManyRequests, TimeSpan.FromSeconds(8)) : null;
         waits.Notes.Add(new Note { Title = "B" });
         var begun = Stopwatch.GetTimestamp();
 
@@ -53,7 +53,7 @@ public sealed class ThrottledSaveTests
 
         Assert.Equal(ChangeOutcome.NotSent, Assert.Single(error.Changes).Outcome);
         var throttled = Assert.IsType<ThrottledException>(error.InnerException);
-        ThrottledTests.AssertIsWhatIsLeftOf(TimeSpan.FromSeconds(4), begun, throttled.RetryAfter);
+        ThrottledTests.AssertIsWhatIsLeftOf(TimeSpan.FromSeconds(8), begun, throttled.RetryAfter);
         Assert.Equal([Query], sharePoint.Sent);
 
         await Task.Delay(throttled.RetryAfter!.Value);

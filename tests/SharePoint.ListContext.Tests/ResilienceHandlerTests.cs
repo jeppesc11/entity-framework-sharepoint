@@ -132,8 +132,7 @@ public sealed class ResilienceHandlerTests
         await using var sharePoint = ReusedConnectionTests.Serving(HttpSharePoint.ForListContexts(services => services
             .ConfigureHttpClientDefaults(http => http.AddHttpMessageHandler(() => new GivesUpAfterASecond()))
             .PostConfigure<PnPCoreOptions>(options => options.HttpRequests.Timeout = limit)));
-        await using var context = sharePoint.CreateListContext();
-        await context.Notes.ToListAsync();
+        await using var context = await TimeLimitTests.OpenAsync(sharePoint);
         sharePoint.Takes = _ => TimeSpan.FromMinutes(1);
 
         var error = await Assert.ThrowsAsync<TimeoutException>(() => context.Notes.ToListAsync());
@@ -148,9 +147,7 @@ public sealed class ResilienceHandlerTests
     private static async Task<string> ErrorOfASaveThatIsGivenUpAsync(Action<IServiceCollection> register)
     {
         await using var sharePoint = ReusedConnectionTests.Serving(HttpSharePoint.ForListContexts(register));
-        await using var context = sharePoint.CreateListContext();
-        await context.Notes.ToListAsync();
-        sharePoint.Sent.Clear();
+        await using var context = await TimeLimitTests.OpenAsync(sharePoint);
         sharePoint.Takes = _ => TimeSpan.FromMinutes(1);
         context.Notes.Add(new Note { Title = "B" });
 

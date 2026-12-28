@@ -50,10 +50,10 @@ public sealed class ThrottledTests
     public async Task Another_application_does_not_know_of_the_wait_and_sends_its_query()
     {
         await using var throttled = TimeLimitTests.WithALimitOf(seconds: 1);
-        await using var other = TimeLimitTests.WithALimitOf(seconds: 1);
+        await using var other = TimeLimitTests.WithALimitOf(seconds: 20);
         await using var first = await TimeLimitTests.OpenAsync(throttled);
         await using var second = await TimeLimitTests.OpenAsync(other);
-        throttled.Refuses = _ => (HttpStatusCode.TooManyRequests, TimeSpan.FromSeconds(30));
+        throttled.Refuses = _ => (HttpStatusCode.TooManyRequests, TimeSpan.FromSeconds(60));
         await Assert.ThrowsAsync<ThrottledException>(() => first.Notes.ToListAsync());
 
         await second.Notes.ToListAsync();

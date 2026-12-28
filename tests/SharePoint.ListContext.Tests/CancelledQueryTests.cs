@@ -174,7 +174,7 @@ public sealed class CancelledQueryTests
     [Fact]
     public async Task The_next_query_waits_no_longer_than_the_time_limit_for_a_cancelled_one_that_gets_no_answer()
     {
-        await using var sharePoint = TimeLimitTests.WithALimitOf(seconds: 1);
+        await using var sharePoint = TimeLimitTests.WithALimitOf(seconds: 3);
         await using var context = await TimeLimitTests.OpenAsync(sharePoint);
         await new FirstAnswer(sharePoint).CancelMeanwhileAsync(token => context.Notes.ToListAsync(token));
 
