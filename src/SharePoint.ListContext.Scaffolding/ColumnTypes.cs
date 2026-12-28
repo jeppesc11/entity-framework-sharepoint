@@ -4,7 +4,7 @@ namespace SharePoint.Lists.Scaffolding;
 internal static class ColumnTypes
 {
     private const string Collections = "System.Collections.Generic";
-    private const string FieldValues = "PnP.Core.Model.SharePoint";
+    private const string Library = "SharePoint.Lists";
 
     /// <summary>
     /// The property type of a column: always nullable, since an item from before a column became required can be empty.
@@ -13,7 +13,8 @@ internal static class ColumnTypes
     /// <remarks>
     /// A Choice is text, not an enum: the library matches an enum's member by the choice's exact text, which often is no C#
     /// name. A person is a user id, since the library writes a person by id only. A date-only column is a <c>DateOnly</c>: as a
-    /// <c>DateTime</c> it would hold midnight in the Site's time zone, in UTC, which east of Greenwich is the day before.
+    /// <c>DateTime</c> it would hold midnight in the Site's time zone, in UTC, which east of Greenwich is the day before. A hyperlink, a term and what a
+    /// lookup shows are records of the library's, not PnP.Core's values, which cannot be written as JSON (ADR 0014).
     /// </remarks>
     public static PropertyType? PropertyType(ColumnSchema column) =>
         column.Type switch
@@ -27,10 +28,11 @@ internal static class ColumnTypes
             "DateTime" => new(column.IsDateOnly ? "DateOnly?" : "DateTime?", "System"),
             "User" => new("int?"),
             "UserMulti" => new("IReadOnlyList<int>?", Collections),
-            "URL" => new("IFieldUrlValue?", FieldValues),
-            "TaxonomyFieldType" => new("IFieldTaxonomyValue?", FieldValues),
-            "Lookup" => new("IFieldLookupValue?", FieldValues),
-            "TaxonomyFieldTypeMulti" or "LookupMulti" => new("IFieldValueCollection?", FieldValues),
+            "URL" => new("HyperlinkValue?", Library),
+            "TaxonomyFieldType" => new("TermValue?", Library),
+            "TaxonomyFieldTypeMulti" => new("IReadOnlyList<TermValue>?", Collections, Library),
+            "Lookup" => new("LookupItemValue?", Library),
+            "LookupMulti" => new("IReadOnlyList<LookupItemValue>?", Collections, Library),
             "Calculated" when column.ResultType is "Text" or "Number" => PropertyType(column with { Type = column.ResultType }),
             _ => null,
         };
@@ -68,5 +70,5 @@ internal static class ColumnTypes
 
 /// <summary>A property's type as it is written in C#.</summary>
 /// <param name="Name">The type, e.g. <c>DateTime?</c>.</param>
-/// <param name="Namespace">The namespace the file has to use for it; <c>null</c> for none.</param>
-internal sealed record PropertyType(string Name, string? Namespace = null);
+/// <param name="Namespaces">The namespaces the file has to use for it.</param>
+internal sealed record PropertyType(string Name, params IReadOnlyList<string> Namespaces);

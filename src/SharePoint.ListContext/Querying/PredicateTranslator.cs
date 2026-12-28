@@ -158,7 +158,7 @@ internal sealed class PredicateTranslator
     /// <summary><c>t.TagIds.Contains(id)</c>: whether a column holding several values holds one. <c>null</c> for any other call.</summary>
     private Filter? HoldsOne(MethodCallExpression call, (Expression Source, Expression Item) contains, bool negate)
     {
-        if (ColumnOf(contains.Source) is not { HoldsSeveral: true } column)
+        if (SeveralIn(contains.Source) is not { } column)
         {
             return null;
         }
@@ -252,7 +252,7 @@ internal sealed class PredicateTranslator
             return null;
         }
 
-        if (ColumnOf(any.Source) is { HoldsSeveral: true } column)
+        if (SeveralIn(any.Source) is { } column)
         {
             return ValuesFor(one, condition.Body) is { } values
                 ? Holds(column, values, negate)
@@ -264,11 +264,18 @@ internal sealed class PredicateTranslator
         return condition.Body is MethodCallExpression held
             && ContainsIn(held) is { } contains
             && StripConversions(contains.Item) == one
-            && ColumnOf(contains.Source) is { HoldsSeveral: true } asked
+            && SeveralIn(contains.Source) is { } asked
             && KnownValues(any.Source) is { } known
                 ? Holds(asked, known, negate)
                 : null;
     }
+
+    /// <summary>
+    /// The column behind an expression that holds several values, each of which can be asked for: not terms, nor what lookups show, of which SharePoint is only asked whether
+    /// there are any. <c>null</c> for any other expression.
+    /// </summary>
+    private FilterColumn? SeveralIn(Expression expression) =>
+        ColumnOf(expression) is { HoldsSeveral: true, Kind: not ValueKind.Presence } column ? column : null;
 
     /// <summary>The values that a condition asks one value of a column to be one of; <c>null</c> if it asks for anything else.</summary>
     private IReadOnlyList<object>? ValuesFor(ParameterExpression one, Expression condition) =>
@@ -651,14 +658,14 @@ internal sealed class PredicateTranslator
             };
         }
 
-        if (column.HoldsSeveral)
-        {
-            throw Untranslatable(expression, $"column '{column.ColumnName}' holds several values; ask whether it holds one with Contains(value), or any with Any()");
-        }
-
         if (column.Kind == ValueKind.Presence)
         {
             throw Untranslatable(expression, $"column '{column.ColumnName}' can only be compared with null, which tells whether it is empty");
+        }
+
+        if (column.HoldsSeveral)
+        {
+            throw Untranslatable(expression, $"column '{column.ColumnName}' holds several values; ask whether it holds one with Contains(value), or any with Any()");
         }
 
         if (column.Kind == ValueKind.Choice && op is not (ComparisonOperator.Eq or ComparisonOperator.Neq))
@@ -872,6 +879,12 @@ internal sealed class PredicateTranslator
         if (PropertyTypes.IsTextList(type))
         {
             return new FilterColumn(mapping.ColumnName, ValueKind.Text) { HoldsSeveral = true };
+        }
+
+        // Several lookups, or people, are asked by their ids whether there are any, as a list of the ids is.
+        if (OwnValueType.Of(type) is { IsSeveral: true } own)
+        {
+            return new FilterColumn(mapping.ColumnName, ValueKind.Presence) { HoldsSeveral = true, LookupId = own.Held == typeof(LookupItemValue) };
         }
 
         if (PropertyTypes.IsFieldValue(type))

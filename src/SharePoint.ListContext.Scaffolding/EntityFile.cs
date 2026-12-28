@@ -109,8 +109,7 @@ internal static partial class EntityFile
     private static string Usings(ScaffoldedEntity entity)
     {
         var usings = entity.Properties
-            .Select(p => p.Type.Namespace)
-            .OfType<string>()
+            .SelectMany(p => p.Type.Namespaces)
             .Distinct()
             .OrderBy(n => n.StartsWith("System", StringComparison.Ordinal) ? 0 : 1)
             .ThenBy(n => n, StringComparer.Ordinal)

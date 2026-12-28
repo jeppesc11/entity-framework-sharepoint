@@ -79,6 +79,7 @@ public sealed class RandomQueryTests(CrossSites sites) : IAsyncLifetime
             FieldType.Choice => list.Fields.AddChoiceAsync(column.ColumnName, new FieldChoiceOptions { Choices = ["Any"], FillInChoice = true }),
             FieldType.Boolean => list.Fields.AddBooleanAsync(column.ColumnName, new FieldBooleanOptions()),
             FieldType.DateTime => list.Fields.AddDateTimeAsync(column.ColumnName, new FieldDateTimeOptions { DisplayFormat = DateTimeFieldFormatType.DateTime }),
+            FieldType.URL => list.Fields.AddUrlAsync(column.ColumnName, new FieldUrlOptions { DisplayFormat = UrlFieldFormatType.Hyperlink }),
             FieldType.Currency => list.Fields.AddCurrencyAsync(column.ColumnName, new FieldCurrencyOptions()),
             FieldType.Calculated => list.Fields.AddCalculatedAsync(column.ColumnName, new FieldCalculatedOptions { Formula = AgencyContext.LabelFormula, OutputType = FieldType.Text }),
 
@@ -144,6 +145,7 @@ public sealed class RandomQueryTests(CrossSites sites) : IAsyncLifetime
         {
             Enum choice => choice.ToString(),
             decimal amount => (double)amount,
+            HyperlinkValue link => new FieldUrlValue(link.Url, link.Description),
             _ => value,
         };
 }

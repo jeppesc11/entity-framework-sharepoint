@@ -118,7 +118,7 @@ internal sealed class ReturnedEntities(AgencyContext context, RandomItems items)
         };
 
     private static IEnumerable<PropertyInfo> ValuesOf(EntityModel entity) =>
-        RandomQuery.ValuesOf(entity).Concat(entity.MultiLookupsWithIdProperty.Select(lookup => lookup.IdProperty!));
+        RandomQuery.ValuesOf(entity).Concat(RandomQuery.SeveralShownOf(entity)).Concat(entity.MultiLookupsWithIdProperty.Select(lookup => lookup.IdProperty!));
 
     /// <summary>
     /// Checks that a path leads from an Entity where it does from the one its item was made of, and on from each of those, up to where the caller

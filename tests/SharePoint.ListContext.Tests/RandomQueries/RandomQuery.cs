@@ -32,9 +32,13 @@ internal sealed class RandomQuery(ListModel model, RandomItems items, Random ran
     /// <summary>The navigations it follows of each Entity, of those that lead to one item.</summary>
     private readonly Dictionary<EntityModel, List<Relationship>> _singles = model.Entities.ToDictionary(entity => entity, entity => FollowedOf(entity, random, isWide));
 
-    /// <summary>The properties an Entity holds a value of its own in: its id, its columns, and the ids of what its lookups point at.</summary>
+    /// <summary>The properties an Entity holds a value of its own in: its id, its columns with one value, and the ids of what its lookups point at.</summary>
     public static IReadOnlyList<PropertyInfo> ValuesOf(EntityModel entity) =>
-        [entity.IdProperty, .. entity.Columns.Select(column => column.Property), .. entity.LookupsWithIdProperty.Select(lookup => lookup.IdProperty!)];
+        [entity.IdProperty, .. entity.Columns.Select(column => column.Property).Except(SeveralShownOf(entity)), .. entity.LookupsWithIdProperty.Select(lookup => lookup.IdProperty!)];
+
+    /// <summary>The properties that hold what the lookups of an Entity with several values show.</summary>
+    public static IEnumerable<PropertyInfo> SeveralShownOf(EntityModel entity) =>
+        entity.Columns.Select(column => column.Property).Where(property => RandomItems.HoldsSeveralShown(property.PropertyType));
 
     public Expression<Func<T, bool>> Condition<T>()
     {
@@ -181,7 +185,9 @@ internal sealed class RandomQuery(ListModel model, RandomItems items, Random ran
                 return WithNull(Expression.Property(from, asked.IdProperty is { } id && random.Next(2) == 0 ? id : asked.Navigation));
 
             case 1 when SeveralOf(entity) is { IdProperty: { } ids }:
-                return OneOfSeveral(Expression.Property(from, ids));
+                return random.Next(4) == 0 && SeveralShownOf(entity).FirstOrDefault() is { } shown
+                    ? Expression.Call(typeof(Enumerable), nameof(Enumerable.Any), [typeof(LookupItemValue)], Expression.Property(from, shown))
+                    : OneOfSeveral(Expression.Property(from, ids));
 
             case 6 when SeveralOf(entity) is { } several:
                 return AnyOfSeveral(Expression.Property(from, several.Navigation), several.Referenced);
@@ -253,7 +259,7 @@ internal sealed class RandomQuery(ListModel model, RandomItems items, Random ran
     private Expression Comparison(Expression from, EntityModel entity, PropertyInfo property)
     {
         var value = Value(from, property);
-        if (value.Type == typeof(IFieldLookupValue))
+        if (PropertyTypes.IsFieldValue(value.Type))
         {
             return WithNull(value);
         }
@@ -330,10 +336,14 @@ internal sealed class RandomQuery(ListModel model, RandomItems items, Random ran
             // The query's own Entity more rarely: then every column of it is read, whatever else the selector names.
             2 when from is not ParameterExpression || random.Next(2) == 0 => from,
             2 when SeveralOf(entity) is { } several => Expression.Property(from, several.Navigation),
-            3 when SeveralOf(entity) is { IdProperty: { } ids } && random.Next(4) == 0 => Expression.Property(from, ids),
-            _ => Value(from, random.Pick(ValuesOf(entity))),
+            3 when SeveralOf(entity) is { IdProperty: { } ids } && random.Next(4) == 0 => Expression.Property(from, random.Pick([ids, .. SeveralShownOf(entity)])),
+            _ => PartOf(Value(from, random.Pick(ValuesOf(entity)))),
         };
     }
+
+    /// <summary>A part of a value in one of the library's own types, such as the address of a hyperlink, or the value as it is. Any other value is as it is.</summary>
+    private Expression PartOf(Expression value) =>
+        OwnValueType.Of(value.Type) is not null && random.Next(2) == 0 ? Value(value, random.Pick(value.Type.GetProperties())) : value;
 
     /// <summary>
     /// What a selector reads of several items: something of each, or of the first, how many of them lack a value, how many different ones they lead

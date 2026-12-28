@@ -27,13 +27,13 @@ public sealed class Colleague
     public int? OfficeId { get; set; }
     public Office? Office { get; set; }
 
-    /// <summary>The same lookup, read as its id and what it shows.</summary>
-    public IFieldLookupValue? OfficeShown { get; set; }
+    /// <summary>The same lookup, read as its id and what it shows. Others are read so in PnP.Core's type.</summary>
+    public LookupItemValue? OfficeShown { get; set; }
     public Office? SecondOffice { get; set; }
     public IFieldLookupValue? SecondOfficeShown { get; set; }
     public int? ManagerId { get; set; }
     public Colleague? Manager { get; set; }
-    public IFieldLookupValue? ManagerShown { get; set; }
+    public LookupItemValue? ManagerShown { get; set; }
     public Colleague? Mentor { get; set; }
     public IFieldLookupValue? MentorShown { get; set; }
     public int? MainSkillId { get; set; }
@@ -41,6 +41,7 @@ public sealed class Colleague
     public IFieldLookupValue? MainSkillShown { get; set; }
     public IReadOnlyList<int> SkillIds { get; set; } = [];
     public List<Skill> Skills { get; set; } = [];
+    public IReadOnlyList<LookupItemValue>? SkillsShown { get; set; }
 
     /// <summary>A number, onto another Site.</summary>
     public int? ClientNumber { get; set; }
@@ -69,6 +70,9 @@ public sealed class Office
     /// <summary>What SharePoint calculates of the city, by <see cref="AgencyContext.LabelFormula"/>.</summary>
     public string? Label { get; set; }
     public int? Capacity { get; set; }
+
+    /// <summary>A hyperlink, which no Server Join projects.</summary>
+    public HyperlinkValue? Website { get; set; }
     public DateTime? Opened { get; set; }
     public int? FrontDeskId { get; set; }
     public int? FacilitiesId { get; set; }
@@ -76,7 +80,7 @@ public sealed class Office
     public int? SupportId { get; set; }
     public int? HeadId { get; set; }
     public Colleague? Head { get; set; }
-    public IFieldLookupValue? HeadShown { get; set; }
+    public LookupItemValue? HeadShown { get; set; }
     public IReadOnlyList<int>? NeedIds { get; set; }
     public IReadOnlyList<Skill>? Needs { get; set; }
 }
@@ -90,7 +94,7 @@ public sealed class Skill
     public bool IsCore { get; set; }
     public int? SponsorId { get; set; }
     public Colleague? Sponsor { get; set; }
-    public IFieldLookupValue? SponsorShown { get; set; }
+    public LookupItemValue? SponsorShown { get; set; }
 
     /// <summary>Several of its own List, whose ids no property holds.</summary>
     public List<Skill>? Related { get; set; }
@@ -161,6 +165,7 @@ internal sealed class AgencyContext(ListContextOptions options) : ListContext(op
             .HasColumnName(c => c.ManagerShown, "ColleagueManager")
             .HasColumnName(c => c.MentorShown, "ColleagueMentor")
             .HasColumnName(c => c.MainSkillShown, "ColleagueMainSkill")
+            .HasColumnName(c => c.SkillsShown, "ColleagueSkills")
             .HasOne(c => c.Office).ViaLookup("ColleagueOffice")
             .HasOne(c => c.SecondOffice).ViaLookup("ColleagueSecondOffice")
             .HasOne(c => c.Manager).ViaLookup("ColleagueManager")

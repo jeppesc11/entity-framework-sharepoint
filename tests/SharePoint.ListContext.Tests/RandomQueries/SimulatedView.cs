@@ -212,16 +212,18 @@ internal sealed class SimulatedView
             EntityModel.VersionColumnName => item.Version,
             _ => (_list.Column(name).Type, item.Values[name]) switch
             {
-                (FieldType.Lookup, int[] ids) => Catalog.Lookups(ids),
-
-                // One that is read by its id gives that in place of what it shows.
-                (FieldType.Lookup, int id) => new Projected(id, _byId.Contains(name) ? $"{id}" : Shown(name, id)),
+                (FieldType.Lookup, int[] ids) => new FieldValueCollection(ids.Select(id => Looked(name, id))),
+                (FieldType.Lookup, int id) => Looked(name, id),
                 (FieldType.Lookup, _) => Relations.NoLookup(),
                 (FieldType.User, var id) => new FieldUserValue(id as int? ?? -1),
+                (FieldType.URL, var link) => new StubUrlValue((link as HyperlinkValue)?.Url, (link as HyperlinkValue)?.Description),
                 (_, var value) => value,
             },
         };
     }
+
+    /// <summary>An item that a lookup points at. One that is read by its id gives that in place of what it shows.</summary>
+    private Projected Looked(string lookup, int id) => new(id, _byId.Contains(lookup) ? $"{id}" : Shown(lookup, id));
 
     /// <summary>The text a join projects a value of an item as; <c>null</c> for an empty one.</summary>
     private static string? TextOf(SimulatedItem item, SimulatedList list, string column)

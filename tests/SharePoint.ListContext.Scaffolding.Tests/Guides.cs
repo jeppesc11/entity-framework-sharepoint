@@ -72,20 +72,11 @@ internal static partial class Guides
     }
 
     /// <summary>The C# samples that use the model of a document's command.</summary>
-    public static List<string> SamplesUsing(string model) =>
-        (model == Readme ? [Readme] : All).SelectMany(document => Samples(document, "csharp")).Where(sample => !TakesFieldValuesApart(sample)).ToList();
-
-    /// <summary>
-    /// The sample that takes PnP.Core's field values apart. The Lists of the example have no columns that are read as those, so it is run by itself, with a
-    /// model that has.
-    /// </summary>
-    public static string FieldValues => All.SelectMany(document => Samples(document, "csharp")).Single(TakesFieldValuesApart);
+    public static List<string> SamplesUsing(string model) => (model == Readme ? [Readme] : All).SelectMany(document => Samples(document, "csharp")).ToList();
 
     /// <summary>What the guides show of the log for two of their samples. The time that a query takes is another every time.</summary>
     public static IReadOnlyList<string> LinesOfQueriesThatRan =>
         Samples(Querying, "text").Single(sample => sample.StartsWith("Ran a query", StringComparison.Ordinal) && !sample.Contains(" failed ", StringComparison.Ordinal)).Split('\n');
-
-    private static bool TakesFieldValuesApart(string sample) => sample.Contains("OfType<IField", StringComparison.Ordinal);
 
     /// <summary>The commands of a document that scaffold.</summary>
     public static IEnumerable<string> Commands(string document) =>

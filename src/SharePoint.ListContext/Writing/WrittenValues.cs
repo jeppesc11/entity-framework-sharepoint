@@ -195,10 +195,11 @@ internal static class WrittenValues
     /// <summary>
     /// A value that cannot be written as the value it is meant to be: a <see cref="DateTime"/> of
     /// <see cref="DateTimeKind.Unspecified"/> kind, which could be any of several instants; a number that is not finite;
-    /// an enum value that names no member.
+    /// an enum value that names no member; a hyperlink without its address, or a term without its id, as one from JSON that says too little.
     /// </summary>
     private static string? Unsendable(PendingChange change, WrittenColumn column)
     {
+        const string setToNull = "Set it to null to leave the column empty";
         var reason = column.Property.GetValue(change.Entity) switch
         {
             DateTime { Kind: DateTimeKind.Unspecified } =>
@@ -209,6 +210,8 @@ internal static class WrittenValues
             Enum choice when !Enum.IsDefined(choice.GetType(), choice) =>
                 $"it is the value {Convert.ToInt64(choice, CultureInfo.InvariantCulture).ToString(CultureInfo.InvariantCulture)}, " +
                 $"which names no member of {choice.GetType().Name}, so it is no choice",
+            HyperlinkValue link when string.IsNullOrWhiteSpace(link.Url) => $"it is a hyperlink without an address. {setToNull}",
+            TermValue term when term.TermId == Guid.Empty => $"it is a term without an id, by which a term is saved. {setToNull}",
             _ => null,
         };
         return reason is null ? null : $"property '{change.Model.Name}.{column.Property.Name}', written to column '{column.ColumnName}', {reason}.";

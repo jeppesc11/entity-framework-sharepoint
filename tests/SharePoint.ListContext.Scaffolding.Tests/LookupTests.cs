@@ -298,7 +298,7 @@ public sealed class LookupTests
 
         var order = GeneratedAssembly.Compile(code.Files).Type("Contoso.Portal.Order");
         Assert.Equal(
-            [("CustomerId", typeof(int?)), ("Invoice", typeof(IFieldLookupValue)), ("Files", typeof(IFieldValueCollection)), ("Elsewhere", typeof(IFieldLookupValue))],
+            [("CustomerId", typeof(int?)), ("Invoice", typeof(LookupItemValue)), ("Files", typeof(IReadOnlyList<LookupItemValue>)), ("Elsewhere", typeof(LookupItemValue))],
             order.GetProperties().Where(p => p.Name is not ("Id" or "Customer")).Select(p => (p.Name, p.PropertyType)));
         Assert.Equal(
             [

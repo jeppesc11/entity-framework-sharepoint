@@ -144,6 +144,11 @@ internal static class ModelValidator
     /// </remarks>
     private static bool IsCompatible(Type propertyType, ColumnSchema column)
     {
+        if (OwnValueType.Of(propertyType) is { } own)
+        {
+            return own.IsFor(column);
+        }
+
         if (HeldBy(column) is { } held)
         {
             return propertyType.IsAssignableFrom(held);
