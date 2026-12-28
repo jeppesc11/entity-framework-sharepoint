@@ -38,6 +38,32 @@ public sealed class MetadataCacheTests
         }
     }
 
+    /// <summary>Every minute another Site is read, which drops the schema of the one from ten minutes ago. Then those since then are read once more.</summary>
+    [Fact]
+    public async Task No_schema_is_read_again_before_its_time_has_passed_however_many_others_are_read_and_dropped_in_the_meantime()
+    {
+        var gateway = new FakeSharePointGateway();
+        var clock = new FakeTimeProvider();
+        var sites = Enumerable.Range(1, 40).Select(CustomerSiteUrl).ToList();
+        foreach (var site in sites)
+        {
+            AddCustomerSiteLists(gateway, site);
+        }
+
+        for (var minute = 0; minute < sites.Count; minute++)
+        {
+            foreach (var site in sites.Take(minute + 1).TakeLast(10).Reverse())
+            {
+                await using var context = Context(gateway, site, clock);
+                await context.ProjectRequests.ToListAsync();
+            }
+
+            clock.Advance(TimeSpan.FromMinutes(1));
+        }
+
+        Assert.Equal(sites, gateway.SchemaRequests.Select(r => r.Site.ToString()));
+    }
+
     [Fact]
     public async Task The_first_query_on_a_new_Site_resolves_every_List_of_its_Site_Role_in_one_batched_request()
     {

@@ -40,7 +40,7 @@ internal sealed partial class HttpSharePoint : HttpMessageHandler, IAsyncDisposa
         services.AddHttpClient(nameof(SharePointRestClient)).ConfigurePrimaryHttpMessageHandler(() => this);
         register?.Invoke(services);
         _services = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = isDevelopment, ValidateOnBuild = isDevelopment });
-        Gateway = new PnPCoreSharePointGateway(_services.GetRequiredService<IPnPContextFactory>, new PnPCoreMetadataScope());
+        Gateway = new PnPCoreSharePointGateway(_services.GetRequiredService<IPnPContextFactory>, new PnPCoreMetadataScope(TimeProvider.System));
     }
 
     /// <summary>The production gateway, connected to <see cref="Site"/>.</summary>
@@ -63,6 +63,9 @@ internal sealed partial class HttpSharePoint : HttpMessageHandler, IAsyncDisposa
     /// that opens the Site.
     /// </summary>
     public Func<string, (HttpStatusCode Status, string Json)?> AnswerAlone { get; set; } = _ => null;
+
+    /// <summary>What the regional settings of every Site call the morning. They come with the Site when it is opened.</summary>
+    public string Morning { get; set; } = "AM";
 
     /// <summary>What every query finds: items in JSON, as CSOM has them, with a comma between.</summary>
     public string Items { get; set; } = "";
@@ -134,8 +137,11 @@ internal sealed partial class HttpSharePoint : HttpMessageHandler, IAsyncDisposa
     {
         var fields = columns.Select(column =>
             $$"""{"Id":"{{Guid.NewGuid()}}","InternalName":"{{column.InternalName}}","Title":"{{column.InternalName}}","FieldTypeKind":{{(int)column.Type}},""" +
-            $$""" "TypeAsString":"{{column.TypeAsString ?? $"{column.Type}"}}","Required":false,"ReadOnlyField":false,"Hidden":false,"DefaultValue":null,"IsDependentLookup":false}""");
+            $$""" "TypeAsString":"{{column.TypeAsString ?? $"{column.Type}"}}","Required":false,"ReadOnlyField":false,"Hidden":false,"DefaultValue":null,"IsDependentLookup":false{{ChoicesOf(column)}}}""");
         return $$"""{"Id":"{{id}}","ContentTypes":[],"Fields":[{{string.Join(",", fields)}}]}""";
+
+        static string ChoicesOf(ColumnSchema column) =>
+            column.Choices is null ? "" : $""","FillInChoice":false,"Choices":[{string.Join(",", column.Choices.Select(choice => $"\"{choice}\""))}]""";
     }
 
     /// <summary>SharePoint's error, as a refused request of a batch carries it.</summary>
@@ -200,7 +206,7 @@ internal sealed partial class HttpSharePoint : HttpMessageHandler, IAsyncDisposa
             }
 
             return Json(path.EndsWith("/_api/Web", StringComparison.Ordinal)
-                ? $$$$"""{"Id":"22222222-2222-2222-2222-222222222222","Url":"{{{{site}}}}","RegionalSettings":{"AM":"AM","TimeZone":{"Id":93}}}"""
+                ? $$$$"""{"Id":"22222222-2222-2222-2222-222222222222","Url":"{{{{site}}}}","RegionalSettings":{"AM":"{{{{Morning}}}}","TimeZone":{"Id":93}}}"""
                 : """{"Id":"33333333-3333-3333-3333-333333333333","GroupId":"00000000-0000-0000-0000-000000000000"}""");
         }
 
