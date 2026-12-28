@@ -19,7 +19,7 @@ internal static class FakeSharePoint
     /// A column's schema as the library reads it: its <c>FieldTypeKind</c> is <c>Invalid</c> for managed metadata, and the same
     /// for one value and several (verified on a tenant).
     /// </summary>
-    private static Gateway.ColumnSchema SchemaOf(ColumnSchema column)
+    public static Gateway.ColumnSchema SchemaOf(ColumnSchema column)
     {
         var (type, several) = column.Type switch
         {

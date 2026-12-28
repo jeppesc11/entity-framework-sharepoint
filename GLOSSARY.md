@@ -54,6 +54,10 @@ _Avoid_: Parent list, principal list, target list
 An item that a multi-value lookup points at and SharePoint leaves out of the column's value without a word, because the item is in the recycle bin or deleted, or because the column that the lookup shows, mostly `Title`, is empty on it (verified against a live tenant). A filter on its id still finds the item that points at it. Once it is restored, or has a value to show, SharePoint returns it again, unless the lookup has been written without it in the meantime. A lookup holding one value hides nothing: it keeps the id.
 _Avoid_: Dangling reference (the item may well exist), broken lookup
 
+**Enforced Relationship**:
+A Lookup Relationship that SharePoint looks after, because its lookup column is set to *Enforce relationship behavior*. With Restrict delete, SharePoint refuses to remove an item that others point at; with Cascade delete, it removes those too. Either way it refuses an id that no item has. All of this is what Microsoft writes, and not verified against a live tenant yet. A lookup is not set so unless somebody does it, and one that holds several values cannot be. The library neither reads the setting nor changes it.
+_Avoid_: Foreign key, referential integrity, required lookup (whether the column may be empty is another matter)
+
 ## Querying
 
 **Server Join**:

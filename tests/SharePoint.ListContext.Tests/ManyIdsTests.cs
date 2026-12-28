@@ -1,4 +1,5 @@
 using System.Xml.Linq;
+using PnP.Core.Model.SharePoint;
 
 namespace SharePoint.Lists.Tests;
 
@@ -88,6 +89,34 @@ public sealed class ManyIdsTests
         Assert.Equal(3, plan.ExpectedRequests);
         Assert.Contains("in 3 requests, each with at most 500 of the 1200 ids", plan.ToString());
         Assert.Equal(500, IdsIn(Assert.Single(plan.Steps).Caml).Count);
+    }
+
+    /// <summary>What the guide to querying says of its times for many items by id: the gain is that of one query, whoever sends it.</summary>
+    [Fact]
+    public async Task PnP_Core_sends_the_same_queries_when_they_are_written_by_hand()
+    {
+        await using var sharePoint = ReusedConnectionTests.Serving(HttpSharePoint.ForListContexts());
+        await using var context = sharePoint.CreateListContext();
+        await context.Notes.Where(note => Ids.Contains(note.Id)).ToListAsync();
+
+        using var site = await sharePoint.CreatePnPContextAsync();
+        var notes = await site.Web.Lists.GetByIdAsync(ReusedConnectionTests.NotesId);
+        foreach (var some in Ids.Order().Chunk(500))
+        {
+            var values = string.Concat(some.Select(id => $"""<Value Type="Counter">{id}</Value>"""));
+            await notes.LoadItemsByCamlQueryViaCsomAsync(new CamlQueryOptions
+            {
+                ViewXml =
+                    $"""<View Scope="Recursive"><Query><Where><In><FieldRef Name="ID" /><Values>{values}</Values></In></Where></Query>""" +
+                    """<ViewFields><FieldRef Name="ID" /><FieldRef Name="owshiddenversion" /><FieldRef Name="Title" /><FieldRef Name="Amount" /></ViewFields><RowLimit Paged="TRUE">5000</RowLimit></View>""",
+                AllowIncrementalResults = true,
+                DatesInUtc = true,
+            });
+        }
+
+        var queries = sharePoint.SentAs.Select(sent => sent.Body).Where(body => body.Contains("ViewXml", StringComparison.Ordinal)).ToList();
+        Assert.Equal(6, queries.Count);
+        Assert.All(queries.Take(3).Zip(queries.Skip(3)), pair => Assert.Equal(pair.First, pair.Second));
     }
 
     private static List<int> IdsIn(string viewXml) =>

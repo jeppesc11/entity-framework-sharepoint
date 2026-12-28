@@ -181,7 +181,8 @@ public abstract class ListContext : IDisposable, IAsyncDisposable
     /// is read again from the change's own Site, so a choice just added, or a column just made optional, is never refused;
     /// a choice just removed, or a column just made required, is enforced once the kept schema is read again. SharePoint does
     /// not check lookup or person ids either, and the library does not look them up: an unknown lookup or user id is
-    /// stored as it is, and a multi-value lookup silently drops an unknown id. Passing valid ids is the developer's
+    /// stored as it is, and a multi-value lookup silently drops an unknown id. Only a lookup column set to enforce its
+    /// relationship has SharePoint refuse an unknown id, by Microsoft's documentation. Passing valid ids is the developer's
     /// responsibility (a user id is the user's on the item's Site, e.g. from <see cref="EnsureUsersAsync"/>).
     /// </para>
     /// </summary>
@@ -189,7 +190,9 @@ public abstract class ListContext : IDisposable, IAsyncDisposable
     /// Cancels the save between batches. If some changes were already sent, a <see cref="SaveChangesException"/> says what
     /// happened to each, the rest being <see cref="ChangeOutcome.NotSent"/>.
     /// </param>
-    /// <returns>The number of changes saved.</returns>
+    /// <returns>
+    /// The number of changes saved. Items that SharePoint removes along with a removed one, since a lookup column has Cascade delete, are not counted.
+    /// </returns>
     /// <exception cref="SaveChangesException">
     /// Not every change succeeded. <see cref="SaveChangesException.Changes"/> gives every change of the save with its outcome.
     /// </exception>

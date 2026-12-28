@@ -46,7 +46,8 @@ var open = await Task.WhenAll(countries.Select(async country =>
 
 - An order does not know which Site it is from, so return the Site with it, as here.
 - If one Site fails, so does the whole. Catch the error inside, if the others should count.
-- The library does not know which Sites you have: keep the list of them yourself, such as in a List on the hub.
+- The library does not know which Sites you have: keep the list of them yourself, such as in a List on the hub. If others may edit it,
+  [look at the addresses](#addresses-that-others-can-change) before you bind them.
 
 ## Sites in configuration
 
@@ -102,7 +103,17 @@ No lookup column can do it, but the model can match a column of one List with a 
 on the hub that way. `Include`, `Select` and `Where` then follow it like any other relationship, though the library reads the two Lists in a query each, and
 [a filter across it](querying.md#related-items) has to stand by itself.
 
+## Addresses that others can change
+
+**The library sends the access token to whatever host a Site Role is bound to.** It does not know which hosts are your tenant's, so whoever may change an address decides
+where your application sends its token. Before you bind an address from a user, or from a List that others may edit, compare its `Host` with your tenant's, such as
+`contoso.sharepoint.com`.
+
+How the text begins is not enough: `https://contoso.sharepoint.com@example.com/sites/sales` is an address on `example.com`.
+
 ## If the address is wrong
+
+An address without `https` is refused when you create the context, since the access token would go out unencrypted.
 
 An address that is not a Site's, or one that the app has no access to, gives PnP.Core's `SharePointRestServiceException` with the first query. Its `Error` has the status, such as
 404, but it does not name the Site: look at what you bound.
