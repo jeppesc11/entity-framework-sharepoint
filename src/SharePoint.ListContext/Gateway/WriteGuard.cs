@@ -12,17 +12,18 @@ namespace SharePoint.Lists.Gateway;
 /// </summary>
 internal sealed partial class WriteScope : IDisposable
 {
-    private static readonly AsyncLocal<WriteScope?> Active = new();
+    private static readonly AsyncLocal<WriteScope?> Latest = new();
 
     private readonly long _begun = Stopwatch.GetTimestamp();
     private int _unrefused;
+    private volatile bool _ended;
 
     private WriteScope()
     {
     }
 
     /// <summary>The write being sent in this async flow, if any.</summary>
-    public static WriteScope? Current => Active.Value;
+    public static WriteScope? Current => Latest.Value is { _ended: false } write ? write : null;
 
     /// <summary>How long ago sending the batch began, with every attempt and the waits between them.</summary>
     public TimeSpan Elapsed => Stopwatch.GetElapsedTime(_begun);
@@ -46,7 +47,7 @@ internal sealed partial class WriteScope : IDisposable
     public IReadOnlyList<HttpStatusCode> Answers { get; private set; } = [];
 
     /// <summary>Marks the rest of the calling async flow as sending a write batch.</summary>
-    public static WriteScope Begin() => Active.Value = new WriteScope();
+    public static WriteScope Begin() => Latest.Value = new WriteScope();
 
     /// <summary>An attempt is about to leave.</summary>
     /// <exception cref="WriteOutcomeUnknownException">The batch was sent before and not refused: it must not be resent.</exception>
@@ -81,13 +82,11 @@ internal sealed partial class WriteScope : IDisposable
     [GeneratedRegex(@"^HTTP/1\.1 (?<status>\d{3})\b", RegexOptions.Multiline | RegexOptions.CultureInvariant)]
     private static partial Regex StatusLine();
 
-    public void Dispose()
-    {
-        if (Active.Value == this)
-        {
-            Active.Value = null;
-        }
-    }
+    /// <summary>
+    /// Ends it wherever it has flowed to, and not only here, as <see cref="OwnRequestScope.Dispose"/> does. Otherwise, what the application starts in the meantime would have its own requests
+    /// taken for the batch being sent again, and refused, for as long as it goes on.
+    /// </summary>
+    public void Dispose() => _ended = true;
 }
 
 /// <summary>
