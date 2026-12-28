@@ -39,8 +39,8 @@ A save with nothing registered also writes a line to the log, at `Information` i
 Nothing to save in List Context SalesContext: no Add, Update or Remove is registered. Changes are not tracked, so an item that was changed needs an Update.
 ```
 
-It is no warning, since code that saves at the end of every request often has nothing to save. To do without it, set the category to `Warning`. If anything else is registered, the
-line does not come, and only the number can tell you.
+It is no warning, since code that saves at the end of every request often has nothing to save. To do without it, set the category to `Warning`. If anything else is registered,
+[another line](#what-the-log-says) comes in its place, which counts only what is registered.
 
 ## Which columns are written
 
@@ -156,7 +156,7 @@ catch (SaveChangesException failure)
 | `Outcome` | What happened |
 |---|---|
 | `Succeeded` | SharePoint made the change. |
-| `Failed` | SharePoint refused it. `Error` has its `StatusCode`, `Code` and `Message`, and `IsVersionConflict` tells whether it was because someone else changed the item. |
+| `Failed` | SharePoint refused it. `Error` has its `StatusCode`, `Code` and `Message`, and the `RequestId` by which Microsoft's support can find it. `IsVersionConflict` tells whether it was because someone else changed the item. |
 | `NotSent` | It was never sent: a Site of the save could not be opened, a batch before it got no answer, SharePoint throttles your application, or the save was cancelled. |
 | `Unknown` | [SharePoint's answer never arrived, or does not tell](#when-no-answer-arrives), so nobody knows whether it made the change. |
 
@@ -348,6 +348,37 @@ Some answers do not tell either, and the `InnerException` says what came:
 - **An answer that is not as expected**, which SharePoint is not known to give. An `Add` that is answered without the id of its item is `Unknown`, and the other changes keep their
   outcomes. If it has the id but no version, it is `Succeeded`, and you have to read the item again before you update it. If a response has fewer answers than the batch has changes,
   nobody can tell which are missing, so all of them are `Unknown`.
+
+[The log](#what-the-log-says) has them too, each with the id of its item, in case your application did not note the exception.
+
+## What the log says
+
+Every save logs one line once it has ended, at `Information` in the category `SharePoint.Lists.Save`, also if it fails or is cancelled. It counts the changes by their outcome, and says how
+long the save took:
+
+```text
+A save of List Context SalesContext ended after 212 ms. Succeeded: 1. Failed: 1, of which Version Conflicts: 0. NotSent: 0. Unknown: 0.
+```
+
+Changes that need a look are named on lines of their own, at most one of each kind for a batch of 100. These are of a save in which SharePoint refused an order, and of one whose connection broke:
+
+```text
+SharePoint refused 1 of 2 changes in write batch 1 of 1 to Site https://contoso.sharepoint.com/sites/sales-denmark:
+Add of Order to List Lists/Orders: Failed, 400 -2130575169, Microsoft.SharePoint.SPDuplicateValuesFoundException, request id 5f3a81a1-40a5-9000-c5f2-2bd0a3a7f1c4
+1 of 1 changes in write batch 1 of 1 to Site https://contoso.sharepoint.com/sites/sales-denmark have an Unknown Outcome, since no answer tells whether SharePoint carried them out. They are not sent again:
+Update of Order item 1 to List Lists/Orders: Unknown, HttpRequestException
+```
+
+| Level | What it has |
+|---|---|
+| `Error` | The changes that [got no answer](#when-no-answer-arrives), which you have to look up |
+| `Warning` | The changes that SharePoint refused, and those that were not sent. Not those of a save that you cancelled, and no [version conflicts](#when-somebody-else-was-faster), which are only counted |
+| `Information` | The line of each save, or [the one that nothing was registered](#if-you-forget-an-update) |
+| `Debug` | Every batch, and every change with its outcome |
+
+- If SharePoint answered, its status, its code and the id of the request are there. The changes of one batch are sent in one request, so they have the same id.
+- **No line has a value that you save**, at any level. SharePoint's message and that of an exception may quote one, so they are not there: of an exception, the log has the type.
+- A save that [the library refuses](#what-is-refused) logs nothing. The exception says why.
 
 ## People
 

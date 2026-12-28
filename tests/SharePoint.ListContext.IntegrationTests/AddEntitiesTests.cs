@@ -58,7 +58,7 @@ public sealed class AddEntitiesTests(CrossSites sites, ITestOutputHelper output)
 
         output.WriteLine(error.Message);
         Assert.Equal([ChangeOutcome.Succeeded, ChangeOutcome.Failed, ChangeOutcome.Succeeded], error.Changes.Select(c => c.Outcome));
-        Assert.NotNull(error.Changes[1].Error);
+        Assert.True(Guid.TryParse(error.Changes[1].Error?.RequestId, out _), "SharePoint gave the request no id.");
         Assert.Equal(0, duplicate.Id);
         Assert.True(first.Id > 0 && third.Id > first.Id);
 

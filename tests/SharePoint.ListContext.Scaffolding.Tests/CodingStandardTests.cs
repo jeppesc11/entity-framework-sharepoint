@@ -58,8 +58,9 @@ public sealed partial class CodingStandardTests
     [Fact]
     public void Every_line_of_the_log_has_an_event_id_of_its_own() =>
         AssertNone(
-            All<ObjectCreationExpressionSyntax>().Where(created => created.Type.ToString() == "EventId")
-                .GroupBy(id => id.ArgumentList!.Arguments[0].ToString())
+            All<ObjectCreationExpressionSyntax>().Where(created => created.Type.ToString() == "EventId").Select(id => (SyntaxNode)id.ArgumentList!.Arguments[0])
+                .Concat(All<AttributeSyntax>().Where(attribute => attribute.Name.ToString() == "LoggerMessage").Select(line => line.ArgumentList!.Arguments[0]))
+                .GroupBy(id => id.ToString())
                 .SelectMany(same => same.Skip(1)),
             "gives a line of the log the event id of another. Take a number that none has.");
 

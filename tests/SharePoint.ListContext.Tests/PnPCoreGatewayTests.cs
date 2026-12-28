@@ -72,7 +72,7 @@ public sealed class PnPCoreGatewayTests
         var responses = await sharePoint.Gateway.SendWriteBatchAsync(HttpSharePoint.Site, OneOfEach, CancellationToken.None);
 
         var refused = Assert.IsType<WriteResponse.Failed>(responses[1]);
-        Assert.Equal("412 -1, Microsoft.SharePoint.Client.ClientServiceException: The versions do not match.", refused.Error.ToString());
+        Assert.Equal($"412 -1, Microsoft.SharePoint.Client.ClientServiceException, request id {HttpSharePoint.RequestId}: The versions do not match.", refused.Error.ToString());
         Assert.Equal(OneOfEach.Length - 1, responses.OfType<WriteResponse.Succeeded>().Count());
     }
 

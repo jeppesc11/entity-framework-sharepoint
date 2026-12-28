@@ -452,7 +452,7 @@ This one is a single request, in which SharePoint filters on the customer's city
 Expected requests: 1 (one per step, and one per further page of a step's items, or 5,000 items to look through)
 ```
 
-To see that of every query while your application runs, and what every save sends, log the categories `SharePoint.Lists.Query` and `SharePoint.Lists.Save` at `Debug`. They
+What a save logs is in [the guide to saving](saving.md#what-the-log-says). To see the plan of every query while your application runs, and what every save sends, log the categories `SharePoint.Lists.Query` and `SharePoint.Lists.Save` at `Debug`. They
 then have the values that a query filters on, but never those that you save. Turn `Debug` on for these two only: PnP.Core's own log has the saved values.
 
 Queries go to SharePoint through CSOM, and saves through its REST API. The first query on a Site also opens it, and reads which columns its Lists have. A context that is disposed

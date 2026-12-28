@@ -113,9 +113,9 @@ public sealed class TimeLimitTests
         }));
 
     /// <summary>A List Context that has opened the Site and loaded the List, so that a query sends nothing but itself.</summary>
-    internal static async Task<NotesContext> OpenAsync(HttpSharePoint sharePoint)
+    internal static async Task<NotesContext> OpenAsync(HttpSharePoint sharePoint, Action<ListContextOptions>? configure = null)
     {
-        var context = sharePoint.CreateListContext();
+        var context = sharePoint.CreateListContext(configure);
         await context.Notes.ToListAsync();
         sharePoint.Sent.Clear();
         return context;
