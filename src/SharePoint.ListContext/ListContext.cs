@@ -261,7 +261,8 @@ public abstract class ListContext : IDisposable, IAsyncDisposable
     /// </para>
     /// </summary>
     /// <param name="cancellationToken">
-    /// Cancels the save between batches. One that is under way is waited for, since nobody would know otherwise what came of it. If some changes were already sent, a
+    /// Cancels the save between batches. One that is under way is waited for, since nobody would know otherwise what came of it. One that SharePoint has refused, since it throttles the
+    /// application, or that waits for that reason, is not sent any more. If some changes were already sent, a
     /// <see cref="SaveChangesException"/> says what happened to each, the rest being <see cref="ChangeOutcome.NotSent"/>.
     /// </param>
     /// <returns>

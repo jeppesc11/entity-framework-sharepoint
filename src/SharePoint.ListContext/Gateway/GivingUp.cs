@@ -30,7 +30,7 @@ internal sealed record TimeLimit(int Seconds)
 /// </summary>
 /// <remarks>
 /// When its caller goes, it is given up only while it waits: at the Throttle Gate, or in PnP.Core for its next try. A try that has left goes on until it is answered, or until a time
-/// limit ends it, which another handler may have too.
+/// limit ends it, which another handler may have too. So a save that is cancelled waits for what comes of a batch that has left, and sends none that SharePoint has refused.
 /// </remarks>
 internal sealed class SentRequest : IDisposable
 {

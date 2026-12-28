@@ -18,11 +18,13 @@ internal static class PnPCoreWriteBatch
     /// </summary>
     /// <param name="connected">Returns the Site's context; if it throws, the batch was not sent.</param>
     /// <param name="requests">The writes.</param>
+    /// <param name="cancellationToken">Ends a batch that waits, since SharePoint throttles the application or no connection could be made. One that has left is waited for.</param>
     /// <returns>SharePoint's answer to each write, in the order of the writes.</returns>
     /// <exception cref="WriteBatchNotSentException">The batch never left.</exception>
-    public static async Task<IReadOnlyList<WriteResponse>> SendAsync(Func<PnPContext> connected, IReadOnlyList<WriteRequest> requests)
+    /// <exception cref="OperationCanceledException">The caller has cancelled, and SharePoint has done nothing of the batch.</exception>
+    public static async Task<IReadOnlyList<WriteResponse>> SendAsync(Func<PnPContext> connected, IReadOnlyList<WriteRequest> requests, CancellationToken cancellationToken)
     {
-        var responses = (await SendOnceAsync(connected, requests).ConfigureAwait(false)).ToList();
+        var responses = (await SendOnceAsync(connected, requests, cancellationToken).ConfigureAwait(false)).ToList();
         var again = Enumerable.Range(0, requests.Count)
             .Where(i => responses[i] is WriteResponse.Failed { Error.IsWorthAnotherTry: true } && MayBeSentTwice(requests[i]))
             .ToList();
@@ -33,10 +35,10 @@ internal static class PnPCoreWriteBatch
 
         try
         {
-            var answers = await SendOnceAsync(connected, again.Select(i => requests[i]).ToList()).ConfigureAwait(false);
+            var answers = await SendOnceAsync(connected, again.Select(i => requests[i]).ToList(), cancellationToken).ConfigureAwait(false);
             again.Zip(answers).ToList().ForEach(second => responses[second.First] = second.Second);
         }
-        catch (WriteBatchNotSentException)
+        catch (Exception unsent) when (unsent is WriteBatchNotSentException || cancellationToken.Caused(unsent))
         {
             // What SharePoint said the first time still stands.
         }
@@ -55,7 +57,7 @@ internal static class PnPCoreWriteBatch
     /// </summary>
     private static bool MayBeSentTwice(WriteRequest request) => request is WriteRequest.Update or WriteRequest.Overwrite or WriteRequest.Delete;
 
-    private static async Task<IReadOnlyList<WriteResponse>> SendOnceAsync(Func<PnPContext> connected, IReadOnlyList<WriteRequest> requests)
+    private static async Task<IReadOnlyList<WriteResponse>> SendOnceAsync(Func<PnPContext> connected, IReadOnlyList<WriteRequest> requests, CancellationToken cancellationToken)
     {
         var batch = await BatchOfAsync(connected, requests).ConfigureAwait(false);
         using var write = WriteScope.Begin(batch.Requests);
@@ -63,6 +65,11 @@ internal static class PnPCoreWriteBatch
         try
         {
             answers = await batch.SendAsync().ConfigureAwait(false);
+        }
+        catch (Exception) when (cancellationToken.IsCancellationRequested && !write.MayHaveBeenCarriedOut)
+        {
+            // It never left, or was refused each time that it did. A caller that has cancelled is told just that, whatever else has happened.
+            throw new OperationCanceledException(cancellationToken);
         }
         catch (Exception error) when (write.Attempts == 0 || write.IsHeldBack)
         {

@@ -47,8 +47,8 @@ internal sealed class SiteSaver(ListContext context, Uri site, IReadOnlyList<IRe
             }
             catch (OperationCanceledException cancelled) when (cancellationToken.Caused(cancelled))
             {
-                // The gateway saw the save's cancellation before sending: PnP.Core is never given the token, so nothing was
-                // sent. Any other cancellation, e.g. a timeout, may come after the batch was carried out: an Unknown Outcome.
+                // The gateway says so only if SharePoint has done nothing of the batch: it had not left, or was refused and waited to be sent again. Any other cancellation, e.g. a timeout,
+                // may come after the batch was carried out: an Unknown Outcome.
                 return CancelledBefore(index);
             }
 

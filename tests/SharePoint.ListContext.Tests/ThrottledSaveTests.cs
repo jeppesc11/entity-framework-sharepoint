@@ -1,5 +1,8 @@
 using System.Diagnostics;
 using System.Net;
+using Microsoft.Extensions.DependencyInjection;
+using PnP.Core.Services;
+using SharePoint.Lists.Gateway;
 
 namespace SharePoint.Lists.Tests;
 
@@ -97,6 +100,106 @@ public sealed class ThrottledSaveTests
         Assert.Equal(201, await context.SaveChangesAsync());
     }
 
+    /// <summary>SharePoint has done nothing of it, so there is no answer to wait for, and to send it once the wait is over would save what the caller no longer wants.</summary>
+    [Fact]
+    public async Task A_save_that_is_cancelled_after_a_refusal_ends_at_once_and_does_not_send_its_batch_again()
+    {
+        await using var sharePoint = TimeLimitTests.WithALimitOf(seconds: 100);
+        await using var context = await TimeLimitTests.OpenAsync(sharePoint);
+        using var cancellation = new CancellationTokenSource();
+        sharePoint.Refuses = _ => (HttpStatusCode.TooManyRequests, TimeSpan.FromSeconds(60));
+        context.Notes.Add(new Note { Title = "B" });
+
+        var saving = context.SaveChangesAsync(cancellation.Token);
+        await ThrottledTests.HeldAsync(sharePoint);
+        await cancellation.CancelAsync();
+        var error = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => saving.WaitAsync(TimeSpan.FromSeconds(30)));
+
+        Assert.Equal(cancellation.Token, error.CancellationToken);
+        Assert.Equal([Batch], sharePoint.Sent);
+    }
+
+    [Fact]
+    public async Task A_save_that_is_cancelled_while_it_waits_at_the_gate_ends_at_once_and_says_what_it_had_saved_before()
+    {
+        await using var sharePoint = TimeLimitTests.WithALimitOf(seconds: 100);
+        await using var context = await TimeLimitTests.OpenAsync(sharePoint);
+        using var cancellation = new CancellationTokenSource();
+        var gate = sharePoint.Services.GetRequiredService<ThrottleGate>();
+        var asked = 0;
+        sharePoint.AnswersAfter = _ =>
+        {
+            // SharePoint asks to wait while the first batch is under way, so the second does not leave.
+            asked++;
+            gate.Hold(HttpSharePoint.Site.Authority, TimeSpan.FromSeconds(60));
+            cancellation.CancelAfter(TimeSpan.FromMilliseconds(500));
+            return Task.CompletedTask;
+        };
+        context.Notes.AddRange(Enumerable.Range(1, 101).Select(i => new Note { Title = $"Note {i}" }));
+
+        var error = await Assert.ThrowsAsync<SaveChangesException>(() => context.SaveChangesAsync(cancellation.Token).WaitAsync(TimeSpan.FromSeconds(30)));
+
+        Assert.Equal([.. Enumerable.Repeat(ChangeOutcome.Succeeded, 100), ChangeOutcome.NotSent], error.Changes.Select(change => change.Outcome));
+        Assert.IsAssignableFrom<OperationCanceledException>(error.InnerException);
+        Assert.Equal(1, asked);
+    }
+
+    /// <summary>A batch that has left is waited for, also if SharePoint had refused it before.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_save_that_is_cancelled_while_SharePoint_works_on_its_batch_waits_for_the_answer(bool isRefusedFirst)
+    {
+        await using var sharePoint = TimeLimitTests.WithALimitOf(seconds: 100, services =>
+            services.AddHttpClient(nameof(SharePointRestClient)).AddHttpMessageHandler(() => new LooksAtTheTokenOnTheWayBack()));
+        await using var context = await TimeLimitTests.OpenAsync(sharePoint);
+        using var cancellation = new CancellationTokenSource();
+        var asked = 0;
+        sharePoint.AnswersAfter = _ =>
+        {
+            if (++asked == (isRefusedFirst ? 2 : 1))
+            {
+                cancellation.Cancel();
+            }
+
+            return Task.CompletedTask;
+        };
+        sharePoint.Refuses = _ => isRefusedFirst && asked == 1 ? (HttpStatusCode.TooManyRequests, null) : null;
+        var note = new Note { Title = "B" };
+        context.Notes.Add(note);
+
+        Assert.Equal(1, await context.SaveChangesAsync(cancellation.Token));
+
+        Assert.Equal(2, note.Id);
+        Assert.True(cancellation.IsCancellationRequested);
+    }
+
+    /// <summary>What SharePoint said of the others the first time stands, and nothing is in doubt.</summary>
+    [Fact]
+    public async Task A_save_that_is_cancelled_while_changes_wait_to_be_tried_once_more_reports_the_answer_that_they_had()
+    {
+        await using var sharePoint = TimeLimitTests.WithALimitOf(seconds: 100);
+        await using var context = await AnswersInDoubtTests.WithOneChangeOfEachKindAsync(sharePoint);
+        using var cancellation = new CancellationTokenSource();
+        sharePoint.Answer = _ => (HttpStatusCode.InternalServerError, HttpSharePoint.Error("-2147467259, System.Runtime.InteropServices.COMException", "Try again."));
+        var asked = 0;
+        sharePoint.Refuses = url =>
+        {
+            if (url != Batch || ++asked == 1)
+            {
+                return null;
+            }
+
+            cancellation.CancelAfter(TimeSpan.FromMilliseconds(100));
+            return (HttpStatusCode.TooManyRequests, TimeSpan.FromSeconds(60));
+        };
+
+        var error = await Assert.ThrowsAsync<SaveChangesException>(() => context.SaveChangesAsync(cancellation.Token).WaitAsync(TimeSpan.FromSeconds(30)));
+
+        Assert.All(error.Changes, change => Assert.Equal((ChangeOutcome.Failed, 500), (change.Outcome, change.Error?.StatusCode)));
+        Assert.Equal(2, asked);
+    }
+
     /// <summary>SharePoint may have carried it out by then. To say that it throttles the application would be to say that it has not.</summary>
     [Fact]
     public async Task A_save_that_has_waited_and_gets_no_answer_in_the_time_that_is_left_has_an_Unknown_Outcome_and_says_that_there_was_no_answer()
@@ -113,5 +216,20 @@ public sealed class ThrottledSaveTests
         Assert.Equal(ChangeOutcome.Unknown, Assert.Single(error.Changes).Outcome);
         Assert.IsType<TimeoutException>(error.InnerException);
         Assert.Equal([Batch, Batch], sharePoint.Sent);
+    }
+
+    /// <summary>Such as a handler of the application's own that writes to its log. It throws if the request has been given up by then.</summary>
+    private sealed class LooksAtTheTokenOnTheWayBack : DelegatingHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var response = await base.SendAsync(request, cancellationToken);
+            if (response.IsSuccessStatusCode)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+            }
+
+            return response;
+        }
     }
 }
