@@ -94,12 +94,12 @@ internal static class ScaffoldCommand
 
         foreach (var warning in code.Warnings)
         {
-            await error.WriteLineAsync(SafeText.Of($"warning: {warning}"));
+            await error.WriteLineAsync(SafeText.OnOneLine($"warning: {warning}"));
         }
 
         foreach (var file in written.LeftOver)
         {
-            await error.WriteLineAsync(SafeText.Of(
+            await error.WriteLineAsync(SafeText.OnOneLine(
                 $"warning: {file} was generated before, but not this time: its List is no longer scaffolded, or it has another name. " +
                 "It was not deleted; delete it yourself if you do not need it."));
         }

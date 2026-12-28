@@ -398,6 +398,35 @@ public sealed class ScaffoldCommandTests : IDisposable
         Assert.Contains("warning: Column 'Place'", _error.ToString());
     }
 
+    [Theory]
+    [InlineData("Home\nwarning: address")]
+    [InlineData("Home\rwarning: address")]
+    [InlineData("Home\r\nwarning: address")]
+    [InlineData("Home\u2028warning: address")]
+    public async Task A_warning_is_one_line_whatever_a_column_is_called(string displayName)
+    {
+        _reader.Columns.Add(new ColumnSchema("Place", displayName, "Location"));
+
+        Assert.Equal(0, await RunAsync(Arguments()));
+
+        Assert.StartsWith("warning: Column 'Place' ('Home warning: address') of List Lists/Orders", _error.ToString());
+        Assert.EndsWith(Environment.NewLine, _error.ToString());
+        Assert.DoesNotContain(_error.ToString()[..^Environment.NewLine.Length], c => c is '\r' or '\n' or '\u2028');
+    }
+
+    [Fact]
+    public async Task A_List_with_Bearer_in_its_name_is_printed_whole()
+    {
+        var bonds = new SiteList(Guid.NewGuid(), "Lists/Bearer bonds");
+        _reader.Sites["customer-1"] = [.. _reader.Sites["customer-1"], bonds];
+        _reader.Columns.Add(new ColumnSchema("Bond", "Bond", "Lookup") { LookupList = bonds.Id });
+
+        Assert.Equal(0, await RunAsync(Arguments()));
+
+        Assert.Contains("its List, Lists/Bearer bonds in Site Role CustomerSite,", _error.ToString());
+        Assert.Contains("--list \"CustomerSite:Lists/Bearer bonds\"", _error.ToString());
+    }
+
     [Fact]
     public async Task A_lookup_to_a_List_that_was_not_named_is_reported_with_the_option_that_adds_it_and_then_is_a_navigation()
     {
@@ -417,6 +446,29 @@ public sealed class ScaffoldCommandTests : IDisposable
         Assert.Equal("AllCustomers", GeneratedAssembly.Compile(WrittenCode()).Type("Contoso.Portal.Order").GetProperty("Customer")!.PropertyType.Name);
     }
 
+    /// <summary>A shell reads some characters as its own, also between quotes, and the tool a <c>=</c>.</summary>
+    [Theory]
+    [InlineData("Lists/Support cases", "Lists/Support cases")]
+    [InlineData("Lists/Løn", "Lists/Løn")]
+    [InlineData("Lists/Budget $year", "Lists/Budget %24year")]
+    [InlineData("Lists/A=B", "Lists/A%3DB")]
+    [InlineData("Lists/“Best” offers", "Lists/%E2%80%9CBest%E2%80%9D offers")]
+    [InlineData("Lists/100% `'&;!()[]{}", "Lists/100%25 %60%27%26%3B%21%28%29%5B%5D%7B%7D")]
+    public async Task The_option_that_adds_a_List_works_as_it_is_printed_whatever_is_in_the_address(string list, string printed)
+    {
+        var asked = new SiteList(Guid.NewGuid(), list) { Hidden = true };
+        _reader.Sites["customer-1"] = [.. _reader.Sites["customer-1"], asked];
+        _reader.Columns.Add(new ColumnSchema("Year", "Year", "Lookup") { LookupList = asked.Id });
+        Assert.Equal(0, await RunAsync(Arguments()));
+        var option = Assert.Single(Regex.Matches(_error.ToString(), "is not scaffolded: scaffold it too, with --list \"([^\"]+)\"\\.")).Groups[1].Value;
+        Assert.Equal($"CustomerSite:{printed}", option);
+
+        _reader.Read.Clear();
+        Assert.Equal(0, await RunAsync([.. Arguments(), "--force", "--list", option]));
+
+        Assert.Equal(["Lists/Orders", list], _reader.Read.Select(r => r.List));
+    }
+
     [Fact]
     public async Task Lists_whose_columns_cannot_be_read_give_an_error_each_and_no_files()
     {
@@ -429,7 +481,7 @@ public sealed class ScaffoldCommandTests : IDisposable
     }
 
     [Theory]
-    [InlineData("Request failed, Authorization: Bearer opaque-token-123", "opaque-token-123")]
+    [InlineData("Request failed, Authorization: Bearer opaque-token-1234567", "opaque-token-1234567")] // 20 characters.
     [InlineData("Token eyJ0eXAiOiJKV1Qi.eyJhdWQiOiIwMDAw.c2lnbmF0dXJl was refused", "eyJ0eXAiOiJKV1Qi")]
     [InlineData("Token eyJ0eXAiOiJKV1Qi.eyJhdWQiOiIwMDAw.c2lnbmF0dXJl was refused", "c2lnbmF0dXJl")]
     public async Task A_token_in_an_unexpected_error_is_never_printed(string message, string secret)
@@ -468,6 +520,17 @@ public sealed class ScaffoldCommandTests : IDisposable
         Assert.Contains(says, error);
         Assert.Contains("AllSites.Read", error);
         Assert.False(Directory.Exists(_folder));
+    }
+
+    [Fact]
+    public async Task A_sign_in_that_fails_keeps_the_lines_of_its_error()
+    {
+        const string message = "AADSTS65001: No consent.\r\nTrace ID: 1\nTimestamp: 2";
+        _reader.Fails = new MsalServiceException("invalid_grant", message);
+
+        Assert.NotEqual(0, await RunAsync(Arguments()));
+
+        Assert.Equal($"error: Signing in failed: {message}{Environment.NewLine}", _error.ToString());
     }
 
     [Fact]
