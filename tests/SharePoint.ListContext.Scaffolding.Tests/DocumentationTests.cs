@@ -750,7 +750,7 @@ public sealed partial class DocumentationTests : IDisposable
         Add("sales-denmark", "Lists/Shipments").Rows.Add(new SharePointRow(3, new Dictionary<string, object?>
         {
             ["Title"] = "Aarhus",
-            ["Orders"] = new FieldValueCollection([new FieldLookupValue(1)]),
+            ["Orders"] = new FieldValueCollection([new Projected(1, "Chairs")]),
             ["owshiddenversion"] = 1,
         }));
 

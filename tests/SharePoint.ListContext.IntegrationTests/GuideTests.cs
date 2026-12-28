@@ -69,6 +69,8 @@ public sealed class GuideTests(CrossSites sites, ITestOutputHelper log) : IDispo
         ("context.DiscardPendingChange(order); // It is still registered", "Print([(await context.Orders.FindAsync(order.Id))!.Stage]);", "Closed"),
         ("overwrite: true);", "await context.SaveChangesAsync(); var five = await context.Orders.FindAsync(5); Print([five!.Title, five.Stage]);", "Shelves, Closed"),
         ("context.EnsureUsersAsync(", "Print([ids.Count]);", "0"),
+        ("var packed =", "Print(packed.Where(s => s.Title == \"Aarhus\").Select(s => string.Join('+', s.OrdersIds!))); Print(titles.Order());",
+            "1+3+8\nAarhus: Chairs, Lamps, Cabinets, Copenhagen: Tables, Tables for the meeting room, Jutland: Shelves, Curtains, Chairs, Nothing packed yet: "),
         ("Uri[] countries =", "Print(open.Single(o => o.country == countries[1]).orders.OrderBy(o => o.DueDate).Select(o => o.Title));", "Chairs, Lamps, Benches"),
     ];
 
