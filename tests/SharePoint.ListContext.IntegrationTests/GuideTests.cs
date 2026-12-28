@@ -186,10 +186,11 @@ public sealed class GuideTests(CrossSites sites, ITestOutputHelper log) : IDispo
 
     /// <summary>
     /// The task that the guide to alternatives does twice: with PnP.Core alone, and as the README does it. It changes the orders that the other samples look for, so
-    /// it has Lists of its own, on the hub. Of the planned orders in them, twelve are for customers in Aarhus: two more than the task takes.
+    /// it has Lists of its own, on the hub. Of the planned orders in them, twelve are for customers in Aarhus: two more than the task takes. First, while nothing is
+    /// changed, the guide's example of leaving the library reads the ten that the query finds, into the same classes.
     /// </summary>
     [TenantFact]
-    public async Task Both_versions_in_the_guide_to_alternatives_start_the_same_ten_orders()
+    public async Task The_guide_to_alternatives_reads_the_same_ten_orders_without_the_library_and_both_its_versions_start_them()
     {
         const string prepare = """
             var begun = await context.Orders.Where(o => o.Stage == "In progress").ToListAsync();
@@ -207,6 +208,8 @@ public sealed class GuideTests(CrossSites sites, ITestOutputHelper log) : IDispo
             context.Orders.UpdateRange(started, o => o.Stage);
             await context.SaveChangesAsync();
             """;
+        var printFound = $"{GuideSamples.FirstQueryOfTheReadme}.ToListAsync();\nConsole.WriteLine(System.Text.Json.JsonSerializer.Serialize(orders));";
+        var printPlan = $"{GuideSamples.FirstQueryOfTheReadme}.ToQueryPlanAsync());".Replace("var orders = ", "Console.WriteLine(");
         await using (var tenant = new Tenant(output: null))
         {
             await ProvisionAsync(tenant, "sales-denmark", sites.Hub);
@@ -214,12 +217,21 @@ public sealed class GuideTests(CrossSites sites, ITestOutputHelper log) : IDispo
 
         var command = Guides.Commands(Guides.Readme).First().Replace("https://contoso.sharepoint.com/sites/sales-denmark", $"{sites.Hub}");
         var (files, _) = await ScaffoldAsync($"{command} --list Lists/Orders=Order --list Lists/Customers=Customer");
-        var samples = GuideSamples.Compile(Guides.Readme, files, [.. Guides.Samples(Guides.Alternatives, "csharp"), prepare, printAndPutBack]);
+        var samples = GuideSamples.Compile(Guides.Readme, files, [.. Guides.Samples(Guides.Alternatives, "csharp"), prepare, printPlan, printFound, printAndPutBack]);
         var contextType = samples.Assembly.Type("Contoso.Sales.SalesContext");
         await using var sales = new Tenant(log, services => ScaffoldTests.AddListContext(services, contextType, []));
         await using var scope = sales.Scope();
         var factory = (IListContextFactory<ListContext>)scope.ServiceProvider.GetRequiredService(typeof(IListContextFactory<>).MakeGenericType(contextType));
         await samples.RunAsync(prepare, factory);
+
+        var view = (await samples.RunAsync(printPlan, factory)).Split('\n').Select(line => line.Trim()).Single(line => line.StartsWith("<View ", StringComparison.Ordinal));
+        Assert.Contains(view, Guides.Text(Guides.Alternatives), StringComparison.Ordinal); // The columns of the real Lists give the CAML that the guide shows.
+        dynamic afterLeaving = Activator.CreateInstance(samples.Assembly.Type("Contoso.Sales.OrdersByCaml"), scope.ServiceProvider.GetRequiredService<IPnPContextFactory>())!;
+        var readWithoutTheLibrary = JsonSerializer.Serialize((object)await afterLeaving.PlannedInAarhusAsync(sites.Hub));
+        log.WriteLine(readWithoutTheLibrary);
+        Assert.Equal((await samples.RunAsync(printFound, factory)).TrimEnd('\n'), readWithoutTheLibrary);
+        Assert.Contains("\"Customer\":{\"Id\":1,", readWithoutTheLibrary);
+        Assert.Contains("\"DueDate\":\"2027-01-06T09:00:00Z\"", readWithoutTheLibrary);
 
         dynamic withPnPCore = Activator.CreateInstance(samples.Assembly.Type("Contoso.Sales.PlannedOrders"), scope.ServiceProvider.GetRequiredService<IPnPContextFactory>())!;
         await (Task)withPnPCore.StartAsync(sites.Hub);

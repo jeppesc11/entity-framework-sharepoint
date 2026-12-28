@@ -112,3 +112,90 @@ What differs:
 - **What it takes.** PnP.Core alone needs no classes and no tool, and sends any CAML that you write.
 
 Speed is no reason to choose: the query can be the same CAML, and goes through PnP.Core either way.
+
+## If you have code already
+
+Leave what works, whether it uses PnP.Core, Microsoft's CSOM or Camlex, and begin with one List. A new one is best. Put the context behind a class or an interface of your own, as
+[`OrderEditor`](saving.md#an-edit-form) is one. The rest of your code need not know of it.
+
+They run in one project. That has been tried with `Microsoft.SharePointOnline.CSOM` 16.1.27911.12000 and Camlex, `Camlex.Client.dll`, 5.4.3.
+
+Code that you move to this library does some things otherwise:
+
+- A `DateTime` that does not say whether it is UTC or local [is refused](querying.md#dates).
+- `Add(order)` sends an empty property as empty, so the List's default value is not used. [Name the columns](saving.md#which-columns-are-written) to get it for the others.
+- `Update(order)` empties the columns that you did not read or fill in. [Name the columns](saving.md#which-columns-are-written) to write.
+- An `Update` of an object that this context neither read nor added [is refused](saving.md#items-that-this-context-did-not-read), unless it has the item's version, or you
+  overwrite on purpose.
+
+## If you want to leave again
+
+- **You keep the classes.** They are plain, without attributes.
+- **You can take the queries along.** [`ToQueryPlanAsync`](querying.md#seeing-what-is-sent) prints the CAML, joins included, and PnP.Core sends it.
+- **You write the rest again**: reading the values into the classes, asking for the pages after the first, joining what SharePoint cannot, which the plan has as further steps, and
+  checking the version when you save.
+
+So keep the context behind classes of your own from the first day. Then there is one place to rewrite, and [tests need it too](testing.md#put-an-interface-in-between).
+
+This is the query above without the library, read into the same classes. Its CAML is what `ToQueryPlanAsync` prints if you call it in place of `ToListAsync`, with the
+values that the query filters on:
+
+```csharp
+using PnP.Core.Model.SharePoint;
+using PnP.Core.Services;
+
+namespace Contoso.Sales;
+
+public sealed class OrdersByCaml(IPnPContextFactory sites)
+{
+    private const string PlannedInAarhus = """
+        <View Scope="Recursive"><Query><Where><And><Eq><FieldRef Name="Stage" /><Value Type="Text">Planned</Value></Eq><Eq><FieldRef Name="Customer_City" /><Value Type="Lookup">Aarhus</Value></Eq></And></Where><OrderBy><FieldRef Name="Due_x0020_Date" /></OrderBy></Query><ViewFields><FieldRef Name="ID" /><FieldRef Name="owshiddenversion" /><FieldRef Name="Title" /><FieldRef Name="Due_x0020_Date" /><FieldRef Name="Stage" /><FieldRef Name="ProductNumber" /><FieldRef Name="Customer_owshiddenversion" /><FieldRef Name="Customer_Title" /><FieldRef Name="Customer_City" /><FieldRef Name="Customer" LookupId="TRUE" /></ViewFields><Joins><Join Type="LEFT" ListAlias="Customer"><Eq><FieldRef Name="Customer" RefType="Id" /><FieldRef List="Customer" Name="ID" /></Eq></Join></Joins><ProjectedFields><Field Name="Customer_owshiddenversion" Type="Lookup" List="Customer" ShowField="owshiddenversion" /><Field Name="Customer_Title" Type="Lookup" List="Customer" ShowField="Title" /><Field Name="Customer_City" Type="Lookup" List="Customer" ShowField="City" /></ProjectedFields><RowLimit Paged="TRUE">10</RowLimit></View>
+        """;
+
+    public async Task<List<Order>> PlannedInAarhusAsync(Uri site)
+    {
+        using var context = await sites.CreateAsync(site);
+        var list = await context.Web.Lists.GetByServerRelativeUrlAsync($"{site.AbsolutePath}/Lists/Orders", l => l.Id);
+
+        var orders = new List<Order>();
+        string? next = null;
+        do
+        {
+            var page = await list.LoadItemsByCamlQueryViaCsomAsync(new CamlQueryOptions
+            {
+                ViewXml = PlannedInAarhus,
+                AllowIncrementalResults = true, // The plan says so too.
+                DatesInUtc = true,
+                PagingInfo = next,
+            });
+            orders.AddRange(page.Items.Select(OrderOf));
+            next = page.PagingInfo;
+        }
+        while (next is not null && orders.Count < 10);
+
+        return orders.Take(10).ToList();
+    }
+
+    private static Order OrderOf(IListItem item)
+    {
+        var customer = item["Customer"] is IFieldLookupValue { LookupId: > 0 } found ? found : null; // An empty lookup can have the id -1.
+        return new Order
+        {
+            Id = item.Id,
+            Title = (string?)item["Title"],
+            DueDate = (DateTime?)item["Due_x0020_Date"],
+            Stage = (string?)item["Stage"],
+            ProductNumber = (string?)item["ProductNumber"],
+            CustomerId = customer?.LookupId,
+            Customer = customer is null ? null : new Customer
+            {
+                Id = customer.LookupId,
+                Title = Joined(item, "Customer_Title"),
+                City = Joined(item, "Customer_City"),
+            },
+        };
+    }
+
+    private static string? Joined(IListItem item, string column) => (item[column] as IFieldLookupValue)?.LookupValue;
+}
+```

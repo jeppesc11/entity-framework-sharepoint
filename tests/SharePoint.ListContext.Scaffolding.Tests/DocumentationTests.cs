@@ -633,6 +633,20 @@ public sealed partial class DocumentationTests : IDisposable
     public void The_guide_to_alternatives_has_the_first_example_of_the_README_as_it_stands() =>
         Assert.Contains(Guides.Samples(Guides.Readme, "csharp").First(), Guides.Samples(Guides.Alternatives, "csharp"));
 
+    /// <summary>The one who leaves the library takes it from there.</summary>
+    [Fact]
+    public async Task The_CAML_in_the_example_of_leaving_is_what_the_query_of_the_README_prints()
+    {
+        var printsPlan = $"{GuideSamples.FirstQueryOfTheReadme}.ToQueryPlanAsync());".Replace("var orders = ", "Console.WriteLine(");
+        var samples = GuideSamples.Compile(Guides.Scaffolding, (await ScaffoldAsync(Guides.Commands(Guides.Scaffolding).First())).Files, [printsPlan]);
+        await using var services = Services(samples.Assembly, out var factory, out _);
+
+        var plan = (await samples.RunAsync(printsPlan, factory)).Split('\n').Select(line => line.Trim()).ToList();
+
+        Assert.Contains(Assert.Single(plan, line => line.StartsWith("<View ", StringComparison.Ordinal)), Assert.Single(Guides.Samples(Guides.Alternatives, "csharp"), sample => sample.Contains("class OrdersByCaml", StringComparison.Ordinal)));
+        Assert.Contains("Incremental results: allowed", plan);
+    }
+
     [Fact]
     public void Every_link_to_a_file_or_a_heading_in_the_repository_leads_there()
     {
