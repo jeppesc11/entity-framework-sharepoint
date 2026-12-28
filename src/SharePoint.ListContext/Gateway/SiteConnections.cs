@@ -8,7 +8,8 @@ namespace SharePoint.Lists.Gateway;
 /// Sites a query never touches are never connected to.
 /// It sends each Site one request at a time, whatever runs concurrently on the List Context: a <c>PnPContext</c> is not
 /// thread-safe, and PnP.Core keeps the items a query read on its list, where another query on the List would clear or
-/// overwrite them. Requests to different Sites run in parallel.
+/// overwrite them. Requests to different Sites run in parallel. A caller that cancels is let go at once, but a request that is under way keeps its turn until it is
+/// answered.
 /// </summary>
 internal sealed class SiteConnections(ISharePointGateway gateway) : ISharePointGateway, IDisposable
 {
@@ -57,7 +58,8 @@ internal sealed class SiteConnections(ISharePointGateway gateway) : ISharePointG
             throw new WriteBatchNotSentException(error);
         }
 
-        // Cancelled while it waits, the batch never left, and the save sees its own cancellation.
+        // Cancelled while it waits for its turn, the batch never left, and the save sees its own cancellation. After that the save is not let go: nobody else
+        // would tell what came of its changes.
         return await InTurnAsync(site, () => gateway.SendWriteBatchAsync(site, requests, cancellationToken), cancellationToken).ConfigureAwait(false);
     }
 
@@ -84,8 +86,8 @@ internal sealed class SiteConnections(ISharePointGateway gateway) : ISharePointG
     }
 
     /// <summary>
-    /// Disposes a connection when its turn comes. The gateway hands on what it has opened to the next List Context, and one that was cancelled may leave a
-    /// request behind, such as one for a schema that others wait for.
+    /// Disposes a connection when its turn comes. The gateway hands on what it has opened to the next List Context, and a query that was cancelled may have left a
+    /// request behind.
     /// </summary>
     private Task<bool> ReleaseAsync(Uri site, IDisposable connection) =>
         InTurnAsync(
@@ -98,15 +100,15 @@ internal sealed class SiteConnections(ISharePointGateway gateway) : ISharePointG
             CancellationToken.None);
 
     /// <summary>
-    /// Sends a request over the connection to its Site, opened if need be, when its turn comes. A caller that has cancelled by the time it ends is told that, whatever has
-    /// come of it: an error would say that something is wrong, and an answer that nobody has cancelled.
+    /// Sends a request over the connection to its Site, opened if need be, when its turn comes. A caller that cancels does not wait for what comes of it, and is told that it has
+    /// cancelled, also if that comes at the same moment: an error would say that something is wrong, and an answer that nobody has cancelled.
     /// </summary>
     private async Task<T> RequestAsync<T>(Uri site, Func<Task<T>> request, CancellationToken cancellationToken)
     {
         await EnsureConnectedAsync(site, cancellationToken).ConfigureAwait(false);
         try
         {
-            var answer = await InTurnAsync(site, request, cancellationToken).ConfigureAwait(false);
+            var answer = await InTurnAsync(site, request, cancellationToken).Observed().WaitAsync(cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
             return answer;
         }

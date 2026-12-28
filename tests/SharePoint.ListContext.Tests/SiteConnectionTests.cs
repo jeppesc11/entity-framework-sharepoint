@@ -167,6 +167,26 @@ public sealed class SiteConnectionTests
         Assert.Equal(1, connection.DisposeCount);
     }
 
+    [Fact]
+    public async Task Disposing_the_List_Context_after_its_query_was_cancelled_disposes_the_connection_once_that_is_answered()
+    {
+        var gateway = await FakeWithKnownSchemas();
+        var answered = new TaskCompletionSource();
+        gateway.AnswersQueriesAfter = answered.Task;
+        var context = Portal.Context(gateway);
+        using var cancellation = new CancellationTokenSource();
+        var cancelled = context.Customers.ToListAsync(cancellation.Token);
+        await cancellation.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => cancelled.WaitAsync(TimeSpan.FromSeconds(10)));
+
+        await context.DisposeAsync();
+        var connection = Assert.Single(gateway.Connections, c => !c.Disposed);
+        answered.SetResult();
+
+        await connection.Disposal.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal(1, connection.DisposeCount);
+    }
+
     /// <summary>
     /// A fake whose Lists' schemas an earlier List Context has read, so that a query connects for its own request alone rather than
     /// to read a schema, which every query on the List waits for and none can cancel.

@@ -25,22 +25,39 @@ internal sealed record TimeLimit(int Seconds)
 
 /// <summary>
 /// A request of the library's own on its way through PnP.Core, with all its tries and the waits between them. The <see cref="GivingUpHandler"/> begins it, outside PnP.Core's
-/// retry handler. The <see cref="ThrottleGateHandler"/>, inside that, sees each try, and notes here what becomes of it.
+/// retry handler. The <see cref="ThrottleGateHandler"/> and the <see cref="WholeAnswerHandler"/>, inside that, see each try, and note here what becomes of it.
 /// </summary>
-internal sealed class SentRequest
+/// <remarks>
+/// When its caller goes, it is given up only while it waits: at the Throttle Gate, or in PnP.Core for its next try. A try that has left goes on until it is answered, or until a time
+/// limit ends it, which another handler may have too.
+/// </remarks>
+internal sealed class SentRequest : IDisposable
 {
     private static readonly AsyncLocal<SentRequest?> Latest = new();
 
     private readonly long _begun = Stopwatch.GetTimestamp();
+    private readonly CancellationToken _caller;
+    private readonly CancellationTokenSource _givenUp;
+    private CancellationTokenRegistration _whenCallerGoes;
     private bool _hadToWait;
     private bool _hasLeft;
+    private volatile bool _isOver;
 
-    private SentRequest()
+    private SentRequest(CancellationToken caller, CancellationToken limit)
     {
+        _caller = caller;
+        _givenUp = CancellationTokenSource.CreateLinkedTokenSource(limit);
+        _whenCallerGoes = caller.Register(_givenUp.Cancel);
     }
 
     /// <summary>The request of the library's own being sent in this async flow, if any.</summary>
-    public static SentRequest? Current => Latest.Value;
+    public static SentRequest? Current => Latest.Value is { _isOver: false } sent ? sent : null;
+
+    /// <summary>What it is sent with: cancelled when its time is up, and when its caller goes while it waits.</summary>
+    public CancellationToken GivenUp => _givenUp.Token;
+
+    /// <summary>Whether nobody wants the answer any more.</summary>
+    public bool CallerHasGone => _caller.IsCancellationRequested;
 
     /// <summary>How long ago it was begun.</summary>
     public TimeSpan Elapsed => Stopwatch.GetElapsedTime(_begun);
@@ -52,13 +69,41 @@ internal sealed class SentRequest
     public bool WasThrottled => _hadToWait || !_hasLeft;
 
     /// <summary>Marks the rest of the calling async flow as sending the request.</summary>
-    public static SentRequest Begin() => Latest.Value = new SentRequest();
+    /// <param name="caller">The token of the only one who wants the answer.</param>
+    /// <param name="limit">Cancelled when the time of the request is up.</param>
+    public static SentRequest Begin(CancellationToken caller, CancellationToken limit) => Latest.Value = new SentRequest(caller, limit);
 
     /// <summary>SharePoint has it wait, at the Throttle Gate or after a refusal.</summary>
     public void Waits() => _hadToWait = true;
 
-    /// <summary>A try leaves for SharePoint.</summary>
-    public void Leaves() => _hasLeft = true;
+    /// <summary>A try leaves for SharePoint. From now on it is left to be answered.</summary>
+    /// <exception cref="OperationCanceledException">The caller has gone before that, so it is not sent.</exception>
+    public void Leaves()
+    {
+        // In this order, so that a caller who goes in between does not cut it off when it has just been sent.
+        _whenCallerGoes.Dispose();
+        _caller.ThrowIfCancellationRequested();
+        _hasLeft = true;
+    }
+
+    /// <summary>A try comes back, whatever has come of it. If there is to be another, the request waits for that.</summary>
+    public void ComesBack()
+    {
+        _whenCallerGoes.Dispose();
+
+        // A handler of the application's may have given the request up by then, and left the try under way.
+        if (!_isOver)
+        {
+            _whenCallerGoes = _caller.Register(_givenUp.Cancel);
+        }
+    }
+
+    public void Dispose()
+    {
+        _isOver = true;
+        _whenCallerGoes.Dispose();
+        _givenUp.Dispose();
+    }
 }
 
 /// <summary>
@@ -79,15 +124,15 @@ internal sealed class GivingUpHandler(ThrottleGate gate, TimeLimit limit) : Dele
 {
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
-        if (!OwnRequestScope.IsActive || request.RequestUri is not { } address)
+        if (OwnRequestScope.Current is not { } own || request.RequestUri is not { } address)
         {
             return await base.SendAsync(request, cancellationToken).ConfigureAwait(false);
         }
 
-        var sent = SentRequest.Begin();
+        using var sent = SentRequest.Begin(own.Caller, limit: cancellationToken);
         try
         {
-            return await base.SendAsync(request, cancellationToken).ConfigureAwait(false);
+            return await base.SendAsync(request, sent.GivenUp).ConfigureAwait(false);
         }
         catch (Exception error) when (WhyGivenUp(sent, error, cancellationToken) is { } reason)
         {
@@ -113,11 +158,11 @@ internal sealed class GivingUpHandler(ThrottleGate gate, TimeLimit limit) : Dele
 
     /// <summary>
     /// Whether the request took too long. If it was cancelled from outside, that was PnP.Core's limit, once its time had passed. Before that it was the application: the library
-    /// gives PnP.Core no token, but a context factory of the application's own may. If it was not, another handler has a limit of its own.
+    /// gives PnP.Core no token, but a context factory of the application's own may. If it was not, its caller has gone, or another handler has a limit of its own.
     /// </summary>
     /// <remarks>A limit closes the connection, and .NET may say of it that it broke. <see cref="HttpClient"/> takes that for a cancellation too.</remarks>
     private bool IsOutOfTime(SentRequest sent, Exception error, CancellationToken cancellationToken) =>
         cancellationToken.IsCancellationRequested
             ? error is OperationCanceledException or HttpRequestException && limit.CanHaveEnded(sent.Elapsed)
-            : error is OperationCanceledException;
+            : error is OperationCanceledException && !sent.CallerHasGone;
 }

@@ -47,7 +47,7 @@ public sealed class TimeLimitTests
         AssertSaysOfNoCancellation(error);
     }
 
-    /// <summary>Whatever comes of the wait: the limit ends it, PnP.Core's last try is refused too, or SharePoint answers in the end, and has found nothing.</summary>
+    /// <summary>Whatever would come of the wait: the limit would end it, PnP.Core's last try would be refused too, or SharePoint would answer in the end, and find nothing.</summary>
     [Theory]
     [InlineData(1, 30, true)]
     [InlineData(100, 0, true)]

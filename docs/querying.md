@@ -8,7 +8,8 @@ A query is LINQ on one of the context's sets, such as `context.Orders`. The libr
 - Build it with `Where`, `OrderBy`, `OrderByDescending`, `ThenBy`, `ThenByDescending`, `Take`, `Select`, `Include` and `ThenInclude`. `Where` and `OrderBy` go before `Take` and
   `Select`, and a query has one `Select`.
 - Run it with `ToListAsync`, with `First`, `FirstOrDefault`, `Single`, `SingleOrDefault` and `Any` in their async forms, or with `AsAsyncEnumerable`, which reads a page
-  at a time, however large the List is. Each takes a `CancellationToken`, `AsAsyncEnumerable` with `.WithCancellation(token)`. Queries are asynchronous only.
+  at a time, however large the List is. Each takes a [`CancellationToken`](#cancelling-a-query), `AsAsyncEnumerable` with `.WithCancellation(token)`. Queries are asynchronous
+  only.
 - A `Select` can work anything out from the columns it reads, with your own methods too, since it runs in memory once they are there. A method that takes the whole order sees its
   `Customer` only if you `Include` it.
 
@@ -380,6 +381,18 @@ The client is called `SharePointRestClient`. Do not put any other handler on it 
 
 [Name your application](sign-in.md#more-settings) to be served first. [The Playground](../samples/SharePoint.ListContext.Playground/README.md#when-sharepoint-is-busy-slow-or-fails)
 lets you see it happen, with Dev Proxy.
+
+## Cancelling a query
+
+A query ends as soon as its `CancellationToken` is cancelled, with an `OperationCanceledException`, as in Entity Framework. It does not wait for SharePoint to answer, nor for
+the time that SharePoint asks to wait. So pass on the token of a web request, and it ends when its user leaves. To give a query a time limit of its own, pass the token of a
+`new CancellationTokenSource(TimeSpan.FromSeconds(5))`.
+
+- **A request that has been sent goes on.** A context sends a Site one request at a time, so its next query there waits until the cancelled one is answered. If it is not to wait,
+  give it a context of its own.
+- A request that still waits, because SharePoint [throttles your application](#when-sharepoint-is-busy), is not sent any more. Those that other contexts need too still are,
+  such as the ones that open a Site and find its Lists.
+- `EnsureUsersAsync` and `ValidateModelAsync` end in the same way. A save does not: it [waits for the batch that is under way](saving.md#in-a-web-api).
 
 ## Folders
 

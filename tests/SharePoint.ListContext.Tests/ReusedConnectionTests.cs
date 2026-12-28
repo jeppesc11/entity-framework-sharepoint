@@ -1,6 +1,7 @@
 using System.Net;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
+using PnP.Core;
 using PnP.Core.Model.SharePoint;
 using PnP.Core.Services;
 using SharePoint.Lists.Gateway;
@@ -76,6 +77,26 @@ public sealed class ReusedConnectionTests
         await second.Notes.ToListAsync();
 
         Assert.Equal([LoadsAList, Asks, Asks, Asks], sharePoint.Sent);
+    }
+
+    /// <summary>PnP.Core keeps the request that has failed. Sent again along with that of the next List Context, it had PnP.Core say that there is no such List.</summary>
+    [Fact]
+    public async Task A_connection_over_which_a_List_could_not_be_loaded_loads_it_for_the_next_List_Context()
+    {
+        await using var sharePoint = Serving(HttpSharePoint.ForListContexts());
+        await using var other = sharePoint.CreateListContext();
+        await other.Notes.ToListAsync();
+        sharePoint.Sent.Clear();
+        sharePoint.Refuses = _ => (HttpStatusCode.InternalServerError, null);
+        await using (var refused = sharePoint.CreateListContext())
+        {
+            await Assert.ThrowsAsync<SharePointRestServiceException>(() => refused.Notes.ToListAsync());
+        }
+
+        sharePoint.Refuses = _ => null;
+        await ReadAsync(sharePoint);
+
+        Assert.Equal([LoadsAList, LoadsAList, Asks], sharePoint.Sent);
     }
 
     /// <summary>PnP.Core's contexts are not thread-safe, so two that use the same one would get each other's answers.</summary>
