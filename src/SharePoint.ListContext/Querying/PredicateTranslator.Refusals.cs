@@ -180,6 +180,10 @@ internal sealed partial class PredicateTranslator
             _ when IsReckonedFromDate(value) =>
                 $"SharePoint compares a date as it is: work out the dates first, as in o.DueDate >= from && o.DueDate < to. For what no two dates tell, such as a month of any year, {InMemory}",
 
+            _ when IsOfAQuery(value) =>
+                "a query cannot run inside another: filter by the relationship, as in o.Customer!.City == \"Aarhus\", or run it first with ToListAsync, and write " +
+                "ids.Contains(...) with the ids that it finds",
+
             // (int)o.Total == 5 finds 5.5 too.
             _ when cast != value && ColumnOf(value) is not null =>
                 $"a cast to {PropertyTypes.CodeOf(PropertyTypes.WithoutNull(cast.Type))} may change which items match; ask of {Written(value)} itself",
@@ -221,6 +225,29 @@ internal sealed partial class PredicateTranslator
             _ => [],
         };
         return from.OfType<Expression>().Any(date => (IsDate(date.Type) && ColumnOf(date) is not null) || IsReckonedFromDate(date));
+    }
+
+    /// <summary>
+    /// Whether a value is what a query of its own finds, as <c>context.Customers.Any(c => c.Id == o.CustomerId)</c> is: one that starts from no collection of the item.
+    /// </summary>
+    private bool IsOfAQuery(Expression value)
+    {
+        for (var from = value; from is not null;)
+        {
+            if (typeof(IQueryable).IsAssignableFrom(from.Type) && !ReadsItem(from))
+            {
+                return true;
+            }
+
+            from = WithoutConversions(from) switch
+            {
+                MemberExpression member => member.Expression,
+                MethodCallExpression call => call.Object ?? call.Arguments.FirstOrDefault(),
+                _ => null,
+            };
+        }
+
+        return false;
     }
 
     private static bool IsDate(Type type)

@@ -185,6 +185,30 @@ public sealed class RefusalTests
         await AssertRefusedAsync(gateway, context.Shipments.Where(s => !noIds!.Any(id => s.OrdersIds!.Contains(id))), FindsAll);
     }
 
+    [Fact]
+    public async Task A_query_inside_a_filter_is_refused_with_what_to_write_instead()
+    {
+        const string Instead = "a query cannot run inside another: filter by the relationship, as in o.Customer!.City == \"Aarhus\", or run it first with ToListAsync, " +
+            "and write ids.Contains(...) with the ids that it finds";
+        var (gateway, context) = Sales();
+        await using var _ = context;
+
+        // On an IListQueryable, the compiler says so already.
+        IQueryable<int> inAarhus = context.Customers.Where(c => c.City == "Aarhus").Select(c => c.Id);
+        List<int> ids = [1];
+
+        await AssertRefusedAsync(gateway, context.Orders.Where(o => inAarhus.Contains(o.CustomerId!.Value)), Instead);
+        await AssertRefusedAsync(gateway, context.Orders.Where(o => !inAarhus.Contains(o.CustomerId!.Value)), Instead);
+        await AssertRefusedAsync(gateway, context.Orders.Where(o => context.Customers.Any(c => c.Id == o.CustomerId && c.City == "Aarhus")), Instead);
+        await AssertRefusedAsync(gateway, context.Orders.Where(o => context.Customers.First(c => c.Id == o.CustomerId).City == "Aarhus"), Instead);
+
+        // A collection of the item itself is no query of its own.
+        await AssertRefusedAsync(gateway, context.Shipments.Where(s => s.Orders!.AsQueryable().Any(o => o.Stage == "Planned")), "with Orders.Any()");
+
+        await context.Orders.Where(o => o.Customer!.City == "Aarhus").ToQueryPlanAsync();
+        await context.Orders.Where(o => ids.Contains(o.CustomerId!.Value)).ToQueryPlanAsync();
+    }
+
     /// <summary>Only the List tells that a column is a choice, which no Server Join filters on, so the Lists are read first, but no items.</summary>
     [Fact]
     public async Task A_choice_of_a_related_item_in_an_Or_is_refused_with_what_to_write_instead()
@@ -319,6 +343,7 @@ public sealed class RefusalTests
     private sealed class SalesContext(ListContextOptions options) : ListContext(options)
     {
         public ListSet<Order> Orders { get; set; } = null!;
+        public ListSet<Customer> Customers { get; set; } = null!;
         public ListSet<Shipment> Shipments { get; set; } = null!;
 
         protected override void OnModelCreating(ListModelBuilder model)
