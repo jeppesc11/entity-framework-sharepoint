@@ -11,7 +11,7 @@ namespace SharePoint.Lists.Execution;
 /// <typeparam name="TEntity">What the query gives: Entities, or what a <c>Select</c> makes of them.</typeparam>
 internal sealed class LoggedQuery<TEntity> : IAsyncEnumerator<TEntity>
 {
-    private readonly IAsyncEnumerator<TEntity> _entities;
+    private readonly QueryAttempts<TEntity> _entities;
     private readonly QueryLog _log;
     private readonly ListContext _context;
     private readonly EntityModel _root;
@@ -25,18 +25,25 @@ internal sealed class LoggedQuery<TEntity> : IAsyncEnumerator<TEntity>
 
     /// <param name="query">The query. It is planned and run once its first item is asked for.</param>
     /// <param name="context">The List Context to run it in.</param>
+    /// <param name="takeBack">Takes back the items given so far if the query starts over, for a caller that has shown them to nobody; <c>null</c> for one that cannot.</param>
     /// <param name="cancellationToken">Cancels the query.</param>
-    public LoggedQuery(LogicalQuery query, ListContext context, CancellationToken cancellationToken)
+    public LoggedQuery(LogicalQuery query, ListContext context, Action? takeBack, CancellationToken cancellationToken)
     {
-        _entities = QueryExecutor.StreamAsync<TEntity>(query, context, ran => Plan = ran, cancellationToken).GetAsyncEnumerator(cancellationToken);
+        _entities = new QueryAttempts<TEntity>(query, context, takeBack is null ? null : TakeBack, cancellationToken);
         _log = new QueryLog(context, query.Root);
         _context = context;
         _root = query.Root;
         _cancellationToken = cancellationToken;
+
+        void TakeBack()
+        {
+            _items = 0;
+            takeBack();
+        }
     }
 
     /// <summary>The query's plan as it ran; <c>null</c> until the query has ended, and if it could not be planned.</summary>
-    public QueryPlan? Plan { get; private set; }
+    public QueryPlan? Plan => _entities.Plan;
 
     public TEntity Current => _entities.Current;
 

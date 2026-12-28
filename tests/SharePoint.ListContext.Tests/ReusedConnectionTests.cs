@@ -17,11 +17,12 @@ namespace SharePoint.Lists.Tests;
 public sealed class ReusedConnectionTests
 {
     private const string LoadsAList = "_api/web/lists";
+    private const string FindsTheLists = "_api/$batch";
     private const string Asks = "_vti_bin/client.svc/ProcessQuery";
 
     internal static readonly Guid NotesId = new("11111111-1111-1111-1111-111111111111");
 
-    private static readonly Guid CommentsId = new("44444444-4444-4444-4444-444444444444");
+    internal static readonly Guid CommentsId = new("44444444-4444-4444-4444-444444444444");
 
     /// <summary>The List of comments, as SharePoint gives it to PnP.Core.</summary>
     internal static readonly string Comments = HttpSharePoint.ListOf(CommentsId, new("Title", FieldType.Text), new("CommentNote", FieldType.Lookup));
@@ -84,7 +85,7 @@ public sealed class ReusedConnectionTests
         Assert.Equal([LoadsAList, Asks, Asks, Asks], sharePoint.Sent);
     }
 
-    /// <summary>PnP.Core keeps the request that has failed. Sent again along with that of the next List Context, it had PnP.Core say that there is no such List.</summary>
+    /// <summary>PnP.Core keeps the request that has failed, as it does that by which the library then looks whether there is another List. Sent again along with that of the next List Context, it had PnP.Core say that there is no such List.</summary>
     [Fact]
     public async Task A_connection_over_which_a_List_could_not_be_loaded_loads_it_for_the_next_List_Context()
     {
@@ -101,7 +102,7 @@ public sealed class ReusedConnectionTests
         sharePoint.Refuses = _ => null;
         await ReadAsync(sharePoint);
 
-        Assert.Equal([LoadsAList, LoadsAList, Asks], sharePoint.Sent);
+        Assert.Equal([LoadsAList, FindsTheLists, LoadsAList, Asks], sharePoint.Sent);
     }
 
     /// <summary>The request for the List that failed would otherwise be sent again along with that for another, which then fails too.</summary>
@@ -169,7 +170,7 @@ public sealed class ReusedConnectionTests
 
         clock.Advance(ListContextOptions.DefaultSchemaLifetime);
         await context.Notes.ToListAsync();
-        Assert.Equal([LoadsAList, Asks], sharePoint.Sent);
+        Assert.Equal([FindsTheLists, LoadsAList, Asks], sharePoint.Sent);
         await context.DisposeAsync();
         sharePoint.Sent.Clear();
 

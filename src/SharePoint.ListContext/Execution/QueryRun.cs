@@ -19,15 +19,20 @@ namespace SharePoint.Lists.Execution;
 /// <param name="gateway">The gateway to SharePoint.</param>
 /// <param name="versions">The List Context's Item Versions, where the version of every Entity the run materializes is recorded.</param>
 /// <param name="unsendable">Leaves out the keys that no request can carry.</param>
+/// <param name="sentBefore">The number of item requests that an earlier attempt has sent, which count too.</param>
 /// <param name="cancellationToken">Cancels the run.</param>
 internal sealed class QueryRun(
-    QueryPlan plan, ListMetadataSource metadata, ISharePointGateway gateway, ItemVersions versions, UnsendableKeys unsendable, CancellationToken cancellationToken)
+    QueryPlan plan, ListMetadataSource metadata, ISharePointGateway gateway, ItemVersions versions, UnsendableKeys unsendable, int sentBefore,
+    CancellationToken cancellationToken)
 {
     private readonly QueryItems _items = new(versions);
-    private readonly Sent _sent = new();
+    private readonly Sent _sent = new(sentBefore);
 
     /// <summary>Where the navigations lead that it follows for the <c>Select</c> alone.</summary>
     public UnfilledNavigations Unfilled => _items.Unfilled;
+
+    /// <summary>The step that SharePoint has refused, other than for a threshold; <c>null</c> for none.</summary>
+    public QueryPlanStep? Refused => _sent.Refused;
 
     /// <summary>The plan as it has run so far: each keyed step with the chunks it sent, and the number of item requests sent.</summary>
     public QueryPlan Executed() => plan.Executed(_sent.Chunks, _sent.FetchedApart, _sent.Requests);

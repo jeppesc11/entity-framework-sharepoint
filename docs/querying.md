@@ -624,8 +624,9 @@ An activity is called `query` and the List, or `save` and your context, and has 
 
 ## When SharePoint is busy
 
-If SharePoint throttles your application, it answers 429 or 503, and says how long to wait. All requests of the application then wait that long, not only the one that got the
-answer, and are sent again. So a query that takes long need not hang: each wait is logged as a warning in the category `SharePoint.Lists.Throttling`, and [a trace](#in-a-trace) says how long each query waited.
+If SharePoint throttles your application, it answers 429 or 503, and says how long to wait. All requests of the application to that
+tenant then wait that long, not only the one that got the answer, and are sent again. So a query that takes long need not hang: each wait is logged as a warning in the category `SharePoint.Lists.Throttling`,
+and [a trace](#in-a-trace) says how long each query waited.
 
 **A request gets 100 seconds, for all its tries and the waits between them**, and is tried at most 10 times more. A query can take several requests. When one is given up, the error
 says why:
@@ -648,6 +649,10 @@ The client is called `SharePointRestClient`. Do not put any other handler on it 
 
 [Name your application](sign-in.md#more-settings) to be served first. [The Playground](../samples/SharePoint.ListContext.Playground/README.md#when-sharepoint-is-busy-slow-or-fails)
 lets you see it happen, with Dev Proxy.
+
+**An answer without the result is an error, not an empty List.** If a proxy or a gateway on the way empties SharePoint's answer, or sends a page of its own with the status 200, a query
+throws an `InvalidOperationException` that says that SharePoint's answer is missing, also when that happens to one page of many. So `AnyAsync` returns `false` only when SharePoint has
+answered that there is nothing. Nobody has seen SharePoint itself answer like this.
 
 ## What requests cost
 

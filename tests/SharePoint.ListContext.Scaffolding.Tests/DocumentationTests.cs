@@ -270,10 +270,10 @@ public sealed partial class DocumentationTests : IDisposable
             .Where(sample => sample.Contains("AddPnPCore(", StringComparison.Ordinal))
             .Select(RegistrationOfPnPCore)
             .ToList();
-        var samples = GuideSamples.Compile(Guides.Scaffolding, (await ScaffoldAsync(Guides.Commands(Guides.Scaffolding).First())).Files, registrations);
+        var samples = GuideSamples.Compile(Guides.Scaffolding, (await ScaffoldAsync(Guides.Commands(Guides.Scaffolding).First())).Files, [.. registrations, Guides.SignInByHost]);
         await using var sales = Services(samples.Assembly, out var factory, out _);
 
-        Assert.Equal(4, samples.Statements.Count);
+        Assert.Equal(5, samples.Statements.Count);
         foreach (var statements in samples.Statements)
         {
             var application = ApplicationWithCertificateFiles();
@@ -306,7 +306,7 @@ public sealed partial class DocumentationTests : IDisposable
         await using var sales = Services(samples.Assembly, out var factory, out _);
         var application = ApplicationWithCertificateFiles();
 
-        await samples.RunAsync(samples.StatementsWith("CreateFromPemFile"), factory, application);
+        await samples.RunAsync(samples.StatementsWith("DefaultAuthenticationProvider = new X509CertificateAuthenticationProvider(settings[\"ClientId\"], settings[\"TenantId\"], certificate)"), factory, application);
 
         using var host = application.Build();
         var signIn = Assert.IsType<X509CertificateAuthenticationProvider>(host.Services.GetRequiredService<IOptions<PnPCoreOptions>>().Value.DefaultAuthenticationProvider);
