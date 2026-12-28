@@ -11,7 +11,7 @@ namespace SharePoint.Lists.Tests;
 /// <summary>
 /// Reading a multi-value managed metadata column. PnP.Core loses the terms of the object SharePoint answers with,
 /// so the gateway hands PnP.Core the array inside it. The responses here are as a live tenant sent them, shortened. What
-/// PnP.Core makes of the array is verified by the integration suite, since it runs no query without a tenant.
+/// PnP.Core makes of the array is verified by the integration suite.
 /// </summary>
 public sealed class TermCollectionTests
 {

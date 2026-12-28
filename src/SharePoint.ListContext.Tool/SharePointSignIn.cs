@@ -28,18 +28,22 @@ internal static class SharePointSignIn
     });
 
     /// <summary>A scaffolder that signs in with this provider.</summary>
-    internal static Scaffolder ScaffolderWith(IAuthenticationProvider authentication)
+    /// <param name="authentication">The provider.</param>
+    /// <param name="register">What a test has in place of the connection to SharePoint.</param>
+    internal static Scaffolder ScaffolderWith(IAuthenticationProvider authentication, Action<IServiceCollection>? register = null)
     {
-        // Lives as long as the process, as the authentication does: the tool reads once and ends.
         var services = new ServiceCollection()
             .AddPnPCore(options =>
             {
                 options.DefaultAuthenticationProvider = authentication;
                 options.DisableTelemetry = true;
             })
-            .Services
-            .BuildServiceProvider();
-        return new Scaffolder(services.GetRequiredService<IPnPContextFactory>());
+            .Services;
+        services.AddHttpClient(nameof(SharePointRestClient)).AddHttpMessageHandler(() => new WholeAnswers());
+        register?.Invoke(services);
+
+        // Lives as long as the process, as the authentication does: the tool reads once and ends.
+        return new Scaffolder(services.BuildServiceProvider().GetRequiredService<IPnPContextFactory>());
     }
 
     /// <summary>The certificate with this thumbprint, from the user's personal store or the machine's.</summary>
