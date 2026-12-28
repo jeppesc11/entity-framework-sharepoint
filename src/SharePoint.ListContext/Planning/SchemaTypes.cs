@@ -36,8 +36,22 @@ internal static class SchemaTypes
             filter = filter.MapLeaves(leaf => IsOwnDay(leaf.Column) ? ByInstant(leaf, zone) : leaf);
         }
 
-        return filter.MapColumns(column => Typed(column, schema.FindColumn(column.ColumnName), entity, site));
+        return filter.MapLeaves(leaf => Typed(leaf.Column, schema.FindColumn(leaf.Column.ColumnName), entity, site) is var column && column.LookupId && !leaf.Column.LookupId
+            ? OnUserId(leaf, column)
+            : leaf with { Column = column });
     }
+
+    /// <summary>
+    /// A condition on a number as one on a user id. Nobody has the id 0, so that stands for a value that is no id (<see cref="PossibleValues"/>). What matches nothing cannot:
+    /// a condition on a related Entity then asks whether there is one.
+    /// </summary>
+    private static ColumnFilter OnUserId(ColumnFilter condition, FilterColumn column) =>
+        condition switch
+        {
+            ComparisonFilter { Operator: var op, Value: var value } => PossibleValues.Compared(op, column, value) as ComparisonFilter ?? new ComparisonFilter(op, column, 0),
+            InFilter { Values: var values } => new InFilter(column, PossibleValues.Among(column, values) is { Count: > 0 } ids ? ids : [0]),
+            _ => condition with { Column = column },
+        };
 
     /// <summary>
     /// The column a key property of a Logical Relationship maps to, with the type of its values: as a filter on the property

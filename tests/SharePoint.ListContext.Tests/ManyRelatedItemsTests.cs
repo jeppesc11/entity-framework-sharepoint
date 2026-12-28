@@ -25,6 +25,24 @@ public sealed class ManyRelatedItemsTests
         Assert.Equal(2, (await context.Orders.Where(condition).SingleAsync(o => o.Title == "O2")).Id);
     }
 
+    public static TheoryData<Expression<Func<SalesOrder, bool>>> OnTheTierOrTheIdAsAnotherNumber() =>
+    [
+        o => o.Account!.Tier == AccountTier.Gold || (decimal?)o.AccountId == 1.0m,
+        o => o.Account!.Tier == AccountTier.Gold || (double?)o.AccountId == 1.0,
+        o => o.Account!.Tier == AccountTier.Gold || (long?)o.AccountId == 1L,
+        o => o.Account!.Tier == AccountTier.Gold || new List<decimal> { 1m, 3.0m }.Contains(o.AccountId!.Value),
+        o => o.Account!.Tier == AccountTier.Gold || new List<double> { 1, 3.5 }.Any(id => id == o.AccountId),
+    ];
+
+    [Theory]
+    [MemberData(nameof(OnTheTierOrTheIdAsAnotherNumber))]
+    public async Task An_id_that_comes_as_another_number_is_the_id_that_the_library_finds(Expression<Func<SalesOrder, bool>> condition)
+    {
+        await using var context = With600Accounts(ordersOf: [1]);
+
+        Assert.Equal([1], (await context.Orders.Where(condition).ToListAsync()).Select(o => o.Id));
+    }
+
     /// <summary>A context of the accounts 1 to 600, each of them Gold, and of an order for each of some accounts, whether that is there or not.</summary>
     private static AccountsContext With600Accounts(params int?[] ordersOf)
     {

@@ -242,11 +242,8 @@ internal sealed partial class QueryPlanner
         {
             AndFilter and => [.. MetById(and.Left).Intersect(MetById(and.Right))],
             OrFilter or => [.. MetById(or.Left).Union(MetById(or.Right))],
-            ComparisonFilter { Operator: ComparisonOperator.Eq } one when one.Column == HeldId => [AsFound(one.Value)],
-            InFilter some when some.Column == HeldId => [.. some.Values.Select(AsFound)],
+            ComparisonFilter { Operator: ComparisonOperator.Eq } one when one.Column == HeldId => [one.Value],
+            InFilter some when some.Column == HeldId => [.. some.Values],
             _ => [],
         };
-
-    /// <summary>An id as a walk finds it, so that one that the filter names as a <c>long</c> is not asked for twice.</summary>
-    private static object AsFound(object id) => id is long and >= int.MinValue and <= int.MaxValue ? (int)(long)id : id;
 }

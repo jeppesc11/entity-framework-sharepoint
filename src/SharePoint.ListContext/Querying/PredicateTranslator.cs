@@ -357,6 +357,7 @@ internal sealed partial class PredicateTranslator
     /// <summary>The condition that a column holding several values holds one of those given or, negated, none of them.</summary>
     private static Filter Holds(FilterColumn column, IReadOnlyList<object> values, bool negate)
     {
+        values = PossibleValues.Among(column, values);
         if (values.Count == 0)
         {
             return negate ? Filter.Everything : Filter.Nothing;
@@ -480,8 +481,8 @@ internal sealed partial class PredicateTranslator
             throw Untranslatable(expression, $"column '{column.ColumnName}' {(column.HoldsSeveral ? "holds several values" : "can only be compared with null")}");
         }
 
-        var present = values.Where(v => v is not null).Select(v => ChoiceOrValue(column, v!, expression)).ToList();
-        var hasNull = present.Count < values.Count;
+        var present = PossibleValues.Among(column, values.Where(v => v is not null).Select(v => ChoiceOrValue(column, v!, expression)));
+        var hasNull = values.Contains(null);
 
         if (present.Count == 0)
         {
@@ -751,7 +752,7 @@ internal sealed partial class PredicateTranslator
                 "compare with == or !=, or use Contains on a local collection of the members you want");
         }
 
-        var comparison = new ComparisonFilter(op, column, ChoiceOrValue(column, value, expression));
+        var comparison = PossibleValues.Compared(op, column, ChoiceOrValue(column, value, expression));
         if (op is ComparisonOperator.Eq)
         {
             return value is false ? OrEmpty(comparison, column) : comparison;
@@ -760,7 +761,7 @@ internal sealed partial class PredicateTranslator
         // In C# 'x != v' and a negated '<', '>' etc. are true for null, but few CAML comparisons match an empty column.
         var leavesOutEmpty = op is ComparisonOperator.Neq ? !column.NeqFindsEmpty : negated;
         return column.CanBeEmpty && leavesOutEmpty
-            ? new OrFilter(comparison, new NullFilter(column, IsNull: true))
+            ? Filter.Either(comparison, new NullFilter(column, IsNull: true))
             : comparison;
     }
 
