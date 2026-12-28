@@ -146,6 +146,20 @@ public sealed class InvalidChangeTests
         Assert.Empty(gateway.WriteBatches);
     }
 
+    [Fact]
+    public async Task An_Add_is_not_told_to_name_a_required_column_that_no_property_maps()
+    {
+        var (gateway, context) = Fake();
+        await using var _1 = context;
+        gateway.ListAt("Lists/Orders").Column("Department", FieldType.Text, required: true);
+        context.Orders.Add(New(), o => o.Number);
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+
+        Assert.Contains("required column 'Department' is left empty, since Order maps no property to it", error.Message);
+        Assert.DoesNotContain("Name it", error.Message);
+    }
+
     private static void Replace(FakeSharePointGateway.FakeList list, ColumnSchema column) =>
         list.Columns[list.Columns.FindIndex(c => c.InternalName == column.InternalName)] = column;
 
