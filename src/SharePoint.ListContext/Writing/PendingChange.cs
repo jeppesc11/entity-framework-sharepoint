@@ -61,7 +61,12 @@ internal sealed class PendingChange(ChangeKind kind, object entity, EntityModel 
     public string Noun => $"{Kind.Noun()} of {Model.Name}{(Overwrites ? " with overwrite: true" : "")}{(IsRecursive ? " with recursive: true" : "")}";
 
     /// <summary>What happened to the change, as the developer is told.</summary>
-    public ChangeResult Result(Uri site, ChangeOutcome outcome, SharePointError? error = null) => new(Entity, Kind, Model.List.ToString(), site, outcome, error);
+    /// <param name="site">The Site its List is on.</param>
+    /// <param name="outcome">What happened.</param>
+    /// <param name="error">SharePoint's error, if it failed.</param>
+    /// <param name="itemId">The id of the item, if SharePoint gave it one: an Add has none before.</param>
+    public ChangeResult Result(Uri site, ChangeOutcome outcome, SharePointError? error = null, int? itemId = null) =>
+        new(Entity, Kind, Model.List.ToString(), site, outcome, error) { ItemId = itemId ?? ItemId };
 
     /// <summary>The error refusing the change before anything is sent, for what the application can correct.</summary>
     /// <param name="site">The Site its List is written on.</param>

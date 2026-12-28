@@ -143,5 +143,5 @@ internal static class CamlWhere
 
     /// <summary>The instant a value names. A <see cref="DateTimeKind.Unspecified"/> one names none, and was refused when the filter was translated.</summary>
     private static DateTime InstantOf(object value) =>
-        Instants.Of(value) ?? throw new InvalidOperationException($"'{value}' names no instant.");
+        Instants.Of(value) ?? throw new InvalidOperationException("A date that a filter compares with names no instant.");
 }

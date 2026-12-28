@@ -60,7 +60,7 @@ public sealed class SchemaChangeTests
 
         var error = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
 
-        Assert.Contains("'Bogus'", error.Message);
+        Assert.Contains("holds a value that is not among the choices of Choice column 'Stage'", error.Message);
         Assert.Empty(_gateway.WriteBatches);
         Assert.Equal(2, _gateway.SchemaRequests.Count());
     }
@@ -196,7 +196,7 @@ public sealed class SchemaChangeTests
         open.Items.Add(new Item { Title = "Old choice", Stage = "Active" });
 
         var error = await Assert.ThrowsAsync<InvalidChangeException>(() => open.SaveChangesAsync());
-        Assert.Contains("'Active'", error.Message);
+        Assert.Contains("holds a value that is not among the choices of Choice column 'Stage': Planned.", error.Message);
         Assert.Empty(_gateway.WriteBatches);
     }
 

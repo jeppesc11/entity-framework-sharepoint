@@ -712,10 +712,10 @@ internal sealed class PredicateTranslator
     /// </summary>
     private object ChoiceOrValue(FilterColumn column, object value, Expression expression)
     {
-        if (value is DateTime { Kind: DateTimeKind.Unspecified } date)
+        if (value is DateTime { Kind: DateTimeKind.Unspecified })
         {
             throw Untranslatable(expression,
-                $"the Kind of {date.ToString("s", CultureInfo.InvariantCulture)} is DateTimeKind.Unspecified, so it could be any of several instants and is " +
+                $"column '{column.ColumnName}' is compared with a date whose Kind is DateTimeKind.Unspecified, so it could be any of several instants and is " +
                 "never guessed at; give it Kind Utc or Local, e.g. with DateTime.SpecifyKind, or map a date-only column to a DateOnly");
         }
 
@@ -731,7 +731,7 @@ internal sealed class PredicateTranslator
             .FirstOrDefault(member => value.Equals(Convert.ChangeType(member, value.GetType(), CultureInfo.InvariantCulture)));
         return member is not null
             ? Enum.GetName(enumType, member)!
-            : throw Untranslatable(expression, $"'{value}' is not a member of enum {enumType.Name}, so it matches no choice of column '{column.ColumnName}'");
+            : throw Untranslatable(expression, $"column '{column.ColumnName}' is compared with a value that is not a member of enum {enumType.Name}, so it matches no choice");
     }
 
     private static ComparisonOperator Invert(ComparisonOperator op) =>

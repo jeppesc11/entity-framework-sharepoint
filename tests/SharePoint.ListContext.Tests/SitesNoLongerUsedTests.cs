@@ -77,7 +77,7 @@ public sealed class SitesNoLongerUsedTests
         open.Notes.Add(new Note { Title = "Draft" });
 
         var error = await Assert.ThrowsAsync<InvalidChangeException>(() => open.SaveChangesAsync());
-        Assert.Contains("'Draft', which is not among the choices", error.Message);
+        Assert.Contains("'Note.Title' holds a value that is not among the choices of Choice column 'Title': Idea.", error.Message);
     }
 
     private HttpSharePoint Serving() =>

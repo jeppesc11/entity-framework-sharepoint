@@ -424,7 +424,7 @@ A query on List Lists/Orders on Site https://contoso.sharepoint.com/sites/sales-
 - **The time is how long your code waited**, also for the Site to open, and [while SharePoint was busy](#when-sharepoint-is-busy). What your code does between two items of
   `AsAsyncEnumerable` is not in it.
 - The List and the Site are those that the query starts from, also if it fails on another.
-- No line has a value that you filter on. The message of an exception may quote one, so it is not there.
+- No line has a value that you filter on. The message of an exception of PnP.Core may quote one, so it is not there.
 - A query that [SharePoint cannot run](#what-a-query-can-do) logs nothing, since it never ran.
 
 To see only what failed or was costly, set the category to `Warning`. If your application reads much on purpose, as an export does, let a query take more requests before the log
