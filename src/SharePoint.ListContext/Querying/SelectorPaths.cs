@@ -38,6 +38,9 @@ internal sealed class SelectorPaths(EntityModel root, ParameterExpression parame
     /// <summary>The Entity that a path leads to.</summary>
     public EntityModel EntityAt(IReadOnlyList<Relationship> path) => path.Count == 0 ? root : path[^1].Referenced;
 
+    /// <summary>The Entity that an expression is one of, by the path to it or else by its class; <c>null</c> if it is none.</summary>
+    public EntityModel? EntityOf(Expression expression) => ToOne(expression) is { } path ? EntityAt(path) : _reachable.GetValueOrDefault(expression.Type);
+
     /// <summary>
     /// The path to the Entities that an expression yields, empty for the query's own; <c>null</c> for one that yields none, or none of which the
     /// path is known.

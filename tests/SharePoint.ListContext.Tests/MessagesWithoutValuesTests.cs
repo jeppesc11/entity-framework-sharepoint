@@ -165,6 +165,7 @@ public sealed class MessagesWithoutValuesTests
             await RefusalOfAsync(search.ByItself(context.Orders)),
             await RefusalOfAsync(search.InOrder(context.Orders)),
             await RefusalOfAsync(search.WithIncluded(context.Orders)),
+            await RefusalOfAsync(search.Followed(context.Orders)),
         ];
 
         Assert.Contains($"value({typeof(Search)}).Matches(o.Title)", messages[0]);
@@ -172,10 +173,11 @@ public sealed class MessagesWithoutValuesTests
         Assert.Contains("Convert(Large, ", messages[0]);
         Assert.Contains($"(o.Due == value({typeof(DateTime)}))", messages[1]);
         Assert.Contains($"(o.CustomerEmail == value({typeof(Search)}).Email)", messages[1]);
+        Assert.Contains($"'Order.Customer' of 'value({typeof(Search)}).Chosen(o)'", messages[4]);
         Assert.All(messages, message => Assert.DoesNotContain(Secret, message, StringComparison.OrdinalIgnoreCase));
         Assert.All(messages, message => Assert.DoesNotContain("1987", message, StringComparison.OrdinalIgnoreCase));
 
-        static async Task<string> RefusalOfAsync(IListQueryable<Order> query) =>
+        static async Task<string> RefusalOfAsync<T>(IListQueryable<T> query) =>
             (await Assert.ThrowsAsync<NotSupportedException>(() => query.ToListAsync())).ToString();
     }
 
@@ -210,9 +212,13 @@ public sealed class MessagesWithoutValuesTests
 
         public IListQueryable<Order> WithIncluded(IListQueryable<Order> orders) => orders.Include(o => CustomerOf(o));
 
+        public IListQueryable<string?> Followed(IListQueryable<Order> orders) => orders.Select(o => Chosen(o)!.Customer!.Title);
+
         public IListQueryable<int> Projected(IListQueryable<Order> orders) => orders.Select(o => Next(o.Customer!.Id, (int)Length()));
 
         private bool Matches(string? title) => title == Email;
+
+        private Order? Chosen(Order order) => order.CustomerEmail == Email ? order : null;
 
         private Customer? CustomerOf(Order order) => order.CustomerEmail == Email ? order.Customer : null;
 

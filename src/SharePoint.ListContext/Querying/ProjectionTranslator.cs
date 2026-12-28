@@ -249,7 +249,7 @@ internal static partial class ProjectionTranslator
             if (paths.FollowedFromUnknown(node) is { } relationship)
             {
                 throw new NotSupportedException(
-                    $"The projection reads '{relationship}' of '{from}'. The library cannot tell by which navigation that comes from the query, so it does not know what to " +
+                    $"The projection reads '{relationship}' of '{SelectorCode.Of(from)}'. The library cannot tell by which navigation that comes from the query, so it does not know what to " +
                     $"fetch. Read '{relationship.Navigation.Name}' where the navigation is named, as in Select(x => x.Items.Select(i => i.{relationship.Navigation.Name})), " +
                     "or Include it, and make the projection in memory once the query has run.");
             }

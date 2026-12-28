@@ -1,7 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Linq.Expressions;
 using System.Reflection;
-using System.Runtime.CompilerServices;
 using SharePoint.Lists.Modeling;
 
 namespace SharePoint.Lists.Querying;
@@ -413,60 +412,30 @@ internal static partial class ProjectionTranslator
                 value = converted.Operand;
             }
 
-            var (shown, type) = (CastsInCode.Of(value), PropertyTypes.CodeOf(PropertyTypes.WithoutNull(value.Type)));
+            var (shown, type) = (SelectorCode.Of(value), PropertyTypes.CodeOf(PropertyTypes.WithoutNull(value.Type)));
             var empty = (PropertyTypes.CanBeNull(node.Type) ? [node] : EmptyIn(node)).ToList();
-            var names = empty.Select(CastsInCode.Of).Distinct().ToList();
+            var names = empty.Select(SelectorCode.Of).Distinct().ToList();
             var isNull = string.Join(" || ", names.Select(name => $"{name} == null"));
             var instead = takenBy is null
                 ? $"Project it as a value that can be null, as in ({type}?){shown}, or check '{names[0]}' for null."
-                : $"'{InCode(takenBy)}' cannot take null for it. Say what to project then, as in {isNull} ? null : {NullableInCode(takenBy)}.";
+                : $"'{SelectorCode.Of(takenBy)}' cannot take null for it. Say what to project then, as in {isNull} ? null : {NullableInCode(takenBy)}.";
 
-            var items = ItemsNamedFor(empty[0]).ToList();
+            var from = ItemNamedFor(empty[0]);
+            Expression[] items = from == item ? [item] : [Visit(from), item];
+            EntityModel[] entities = from == item ? [paths.EntityAt([])] : [paths.EntityOf(from)!, paths.EntityAt([])];
             return Expression.Coalesce(rewritten, Expression.Throw(
                 Expression.Call(
                     ErrorMethod,
                     sites,
-                    Expression.Constant(items.Select(paths.ToOne).Select(path => paths.EntityAt(path!)).ToArray()),
+                    Expression.Constant(entities),
                     Expression.NewArrayInit(typeof(object), items),
                     Expression.Constant($"The projection reads '{shown}' of type {type}, but there is none for "),
                     Expression.Constant($", where {string.Join(" or ", names.Select(name => $"'{name}'"))} is null. {instead}")),
                 node.Type));
         }
 
-        /// <summary>A call as C# has it, where an expression does not say of which class a static method is.</summary>
-        private static string InCode(MethodCallExpression call) =>
-            call.Object is null && !call.Method.IsDefined(typeof(ExtensionAttribute)) ? $"{call.Method.DeclaringType?.Name}.{CastsInCode.Of(call)}" : CastsInCode.Of(call);
-
         private static string NullableInCode(MethodCallExpression call) =>
-            PropertyTypes.CanBeNull(call.Type) ? InCode(call) : $"({PropertyTypes.CodeOf(call.Type)}?){InCode(call)}";
-
-        /// <summary>Shows casts as C# has them. An expression shows one as <c>Convert(o.Count.Value, Decimal)</c>, which no developer wrote.</summary>
-        private sealed class CastsInCode : ExpressionVisitor
-        {
-            public static string Of(Expression node) => new CastsInCode().Text(node);
-
-            private string Text(Expression node) => ExpressionText.Of(Visit(node));
-
-            /// <summary>An expression shows a parameter by its name, which may be anything.</summary>
-            protected override Expression VisitUnary(UnaryExpression node)
-            {
-                if (node.NodeType is not (ExpressionType.Convert or ExpressionType.ConvertChecked))
-                {
-                    return base.VisitUnary(node);
-                }
-
-                var isNullable = Nullable.GetUnderlyingType(node.Type) is not null;
-                return Expression.Parameter(node.Type, $"({PropertyTypes.CodeOf(PropertyTypes.WithoutNull(node.Type))}{(isNullable ? "?" : "")}){Text(node.Operand)}");
-            }
-
-            protected override Expression VisitMember(MemberExpression node) => node.Update(Enclosed(node.Expression));
-
-            protected override Expression VisitMethodCall(MethodCallExpression node) => node.Update(Enclosed(node.Object), Visit(node.Arguments));
-
-            /// <summary>What a <c>.</c> comes after.</summary>
-            private Expression? Enclosed(Expression? node) =>
-                node is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked } ? Expression.Parameter(node.Type, $"({Text(node)})") : Visit(node);
-        }
+            PropertyTypes.CanBeNull(call.Type) ? SelectorCode.Of(call) : $"({PropertyTypes.CodeOf(call.Type)}?){SelectorCode.Of(call)}";
 
         /// <summary>What may be <c>null</c> where the value of an expression is missing.</summary>
         private IEnumerable<Expression> EmptyIn(Expression node)
@@ -483,11 +452,14 @@ internal static partial class ProjectionTranslator
             return parts.SelectMany(part => PropertyTypes.CanBeNull(part.Type) && part != item && IsOfQuery(part) ? [part] : EmptyIn(part));
         }
 
-        /// <summary>The items to name in the error for something that is empty, by the parameters they are: the one it is read of, if that is there, and else the query's own.</summary>
-        private IEnumerable<ParameterExpression> ItemsNamedFor(Expression empty)
+        /// <summary>
+        /// The item to name in the error for something that is empty, if it is there: the one that it is read of, which a lambda or a variable of a query expression has, or
+        /// else the query's own.
+        /// </summary>
+        private Expression ItemNamedFor(Expression empty)
         {
             Expression? from = empty;
-            while (from is not (null or ParameterExpression))
+            while (from is not (null or ParameterExpression) && !IsCarried(from))
             {
                 from = from switch
                 {
@@ -500,8 +472,13 @@ internal static partial class ProjectionTranslator
                 };
             }
 
-            return from is ParameterExpression one && one != item && paths.ToOne(one) is not null ? [one, item] : [item];
+            return from is null || from == item || !IsOfQuery(from) || paths.EntityOf(from) is null ? item : from;
         }
+
+        /// <summary>Whether an expression takes an Entity out of an object that a step before it has put it in, as one after a <c>let</c> does.</summary>
+        private bool IsCarried(Expression node) =>
+            node is MemberExpression { Expression: ParameterExpression or MemberExpression } member && paths.EntityOf(member) is not null && paths.EntityOf(member.Expression) is null
+            && (member.Expression is ParameterExpression || SelectorCode.IsVariableOfQuery(member));
 
         /// <summary>The error for a value that is missing, which names the first of the items that is there.</summary>
         private static InvalidOperationException Error(Func<EntityModel, Uri> sites, EntityModel[] entities, object?[] items, string before, string after)

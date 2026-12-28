@@ -92,7 +92,7 @@ public sealed class EmptyValueTests
     [Fact]
     public async Task A_yes_or_no_that_is_missing_still_fails_where_it_is_not_a_condition()
     {
-        AssertSays(await OrdersErrorAsync(o => !o.Done!.Value), 2, "(bool?)Not(o.Done.Value)");
+        AssertSays(await OrdersErrorAsync(o => !o.Done!.Value), 2, "(bool?)!o.Done.Value");
         await using var context = Context(Fake());
         await Assert.ThrowsAsync<InvalidOperationException>(() => context.Shipments.Select(s => s.Orders!.Select(o => o.Done!.Value).ToList()).ToListAsync());
         await Assert.ThrowsAsync<InvalidOperationException>(() => context.Shipments.Select(s => s.Orders!.OrderBy(o => o.Done!.Value).ToList()).ToListAsync());
@@ -135,6 +135,38 @@ public sealed class EmptyValueTests
             await OrdersErrorAsync(o => (decimal?)Math.Round((decimal)o.Count!.Value)),
             2,
             "'Math.Round((decimal)o.Count.Value)' cannot take null", "o.Count == null ? null : (decimal?)Math.Round((decimal)o.Count.Value)");
+    }
+
+    /// <summary>It is meant to be copied, and nobody can write what the compiler makes of a variable, a condition or a <c>let</c>.</summary>
+    [Fact]
+    public async Task The_error_shows_what_the_developer_wrote_and_not_what_the_compiler_made_of_it()
+    {
+        var factor = 2;
+        var form = new Row { Length = 2 };
+        AssertSays(await OrdersErrorAsync(o => o.Count!.Value * factor), 2, "(int?)(o.Count.Value * factor),");
+        AssertSays(await OrdersErrorAsync(o => o.Count!.Value * form.Length!.Value), 2, "(int?)(o.Count.Value * form.Length.Value),");
+        AssertSays(await OrdersErrorAsync(o => o.Id > 0 ? o.Count!.Value : 1), 2, "(int?)((o.Id > 0) ? o.Count.Value : 1),");
+        AssertSays(await OrdersErrorAsync(o => (o.Id > 1 && !(o.Id > 2)) || o.Id == 0 ? o.Count!.Value : 1), 2, "(int?)((((o.Id > 1) && !(o.Id > 2)) || (o.Id == 0)) ? o.Count.Value : 1),");
+        AssertSays(await OrdersErrorAsync(o => !o.Done!.Value), 2, "'!o.Done.Value' of type bool");
+        AssertSays(await OrdersErrorAsync(o => o.Stage!.Split(new[] { 't' }).Length), 2, "(int?)o.Stage.Split(new [] {'t'}).Length,");
+        AssertSays(await OrdersErrorAsync(o => Powers[o.Count!.Value]), 2, "(int?)EmptyValueTests.Powers[o.Count.Value],");
+        AssertSays(await OrdersErrorAsync(o => Math.Abs(Math.Max(o.Count!.Value, 1))), 2, "o.Count == null ? null : (int?)Math.Max(o.Count.Value, 1)");
+    }
+
+    /// <summary>After a <c>let</c>, the compiler carries the order on in an object of its own.</summary>
+    [Fact]
+    public async Task The_error_names_the_order_that_lacks_the_value_after_a_let_too()
+    {
+        AssertSays(
+            await ShipmentsErrorAsync(s => (from o in s.Orders let n = o.Title select new { n, Count = o.Count!.Value }).ToList()),
+            2,
+            "'o.Count.Value' of type int", "(int?)o.Count.Value,", "'o.Count' for null");
+        AssertSays(
+            await ShipmentsErrorAsync(s => (from o in s.Orders let n = o.Title let m = n + "m" where m != "" select o.DueDate!.Value.Year).ToList()),
+            2,
+            "'o.DueDate.Value.Year' of type int");
+        AssertSays(await ShipmentsErrorAsync(s => s.Orders!.Select(o => new { Order = o, o.Title }).Select(x => x.Order.Count!.Value).ToList()), 2, "'x.Order.Count.Value' of type int");
+        AssertSays(await ShipmentsErrorAsync(s => s.Orders!.Concat(s.Orders!).Select(o => o.Count!.Value).ToList()), 2, "'o.Count.Value' of type int");
     }
 
     /// <summary>C# makes two casts of <c>(long?)</c>, one to <c>long</c> before it, and writes them itself for a property of type <c>long?</c>.</summary>
@@ -370,6 +402,8 @@ public sealed class EmptyValueTests
 
     private static readonly int[] CountsArray = [3, 4];
 
+    private static readonly List<int> Powers = [1, 2, 4, 8, 16];
+
     private static readonly List<string?> Stages = ["Active", null];
 
     private static readonly string?[] StagesArray = ["Active", null];
@@ -412,6 +446,13 @@ public sealed class EmptyValueTests
         await using var context = Context(Fake());
 
         return await Assert.ThrowsAsync<InvalidOperationException>(() => context.Orders.Select(selector).ToListAsync());
+    }
+
+    private static async Task<InvalidOperationException> ShipmentsErrorAsync<T>(Expression<Func<Shipment, T>> selector)
+    {
+        await using var context = Context(Fake());
+
+        return await Assert.ThrowsAsync<InvalidOperationException>(() => context.Shipments.Select(selector).ToListAsync());
     }
 
     private static void AssertSays(InvalidOperationException error, int order, params string[] parts)
