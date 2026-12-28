@@ -45,6 +45,7 @@ jobs:
       - name: Test
         run: dotnet test --configuration Release --no-build
 
+      # Fails if something public is gone or was changed since the last release: see CONTRIBUTING.md.
       # NuGet shows the README, but knows nothing of the files it links to.
       - name: Pack
         run: |

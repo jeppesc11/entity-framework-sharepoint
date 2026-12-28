@@ -12,6 +12,25 @@ You need the .NET 10 SDK and the runtimes of .NET 8 and ASP.NET Core 8, but no S
 [The coding standards](docs/agents/coding-standards.md) say what a change has to pass. [Decisions](docs/adr) tell why the library is built this way, and
 [the glossary](GLOSSARY.md) what its words mean.
 
+## Changing the public API
+
+What is public in the last release stays as it is, since an assembly that was built against that release may run with the next one. `dotnet pack` compares
+`SharePoint.ListContext` and `SharePoint.ListContext.Scaffolding` with it, and fails if something is gone or was changed. So does the build of a pull request.
+
+One more parameter is a break, even with a default value: code that is built again compiles, but an assembly that was built before gets a `MissingMethodException`.
+Leave the method as it was, and put an overload beside it in which the new parameter has no default value, or calls become ambiguous.
+
+If a break is meant, write it down:
+
+```sh
+dotnet pack -p:ApiCompatGenerateSuppressionFile=true
+```
+
+- This writes it into `CompatibilitySuppressions.xml`, next to the project file, and the build passes. The file gets every break there is, so look through it. Commit it with your
+  change, so that whoever reviews that sees the break.
+- A break comes only in a new minor version: in 0.2.0 after 0.1.1, never in 0.1.2. The notes of that release name it.
+- Some breaks are not noticed: a default value that changes or goes away, and a value that may be `null` from now on. Say so in your pull request.
+
 ## Branches and releases
 
 Work goes on in `dev`: branch from it, and open your pull request against it. `main` is what has been released.
@@ -20,20 +39,28 @@ To release, merge `dev` into `main`, and make a release on GitHub with a new tag
 [A workflow](.github/workflows/release.yml) then builds and tests what the tag is on, and puts its packages on NuGet. A tag that is on `dev` already is released when it
 is merged, unless the merge squashes its commit.
 
+Once NuGet has the new version, and unless it is a prerelease, bring `dev` up to it:
+
+- In [`src/Directory.Build.props`](src/Directory.Build.props), `PackageValidationBaselineVersion` becomes the version that you released. It is the one to compare with.
+  `VersionPrefix`, next to it, becomes a higher one.
+- Delete each `CompatibilitySuppressions.xml`. What it names is no break any more, and the build fails as long as it is there.
+
 ## Using your own build
 
 This packs what you have changed, and installs it in a project next to the clone:
 
 ```sh
-dotnet pack --output packages -p:Version=0.1.1-mine
+dotnet pack --output packages -p:Version=99.0.0-mine
 cd ../Contoso.Sales
 dotnet new nugetconfig
 dotnet nuget add source ../entity-framework-sharepoint/packages --name listcontext --configfile nuget.config
-dotnet add package SharePoint.ListContext --version 0.1.1-mine
+dotnet add package SharePoint.ListContext --version 99.0.0-mine
 dotnet new tool-manifest
-dotnet tool install SharePoint.ListContext.Tool --version 0.1.1-mine
+dotnet tool install SharePoint.ListContext.Tool --version 99.0.0-mine
 ```
 
 - Leave out the lines that make what the project has already: a `nuget.config`, a tool manifest.
 - On Windows, an absolute path to the packages needs backslashes.
-- Give each build a version of its own: NuGet keeps a copy of each that it has installed, and would go on using the old one.
+- Give each build a version of its own, such as `99.0.0-mine.2`: NuGet keeps a copy of each that it has installed, and would go on using the old one. `dotnet pack` fails if
+  it is lower than the last release.
+- If you changed [something public](#changing-the-public-api), `dotnet pack` fails, but the packages are there.

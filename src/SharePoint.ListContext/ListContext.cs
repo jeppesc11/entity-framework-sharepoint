@@ -139,7 +139,7 @@ public abstract class ListContext : IDisposable, IAsyncDisposable
 
     /// <summary>
     /// Sends the Pending Changes registered with <see cref="ListSet{TEntity}.Add(TEntity)"/>,
-    /// <see cref="ListSet{TEntity}.Update(TEntity)"/> and <see cref="ListSet{TEntity}.Remove"/>. Changes are not tracked, unlike in Entity
+    /// <see cref="ListSet{TEntity}.Update(TEntity)"/> and <see cref="ListSet{TEntity}.Remove(TEntity, bool)"/>. Changes are not tracked, unlike in Entity
     /// Framework: an Entity that was changed is saved only if an Update is registered for it, and no error tells if that was forgotten.
     /// <para>
     /// They are sent as REST requests (ADR 0005): per Site, in batches of at most 100, in the order they were registered, the Sites in parallel. An added Entity gets
@@ -159,7 +159,7 @@ public abstract class ListContext : IDisposable, IAsyncDisposable
     /// </para>
     /// <para>
     /// A save makes one change for each item. Two Updates of one object are one, made where the first was registered, which
-    /// writes the columns of both. A <see cref="ListSet{TEntity}.Remove"/> takes back an Add of the object that is not saved yet.
+    /// writes the columns of both. A <see cref="ListSet{TEntity}.Remove(TEntity, bool)"/> takes back an Add of the object that is not saved yet.
     /// A change that a save did not save is still registered, so an Update after one that failed is one change with it too. Any
     /// other two changes for one item are refused.
     /// </para>
