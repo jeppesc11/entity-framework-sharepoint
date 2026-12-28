@@ -73,12 +73,13 @@ internal sealed partial class LoggedRequests(SimulatedSharePoint sharePoint) : I
             Assert.True(fetched.Contains(path) || items.All(met.Contains), $"'{line}' says nothing of {path}.");
         }
 
-        // Nothing is named that is not there: each is a property of what a path leads to.
+        // Nothing is named that is not there: each is a property of what a path leads to, whether the query includes that or joins it for the filter alone.
         Assert.All(joined.Concat(fetched), name =>
         {
             var (path, property) = name.LastIndexOf('.') is > 0 and var dot ? (name[..dot], name[(dot + 1)..]) : ("", name);
-            Assert.True(reached.ContainsKey(path), $"'{line}' names {name}, but the query does not go to {path}.");
-            Assert.NotNull((reached[path].By?.Referenced ?? root).ClrType.GetProperty(property));
+            Assert.True(reached.ContainsKey(path) || joined.Contains(path), $"'{line}' names {name}, but the query does not go to {path}.");
+            var entity = path.Split('.', StringSplitOptions.RemoveEmptyEntries).Aggregate(root, (from, navigation) => from.FindRelationship(navigation)!.Referenced);
+            Assert.NotNull(entity.ClrType.GetProperty(property));
         });
     }
 

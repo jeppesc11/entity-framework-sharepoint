@@ -29,6 +29,11 @@ public static class ListQueryableExtensions
     /// item is deleted or in the recycle bin. <c>r => r.Customer == null</c> goes by the item: it finds what <c>Include</c> gives no
     /// customer for.
     /// <para>
+    /// A condition follows one lookup after another, as in <c>r => r.Customer.Country.Title == "Denmark"</c>, to a line of text, or to a calculated column
+    /// that gives text and is compared as a whole. That is one request, and the column counts as empty where one of the lookups leads to no item. More than
+    /// one Relationship away, any other column is refused.
+    /// </para>
+    /// <para>
     /// A condition that says what a value is not, such as <c>r => r.Budget != 1000</c>, also finds the items where the column is empty, as <c>null</c> is
     /// not 1000 in C#. It does so too where the property cannot be <c>null</c>, as a <c>bool</c> in <c>r => !r.Approved</c>, since SharePoint may have
     /// nothing there all the same. To read such an item throws, and says to make the property nullable.
