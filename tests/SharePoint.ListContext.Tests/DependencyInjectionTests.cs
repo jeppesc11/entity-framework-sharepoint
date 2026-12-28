@@ -130,6 +130,44 @@ public sealed class DependencyInjectionTests
         Assert.Same(scope.ServiceProvider.GetRequiredService<RequestInfo>(), context.Request);
     }
 
+    /// <summary>A console application has no scope, and in Development .NET gives nothing from the root that belongs to one.</summary>
+    [Fact]
+    public async Task The_factory_is_a_singleton_that_the_root_service_provider_gives_unless_it_is_registered_with_another_lifetime()
+    {
+        var (gateway, _) = Projects.Fake();
+        var collection = new ServiceCollection();
+        collection.AddListContext<ProjectsContext>(options => options.BindSiteRole("CustomerSite", new Uri(Projects.CustomerSiteUrl)).UseGateway(gateway));
+        await using var services = collection.BuildServiceProvider(validateScopes: true);
+        await using var scope = services.CreateAsyncScope();
+
+        var factory = services.GetRequiredService<IListContextFactory<ProjectsContext>>();
+
+        await using var context = factory.Create();
+        Assert.Empty(await context.ProjectRequests.ToListAsync());
+        Assert.Same(factory, scope.ServiceProvider.GetRequiredService<IListContextFactory<ProjectsContext>>());
+    }
+
+    [Fact]
+    public async Task A_factory_registered_as_scoped_binds_Site_Roles_in_configuration_and_in_code_like_the_others()
+    {
+        var gateway = Portal.Fake(1);
+        var collection = new ServiceCollection();
+        collection.AddListContext<PortalContext>(
+            ServiceLifetime.Scoped,
+            Configuration(("Portal:SiteRoles:Hub", Portal.HubUrl)).GetSection("Portal"),
+            options => options.BindSiteRole("CustomerSite", new Uri(Portal.CustomerSiteUrl(1))).UseGateway(gateway));
+        await using var services = collection.BuildServiceProvider(validateScopes: true);
+        await using var scope = services.CreateAsyncScope();
+        await using var other = services.CreateAsyncScope();
+
+        var factory = scope.ServiceProvider.GetRequiredService<IListContextFactory<PortalContext>>();
+
+        await using var context = factory.Create();
+        Assert.Equal("Contoso", Assert.Single(await context.Customers.ToListAsync()).Title);
+        Assert.Equal(1, Assert.Single(await context.ProjectRequests.ToListAsync()).Id);
+        Assert.NotSame(factory, other.ServiceProvider.GetRequiredService<IListContextFactory<PortalContext>>());
+    }
+
     [Fact]
     public async Task A_factory_the_application_registers_in_place_of_the_librarys_also_creates_the_injected_List_Context()
     {

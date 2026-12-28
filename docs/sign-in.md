@@ -11,6 +11,8 @@ There are two ways to do it:
 | Kind of permission | Delegated | Application |
 | Who consents | You, or an administrator | An administrator |
 
+A web application can also sign in [as each of its users](#as-each-of-your-users).
+
 ## In the browser
 
 This [PnP PowerShell](https://pnp.github.io/powershell/) command makes an app registration for it. It has you sign in, asks for your consent, and prints
@@ -117,11 +119,51 @@ This is its `appsettings.json`, which holds no secret: the private key stays in 
 
 A client secret does not work: SharePoint refuses an app that signs in with one.
 
+## As each of your users
+
+A web application can read and save as whoever uses it. They then see only what they have access to, and what they save has their name.
+
+**One provider signs in all of them, so it has to ask for each request whose it is.** PnP.Core has one default provider for the whole application, and the library hands a connection
+on from one web request to the next, whoever that is from. Never make the default provider for one user: it would sign in everybody as them.
+
+This one is for a web API that gets a token of the user's with each call, and exchanges it for one to SharePoint:
+
+```csharp
+using System.Net.Http.Headers;
+using System.Security.Cryptography.X509Certificates;
+using Microsoft.AspNetCore.Http;
+using PnP.Core.Auth;
+using PnP.Core.Services.Builder.Configuration;
+
+var settings = builder.Configuration.GetSection("SignIn");
+builder.Services.AddHttpContextAccessor();
+builder.Services.AddPnPCore();
+builder.Services.AddOptions<PnPCoreOptions>().Configure<IHttpContextAccessor>((options, web) =>
+    options.DefaultAuthenticationProvider = new OnBehalfOfAuthenticationProvider(
+        settings["ClientId"], settings["TenantId"], StoreName.My, StoreLocation.CurrentUser, settings["CertificateThumbprint"],
+        userTokenProvider: () => AuthenticationHeaderValue.Parse(web.HttpContext!.Request.Headers.Authorization!).Parameter));
+builder.Services.AddListContext<SalesContext>();
+```
+
+- The last argument is called for every request to SharePoint, and gives the token of the web request that is being answered. Where there is none, as in a job at night, a query or a
+  save fails, and nothing is sent.
+- What this takes in Microsoft Entra ID is in [Microsoft's guide to the on-behalf-of flow](https://learn.microsoft.com/entra/identity-platform/v2-oauth2-on-behalf-of-flow).
+  For SharePoint, the app needs [a delegated permission](#which-permission).
+- **This sample has not been tried on a tenant.** That each query and save has the token of its own user is tested with a simulated SharePoint, also with many users at the same time.
+
+Your application can also register a provider for each web request: an `IPnPContextFactory`, or the `IOptions<PnPContextFactoryOptions>` that PnP.Core's own is made with, as a scoped
+service. No connection is then handed on to anybody else, which costs two more requests for each Site that a web request uses, and one for each List. If you inject
+`IListContextFactory<SalesContext>`, make it scoped as well, or it refuses to create a context:
+
+```csharp
+builder.Services.AddListContext<SalesContext>(factoryLifetime: ServiceLifetime.Scoped);
+```
+
 ## In other ways
 
-PnP.Core has more authentication providers, which your application can use in the same place. Among them are `OnBehalfOfAuthenticationProvider`, for a web API that
-acts for the user who calls it, and `ExternalAuthenticationProvider`, for a token that you get yourself. [PnP.Core's list of samples](https://github.com/pnp/pnpcore/tree/dev/samples)
-has an example of each, and you can [write a provider of your own](https://pnp.github.io/pnpcore/using-the-sdk/custom-authentication-provider.html).
+PnP.Core has more authentication providers, which your application can use in the same place. One is `ExternalAuthenticationProvider`, for a token that you get yourself.
+[PnP.Core's list of samples](https://github.com/pnp/pnpcore/tree/dev/samples) has an example of it, and you can
+[write a provider of your own](https://pnp.github.io/pnpcore/using-the-sdk/custom-authentication-provider.html).
 
 ## Two more settings
 
