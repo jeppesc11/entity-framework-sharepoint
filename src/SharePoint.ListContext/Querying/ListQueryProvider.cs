@@ -22,9 +22,9 @@ internal sealed class ListQueryProvider(ListContext context) : IQueryProvider
     public IQueryable<TElement> CreateQuery<TElement>(Expression expression) =>
         new ListQueryable<TElement>(this, expression);
 
-    public object Execute(Expression expression) => throw SynchronousExecutionNotSupported();
+    public object Execute(Expression expression) => throw OneValueNotSupported(expression);
 
-    public TResult Execute<TResult>(Expression expression) => throw SynchronousExecutionNotSupported();
+    public TResult Execute<TResult>(Expression expression) => throw OneValueNotSupported(expression);
 
     /// <summary>
     /// Translates and plans a query. Translation needs only the model, so an untranslatable query fails before any request;
@@ -72,6 +72,12 @@ internal sealed class ListQueryProvider(ListContext context) : IQueryProvider
 
     public static NotSupportedException SynchronousExecutionNotSupported() =>
         new("SharePoint lists are queried asynchronously only. End the query with an async operator such as ToListAsync().");
+
+    /// <summary>The refusal of a call that asks for one value at once, such as <c>Count</c>, which has no asynchronous form here, or <c>First</c>, which has.</summary>
+    private static NotSupportedException OneValueNotSupported(Expression expression) =>
+        expression is MethodCallExpression call && UnsupportedOperators.InsteadOf(call.Method.Name) is not null
+            ? QueryTranslator.Untranslatable(call)
+            : SynchronousExecutionNotSupported();
 
     private LogicalQuery Translate(Expression expression)
     {

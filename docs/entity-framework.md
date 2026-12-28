@@ -17,12 +17,21 @@ Most of it is as you know it. This is what is not:
 | Many-to-many, as `shipment.Orders` | [A lookup with several values](querying.md#lookups-with-several-values). From the other side: `context.Shipments.Where(s => s.OrdersIds!.Contains(order.Id))` |
 | `AsSplitQuery` | Nothing to choose: SharePoint joins what it can, the rest is fetched separately, and [the log says](querying.md#seeing-what-is-sent) which it was |
 | `OrderBy` on a related column | Order in memory, after `ToListAsync` |
-| `GroupBy`, `Count`, `Sum`, `Max` | Read the columns you need, and [do it in memory](querying.md#instead-of-the-linq-methods-join-groupby-count-and-skip) |
+| `GroupBy`, `Count`, `Sum`, `Max`, `Distinct` | The compiler stops you, and says what to write instead. Read the columns you need, and [do it in memory](querying.md#instead-of-the-linq-methods-join-groupby-count-and-skip) |
 | `Skip` | `Take`, and [a filter that goes on](querying.md#instead-of-the-linq-methods-join-groupby-count-and-skip) from the last item you have |
-| `ToList`, `First` | Only the asynchronous ones: `ToListAsync`, `FirstAsync`, `SingleAsync`, `AnyAsync`, `AsAsyncEnumerable` |
-| `IQueryable<Order>` as a parameter or return type | `IListQueryable<Order>` |
+| `ToList`, `First` | Only the asynchronous ones: `ToListAsync`, `ToArrayAsync`, `ToDictionaryAsync`, `FirstAsync`, `SingleAsync`, `AnyAsync`, `AsAsyncEnumerable` |
+| `IQueryable<Order>` as a parameter or return type | `IListQueryable<Order>`, or [Entity Framework's own methods run](#both-in-the-same-file) |
+| `Include("Customer")` | `Include(o => o.Customer)` |
+| `ExecuteDeleteAsync` | Read the items, and call `RemoveRange` and `SaveChangesAsync` |
 | A property that cannot be `null`, for a required column | [Every property but the id is nullable](scaffolding.md#what-you-get), as in `bool? Done`: a required column can be empty too |
 | `null` for an empty value in a `Select`, as in `o.Customer!.City!.ToUpper()` | [The same](querying.md#empty-values-in-a-select), and for a value that cannot be `null` the same exception. Only a static method such as `Math.Round` needs a check for `null` first |
 | Lazy loading | `Include`, or the columns you need in a `Select` |
 | `FromSql` | None. For CAML of your own, use [PnP.Core](files.md) next to the library |
 | Migrations | None: the library never creates or changes a List |
+
+## Both in the same file
+
+The sets and queries of this library and those of your `DbContext` can be used in one file, with `using Microsoft.EntityFrameworkCore` and `using SharePoint.Lists`. Only do not hold a
+query of this library as an `IQueryable<Order>`: on that, the compiler takes Entity Framework's methods. They then say that "The source 'IQueryable' doesn't implement
+'IAsyncEnumerable<Contoso.Sales.Order>'", or that "The provider for the source 'IQueryable' doesn't implement 'IAsyncQueryProvider'", and `Include("Customer")` does nothing without a word.
+Call `AsListQueryable()` first. [More on this](querying.md#with-entity-framework-core-in-the-same-file).

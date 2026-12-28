@@ -4,8 +4,9 @@ namespace SharePoint.Lists;
 /// A query over a <see cref="ListSet{TEntity}"/>: what the operators SharePoint can carry out return, and what the ones that
 /// run a query (<see cref="ListQueryableExtensions.ToListAsync{TEntity}"/> and the like) are called on. It has a type of its
 /// own so they never clash with those of PnP.Core or another library, which are called on any <see cref="IQueryable{T}"/>, in
-/// a file that uses both. After an operator SharePoint has no equivalent of, such as <c>Skip</c>, a query is a plain
-/// <see cref="IQueryable{T}"/> again, which the library's operators do not take.
+/// a file that uses both. The common operators that SharePoint has no equivalent of, such as <c>Skip</c>, do not compile, and the error
+/// says what to do instead. After any other, such as <c>SkipWhile</c>, a query is a plain <see cref="IQueryable{T}"/> again, which the
+/// library's operators do not take.
 /// </summary>
 /// <typeparam name="TEntity">What the query returns: an Entity, or what a <c>Select</c> makes of it.</typeparam>
 public interface IListQueryable<out TEntity> : IQueryable<TEntity>

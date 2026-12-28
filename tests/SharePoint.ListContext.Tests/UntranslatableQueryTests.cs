@@ -7,20 +7,20 @@ public sealed class UntranslatableQueryTests
 {
     [Fact]
     public Task Skip_throws_a_translation_error() =>
-        AssertUntranslatable(c => c.ProjectRequests.Where(r => r.Budget > 1000).Skip(10), "Skip");
+        AssertUntranslatable(c => c.ProjectRequests.Where(r => r.Budget > 1000).AsQueryable().Skip(10), "Skip");
 
     [Fact]
     public Task Skip_before_Where_throws_a_translation_error() =>
-        AssertUntranslatable(c => c.ProjectRequests.Skip(10).Where(r => r.Budget > 1000), "Skip");
+        AssertUntranslatable(c => c.ProjectRequests.AsQueryable().Skip(10).Where(r => r.Budget > 1000), "Skip");
 
     [Fact]
     public Task GroupBy_throws_a_translation_error() =>
-        AssertUntranslatable(c => c.ProjectRequests.Where(r => r.Approved).GroupBy(r => r.Budget), "GroupBy");
+        AssertUntranslatable(c => c.ProjectRequests.Where(r => r.Approved).AsQueryable().GroupBy(r => r.Budget), "GroupBy");
 
     [Fact]
     public Task Join_throws_a_translation_error() =>
         AssertUntranslatable(
-            c => c.ProjectRequests.Join(c.ProjectRequests, a => a.Id, b => b.Budget, (a, _) => a).Where(r => r.Approved),
+            c => c.ProjectRequests.AsQueryable().Join(c.ProjectRequests, a => a.Id, b => b.Budget, (a, _) => a).Where(r => r.Approved),
             "Join");
 
     [Fact]
