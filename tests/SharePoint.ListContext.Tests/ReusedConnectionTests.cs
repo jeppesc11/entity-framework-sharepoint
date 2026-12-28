@@ -195,7 +195,7 @@ public sealed class ReusedConnectionTests
         sharePoint.Sent.Clear();
         var schema = await gateway.LoadSchemaAsync(HttpSharePoint.Site, found[0], again: false, CancellationToken.None);
 
-        Assert.Equal(["Title", "Amount", "Added"], schema.Columns.Select(column => column.InternalName));
+        Assert.Equal(["Title", "Amount", "Added"], schema!.Columns.Select(column => column.InternalName));
         Assert.Empty(sharePoint.Sent);
     }
 

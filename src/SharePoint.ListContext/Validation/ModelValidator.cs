@@ -32,15 +32,16 @@ internal static class ModelValidator
 
             foreach (var group in entities.GroupBy(e => e.List))
             {
-                var list = found.FirstOrDefault(l => l.Identity == group.Key);
-                if (list is null)
+                var schema = found.FirstOrDefault(l => l.Identity == group.Key) is { } list
+                    ? await gateway.LoadSchemaAsync(site, list, again: true, cancellationToken).ConfigureAwait(false)
+                    : null;
+                if (schema is null)
                 {
                     deviations.AddRange(group.Select(entity =>
                         $"List {entity.List} (Entity '{entity.Name}') does not exist on Site {site}."));
                     continue;
                 }
 
-                var schema = await gateway.LoadSchemaAsync(site, list, again: true, cancellationToken).ConfigureAwait(false);
                 foreach (var entity in group)
                 {
                     deviations.AddRange(DeviationsOf(entity, schema, site));

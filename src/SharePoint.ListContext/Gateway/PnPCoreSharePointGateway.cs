@@ -89,7 +89,7 @@ internal sealed class PnPCoreSharePointGateway(Func<IPnPContextFactory> contextF
         return resolved.Select(r => r.Resolved).ToList();
     }
 
-    public async Task<ListSchema> LoadSchemaAsync(Uri site, ResolvedList list, bool again, CancellationToken cancellationToken)
+    public async Task<ListSchema?> LoadSchemaAsync(Uri site, ResolvedList list, bool again, CancellationToken cancellationToken)
     {
         using var own = OwnRequestScope.Begin(cancellationToken);
         var connection = Connected(site);
@@ -99,7 +99,7 @@ internal sealed class PnPCoreSharePointGateway(Func<IPnPContextFactory> contextF
             await connection.ForgetAsync(list.Id).ConfigureAwait(false);
         }
 
-        return SchemaOf(await connection.Site.GetListAsync(list.Id, cancellationToken).ConfigureAwait(false));
+        return await connection.Site.FindListAsync(list.Id, cancellationToken).ConfigureAwait(false) is { } found ? SchemaOf(found) : null;
     }
 
     private static ListSchema SchemaOf(IList list) =>
@@ -150,7 +150,8 @@ internal sealed class PnPCoreSharePointGateway(Func<IPnPContextFactory> contextF
     {
         using var own = OwnRequestScope.Begin(cancellationToken);
         var open = Connected(request.Site).Site;
-        var list = await open.GetListAsync(request.ListId, cancellationToken).ConfigureAwait(false);
+        var list = await open.FindListAsync(request.ListId, cancellationToken).ConfigureAwait(false)
+            ?? throw new InvalidOperationException($"List {request.ListId} does not exist on Site {request.Site}.");
         cancellationToken.ThrowIfCancellationRequested();
 
         // PnP.Core merges every page into the list's Items and never removes values from an item, so each page starts

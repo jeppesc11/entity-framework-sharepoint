@@ -46,7 +46,8 @@ internal interface ISharePointGateway
     /// before its schema changed, for this List Context or for one before it.
     /// </param>
     /// <param name="cancellationToken">Cancels the load before it is sent.</param>
-    Task<ListSchema> LoadSchemaAsync(Uri site, ResolvedList list, bool again, CancellationToken cancellationToken);
+    /// <returns>The schema; <c>null</c> if the Site no longer has a List with that id.</returns>
+    Task<ListSchema?> LoadSchemaAsync(Uri site, ResolvedList list, bool again, CancellationToken cancellationToken);
 
     /// <summary>
     /// The ids of users on a Site, in the order of their names, adding those the Site does not know yet; <c>null</c> for one

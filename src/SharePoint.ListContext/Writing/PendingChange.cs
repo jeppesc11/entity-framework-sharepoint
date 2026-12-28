@@ -57,6 +57,9 @@ internal sealed class PendingChange(ChangeKind kind, object entity, EntityModel 
     /// <summary>What the change is, in a message about two of them: e.g. <c>Recycle of Note</c>, or <c>Update of Note with overwrite: true</c>.</summary>
     public string Noun => $"{Kind.Noun()} of {Model.Name}{(Overwrites ? " with overwrite: true" : "")}{(IsRecursive ? " with recursive: true" : "")}";
 
+    /// <summary>What happened to the change, as the developer is told.</summary>
+    public ChangeResult Result(Uri site, ChangeOutcome outcome, SharePointError? error = null) => new(Entity, Kind, Model.List.ToString(), site, outcome, error);
+
     /// <summary>The error refusing the change before anything is sent.</summary>
     public InvalidOperationException Refused(Uri site, string reason) => Refused(Refusal(site, reason));
 

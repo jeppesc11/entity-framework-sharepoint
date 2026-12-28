@@ -146,7 +146,7 @@ internal sealed class FakeSharePointGateway : ISharePointGateway
     /// <summary>When set, a schema is loaded only once this has completed, and is not if this fails.</summary>
     public Task? LoadsSchemaAfter { get; set; }
 
-    public async Task<ListSchema> LoadSchemaAsync(Uri site, ResolvedList list, bool again, CancellationToken cancellationToken)
+    public async Task<ListSchema?> LoadSchemaAsync(Uri site, ResolvedList list, bool again, CancellationToken cancellationToken)
     {
         await (LoadsSchemaAfter ?? Task.CompletedTask);
         return await Serve(site, () => LoadSchema(site, list, again));

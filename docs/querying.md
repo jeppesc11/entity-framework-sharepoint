@@ -402,7 +402,7 @@ says why:
 - **SharePoint throttles your application**: a query throws a `ThrottledException`. Its `RetryAfter` is how long SharePoint still asks to wait, or `null` if it did not say. A save
   throws a `SaveChangesException` that has it as its `InnerException`, and the next save sends what was not saved.
 - **SharePoint is slow to answer**, or the connection has gone silent, as when a firewall drops it: a query throws a `TimeoutException`, and the next one asks again. A save has
-  [an Unknown Outcome](saving.md#when-no-answer-arrives).
+  [an Unknown Outcome](saving.md#when-no-answer-arrives), or has sent nothing if it was still opening the Site.
 
 Neither is an `OperationCanceledException`. That one says that your application has cancelled, so code that ignores it misses neither. PnP.Core's `options.HttpRequests.Timeout`, in
 `AddPnPCore`, sets the limit: [a job can wait longer](sign-in.md#more-settings).

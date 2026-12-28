@@ -6,7 +6,7 @@ namespace SharePoint.Lists;
 /// Not every Pending Change of a <see cref="ListContext.SaveChangesAsync"/> succeeded. SharePoint has no transactions, so
 /// nothing was rolled back: <see cref="Changes"/> says for every change of the save what happened to it. Those that
 /// succeeded left the queue; the others are still pending, so fixing the cause and saving again sends only them, except
-/// those with an <see cref="ChangeOutcome.Unknown"/> outcome, which must be resolved first. When a batch never left, no answer
+/// those with an <see cref="ChangeOutcome.Unknown"/> outcome, which must be resolved first. When a Site could not be opened, a batch never left, no answer
 /// tells whether SharePoint carried out a change, or a response could not be applied to its Entity, <see cref="Exception.InnerException"/> is the
 /// reason. If SharePoint throttled the application for too long, that is a <see cref="ThrottledException"/>.
 /// </summary>
