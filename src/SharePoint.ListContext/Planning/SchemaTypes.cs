@@ -1,5 +1,6 @@
 using PnP.Core.Model.SharePoint;
 using SharePoint.Lists.Gateway;
+using SharePoint.Lists.Metadata;
 using SharePoint.Lists.Modeling;
 using SharePoint.Lists.Querying;
 
@@ -8,7 +9,7 @@ namespace SharePoint.Lists.Planning;
 /// <summary>
 /// Types the values a filter compares by the schema of the List it runs on, where the type of a property does not tell: an enum
 /// may map to a Choice or a Text column, an <c>int</c> hold a number or a user id, an <c>IFieldLookupValue</c> be a lookup's or a
-/// person's, and a day is some instants in the Site's time zone. SharePoint finds nothing for a value typed wrongly, without an error.
+/// person's, a text be what a formula gives, and a day is some instants in the Site's time zone. SharePoint finds nothing for a value typed wrongly, without an error.
 /// The schema is loaded only for these.
 /// </summary>
 internal static class SchemaTypes
@@ -18,17 +19,36 @@ internal static class SchemaTypes
     /// <c>Choice</c>, but of a Text or Note column as <c>Text</c>; a column of numbers is refused. An <c>int</c> property's of
     /// a Person column is a user id, compared by id (<c>LookupId="TRUE"</c>) as a lookup id is, of any other column a number.
     /// Whether a lookup read as a value is empty is asked by id too, unless it is one that holds none
-    /// (<see cref="ColumnSchema.IsDependentLookup"/>). A condition on a <see cref="DateOnly"/> property becomes one on the instants its days
+    /// (<see cref="ColumnSchema.IsDependentLookup"/>). A text of a calculated column is what its formula gives (<see cref="ValueKind.Calculated"/>).
+    /// A condition on a <see cref="DateOnly"/> property becomes one on the instants its days
     /// begin and end at. A column of a related Entity is left as it is: a Server Join projects it, or a Reverse Walk types it on its own List.
     /// </summary>
-    public static async Task<Filter> TypeAsync(Filter filter, EntityModel entity, ListContext context, CancellationToken cancellationToken)
+    /// <param name="filter">The filter.</param>
+    /// <param name="entity">The Entity.</param>
+    /// <param name="context">The List Context that the query runs in.</param>
+    /// <param name="isToRun">
+    /// Whether the query is about to run, which takes the schema anyway. Whoever only asks for the plan of a filter on text may do so without a connection, and gets it as for a line of text.
+    /// </param>
+    /// <param name="cancellationToken">Cancels loading the schema.</param>
+    public static async Task<Filter> TypeAsync(Filter filter, EntityModel entity, ListContext context, bool isToRun, CancellationToken cancellationToken)
     {
-        if (!filter.Columns.Any(c => IsOwnChoice(c) || IsOwnInt(c) || IsOwnDay(c) || IsOwnValue(c)))
+        var takesSchema = filter.Columns.Any(c => IsOwnChoice(c) || IsOwnInt(c) || IsOwnDay(c) || IsOwnValue(c));
+        if (!takesSchema && !filter.Columns.Any(IsOwnText))
         {
             return filter;
         }
 
-        var (site, _, schema) = await context.Metadata.GetAsync(entity, cancellationToken).ConfigureAwait(false);
+        ListMetadata list;
+        try
+        {
+            list = await context.Metadata.GetAsync(entity, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception) when (!takesSchema && !isToRun && !cancellationToken.IsCancellationRequested)
+        {
+            return filter;
+        }
+
+        var (site, _, schema) = list;
         if (filter.Columns.Any(IsOwnDay))
         {
             entity.CheckDays(schema, site);
@@ -58,7 +78,7 @@ internal static class SchemaTypes
     /// compares it, so an <c>int</c> on a Person column by user id: compared as a number, SharePoint finds nothing, without an
     /// error (verified on a tenant).
     /// </summary>
-    public static async Task<FilterColumn> KeyColumnAsync(EntityModel entity, KeyProperty key, ListContext context, CancellationToken cancellationToken)
+    public static async Task<FilterColumn> KeyColumnAsync(EntityModel entity, KeyProperty key, ListContext context, bool isToRun, CancellationToken cancellationToken)
     {
         if (key.ColumnName == EntityModel.KeyColumnName)
         {
@@ -70,7 +90,12 @@ internal static class SchemaTypes
         {
             MayBeUserId = PropertyTypes.IsId(keyType),
         };
-        var typed = await TypeAsync(new NullFilter(column, IsNull: false), entity, context, cancellationToken).ConfigureAwait(false);
+        if (keyType == typeof(string) && !isToRun)
+        {
+            return column; // The plan shows no key, and so not how it is asked for.
+        }
+
+        var typed = await TypeAsync(new NullFilter(column, IsNull: false), entity, context, isToRun, cancellationToken).ConfigureAwait(false);
         return typed.Columns.Single();
     }
 
@@ -82,6 +107,8 @@ internal static class SchemaTypes
 
     private static bool IsOwnValue(FilterColumn column) => column is { MayBeLookup: true, Via: null };
 
+    private static bool IsOwnText(FilterColumn column) => column is { Kind: ValueKind.Text, HoldsSeveral: false, Via: null };
+
     private static FilterColumn Typed(FilterColumn column, ColumnSchema? found, EntityModel entity, Uri site) =>
         found?.Type switch
         {
@@ -92,6 +119,7 @@ internal static class SchemaTypes
                     $"maps to {found.Type} column '{column.ColumnName}' of List {entity.List} on Site {site}, but an enum holds " +
                     "a choice by its name. Map the column to a number."),
             FieldType.Text or FieldType.Note when IsOwnChoice(column) => column with { Kind = ValueKind.Text },
+            FieldType.Calculated when IsOwnText(column) => column with { Kind = ValueKind.Calculated },
             FieldType.User when IsOwnInt(column) => column with { Kind = ValueKind.Lookup, LookupId = true },
             FieldType.Lookup when IsOwnValue(column) && !found.IsDependentLookup => column with { LookupId = true },
             _ => column,

@@ -91,13 +91,7 @@ internal static partial class EntityFile
     /// the condition is part of the join. <c>null</c> where it always is.
     /// </summary>
     private static string? FilteredThroughLookup(ColumnSchema column) =>
-        column switch
-        {
-            { Type: "Text" } => null,
-            { Type: "Calculated", ResultType: "Text" } =>
-                "through a lookup, filtering on a part of this, with <c>Contains</c> or <c>StartsWith</c>, takes one more request",
-            _ => "through a lookup, filtering on this takes one more request",
-        };
+        column.Type is "Text" ? null : "through a lookup, filtering on this takes one more request";
 
     /// <summary>What a column takes: whether a value is required, its choices, that it takes none, or what its numbers mean. Empty if there is nothing to say.</summary>
     private static string Remarks(ColumnSchema column)

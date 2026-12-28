@@ -104,6 +104,8 @@ internal static class CamlWhere
         {
             AndFilter and => new XElement("And", ConditionInOr(and.Left), ConditionInOr(and.Right)),
             OrFilter or => new XElement("Or", ConditionInOr(or.Left), ConditionInOr(or.Right)),
+            ComparisonFilter { Column.Kind: ValueKind.Calculated } calculated when CalculatedTexts.ByType(calculated) is { } byType => ConditionInOr(byType),
+            InFilter { Column.Kind: ValueKind.Calculated } calculated => ConditionInOr(CalculatedTexts.OneOf(calculated.Column, calculated.Values)),
             ComparisonFilter comparison => new XElement(
                 OperatorOf(comparison).ToString(), FieldRef(comparison.Column), Value(comparison.Column, comparison.Value)),
             NullFilter { IsNull: false, Column: { MayShowNothing: true } lookup } => new XElement("Geq", FieldRef(lookup), Id(1)),
@@ -140,9 +142,9 @@ internal static class CamlWhere
             }
             : comparison.Operator;
 
-    /// <summary>The condition that a column holds one of some keys: one <c>In</c>, or for more than one takes, several joined by <c>Or</c>.</summary>
+    /// <summary>The condition that a column holds one of some keys: one <c>In</c>, or for more than one takes, or keys of several types, several joined by <c>Or</c>.</summary>
     public static XElement OneOf(FilterColumn column, IReadOnlyCollection<object> keys) =>
-        keys.Count <= MaxInValues ? In(column, keys) : ConditionInOr(new InFilter(column, [.. keys]));
+        keys.Count <= MaxInValues && column.Kind is not ValueKind.Calculated ? In(column, keys) : ConditionInOr(new InFilter(column, [.. keys]));
 
     /// <summary>
     /// One <c>In</c> of at most <see cref="MaxInValues"/> values; the caller chunks longer sets. On content types it is an

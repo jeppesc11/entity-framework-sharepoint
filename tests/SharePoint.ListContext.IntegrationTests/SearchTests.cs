@@ -94,10 +94,12 @@ public sealed class SearchTests(CrossSites sites, ITestOutputHelper output) : IA
             Assert.Equal((search, string.Join(' ', meant)), (search, string.Join(' ', found.Select(d => d.Id))));
             Assert.All(found, d => Assert.Equal(CourseOf[d.Id - 1] is <= 6 and { } course ? Courses[course - 1] : default, (d.CalcCountry, d.CalcArea, d.CalcLevel)!));
 
-            // Without a part of a text to look for, it is the one request that CAML takes, and finds the same but for the courses that are gone.
-            var steps = (await query.ToQueryPlanAsync()).Steps.Count;
-            Assert.Equal((search, area is null && level is null ? 1 : 2), (search, steps));
-            if (steps == 1)
+            // A join has a number that a formula gives as another text, so the library asks the courses themselves: which of them are meant, and what they hold.
+            var steps = (await query.ToQueryPlanAsync()).Steps.Select(step => step.Kind);
+            Assert.Equal(isSearch ? [QueryPlanStepKind.ReverseWalk, QueryPlanStepKind.Query, QueryPlanStepKind.FollowUpFetch] : [QueryPlanStepKind.Query, QueryPlanStepKind.FollowUpFetch], steps);
+
+            // Without a part of a text to look for, CAML can ask for it in one request, and finds the same but for the courses that are gone.
+            if (area is null && level is null)
             {
                 Assert.Equal((search, string.Join(' ', meant.Where(id => CourseOf[id - 1] <= 6))), (search, string.Join(' ', await FindAsync(list, search.ToCaml(diploma)))));
             }

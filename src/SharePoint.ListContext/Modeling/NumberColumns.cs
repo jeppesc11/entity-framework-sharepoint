@@ -24,6 +24,9 @@ internal static class NumberColumns
         return number == 0 ? 0 : number;
     }
 
+    /// <summary>A number as a property of text has it, such as one that a formula gives.</summary>
+    public static string TextOf(double read) => read.ToString(CultureInfo.InvariantCulture);
+
     /// <summary>Whether a value is NaN or an infinity.</summary>
     public static bool IsNotFinite(object value) =>
         value switch

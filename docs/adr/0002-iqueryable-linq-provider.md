@@ -6,6 +6,8 @@ A query has a type of its own, `IListQueryable<T>`, which is an `IQueryable<T>`,
 
 In one thing a filter trusts the model less than Entity Framework does. A property that cannot be `null`, such as `bool Done`, tells Entity Framework that the column is never empty, and the database sees to that. SharePoint does not, not even for a required column. So a filter goes by the column: `!o.Done` also asks for the items where it is empty, as `!=` does of a nullable property. To read one then throws, and says to make the property nullable. Left out, they would be missed only by somebody who knows that they are there.
 
+Of a calculated column, a filter goes by the text that the property has, and not by what SharePoint keeps. That is a number where the formula gives one, whatever type the column has been given: `=YEAR([Due])` does, and so does `=[Stage]` where the stage is empty. SharePoint takes a number for neither equal to a text nor different from it. So `o.Year == "2026"` asks for the number too, and `!=` for what differs whatever it is. Through a join, a number arrives as another text, `2.50000000000000` for `2.5`, and the error of a formula that fails as a number that looks like a result. So the library reads a calculated column, and filters by it, on its own List, for one more request. Up to version 0.1.1 it asked for texts alone, and `o.Year != "2026"` left out every item with a number. What SharePoint cannot be asked is said in the guide: for a part of a number, and for an item whose formula fails.
+
 ## Considered Options
 
 - **Extensions of `IQueryable<T>`**, as Entity Framework Core has: queries can be held as `IQueryable<T>`, but clash with PnP.Core's in the applications that use both, which this library, built on PnP.Core, must expect.

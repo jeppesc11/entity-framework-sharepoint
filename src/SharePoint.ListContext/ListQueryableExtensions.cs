@@ -30,9 +30,8 @@ public static class ListQueryableExtensions
     /// item is deleted or in the recycle bin. <c>r => r.Customer == null</c> goes by the item: it finds what <c>Include</c> gives no
     /// customer for.
     /// <para>
-    /// A condition follows one lookup after another, as in <c>r => r.Customer.Country.Title == "Denmark"</c>, to a line of text, or to a calculated column
-    /// that gives text and is compared as a whole. That is one request, and the column counts as empty where one of the lookups leads to no item. More than
-    /// one Relationship away, any other column is refused.
+    /// A condition follows one lookup after another, as in <c>r => r.Customer.Country.Title == "Denmark"</c>, to a line of text. That is one request, and the
+    /// column counts as empty where one of the lookups leads to no item. More than one Relationship away, any other column is refused.
     /// </para>
     /// <para>
     /// A condition that says what a value is not, such as <c>r => r.Budget != 1000</c>, also finds the items where the column is empty, as <c>null</c> is
@@ -447,7 +446,8 @@ public static class ListQueryableExtensions
     /// queries use, but it never fetches items. Steps whose size depends on the data, such as a follow-up fetch, report
     /// their chunk count, and the plan its expected request count, as determined at run time. Its text says whether SharePoint
     /// will refuse the query's order once the List has more than 5,000 items. If the Site cannot be reached, or in a test without a
-    /// connection, it says nothing of the order, and an order that only the List's columns tell is refused gives a plan.
+    /// connection, it says nothing of the order, an order that only the List's columns tell is refused gives a plan, and a text is taken for that of an ordinary
+    /// column, though a calculated one may be asked for numbers too.
     /// </summary>
     /// <param name="source">The query.</param>
     /// <param name="cancellationToken">Cancels the metadata requests planning may send.</param>

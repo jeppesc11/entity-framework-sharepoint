@@ -1,3 +1,4 @@
+using System.Globalization;
 using PnP.Core.Model.SharePoint;
 
 namespace SharePoint.Lists.Tests.RandomQueries;
@@ -84,10 +85,10 @@ public sealed class Office : ITitled
     public int Id { get; set; }
     public string? Title { get; set; }
     public string? City { get; set; }
-
-    /// <summary>What SharePoint calculates of the city, by <see cref="AgencyContext.LabelFormula"/>.</summary>
-    public string? Label { get; set; }
     public int? Capacity { get; set; }
+
+    /// <summary>What SharePoint calculates of the two before it, by <see cref="AgencyContext.LabelFormula"/>.</summary>
+    public string? Label { get; set; }
 
     /// <summary>A hyperlink, which no Server Join projects.</summary>
     public HyperlinkValue? Website { get; set; }
@@ -174,11 +175,28 @@ internal sealed class AgencyContext(ListContextOptions options) : ListContext(op
         ["GuardIds"] = FieldType.User,
     };
 
-    /// <summary>The formula of an office's label, which gives text: one of no characters where the city is empty.</summary>
-    public const string LabelFormula = "=IF(ISBLANK([City]),\"\",[City]&\"!\")";
+    /// <summary>The formula of an office's label. The column gives text, but the formula also numbers and a yes, and a text of no characters where the city is empty.</summary>
+    public const string LabelFormula = "=IF(ISBLANK([City]),\"\",IF([Capacity]>5,[Capacity],IF([Capacity]=5,TRUE,[City]&\"!\")))";
 
-    /// <summary>What <see cref="LabelFormula"/> gives, as the library reads it.</summary>
-    public static string? LabelOf(object office) => ((Office)office).City is { } city ? $"{city}!" : null;
+    /// <summary>What <see cref="LabelFormula"/> gives, as SharePoint keeps it.</summary>
+    public static object ResultOf(object office) =>
+        (Office)office switch
+        {
+            { City: null } => "",
+            { Capacity: > 5 and var capacity } => (double)capacity,
+            { Capacity: 5 } => true,
+            { City: var city } => $"{city}!",
+        };
+
+    /// <summary>The same as the library reads it.</summary>
+    public static string? LabelOf(object office) =>
+        ResultOf(office) switch
+        {
+            "" => null,
+            double number => number.ToString(CultureInfo.InvariantCulture),
+            bool isSo => isSo ? "1" : "0",
+            var text => (string)text,
+        };
 
     protected override void OnModelCreating(ListModelBuilder model)
     {

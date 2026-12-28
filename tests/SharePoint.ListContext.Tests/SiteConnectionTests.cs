@@ -31,12 +31,12 @@ public sealed class SiteConnectionTests
     }
 
     [Fact]
-    public async Task Building_a_query_does_not_connect_nor_does_inspecting_one_on_one_List_unless_its_order_takes_the_columns_of_the_List()
+    public async Task Building_a_query_does_not_connect_nor_does_inspecting_one_on_one_List_unless_its_order_or_a_text_that_it_filters_by_takes_the_columns_of_the_List()
     {
         var gateway = Portal.Fake(1);
         await using var context = Portal.Context(gateway);
 
-        await context.ProjectRequests.Where(r => r.Title == "A").OrderBy(r => r.Id).ToQueryPlanAsync();
+        await context.ProjectRequests.Where(r => r.Id > 7).OrderBy(r => r.Id).ToQueryPlanAsync();
         context.Customers.OrderBy(c => c.Title).AsAsyncEnumerable();
 
         Assert.Empty(gateway.Connections);
@@ -44,6 +44,10 @@ public sealed class SiteConnectionTests
         await context.ProjectRequests.OrderBy(r => r.Title).ToQueryPlanAsync(); // Whether SharePoint refuses it on a large List goes by the index of the column.
 
         Assert.Single(gateway.Connections);
+
+        await context.Customers.Where(c => c.Title == "A").ToQueryPlanAsync(); // A formula may give the text, and then a number too.
+
+        Assert.Equal(2, gateway.Connections.Count);
         Assert.Empty(gateway.CamlRequests);
     }
 

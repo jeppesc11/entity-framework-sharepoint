@@ -310,7 +310,7 @@ public sealed class OrderPastThresholdTests
             .Column("Due_x0020_Date", FieldType.DateTime, indexed: isDueDateIndexed)
             .Column("Modified", FieldType.DateTime, indexed: true)
             .Column("Created", FieldType.DateTime, indexed: true)
-            .Column("Doubled", FieldType.Calculated, resultType: FieldType.Number)
+            .Column("Doubled", FieldType.Calculated)
             .Column("Customer", FieldType.Lookup, indexed: true)
             .Column("Region", FieldType.Lookup, indexed: true)
             .Column("Seller", FieldType.User)

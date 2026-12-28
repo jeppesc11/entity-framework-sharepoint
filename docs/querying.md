@@ -249,8 +249,8 @@ var orders = await context.Orders
     .ToListAsync();
 ```
 
-SharePoint can join across lookup columns, and take columns with a line of text, a number, an amount or a date along from the related List, and calculated ones that give text.
-The library fetches the rest in further queries, and matches it itself: other types of columns, a choice among them, lookups with several values, and [relationships of your
+SharePoint can join across lookup columns, and take columns with a line of text, a number, an amount or a date along from the related List. The library fetches the rest in
+further queries, and matches it itself: other types of columns, choices and calculated ones among them, lookups with several values, and [relationships of your
 own](scaffolding.md#your-own-code), such as those to another Site. You write the same either way, and [the log](#seeing-what-is-sent) says which of the two it came to.
 
 `Include` reads every column of the related item. **A `Select` reads only the columns it names**, by each relationship those that it names by that one, so it may save a
@@ -271,11 +271,10 @@ customer that you find on an order is always whole.
   has the key. The lookup keeps the id of a deleted item: `o.CustomerId` has it, and so does `o.Customer!.Id` in a `Select`.
 - For the orders of a customer, query the orders: `context.Orders.Where(o => o.CustomerId == customer.Id)`.
 - A filter can follow several lookups, as a `Select` can. If a customer had a lookup to its country, `o.Customer!.Country!.Title == "Denmark"` would be one request too. Where
-  one of the lookups leads to no item, the column counts as empty. It has to be a line of text, or a calculated one that gives text and is compared as a whole. For anything
-  else, such as whether there is an item, find the customers' ids first, and use `ids.Contains(o.CustomerId!.Value)`. The error says how.
-- A filter on a related text column is part of the join, and so is `==` on a calculated one that gives text. For any other type, a choice among them, and across a relationship
-  of your own, the library finds the related items first, and then asks for the items that point at them. The comments in [the scaffolded classes](scaffolding.md#what-you-get)
-  say which properties this is true of.
+  one of the lookups leads to no item, the column counts as empty. It has to be a line of text. For anything else, such as whether there is an item, find the customers' ids
+  first, and use `ids.Contains(o.CustomerId!.Value)`. The error says how.
+- A filter on a related text column is part of the join. For any other type, choices and calculated ones among them, and across a relationship of your own, the library finds the
+  related items first, and then asks for the items that point at them. The comments in [the scaffolded classes](scaffolding.md#what-you-get) say which properties this is true of.
 - Across a relationship of your own, `o.Product == null` would find the orders without a product, and so would `!=` and `== null` on the columns of `Product`. `Include` the
   product, and look for `null` in memory.
 - A filter on `o.CustomerId`, or on `o.Customer!.Id`, goes by the id the lookup holds. `o.Customer == null` goes by the customer, as `Include` does: it finds the orders
@@ -540,7 +539,8 @@ The line of a query that failed or took many requests [has more](production.md#o
 
 `ToQueryPlanAsync` shows all that a query sends to SharePoint, without fetching any items. It needs a connection where the CAML goes by the columns
 that a List has: if SharePoint joins another List, or for a filter on an enum or a `DateOnly`, for example. It also connects to tell whether SharePoint will
-[refuse an order](#large-lists) on a large List. For many other queries, [it needs none](testing.md#what-a-query-sends-without-a-connection).
+[refuse an order](#large-lists) on a large List, and whether [a formula](scaffolding.md#column-types) gives the text that you filter by. For many other queries,
+[it needs none](testing.md#what-a-query-sends-without-a-connection).
 
 ```csharp
 var limit = new DateTime(2026, 12, 31, 0, 0, 0, DateTimeKind.Utc);

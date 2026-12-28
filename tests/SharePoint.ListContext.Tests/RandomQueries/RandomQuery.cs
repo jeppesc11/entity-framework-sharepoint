@@ -82,7 +82,8 @@ internal sealed class RandomQuery(ListModel model, RandomItems items, Random ran
     /// <summary>Up to two columns to order by, and whether down.</summary>
     public IReadOnlyList<(PropertyInfo Property, bool Descending)> Orderings(EntityModel entity)
     {
-        var sorted = entity.Columns.Where(column => IsOrdered(column) || RandomItems.TypeOf(column) is FieldType.Text or FieldType.Calculated).Select(column => column.Property).ToList();
+        // Not a calculated column: SharePoint has the texts that it gives before the numbers, and the property has both as text.
+        var sorted = entity.Columns.Where(column => IsOrdered(column) || RandomItems.TypeOf(column) is FieldType.Text).Select(column => column.Property).ToList();
         return Enumerable.Range(0, random.Next(3)).Select(_ => random.Pick(sorted)).Distinct().Select(property => (property, random.Next(2) == 0)).ToList();
     }
 
@@ -437,7 +438,7 @@ internal sealed class RandomQuery(ListModel model, RandomItems items, Random ran
             (from, lookup) = (Expression.Property(from, lookup.Navigation), random.Pick(next));
         }
 
-        var texts = lookup.Referenced.Columns.Where(column => RandomItems.TypeOf(column) is FieldType.Text or FieldType.Calculated).Select(column => column.Property).ToList();
+        var texts = lookup.Referenced.Columns.Where(column => RandomItems.TypeOf(column) is FieldType.Text).Select(column => column.Property).ToList();
         return random.Next(20) == 0
             ? Related(from, lookup)
             : Comparison(Expression.Property(from, lookup.Navigation), lookup.Referenced, random.Pick(texts));
@@ -479,7 +480,10 @@ internal sealed class RandomQuery(ListModel model, RandomItems items, Random ran
         return held[0] switch
         {
             null => WithNull(value),
-            string text when random.Next(2) == 0 => WithPart(value, Blank.Contains(text) || random.Next(12) == 0 ? " " : text),
+
+            // SharePoint looks for no part of a number that a formula gives, as the guide says.
+            string text when random.Next(2) == 0 && !double.TryParse(text, CultureInfo.InvariantCulture, out _) =>
+                WithPart(value, Blank.Contains(text) || random.Next(12) == 0 ? " " : text),
 
             // C# compares enums by their numbers.
             Enum choice => Compared(

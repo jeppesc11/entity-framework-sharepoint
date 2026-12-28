@@ -51,7 +51,7 @@ public sealed class FailedFormulaTests(CrossSites sites, ITestOutputHelper outpu
     public async Task DisposeAsync() => await _tenant.DisposeAsync();
 
     [TenantFact]
-    public async Task An_item_whose_formula_fails_is_read_with_null_and_found_only_as_one_that_is_not_empty()
+    public async Task An_item_whose_formula_fails_is_read_with_null_and_found_as_one_that_is_not_empty_and_that_differs_from_a_text()
     {
         await using var context = _tenant.Context<ItRatesContext>();
         await context.ValidateModelAsync();
@@ -69,9 +69,10 @@ public sealed class FailedFormulaTests(CrossSites sites, ITestOutputHelper outpu
         Assert.Empty(await FindAsync("label == null", context.Rates.Where(r => r.Label == null)));
         Assert.Equal(["works"], await FindAsync("share != 5", context.Rates.Where(r => r.Share != 5)));
         Assert.Equal(["works"], await FindAsync("label != \"5\"", context.Rates.Where(r => r.Label != "5")));
+        Assert.Equal(["works", "fails"], await FindAsync("label != \"Other\"", context.Rates.Where(r => r.Label != "Other")));
     }
 
-    /// <summary>The text comes through a join, where nobody has seen yet what SharePoint gives for one that fails. The number is fetched by the id.</summary>
+    /// <summary>Through a join SharePoint gives the text <c>0</c> for one that fails, as for a formula that gives 0. So both are fetched by the id.</summary>
     [TenantFact]
     public async Task A_related_item_whose_formula_fails_is_read_with_null()
     {

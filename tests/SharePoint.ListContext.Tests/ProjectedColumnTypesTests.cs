@@ -48,32 +48,28 @@ public sealed class ProjectedColumnTypesTests
     }
 
     /// <summary>
-    /// SharePoint projects a calculated column that gives text, and compares it, but looks for no part of it there: that ends in an error of its database. It refuses
-    /// to project one that gives anything else (each verified on a tenant).
+    /// SharePoint projects a calculated column that gives text. But where the formula gives a number, or fails, that is another text than a direct read has, and a filter there finds
+    /// others too (<see cref="CalculatedTextTests"/>). So it is read and filtered on its own List.
     /// </summary>
     [Fact]
-    public async Task A_calculated_column_comes_through_a_Server_Join_if_it_gives_text_and_is_compared_there_but_not_searched()
+    public async Task A_calculated_column_is_not_taken_along_in_a_Server_Join_and_not_filtered_there()
     {
         var (gateway, orders, accounts) = Fake();
-        accounts.Columns.RemoveAll(column => column.InternalName is "Notes" or "Revenue");
-        accounts.Column("Notes", FieldType.Calculated, resultType: FieldType.Text).Column("Revenue", FieldType.Calculated, resultType: FieldType.Number)
-            .Row(7, ("Title", "Contoso"), ("Notes", "DK/Gold"), ("Revenue", 5d));
-        orders.Row(1, ("Title", "O1"), ("OrderAccount", Relations.Lookup(7)), ("Account_Notes", new Projected(7, "DK/Gold")));
+        accounts.Columns.RemoveAll(column => column.InternalName is "Notes");
+        accounts.Column("Notes", FieldType.Calculated).Row(7, ("Title", "Contoso"), ("Notes", "DK/Gold"));
+        orders.Row(1, ("Title", "O1"), ("OrderAccount", Relations.Lookup(7)));
         await using var context = Context(gateway);
 
-        var compared = context.Orders.Where(o => o.Account!.Notes == "DK/Gold" || o.Account!.Notes == null).Select(o => new { o.Title, o.Account!.Notes });
-        var plan = await compared.ToQueryPlanAsync();
-        Assert.Equal("DK/Gold", (await compared.ToListAsync())[0].Notes);
-        Assert.Contains("""<Eq><FieldRef Name="Account_Notes" /><Value Type="Lookup">DK/Gold</Value></Eq>""", Assert.Single(plan.Steps).Caml);
-        Assert.Contains("""<Field Name="Account_Notes" Type="Lookup" List="Account" ShowField="Notes" />""", plan.Steps[0].Caml);
+        var read = context.Orders.Select(o => o.Account!.Notes);
+        var steps = (await read.ToQueryPlanAsync()).Steps;
+        Assert.Equal([QueryPlanStepKind.Query, QueryPlanStepKind.FollowUpFetch], steps.Select(step => step.Kind));
+        Assert.DoesNotContain("Account_Notes", steps[0].Caml);
+        Assert.Equal(["DK/Gold"], await read.ToListAsync());
 
-        foreach (var searched in new[] { context.Orders.Where(o => o.Account!.Notes!.Contains("Gold")), context.Orders.Where(o => o.Account!.Notes!.StartsWith("DK")) })
+        foreach (var filtered in new[] { context.Orders.Where(o => o.Account!.Notes == "DK/Gold"), context.Orders.Where(o => o.Account!.Notes!.Contains("Gold")) })
         {
-            Assert.Equal([QueryPlanStepKind.ReverseWalk, QueryPlanStepKind.Query], (await searched.ToQueryPlanAsync()).Steps.Select(step => step.Kind));
+            Assert.Equal([QueryPlanStepKind.ReverseWalk, QueryPlanStepKind.Query], (await filtered.ToQueryPlanAsync()).Steps.Select(step => step.Kind));
         }
-
-        var number = await context.Orders.Select(o => o.Account!.Revenue).ToQueryPlanAsync();
-        Assert.Equal([QueryPlanStepKind.Query, QueryPlanStepKind.FollowUpFetch], number.Steps.Select(step => step.Kind));
     }
 
     [Theory]

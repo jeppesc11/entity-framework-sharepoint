@@ -193,9 +193,6 @@ internal sealed record ColumnSchema(string InternalName, FieldType Type, bool Al
     /// <summary>Whether the column is <c>ContentTypeId</c>, which holds the id of the item's content type.</summary>
     public bool IsContentType => Type is FieldType.ContentTypeId;
 
-    /// <summary>What a Calculated column gives, such as <see cref="FieldType.Text"/>; <c>null</c> for another column, or if unknown.</summary>
-    public FieldType? ResultType { get; init; }
-
     /// <summary>
     /// Whether a DateTime column holds days: SharePoint's forms take and show no time, though the column stores an instant.
     /// </summary>

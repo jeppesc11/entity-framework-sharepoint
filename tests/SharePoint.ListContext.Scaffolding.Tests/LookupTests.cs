@@ -241,7 +241,7 @@ public sealed class LookupTests
     [InlineData("TaxonomyFieldTypeMulti", false)]
     [InlineData("Lookup", false)]
     [InlineData("LookupMulti", false)]
-    [InlineData("Calculated", true, "Text")]
+    [InlineData("Calculated", false, "Text")]
     [InlineData("Calculated", false, "Number")]
     public async Task The_comment_of_a_navigation_tells_of_the_request_that_Include_takes_for_what_a_join_does_not_bring(
         string columnType, bool comesWithJoin, string? resultType = null)
@@ -299,6 +299,7 @@ public sealed class LookupTests
     [InlineData("Lookup", "Value == null", true)]
     [InlineData("LookupMulti", "Value!.Any()", true)]
     [InlineData("Calculated", "Value == 1", true, "Number")]
+    [InlineData("Calculated", "Value == \"New\"", true, "Text")]
     public async Task A_property_s_comment_tells_of_the_request_that_a_filter_on_it_takes_through_a_lookup(
         string columnType, string condition, bool takesOneMore, string? resultType = null)
     {
@@ -308,20 +309,6 @@ public sealed class LookupTests
 
         Assert.Equal(takesOneMore ? "ReverseWalk, Query" : "Query", steps);
         Assert.Equal(takesOneMore ? "Value: through a lookup, filtering on this takes one more request." : "Value", SummaryOf(customer, condition.Split(' ', '!')[0]));
-    }
-
-    [Theory]
-    [InlineData("Value == \"New\"", false)]
-    [InlineData("Value != null", false)]
-    [InlineData("Value!.Contains(\"New\")", true)]
-    [InlineData("Value!.StartsWith(\"New\")", true)]
-    public async Task The_comment_of_a_calculated_text_tells_that_only_a_filter_on_a_part_of_it_takes_one_more_request(string condition, bool takesOneMore)
-    {
-        var (steps, customer) = await FilteredThroughLookupAsync(new ColumnSchema("Value", "Value", "Calculated") { ResultType = "Text" }, condition);
-
-        Assert.Equal(takesOneMore ? "ReverseWalk, Query" : "Query", steps);
-        Assert.Equal(
-            "Value: through a lookup, filtering on a part of this, with <c>Contains</c> or <c>StartsWith</c>, takes one more request.", SummaryOf(customer, "Value"));
     }
 
     [Theory]
