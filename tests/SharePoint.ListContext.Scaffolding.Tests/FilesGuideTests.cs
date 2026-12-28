@@ -32,6 +32,7 @@ public sealed partial class FilesGuideTests
     [InlineData("BreakRoleInheritanceAsync", "BreakRoleInheritance(copyRoleAssignments=false,clearSubscopes=true)", "addroleassignment(principalid=11,roledefid=1073741826)")]
     public async Task Every_row_of_the_table_sends_the_change_that_it_names(string method, params string[] sent)
     {
+        System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureInfo.InvariantCulture;
         await using var sharePoint = await SharePointAsync();
         using var context = await sharePoint.CreatePnPContextAsync();
         var list = await context.Web.Lists.GetByServerRelativeUrlAsync($"{HttpSharePoint.Site.AbsolutePath}/Lists/Orders", l => l.Id);

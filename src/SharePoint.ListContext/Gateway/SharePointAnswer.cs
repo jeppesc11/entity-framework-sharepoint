@@ -1,3 +1,4 @@
+using System.Globalization;
 using PnP.Core;
 using PnP.Core.Services;
 
@@ -35,7 +36,7 @@ internal sealed record SharePointAnswer(int? Status, string? Code, string? Reque
 
     /// <summary>SharePoint's code as it gives it, e.g. <c>-2130575169, Microsoft.SharePoint.SPDuplicateValuesFoundException</c>, which PnP.Core takes apart.</summary>
     public static string? CodeOf(ServiceError error) =>
-        error is SharePointRestError { ServerErrorCode: not 0 and var number } ? $"{number}, {error.Code}" : error.Code;
+        error is SharePointRestError { ServerErrorCode: not 0 and var number } ? string.Create(CultureInfo.InvariantCulture, $"{number}, {error.Code}") : error.Code;
 
     /// <summary>What is known of it, e.g. <c>409 -2130575169, Microsoft.SharePoint.SPDuplicateValuesFoundException, request id 5f3a81a1-40a5-9000-c5f2-2bd0a3a7f1c4</c>.</summary>
     public override string ToString()

@@ -765,6 +765,7 @@ public sealed partial class DocumentationTests : IDisposable
     [Fact]
     public async Task The_class_for_Sites_whose_Lists_are_called_something_else_reads_and_saves_orders_there()
     {
+        System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureInfo.InvariantCulture;
         var samples = await ImportedSamplesAsync();
         await using var services = ImportedServices(samples.Assembly, out var orders);
 

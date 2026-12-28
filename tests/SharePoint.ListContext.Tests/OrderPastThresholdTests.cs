@@ -108,7 +108,7 @@ public sealed class OrderPastThresholdTests
     {
         await using var context = new SalesContext(new ListContextOptions().BindSiteRole("Sales", new Uri(Denmark)));
 
-        Assert.DoesNotContain("Order: ", (await context.Orders.OrderBy(o => o.DueDate).ToQueryPlanAsync()).ToString());
+        Assert.DoesNotContain("Order: ", (await context.Orders.OrderBy(o => o.DueDate).ToQueryPlanAsync()).ToString(), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -242,7 +242,7 @@ public sealed class OrderPastThresholdTests
             var plan = (await query(context.Orders).ToQueryPlanAsync()).ToString();
             if (why is null)
             {
-                Assert.DoesNotContain("Order: ", plan);
+                Assert.DoesNotContain("Order: ", plan, StringComparison.Ordinal);
             }
             else
             {

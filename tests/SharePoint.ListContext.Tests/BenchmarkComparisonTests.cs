@@ -30,6 +30,7 @@ public sealed class BenchmarkComparisonTests
     [Fact]
     public async Task The_table_has_the_runs_the_median_the_95th_percentile_and_the_requests()
     {
+        System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureInfo.InvariantCulture;
         // The run that does not count is the slowest. 19 of the others take 10 to 190 ms, and the last one a second and three more requests.
         var comparison = new Comparison("Orders", [Side("one", round => round is 0 ? 5000 : round is 20 ? 1000 : round * 10, round => round is 20 ? 4 : 1)]);
         var output = new StringWriter();
