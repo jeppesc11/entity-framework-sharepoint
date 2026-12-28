@@ -18,6 +18,7 @@ internal static class Application
     private const string Model = """
         using System;
         using System.Collections.Generic;
+        using PnP.Core.Model.SharePoint;
         using SharePoint.Lists;
 
         namespace Contoso.Sales;
@@ -35,6 +36,12 @@ internal static class Application
             public string? ProductNumber { get; set; } // Never written: see HasReadOnlyColumn.
             public int? Version { get; set; }
             public List<string>? Tags { get; set; }
+            public DateTime? Created { get; set; }
+            public DateTime? Modified { get; set; }
+            public IFieldUserValue? Author { get; set; }
+            public IFieldUserValue? Editor { get; set; }
+            internal bool IsSelected { get; set; }
+            public string? this[string column] { get => null; set { } }
 
             public void Close() => Stage = "Closed";
         }
@@ -93,16 +100,26 @@ internal static class Application
             """);
 
     /// <summary>What the build warns of in a file of the application's.</summary>
-    public static async Task<IReadOnlyList<BuildWarning>> WarningsOfAsync(string file)
-    {
-        var compilation = CSharpCompilation.Create(
-            "Contoso.Sales",
-            new[] { Usings, Model, file }.Select(code => CSharpSyntaxTree.ParseText(code, Language)),
-            References,
-            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
-        Assert.Empty(compilation.GetDiagnostics().Where(problem => problem.Severity == DiagnosticSeverity.Error));
+    public static Task<IReadOnlyList<BuildWarning>> WarningsOfAsync(string file) => WarningsAsync(Project("Contoso.Sales", References, Usings, Model, file));
 
-        var warnings = await compilation.WithAnalyzers([new ForgottenUpdateAnalyzer()]).GetAnalyzerDiagnosticsAsync();
+    /// <summary>What the build warns of in a project that has only this file, and gets the application's classes and its model from another project.</summary>
+    public static Task<IReadOnlyList<BuildWarning>> WarningsOfAnotherProjectAsync(string file) =>
+        WarningsAsync(Project("Contoso.Web", [.. References, Project("Contoso.Sales", References, Model).ToMetadataReference()], Usings, file));
+
+    private static CSharpCompilation Project(string name, IEnumerable<MetadataReference> references, params string[] files)
+    {
+        var project = CSharpCompilation.Create(
+            name,
+            files.Select(code => CSharpSyntaxTree.ParseText(code, Language)),
+            references,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+        Assert.Empty(project.GetDiagnostics().Where(problem => problem.Severity == DiagnosticSeverity.Error));
+        return project;
+    }
+
+    private static async Task<IReadOnlyList<BuildWarning>> WarningsAsync(CSharpCompilation project)
+    {
+        var warnings = await project.WithAnalyzers([new ForgottenUpdateAnalyzer()]).GetAnalyzerDiagnosticsAsync();
         return warnings.Select(warning => new BuildWarning(warning.Id, TextAt(warning.Location), warning.GetMessage())).ToList();
     }
 

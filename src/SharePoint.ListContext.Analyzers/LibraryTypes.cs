@@ -46,9 +46,11 @@ internal sealed class LibraryTypes
     public bool IsQuery(ITypeSymbol type) => type.AllInterfaces.Concat([type]).Any(one => IsSame(one.OriginalDefinition, _listQueryable));
 
     /// <summary>
-    /// Whether a property of an Entity can be a column. The related item cannot: it is never saved, so no Update is missing if it is set, as to show it.
+    /// Whether a property of an Entity can be a column. One that is not public cannot, and nor can the related item: they are never saved, so no Update is missing if they are set, as
+    /// to show them.
     /// </summary>
-    public static bool CanBeColumn(IPropertySymbol property) => !HoldingTypes.IsDotNet(property) && !HasEntity(property.Type);
+    public static bool CanBeColumn(IPropertySymbol property) =>
+        property is { DeclaredAccessibility: Accessibility.Public, IsIndexer: false } && !HoldingTypes.IsDotNet(property) && !HasEntity(property.Type);
 
     /// <summary>Whether a method makes the answer to a web request. It gets an item to show it, and registers nothing.</summary>
     public static bool IsAnswer(IMethodSymbol method) =>

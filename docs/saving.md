@@ -29,6 +29,8 @@ The warning comes with the package. It is silent when in doubt, so not every cha
   same goes if you put it in a field or in a list, or use it in a lambda. Of several items that were read together, all pass if one is registered.
 - **Missed too**: a related item, as in `order.Customer.City = "Odense"`, and a value that you add to a list that a property holds.
 - **Not lost at all**: if you change an item only to show it, and save something else, you get the warning as well. Turn it off there with `#pragma warning disable SPLC001`.
+- **Not lost either**: a property that the model leaves out, with `Ignore`, `HasReadOnlyColumn` or `HasVersion`, gets no warning in the project that has
+  the model. In other projects it does, since the compiler does not see that code there. Turn it off in the same way where you set the property.
 
 What the compiler misses, the number that `SaveChangesAsync` returns can tell you. It is how many changes were saved, one for each item, and it is 0 if nothing was registered.
 What you forgot is not counted: if you change two orders, and call `Update` for one of them, it is 1.

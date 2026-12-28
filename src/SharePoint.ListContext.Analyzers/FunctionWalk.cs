@@ -186,7 +186,9 @@ internal sealed class FunctionWalk
         var items = ValueOf(instance).OfType<Value.Items>().ToList();
         if (LibraryTypes.CanBeColumn(reference.Property))
         {
-            _known = _known.Union(items.Select(item => new Fact.IsChanged(new Change(item.Read, reference.Property.Name, reference.Syntax))));
+            _known = _known.Union(items
+                .Where(item => HoldingTypes.HasProperty(item.Read.Entity, reference.Property, _compilation))
+                .Select(item => new Fact.IsChanged(new Change(item.Read, reference.Property.Name, reference.Syntax))));
         }
 
         return values;

@@ -356,6 +356,10 @@ public sealed class ForgottenUpdateTests
     [InlineData("order.IsLate = true;")]
     [InlineData("order.ProductNumber = stage;")]
     [InlineData("order.Version = 3;")]
+    [InlineData("order.IsSelected = true;")]
+    [InlineData("order[\"Stage\"] = stage;")]
+    [InlineData("order.Created = order.Modified = DateTime.Today;")]
+    [InlineData("order.Author = order.Editor = null;")]
     [InlineData("var customer = await context.Customers.FirstAsync(); customer.Orders = [];")]
     [InlineData("var customer = await context.Customers.FirstAsync(); customer.Title = stage;")]
     public async Task Nothing_is_reported_for_a_property_that_no_Update_would_save(string change) =>
@@ -364,6 +368,63 @@ public sealed class ForgottenUpdateTests
             {change}
             await context.SaveChangesAsync();
             """));
+
+    [Fact]
+    public async Task Nothing_is_reported_for_a_property_that_only_a_class_for_a_page_has() =>
+        Assert.Equal("row.Title", Assert.Single(await Application.WarningsOfAsync("""
+            public class OrderRow : Order { public string? Css { get; set; } }
+
+            internal class OrdersPage(SalesContext context)
+            {
+                public async Task<List<OrderRow>> RowsAsync()
+                {
+                    var rows = await context.Orders.Select(o => new OrderRow { Id = o.Id, Title = o.Title }).ToListAsync();
+                    foreach (var row in rows) { row.Css = "late"; }
+                    foreach (var row in rows) { row.Title = "Late"; }
+                    await context.SaveChangesAsync();
+                    return rows;
+                }
+            }
+            """)).At);
+
+    /// <summary>Which Entities the helper is called for is not looked up, so the property is left out for all.</summary>
+    [Theory]
+    [InlineData("internal static class Model { public static void Leave<T>(ListModelBuilder model) where T : Order, new() => model.Entity<T>().Ignore(o => o.Stage); }")]
+    [InlineData("internal class Model<T> where T : Order, new() { public void Leave(ListModelBuilder model) => model.Entity<T>().Ignore(o => o.Stage); }")]
+    [InlineData("internal class Model { public void Leave(ListModelBuilder model) { Do<Order>(); void Do<T>() where T : Order, new() => model.Entity<T>().Ignore(o => o.Stage); } }")]
+    public async Task Nothing_is_reported_for_a_property_that_a_helper_ignores_for_any_Entity(string helper) =>
+        Assert.Empty(await Application.WarningsOfAsync($$"""
+            internal class OrderService(SalesContext context)
+            {
+                public async Task CloseAsync()
+                {
+                    var order = await context.Orders.FirstAsync();
+                    order.Stage = "Closed";
+                    await context.SaveChangesAsync();
+                }
+            }
+
+            {{helper}}
+            """));
+
+    /// <summary>What a project gets of another has no code, so an Ignore there is not seen. The guide says so.</summary>
+    [Theory]
+    [InlineData("order.Stage = \"Closed\";", 1)]
+    [InlineData("order.IsLate = true;", 1)]
+    [InlineData("\n#pragma warning disable SPLC001\norder.IsLate = true;\n#pragma warning restore SPLC001\n", 0)]
+    [InlineData("order.Stage = \"Closed\"; context.Orders.Update(order);", 0)]
+    public async Task What_the_model_in_another_project_ignores_is_reported_and_can_be_turned_off(string change, int warnings) =>
+        Assert.Equal(warnings, (await Application.WarningsOfAnotherProjectAsync($$"""
+            internal class OrderService(SalesContext context)
+            {
+                public async Task CloseAsync()
+                {
+                    var order = await context.Orders.FirstAsync();
+                    {{change}}
+                    await context.SaveChangesAsync();
+                }
+            }
+            """)).Count);
 
     [Fact]
     public async Task Each_item_is_reported_once_with_all_that_is_set_on_it()
