@@ -128,7 +128,7 @@ internal sealed partial class QueryPlanner
             ShownApart = filter is null ? [] : ShownApart(filter),
             RefusedOrder = _orderedSchema is null
                 ? null
-                : RefusedOrder.Of(_query.Root, _query.Orderings, filter, (requests as QueryRequests.PerWalkedKeys)?.Fetch, _orderedSchema),
+                : RefusedOrder.Of(_query.Orderings, filter, (requests as QueryRequests.PerWalkedKeys)?.Fetch, _orderedSchema),
         };
     }
 

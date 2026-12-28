@@ -1,4 +1,5 @@
 using System.Linq.Expressions;
+using System.Reflection;
 using SharePoint.Lists.Modeling;
 using SharePoint.Lists.Planning;
 
@@ -76,8 +77,11 @@ internal sealed record IncludeNode(Relationship Relationship)
     public IEnumerable<EntityModel> Entities => Children.SelectMany(child => child.Entities).Prepend(Relationship.Referenced);
 }
 
-/// <summary>One sort key: a column, by internal name, and its direction.</summary>
-internal sealed record Ordering(string ColumnName, bool Descending);
+/// <summary>One sort key.</summary>
+/// <param name="ColumnName">The column, by internal name.</param>
+/// <param name="Property">The property that the query names. Another may be on the same column, which SharePoint would not order as its values are.</param>
+/// <param name="Descending">Its direction.</param>
+internal sealed record Ordering(string ColumnName, PropertyInfo Property, bool Descending);
 
 /// <summary>Turns a LINQ expression tree into a <see cref="LogicalQuery"/>. Anything it does not recognise throws.</summary>
 internal static class QueryTranslator
@@ -330,20 +334,20 @@ internal static class QueryTranslator
     private static Ordering OrderingOf(LogicalQuery source, MethodCallExpression call)
     {
         var keySelector = (LambdaExpression)StripQuotes(call.Arguments[1]);
-        var column = ColumnOf(source.Root, keySelector)
+        var (column, property) = ColumnOf(source.Root, keySelector)
             ?? throw new NotSupportedException(
                 $"The key '{ExpressionText.Of(keySelector)}' of '{call.Method.Name}' on Entity '{source.Root.Name}' cannot be translated to a SharePoint query, " +
                 $"which orders only by columns of the List itself, and not by the id that a lookup holds. {InMemory}");
 
         var descending = call.Method.Name is nameof(Queryable.OrderByDescending) or nameof(Queryable.ThenByDescending);
-        return new Ordering(column, descending);
+        return new Ordering(column, property, descending);
     }
 
     /// <summary>
-    /// The internal column name a key selector such as <c>r => r.Title</c> reads, or <c>null</c> if it reads anything else, such as
+    /// The internal column name and the property that a key selector such as <c>r => r.Title</c> reads, or <c>null</c> if it reads anything else, such as
     /// a cast that changes values, <c>(int)r.Cost</c>, which SharePoint cannot order by.
     /// </summary>
-    private static string? ColumnOf(EntityModel entity, LambdaExpression selector)
+    private static (string Name, PropertyInfo Property)? ColumnOf(EntityModel entity, LambdaExpression selector)
     {
         // Boxing, as in a key selector typed Func<T, object>, orders as the value itself does.
         var body = selector.Body is UnaryExpression { NodeType: ExpressionType.Convert } boxed && boxed.Type == typeof(object)
@@ -356,7 +360,7 @@ internal static class QueryTranslator
 
         if (member.Name == entity.IdProperty.Name)
         {
-            return EntityModel.KeyColumnName;
+            return (EntityModel.KeyColumnName, entity.IdProperty);
         }
 
         if (entity.FindMapping(member.Name) is not { } column)
@@ -364,7 +368,7 @@ internal static class QueryTranslator
             return null;
         }
 
-        return OrderingRefusal(entity, column) is { } refusal ? throw refusal : column.ColumnName;
+        return OrderingRefusal(entity, column) is { } refusal ? throw refusal : (column.ColumnName, column.Property);
     }
 
     /// <summary>

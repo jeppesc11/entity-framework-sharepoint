@@ -75,6 +75,42 @@ public sealed class PersonIdTests
         }));
     }
 
+    public sealed class Sale
+    {
+        public int Id { get; set; }
+        public int? Seller { get; set; }
+        public LookupItemValue? SellerShown { get; set; }
+        public IFieldUserValue? SellerNamed { get; set; }
+    }
+
+    private sealed class SalesContext(ListContextOptions options) : ListContext(options)
+    {
+        public ListSet<Sale> Sales { get; set; } = null!;
+
+        protected override void OnModelCreating(ListModelBuilder model) =>
+            model.Entity<Sale>().ToList("Lists/Sales").InSiteRole("CustomerSite").HasColumnName(s => s.SellerShown, "Seller").HasColumnName(s => s.SellerNamed, "Seller");
+    }
+
+    /// <summary>What counts is the property that the query names, not another on the same column.</summary>
+    [Fact]
+    public async Task People_are_ordered_by_what_they_show_also_where_the_class_has_the_user_id_beside_it()
+    {
+        var gateway = new FakeSharePointGateway();
+        gateway.AddList(CustomerSiteUrl, "Lists/Sales").Column("Title", FieldType.Text).Column("Seller", FieldType.User);
+        await using var context = new SalesContext(Options(gateway));
+
+        await context.Sales.OrderBy(s => s.SellerShown).ToListAsync();
+        await context.Sales.OrderByDescending(s => s.SellerNamed).ToListAsync();
+        await context.Sales.OrderBy(s => s.SellerShown).Select(s => s.SellerShown!.LookupValue).ToListAsync();
+        await context.Sales.OrderBy(s => s.SellerNamed).AnyAsync();
+
+        Assert.Equal(["Seller", "Seller", "Seller"], gateway.CamlRequests.SelectMany(r => XElement.Parse(r.ViewXml).Descendants("OrderBy").Elements()).Select(field => field.Attribute("Name")!.Value));
+        Assert.Contains("(SellerShown) holds a lookup, a person or a term", (await context.Sales.OrderBy(s => s.SellerShown).ToQueryPlanAsync()).ToString());
+
+        var byId = await Assert.ThrowsAsync<NotSupportedException>(() => context.Sales.OrderBy(s => s.SellerShown).ThenBy(s => s.Seller).ToListAsync());
+        Assert.Contains("Ordering by 'Sale.Seller' cannot be translated", byId.Message);
+    }
+
     [Fact]
     public async Task Ordering_by_user_ids_fails_since_SharePoint_sorts_people_by_display_name()
     {
