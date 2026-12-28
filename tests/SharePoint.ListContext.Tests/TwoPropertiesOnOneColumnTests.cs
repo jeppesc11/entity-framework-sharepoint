@@ -71,6 +71,40 @@ public sealed class TwoPropertiesOnOneColumnTests
             model.Entity<Ticket>().ToList("Lists/Tickets").InSiteRole("CustomerSite").HasColumnName(t => t.BossId, "Boss");
     }
 
+    /// <summary>With two navigations over each lookup column, such as one that a query fills with the whole order, and one with some of its columns. They share the property with the id.</summary>
+    public sealed class Invoice
+    {
+        public int Id { get; set; }
+        public int? OrderId { get; set; }
+        public Order? Order { get; set; }
+        public OrderTitle? OrderTitle { get; set; }
+        public IReadOnlyList<int>? CreditedIds { get; set; }
+        public IReadOnlyList<Order>? Credited { get; set; }
+        public IReadOnlyList<OrderTitle>? CreditedTitles { get; set; }
+    }
+
+    public sealed class OrderTitle
+    {
+        public int Id { get; set; }
+        public string? Title { get; set; }
+    }
+
+    public sealed class InvoicesContext(ListContextOptions options) : ListContext(options)
+    {
+        public ListSet<Invoice> Invoices { get; set; } = null!;
+
+        protected override void OnModelCreating(ListModelBuilder model)
+        {
+            model.Entity<Order>().ToList("Lists/Orders").InSiteRole("CustomerSite").HasColumnName(o => o.SellerUser, "Seller");
+            model.Entity<OrderTitle>().ToList("Lists/Orders").InSiteRole("CustomerSite");
+            var invoice = model.Entity<Invoice>().ToList("Lists/Invoices").InSiteRole("CustomerSite");
+            invoice.HasOne(i => i.Order).ViaLookup("Order", i => i.OrderId);
+            invoice.HasOne(i => i.OrderTitle).ViaLookup("Order", i => i.OrderId);
+            invoice.HasMany(i => i.Credited).ViaLookup("Credited", i => i.CreditedIds);
+            invoice.HasMany(i => i.CreditedTitles).ViaLookup("Credited", i => i.CreditedIds);
+        }
+    }
+
     public sealed class SalesContext(ListContextOptions options) : ListContext(options)
     {
         public ListSet<Order> Orders { get; set; } = null!;
@@ -115,6 +149,9 @@ public sealed class TwoPropertiesOnOneColumnTests
             .Column("Title", FieldType.Text)
             .Column("Topics", FieldType.Invalid, allowsMultipleValues: true, typeAsString: "TaxonomyFieldTypeMulti")
             .Column("Project", FieldType.Lookup);
+        _gateway.AddList(SiteUrl, "Lists/Invoices")
+            .Column("Order", FieldType.Lookup)
+            .Column("Credited", FieldType.Lookup, allowsMultipleValues: true);
     }
 
     private ListContextOptions Options => new ListContextOptions().BindSiteRole("CustomerSite", new Uri(SiteUrl)).UseGateway(_gateway);
@@ -176,6 +213,24 @@ public sealed class TwoPropertiesOnOneColumnTests
         Assert.Equal(
             ["""{"SellerId":12}""", """{"Title":"Chairs","SellerId":9}""", """{"Title":"Lamps","SellerId":12}""", """{"Title":"Desks","SellerId":9}"""],
             Sent);
+    }
+
+    /// <summary>It is one property on one column, however many navigations there are over that.</summary>
+    [Fact]
+    public async Task The_id_that_two_navigations_over_one_lookup_share_is_sent_once()
+    {
+        await using var context = new InvoicesContext(Options);
+        var invoice = new Invoice { OrderId = 1, CreditedIds = [1, 3] };
+
+        context.Invoices.Add(invoice);
+        await context.SaveChangesAsync();
+        invoice.OrderId = 3;
+        context.Invoices.Update(invoice);
+        await context.SaveChangesAsync();
+        context.Invoices.Update(invoice, i => i.OrderId);
+        await context.SaveChangesAsync();
+
+        Assert.Equal(["""{"OrderId":1,"CreditedId":[1,3]}""", """{"OrderId":3,"CreditedId":[1,3]}""", """{"OrderId":3}"""], Sent);
     }
 
     [Fact]

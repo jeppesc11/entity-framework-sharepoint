@@ -214,6 +214,11 @@ internal sealed class SiteSaver(ListContext context, Uri site, IReadOnlyList<IRe
             // The item has the defaults of the columns not sent; the Entity does not.
             context.ItemVersions.RecordReadPartly(change.Entity);
         }
+        else if (change.Kind == ChangeKind.Add && change.Model == context.Model.EntityOf(change.Entity))
+        {
+            // Not if it was added as an Entity that its class is derived from: its own may have more columns.
+            context.ItemVersions.RecordWhole(change.Entity);
+        }
 
         if (change.WritesColumns)
         {
