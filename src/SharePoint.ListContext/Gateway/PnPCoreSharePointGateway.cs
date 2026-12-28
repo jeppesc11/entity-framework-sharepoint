@@ -15,7 +15,7 @@ namespace SharePoint.Lists.Gateway;
 /// and looking up users are modules of their own, <see cref="PnPCoreListResolution"/>, <see cref="PnPCoreWriteBatch"/> and
 /// <see cref="PnPCoreUsers"/>, given the context of the Site.
 /// Each method that has PnP.Core send something does so in an <see cref="OwnRequestScope"/>: without it, a request whose answer stalls would never end, and one that
-/// waits since SharePoint throttles would still be sent for a caller who has gone.
+/// waits since SharePoint throttles would still be sent for a caller who has gone. It also has PnP.Core do the same in every culture.
 /// </summary>
 /// <remarks>
 /// Most unit tests replace this gateway with a fake. Its own have PnP.Core read and write over a stubbed connection. That SharePoint answers as the stub does is

@@ -87,7 +87,7 @@ internal interface ISharePointGateway
     /// <exception cref="Exception">
     /// Any other exception, except a cancellation through <paramref name="cancellationToken"/> before sending, means that the
     /// batch's response never arrived (a timeout, a lost connection), or does not tell what SharePoint did (a <c>500</c>, a <c>504</c>, a <c>503</c>
-    /// without <c>Retry-After</c>): SharePoint may have carried out any of its requests, so they have an Unknown Outcome.
+    /// without <c>Retry-After</c>, a complete response with fewer answers than requests): SharePoint may have carried out any of its requests, so they have an Unknown Outcome.
     /// </exception>
     Task<IReadOnlyList<WriteResponse>> SendWriteBatchAsync(Uri site, IReadOnlyList<WriteRequest> requests, CancellationToken cancellationToken);
 }
@@ -303,8 +303,8 @@ internal abstract record WriteResponse
     /// <summary>SharePoint carried it out.</summary>
     /// <param name="ItemId">The id of the item written.</param>
     /// <param name="Version">
-    /// The item's Item Version now; <c>null</c> after a recycle or delete, which leaves no item, and after an overwrite, whose
-    /// answer does not tell.
+    /// The item's Item Version now; <c>null</c> after a recycle or delete, which leaves no item, after an overwrite, whose
+    /// answer does not tell, and after an <see cref="WriteRequest.Add"/> that was answered without a version that can be read.
     /// </param>
     public sealed record Succeeded(int ItemId, ItemVersion? Version) : WriteResponse;
 
@@ -323,6 +323,11 @@ internal abstract record WriteResponse
     /// </summary>
     /// <param name="Error">SharePoint's error.</param>
     public sealed record TimedOut(SharePointError Error) : WriteResponse;
+
+    /// <summary>
+    /// SharePoint answered an <see cref="WriteRequest.Add"/> with the status of a success, but without the id of an item. Whether it made one is unknown: an error can come under such a status too.
+    /// </summary>
+    public sealed record Unidentified : WriteResponse;
 
     /// <summary>The batch's response has no answer to it, so whether SharePoint carried it out is unknown.</summary>
     public sealed record Unanswered : WriteResponse;

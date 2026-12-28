@@ -1,3 +1,4 @@
+using System.Linq.Expressions;
 using PnP.Core.Model.SharePoint;
 
 namespace SharePoint.Lists.Tests;
@@ -61,6 +62,81 @@ public sealed class InheritedPropertyTests
             """<ViewFields><FieldRef Name="ID" /><FieldRef Name="owshiddenversion" /><FieldRef Name="Amount" /><FieldRef Name="Customer" LookupId="TRUE" /></ViewFields>""", caml);
     }
 
+    /// <summary>Without <c>class</c> in the constraint, C# casts the item to the interface at every use of it.</summary>
+    [Fact]
+    public async Task A_method_that_takes_any_item_with_an_interface_can_filter_order_and_include()
+    {
+        await using var context = Context<BilledContext>();
+
+        await AssertSameAsync(context.Invoices.Where(i => i.Id == 5), context.Invoices.Where(Generic.HasId<Invoice>(5)));
+        await AssertSameAsync(context.Invoices.Where(i => new[] { 5, 6 }.Contains(i.Id)), context.Invoices.Where(Generic.HasOneOf<Invoice>([5, 6])));
+        await AssertSameAsync(context.Invoices.Where(i => i.CustomerRef != null), context.Invoices.Where(Generic.HasCustomerRef<Invoice>()));
+        await AssertSameAsync(context.Invoices.Where(i => i.Customer != null), context.Invoices.Where(Generic.HasCustomer<Invoice, Customer>()));
+        await AssertSameAsync(context.Invoices.Where(i => i.Customer!.Id == 7), context.Invoices.Where(Generic.IsOfCustomer<Invoice, Customer>(7)));
+        await AssertSameAsync(context.Invoices.Where(i => i.Customer!.Title == "A"), context.Invoices.Where(Generic.IsOfCustomer<Invoice, Customer>("A")));
+        await AssertSameAsync(
+            context.Invoices.OrderBy(i => i.Id).ThenByDescending(i => i.Title),
+            context.Invoices.OrderBy(Generic.Id<Invoice>()).ThenByDescending(Generic.Title<Invoice>()));
+        await AssertSameAsync(context.Invoices.OrderBy(i => i.Id), context.Invoices.OrderBy(Generic.BoxedId<Invoice>()));
+        await AssertSameAsync(context.Invoices.Include(i => i.Customer), context.Invoices.Include(Generic.Customer<Invoice, Customer>()));
+        await AssertSameAsync(context.Invoices.Select(i => i.Customer!.Title), context.Invoices.Select(Generic.TitleOfCustomer<Invoice, Customer>()));
+    }
+
+    [Fact]
+    public async Task What_such_a_method_reads_is_the_Entitys_property_of_that_name()
+    {
+        await using var context = Context<BilledContext>();
+        IListQueryable<IHasCustomer> asTheInterface = context.Orders;
+
+        await AssertSameAsync(asTheInterface.Where(o => !(o.CustomerId > 5) && !o.IsPaid), context.Orders.Where(Generic.IsUnpaid<Order>()));
+    }
+
+    /// <summary>A cast that not every item can make may throw in C#, or find other items.</summary>
+    [Fact]
+    public async Task A_cast_to_what_the_item_may_not_be_is_refused()
+    {
+        await using var context = Context<BilledContext>();
+        IListQueryable<Billed> billed = context.Invoices;
+
+        await Assert.ThrowsAsync<NotSupportedException>(() => billed.Where(b => ((Invoice)b).Id == 5).ToListAsync());
+    }
+
+    private static async Task AssertSameAsync<T, TOther>(IListQueryable<T> expected, IListQueryable<TOther> query)
+    {
+        var (asked, meant) = (await query.ToQueryPlanAsync(), await expected.ToQueryPlanAsync());
+
+        Assert.Equal(meant.Steps.Select(step => step.Caml), asked.Steps.Select(step => step.Caml));
+    }
+
+    /// <summary>What an application may have, for all of its Entities that have the same properties.</summary>
+    private static class Generic
+    {
+        public static Expression<Func<T, bool>> HasId<T>(int id) where T : IHasId => x => x.Id == id;
+
+        public static Expression<Func<T, bool>> HasOneOf<T>(List<int> ids) where T : IHasId => x => ids.Contains(x.Id);
+
+        public static Expression<Func<T, bool>> HasCustomerRef<T>() where T : IHasId => x => x.CustomerRef.HasValue;
+
+        public static Expression<Func<T, bool>> HasCustomer<T, TCustomer>() where T : IHas<TCustomer> => x => x.Customer != null;
+
+        public static Expression<Func<T, bool>> IsOfCustomer<T, TCustomer>(int id) where T : IHas<TCustomer> where TCustomer : ICustomer => x => x.Customer!.Id == id;
+
+        public static Expression<Func<T, bool>> IsOfCustomer<T, TCustomer>(string title) where T : IHas<TCustomer> where TCustomer : ICustomer =>
+            x => x.Customer!.Title == title;
+
+        public static Expression<Func<T, bool>> IsUnpaid<T>() where T : IHasCustomer => x => !(x.CustomerId > 5) && !x.IsPaid;
+
+        public static Expression<Func<T, int>> Id<T>() where T : IHasId => x => x.Id;
+
+        public static Expression<Func<T, object?>> BoxedId<T>() where T : IHasId => x => x.Id;
+
+        public static Expression<Func<T, string?>> Title<T>() where T : IHasId => x => x.Title;
+
+        public static Expression<Func<T, TCustomer?>> Customer<T, TCustomer>() where T : IHas<TCustomer> => x => x.Customer;
+
+        public static Expression<Func<T, string?>> TitleOfCustomer<T, TCustomer>() where T : IHas<TCustomer> where TCustomer : ICustomer => x => x.Customer!.Title;
+    }
+
     private static FakeSharePointGateway Fake()
     {
         var gateway = new FakeSharePointGateway();
@@ -76,7 +152,25 @@ public sealed class InheritedPropertyTests
         (TContext)Activator.CreateInstance(
             typeof(TContext), new ListContextOptions().BindSiteRole("CustomerSite", new Uri(SiteUrl)).UseGateway(gateway ?? Fake()))!;
 
-    public sealed class Customer
+    public interface IHasId
+    {
+        int Id { get; }
+        string? Title { get; }
+        int? CustomerRef { get; }
+    }
+
+    public interface IHas<out TCustomer>
+    {
+        TCustomer? Customer { get; }
+    }
+
+    public interface ICustomer
+    {
+        int Id { get; }
+        string? Title { get; }
+    }
+
+    public sealed class Customer : ICustomer
     {
         public int Id { get; set; }
         public string? Title { get; set; }
@@ -105,7 +199,7 @@ public sealed class InheritedPropertyTests
         bool IHasCustomer.IsPaid => IsPaid == true;
     }
 
-    public abstract class Billed
+    public abstract class Billed : IHasId, IHas<Customer>
     {
         public int Id { get; set; }
         public string? Title { get; set; }
