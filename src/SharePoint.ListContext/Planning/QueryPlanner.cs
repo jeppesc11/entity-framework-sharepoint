@@ -144,17 +144,17 @@ internal sealed partial class QueryPlanner
         return _query.Selection.Columns.Select(column => column.ColumnName).Where(byId.Contains).Distinct(StringComparer.Ordinal).ToList();
     }
 
-    /// <summary>The requests of a query with this filter: one, unless it is filtered on more ids than one takes.</summary>
+    /// <summary>The requests of a query with this filter: one, unless it is filtered on more values than one takes.</summary>
     private QueryRequests RequestsFor(Filter? filter, IReadOnlyList<ServerJoin> joins)
     {
-        if (filter is null || IdChunks.ManyIn(filter) is not { } many)
+        if (filter is null || ValueChunks.ManyIn(filter) is not { } many)
         {
             return new QueryRequests.One(Caml(filter, joins));
         }
 
         if (_query.Orderings.Count == 0)
         {
-            return IdChunks.Of(filter, many, chunk => Caml(chunk, joins));
+            return ValueChunks.Of(filter, many, chunk => Caml(chunk, joins));
         }
 
         // SharePoint orders the items of one request, so an ordered query is not split.

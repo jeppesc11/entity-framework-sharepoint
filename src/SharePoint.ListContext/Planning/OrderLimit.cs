@@ -10,17 +10,11 @@ namespace SharePoint.Lists.Planning;
 internal static class OrderLimit
 {
     /// <summary>
-    /// The most keys in the request of an ordered query. In <c>In</c>s that are joined by Or, SharePoint answers 1,500 texts and 2,050 ids of a lookup, also beside 500
-    /// conditions, and refuses 1,800 and 2,100 (verified on a tenant).
-    /// </summary>
-    private const int Most = 3 * CamlWhere.MaxInValues;
-
-    /// <summary>
     /// The most keys that one request of a query carries. A column that holds several ids can only be asked with a single <c>In</c>, and the content type takes a condition for
     /// each (<see cref="CamlWhere"/>).
     /// </summary>
     public static int KeysPerRequest(FilterColumn key, bool isOrdered) =>
-        isOrdered && !key.HoldsSeveral && key.ColumnName != EntityModel.ContentTypeColumnName ? Most : KeyedFetch.ChunkSize;
+        isOrdered && !key.HoldsSeveral && key.ColumnName != EntityModel.ContentTypeColumnName ? CamlWhere.MostValues : KeyedFetch.ChunkSize;
 
     /// <summary>The error for an ordered query with more keys than one request carries.</summary>
     /// <param name="entity">The Entity it starts from.</param>

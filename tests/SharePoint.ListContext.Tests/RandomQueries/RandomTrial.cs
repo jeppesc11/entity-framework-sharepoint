@@ -222,7 +222,16 @@ internal sealed class RandomTrial : IAsyncDisposable
         }
 
         var isThereOne = meant.Any();
-        Assert.Equal(isThereOne, await query.AnyAsync());
+        try
+        {
+            Assert.Equal(isThereOne, await query.AnyAsync());
+        }
+        catch (NotSupportedException refused) when (NamesTooManyValues(refused))
+        {
+            IsRefused = true;
+            return;
+        }
+
         CheckLog?.Invoke(_root, isThereOne ? 1 : 0, [], []);
     }
 
@@ -273,6 +282,11 @@ internal sealed class RandomTrial : IAsyncDisposable
         {
             return await query.ToListAsync();
         }
+        catch (NotSupportedException refused) when (NamesTooManyValues(refused))
+        {
+            IsRefused = true;
+            return null;
+        }
         catch (NotSupportedException refused) when (refused.InnerException is not null)
         {
             var goingOn = (await query.ToQueryPlanAsync()).Steps
@@ -294,6 +308,10 @@ internal sealed class RandomTrial : IAsyncDisposable
             return null;
         }
     }
+
+    /// <summary>Whether SharePoint refused two long lists of values, or one beside the keys of related items, which the library does not split. No list alone is too long.</summary>
+    private static bool NamesTooManyValues(NotSupportedException refused) =>
+        refused.Message.Contains(" values, which may be more than SharePoint takes", StringComparison.Ordinal);
 
     /// <summary>Changes a value of an Entity, where a lookup of it points, or what a navigation of it holds.</summary>
     private void Change(object entity)

@@ -30,7 +30,7 @@ internal sealed class RandomQuery(ListModel model, RandomItems items, Random ran
         [ExpressionType.LessThan, ExpressionType.LessThanOrEqual, ExpressionType.GreaterThan, ExpressionType.GreaterThanOrEqual];
 
     /// <summary>How long a list in a filter now and then is: longer than SharePoint lets conditions be nested, and longer than an In, or two of them, may be.</summary>
-    private static readonly int[] Long = [100, 170, 240, 500, 501, 700, 1000, 1300];
+    private static readonly int[] Long = [100, 170, 240, 500, 501, 700, 1000, 1300, 1600];
 
     /// <summary>
     /// Whether a list may be so long that the query is several requests. In what order the items of those come, nothing says, so it is not for one that depends on it.

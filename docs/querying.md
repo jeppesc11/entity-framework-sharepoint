@@ -16,7 +16,9 @@ own may be lifted one day.
 |---|---|---|---|
 | One request looks through at most 5,000 items | SharePoint | More requests. Without a condition on an indexed column, an order other than by the id or one such column throws a `ListViewThresholdException` | [A condition on an indexed column](#large-lists) |
 | A query has at most 500 conditions | Library | More are refused, since SharePoint refuses them somewhere above 1,000 | [`Contains` on a list](#many-conditions) |
+| A query takes some 300 conditions on the ids of a column with several values, as "none of these" has | SharePoint | SharePoint refuses more, and the error says so | [Leave them out in memory](#many-conditions) |
 | `Contains` takes 500 values in one condition | SharePoint | For the items' own ids, a request for each 500, unless there is an order. So too for a lookup with several values, and there an order is refused | [Order in memory](#items-by-id) |
+| A query names some 1,500 texts, or 2,000 ids | SharePoint | `Contains` on a longer list, of any other column, takes a request for each 1,500. With an order, a `\|\|`, or [related items found first](#related-items), it is one request, and SharePoint refuses it | [Ask in parts](#many-conditions) |
 | A query looks up 12 columns | SharePoint | More requests for what is only read. Too many `Include`s are refused | [Fewer of them](#related-items) |
 | No order by a related column, several values, several lines of text, or the id of a lookup or a person | SharePoint | Refused | [Order in memory](#ordering) |
 | `Where` and `OrderBy` go before `Take` | SharePoint | Refused | Move them |
@@ -216,7 +218,12 @@ A query has at most 500 conditions, however they are joined. What counts is what
 - `Contains` on a list is one condition for each 500 values, or two for each [run of days](#dates).
 - `!=` is two, as it asks for the empty ones too, and so is each value of a `Contains` with `!` before it. On the id it is one.
 - `Any` and `All` ask their condition once for each value, but an `Any` with `==` counts as `Contains`. A [column with several values](#lookups-with-several-values) is asked
-  once for each value too, for "none of these", inside `||`, and always if it is a choice.
+  once for each value too, for "none of these", inside `||`, and always if it is a choice. Of conditions on ids of such a column, SharePoint takes some 300.
+- Where `&&` and `||` stand inside each other by turns, SharePoint takes conditions 158 deep. A chain of either one may be as long as 500.
+
+What the lists name counts as well: SharePoint takes some 1,500 texts or 2,000 ids in one query. Without an order, the library asks for more in several requests, and gives you
+each item once. Where it cannot, SharePoint refuses the query, and the error says how many values it names. Ask for some of them in each of several queries then, and put together
+in memory what they find.
 
 For "none of these" with many values, read the columns that you need with a `Select`, and leave the items out in memory. For many days that do not follow each other, ask for
 all from the first to the last, and pick them in memory.
@@ -293,6 +300,8 @@ var dearest = await context.Orders
 ```
 
 - Leave out the `null`s, as here: they would find the orders without a product number.
+- A long list takes a request for each 1,500 values, but in an order, as here, SharePoint [refuses more than that](#many-conditions). For more, leave out the order, and order the
+  items in memory.
 - Across a lookup, select the `Id` of the related items, and use `ids.Contains(o.CustomerId!.Value)`. If the condition is also met without a customer, as one with `!=` is, add
   `|| o.Customer == null`.
 

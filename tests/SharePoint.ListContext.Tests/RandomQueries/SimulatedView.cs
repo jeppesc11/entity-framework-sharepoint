@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Xml.Linq;
+using PnP.Core;
 using PnP.Core.Model.SharePoint;
 using SharePoint.Lists.Gateway;
 using SharePoint.Lists.Modeling;
@@ -45,9 +46,14 @@ internal sealed class SimulatedView
         }
 
         var where = _view.Elements("Query").Elements("Where").ToList();
-        if (where.Descendants("Value").Count() > MostValues || where.Descendants("FieldRef").Any(field => field.Ancestors().Count(above => above.Name.LocalName is "And" or "Or") > Deepest))
+        if (where.Descendants("Value").Count() > MostValues)
         {
-            throw new InvalidOperationException("SharePoint refuses a view with so many values, or with conditions nested so deep.");
+            throw new SharePointRestServiceException(ErrorType.SharePointRestServiceError, 500, "It specified too many values.", []);
+        }
+
+        if (where.Descendants("FieldRef").Any(field => field.Ancestors().Count(above => above.Name.LocalName is "And" or "Or") > Deepest))
+        {
+            throw new InvalidOperationException("SharePoint refuses a view with conditions nested so deep.");
         }
 
         _byId = _view.Elements("ViewFields").Elements("FieldRef").Where(IsById).Select(field => Text(field, "Name")).ToHashSet(StringComparer.Ordinal);

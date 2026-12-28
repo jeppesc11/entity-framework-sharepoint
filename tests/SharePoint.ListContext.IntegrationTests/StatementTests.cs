@@ -298,7 +298,12 @@ public sealed class StatementTests(CrossSites sites, ITestOutputHelper output) :
         await FindsAsync("none of some ids", one.Where(s => !ids.Contains(s.Id)));
         await FindsAsync("none of some texts", one.Where(s => !few.Contains(s.Remark!)));
         await FindsAsync("All", one.Where(s => ids.All(id => s.EngagementId != id)));
-        await FindsAsync("none of some numbers of a lookup with several values", one.Where(s => !s.EngagementsIds!.Any(id => ids.Contains(id))));
+
+        // Of these SharePoint takes some 308, however they are joined.
+        var fewIds = ids.Take(300).ToList();
+        await FindsAsync("none of some ids of a lookup with several values", one.Where(s => !s.EngagementsIds!.Any(id => fewIds.Contains(id))));
+        var refused = await Assert.ThrowsAsync<NotSupportedException>(() => one.Where(s => !s.EngagementsIds!.Any(id => ids.Contains(id))).ToListAsync());
+        Assert.Contains("SharePoint takes some 300 conditions on ids of such a column in one query", refused.Message);
         await FindsAsync("Any", one.Where(s => texts.Skip(1).Append("last").Any(text => s.Remark!.Contains(text))));
         await FindsAsync("beside 1,500 values", one.Where(s => !ids.Skip(3).Contains(s.Id)).Where(s => Enumerable.Range(501, 1499).Select(number => $"No {number}").Append("last").Contains(s.Remark)));
 
@@ -306,6 +311,33 @@ public sealed class StatementTests(CrossSites sites, ITestOutputHelper output) :
         {
             var error = await Record.ExceptionAsync(async () => Assert.Equal([item.Id], (await query.ToListAsync()).Select(s => s.Id)));
             Assert.True(error is null, $"{how}: {error}");
+        }
+    }
+
+    /// <summary>Without an order they go in several requests, of 1,500 each. In an order SharePoint refuses them.</summary>
+    [TenantFact]
+    public async Task More_values_than_SharePoint_takes_in_one_query_are_found_without_an_order_and_refused_with_one()
+    {
+        await using var context = Context();
+        var item = new ItStatement { Title = "of 2,200 values", Remark = "among many", Amount = 2200, EngagementId = 1 };
+        await AddAsync(context, [item]);
+        var one = context.Statements.Where(s => s.Title == item.Title);
+        List<int> numbers = [.. Enumerable.Range(1, 2200)], ids = [1, .. numbers.Select(number => NoItem + number)];
+        List<string> texts = [item.Remark, .. numbers.Select(number => $"No {number}"), item.Remark.ToUpperInvariant()];
+
+        foreach (var many in new[]
+        {
+            one.Where(s => texts.Contains(s.Remark!)),
+            one.Where(s => ids.Contains(s.EngagementId!.Value)),
+            one.Where(s => numbers.Select(number => (double)number).Contains(s.Amount!.Value)),
+        })
+        {
+            Assert.Equal(2, (await many.ToQueryPlanAsync()).ExpectedRequests);
+            Assert.Equal([item.Id], (await many.ToListAsync()).Select(s => s.Id));
+
+            var refused = await Record.ExceptionAsync(() => many.OrderBy(s => s.Id).ToListAsync());
+            output.WriteLine($"In an order: {refused?.Message}");
+            Assert.Contains("SharePoint takes some 1,500 texts or 2,000 ids in one query", Assert.IsType<NotSupportedException>(refused).Message);
         }
     }
 

@@ -236,6 +236,88 @@ public sealed class TooManyConditionsTests
         Assert.Contains("Cannot complete this action", Assert.IsType<CsomServiceException>(error.InnerException).ToString());
     }
 
+    /// <summary>What cannot be split goes in one request, and SharePoint then refuses 1,800 texts, or 2,100 ids of a lookup (verified on a tenant).</summary>
+    [Theory]
+    [InlineData("ordered", 1600)]
+    [InlineData("alternative", 1601)]
+    [InlineData("two lists", 2000)]
+    [InlineData("beside related items", 2000)]
+    public async Task A_query_of_many_values_that_SharePoint_refuses_tells_how_many_and_to_ask_for_them_in_parts(string query, int values)
+    {
+        var (gateway, orders, accounts) = Accounts.Fake();
+        accounts.Row(1, ("Title", "a"));
+        orders.RefusesQuery = _ => Refusal();
+        await using var context = Accounts.Context(gateway);
+        List<int> ids = [.. Enumerable.Range(1, 1600)], some = [.. ids.Take(400)], more = [.. Enumerable.Range(1, 1999)];
+        var titles = ids.Select(id => $"No {id}").ToList();
+
+        var error = await Assert.ThrowsAsync<NotSupportedException>(() => (query switch
+        {
+            "ordered" => context.Orders.Where(o => ids.Contains(o.AccountId!.Value)).OrderBy(o => o.Title),
+            "alternative" => context.Orders.Where(o => titles.Contains(o.Title!) || o.Title!.StartsWith("b")),
+            "two lists" => context.Orders.Where(o => titles.Contains(o.Title!) && some.Contains(o.Id)).OrderBy(o => o.Title),
+            _ => context.Orders.Where(o => more.Contains(o.Id) && o.Account!.Revenue > 3),
+        }).ToListAsync());
+
+        Assert.Contains("on List Lists/Orders on Site https://contoso.sharepoint.com/sites/customer-1 (Entity 'SalesOrder')", error.Message);
+        Assert.Contains($"names {values} values", error.Message);
+        Assert.Contains("SharePoint takes some 1,500 texts or 2,000 ids in one query. Ask for fewer in each of several queries, and put together, and in order, what they find in memory", error.Message);
+        Assert.IsAssignableFrom<PnPException>(error.InnerException);
+    }
+
+    /// <summary>SharePoint answers 308 conditions on the ids of a column that holds several, and refuses 312 (verified on a tenant). The limit of the library counts all alike.</summary>
+    [Fact]
+    public async Task None_of_many_ids_of_a_lookup_with_several_values_that_SharePoint_refuses_tells_how_many_it_takes()
+    {
+        var (gateway, products, _) = Catalog.Fake();
+        products.RefusesQuery = _ => Refusal();
+        await using var context = Catalog.Context(gateway);
+        var ids = Enumerable.Range(1, 499).ToList();
+
+        var error = await Assert.ThrowsAsync<NotSupportedException>(() => context.Products.Where(p => !p.CategoryIds!.Any(id => ids.Contains(id))).ToListAsync());
+
+        Assert.Contains("has 499 conditions", error.Message);
+        Assert.Contains("Most are values of which column 'ProductCategories', which holds several, is to hold none", error.Message);
+        Assert.Contains("SharePoint takes some 300 conditions on ids of such a column in one query", error.Message);
+        Assert.Contains("leave the items out in memory", error.Message);
+    }
+
+    [Fact]
+    public async Task One_of_many_ids_of_a_lookup_with_several_values_beside_an_alternative_tells_how_many_it_takes_too()
+    {
+        var (gateway, products, _) = Catalog.Fake();
+        products.RefusesQuery = _ => Refusal();
+        await using var context = Catalog.Context(gateway);
+        var ids = Enumerable.Range(1, 400).ToList();
+
+        var error = await Assert.ThrowsAsync<NotSupportedException>(() => context.Products.Where(p => p.Title == "a" || p.CategoryIds!.Any(id => ids.Contains(id))).ToListAsync());
+
+        Assert.Contains("has 401 conditions", error.Message);
+        Assert.Contains("which holds several, is asked for one of", error.Message);
+        Assert.Contains("SharePoint takes some 300 conditions on ids of such a column in one query", error.Message);
+    }
+
+    /// <summary>Of <c>&amp;&amp;</c> and <c>||</c> by turns there are no halves to make, so SharePoint refuses fewer of them than of others: 160 (verified on a tenant).</summary>
+    [Theory]
+    [InlineData(158, false)]
+    [InlineData(160, true)]
+    public async Task Conditions_joined_by_turns_that_SharePoint_refuses_are_said_to_be_nested_too_deep(int conditions, bool isTooDeep)
+    {
+        await using var sharePoint = ReusedConnectionTests.Serving(HttpSharePoint.ForListContexts());
+        sharePoint.RefusesQueriesWith = "Value does not fall within the expected range.";
+        await using var context = sharePoint.CreateListContext();
+        var byTurns = OfParts(conditions, (Note n) => n.Id, number => number, (all, part, number) => number % 2 == 0 ? Expression.OrElse(all, part) : Expression.AndAlso(all, part));
+
+        var error = await Assert.ThrowsAsync<NotSupportedException>(() => context.Notes.Where(byTurns).ToListAsync());
+
+        Assert.Equal(isTooDeep, error.Message.Contains(
+            "Its conditions are nested 160 deep, more than the 158 that SharePoint takes: && and || are joined by turns there. A chain of one of them may be longer. " +
+            "Join the filter otherwise, as (a && b) || (a && c) in place of a && (b || c), or ask in several queries, and put together what they find in memory.", StringComparison.Ordinal));
+        Assert.Equal(!isTooDeep, error.Message.Contains($"has {conditions} conditions, which may be more than SharePoint takes", StringComparison.Ordinal));
+    }
+
+    private static SharePointRestServiceException Refusal() => new(ErrorType.SharePointRestServiceError, 500, "", []);
+
     [Fact]
     public async Task An_error_to_a_query_of_few_conditions_comes_out_as_PnP_Core_gives_it()
     {
