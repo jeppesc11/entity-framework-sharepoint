@@ -58,7 +58,7 @@ internal static class PnPCoreWriteBatch
     private static async Task<IReadOnlyList<WriteResponse>> SendOnceAsync(Func<PnPContext> connected, IReadOnlyList<WriteRequest> requests)
     {
         var batch = await BatchOfAsync(connected, requests).ConfigureAwait(false);
-        using var write = WriteScope.Begin(batch.IfMatch);
+        using var write = WriteScope.Begin(batch.Requests);
         IReadOnlyList<RestAnswer> answers;
         try
         {

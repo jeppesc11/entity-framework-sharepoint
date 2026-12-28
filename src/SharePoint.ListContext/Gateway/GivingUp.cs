@@ -75,6 +75,9 @@ internal sealed class SentRequest : IDisposable
     /// <param name="limit">Cancelled when the time of the request is up.</param>
     public static SentRequest Begin(CancellationToken caller, CancellationToken limit) => Latest.Value = new SentRequest(caller, limit);
 
+    /// <summary>Marks the rest of the calling async flow as sending something else, which the application has begun while a request of the library's own is on its way.</summary>
+    public static void SendsAnother() => Latest.Value = null;
+
     /// <summary>SharePoint has it wait, at the Throttle Gate or after a refusal.</summary>
     public void Waits()
     {
@@ -135,8 +138,10 @@ internal sealed class GivingUpHandler(ThrottleGate gate, TimeLimit limit) : Dele
 {
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
-        if (OwnRequestScope.Current is not { } own || request.RequestUri is not { } address)
+        if (OwnRequestScope.Current is not { } own || request.RequestUri is not { } address ||
+            (WriteScope.Current is { } write && !await write.IsForAsync(request, cancellationToken).ConfigureAwait(false)))
         {
+            SentRequest.SendsAnother();
             return await base.SendAsync(request, cancellationToken).ConfigureAwait(false);
         }
 

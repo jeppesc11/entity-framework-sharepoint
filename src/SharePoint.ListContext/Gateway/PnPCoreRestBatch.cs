@@ -12,10 +12,10 @@ internal sealed class PnPCoreRestBatch(PnPContext site)
 {
     private readonly Batch _batch = site.NewBatch();
     private readonly List<BatchRequest> _requests = [];
-    private readonly List<string?> _ifMatch = [];
+    private readonly List<RestRequest> _given = [];
 
-    /// <summary>The <c>If-Match</c> header that PnP.Core was given for each request, in the order they were added; <c>null</c> for one without.</summary>
-    public IReadOnlyList<string?> IfMatch => _ifMatch;
+    /// <summary>What PnP.Core was given to send, in the order it was added.</summary>
+    public IReadOnlyList<RestRequest> Requests => _given;
 
     /// <summary>Adds a request to the batch, which sends nothing yet.</summary>
     /// <param name="method">The HTTP method.</param>
@@ -30,7 +30,7 @@ internal sealed class PnPCoreRestBatch(PnPContext site)
         await site.Web.ExecuteRequestBatchAsync(_batch, new ApiRequest(method, ApiRequestType.SPORest, url, json, Headers(ifMatch)))
             .ConfigureAwait(false);
         _requests.Add(_batch.Requests.Values[^1]);
-        _ifMatch.Add(ifMatch);
+        _given.Add(new RestRequest(method, url, json, ifMatch));
     }
 
     /// <summary>Sends the batch, and returns SharePoint's answer to each request, in the order they were added.</summary>
@@ -60,6 +60,13 @@ internal sealed class PnPCoreRestBatch(PnPContext site)
         return headers;
     }
 }
+
+/// <summary>One request of a <see cref="PnPCoreRestBatch"/>, as PnP.Core was given it.</summary>
+/// <param name="Method">The HTTP method.</param>
+/// <param name="Url">The URL, from the Site's.</param>
+/// <param name="Json">The body; <c>null</c> for none.</param>
+/// <param name="IfMatch">The <c>If-Match</c> header; <c>null</c> for none.</param>
+internal sealed record RestRequest(HttpMethod Method, string Url, string? Json, string? IfMatch);
 
 /// <summary>
 /// What PnP.Core noted of SharePoint's answer to one request of a <see cref="PnPCoreRestBatch"/>. It passes over an answer with
