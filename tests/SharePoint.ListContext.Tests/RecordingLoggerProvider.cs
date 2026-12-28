@@ -2,10 +2,10 @@ using Microsoft.Extensions.Logging;
 
 namespace SharePoint.Lists.Tests;
 
-/// <summary>Records every log entry, at every level, with its category and formatted message.</summary>
+/// <summary>Records every log entry, at every level, with its category, formatted message and event id.</summary>
 internal sealed class RecordingLoggerProvider : ILoggerProvider
 {
-    public List<(LogLevel Level, string Category, string Message)> Entries { get; } = [];
+    public List<(LogLevel Level, string Category, string Message, EventId EventId)> Entries { get; } = [];
 
     /// <summary>The Query Plan that was logged, of the one query that ran.</summary>
     public string QueryPlan => Assert.Single(Entries, entry => entry.Level == LogLevel.Debug).Message;
@@ -24,6 +24,6 @@ internal sealed class RecordingLoggerProvider : ILoggerProvider
         public bool IsEnabled(LogLevel logLevel) => true;
 
         public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
-            provider.Entries.Add((logLevel, category, formatter(state, exception)));
+            provider.Entries.Add((logLevel, category, formatter(state, exception), eventId));
     }
 }

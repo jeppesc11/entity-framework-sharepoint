@@ -4,7 +4,8 @@ Most of it is as you know it. This is what is not:
 
 | Entity Framework Core | SharePoint.ListContext |
 |---|---|
-| `SaveChangesAsync` finds what you changed | Nothing is tracked, so there is no `AsNoTracking` either: call `Update`, and name the columns to write |
+| `SaveChangesAsync` finds what you changed | Nothing is tracked, so there is no `AsNoTracking` either: call `Update`, and name the columns to write. No error tells you [if you forget](saving.md#if-you-forget-an-update) |
+| The number that `SaveChangesAsync` returns | How many changes were saved, one for each item. It is 0 if nothing was registered, and does not count an item that you changed without an `Update` |
 | `SaveChangesAsync` is a transaction | What SharePoint refuses fails by itself, and `SaveChangesException` says what happened to each change |
 | `EnableRetryOnFailure`, `RetryLimitExceededException` | The library always waits and tries again [when SharePoint asks it to](querying.md#when-sharepoint-is-busy), and throws a `ThrottledException` when it gives up |
 | `DbUpdateConcurrencyException` | A `SaveChangesException`, with a change whose `IsVersionConflict` is true |

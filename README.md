@@ -2,6 +2,8 @@
 
 Work with SharePoint lists from C# the way you work with a database in Entity Framework Core.
 
+**But changes are not tracked: an item that you changed is saved only if you call `Update` for it.** No error tells you if you forget.
+
 ```csharp
 var orders = await context.Orders
     .Include(o => o.Customer)
@@ -67,7 +69,6 @@ Then inject `SalesContext`, and use it as above.
 
 ## Good to know
 
-- Changes are not tracked: call `Update` for an item that you changed.
 - There are no transactions: a change that SharePoint refuses fails by itself, and the others are saved.
 - `GroupBy`, `Count` and `Skip` are not supported, but [there are other ways](docs/querying.md#instead-of-the-linq-methods-join-groupby-count-and-skip).
 - On Lists past 5,000 items, filter by an indexed column to be fast, and order only by one, or by the id. [More on large Lists](docs/querying.md#large-lists).

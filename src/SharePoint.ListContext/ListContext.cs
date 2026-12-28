@@ -90,7 +90,7 @@ public abstract class ListContext : IDisposable, IAsyncDisposable
     /// <summary>The logger that says what each query sent, once it has run (<see cref="Execution.QueryLog"/>).</summary>
     internal ILogger QueryLogger { get; }
 
-    /// <summary>The logger what a save sends, and each change's outcome, is written to at Debug level, without values.</summary>
+    /// <summary>The logger that says what each save sent, and what came of it, or that it had nothing to save (<see cref="SaveLog"/>).</summary>
     internal ILogger SaveLogger { get; }
 
     /// <summary>Whether queries that don't say otherwise allow incremental results.</summary>
@@ -139,8 +139,10 @@ public abstract class ListContext : IDisposable, IAsyncDisposable
 
     /// <summary>
     /// Sends the Pending Changes registered with <see cref="ListSet{TEntity}.Add(TEntity)"/>,
-    /// <see cref="ListSet{TEntity}.Update(TEntity)"/> and <see cref="ListSet{TEntity}.Remove"/> as REST requests (ADR 0005):
-    /// per Site, in batches of at most 100, in the order they were registered, the Sites in parallel. An added Entity gets
+    /// <see cref="ListSet{TEntity}.Update(TEntity)"/> and <see cref="ListSet{TEntity}.Remove"/>. Changes are not tracked, unlike in Entity
+    /// Framework: an Entity that was changed is saved only if an Update is registered for it, and no error tells if that was forgotten.
+    /// <para>
+    /// They are sent as REST requests (ADR 0005): per Site, in batches of at most 100, in the order they were registered, the Sites in parallel. An added Entity gets
     /// its new <c>Id</c>, and an added or updated Entity its new Item Version; a removed Entity keeps its <c>Id</c> and loses
     /// its Item Version. An Update or permanent delete SharePoint refuses because the item changed since it was read is a
     /// Version Conflict (<see cref="ChangeResult.IsVersionConflict"/>), and overwrites or deletes nothing; a recycle, and an
@@ -152,8 +154,9 @@ public abstract class ListContext : IDisposable, IAsyncDisposable
     /// refuses before doing anything (<c>429</c>, <c>503</c>) is retried, after waiting at the Throttle Gate. If that takes too long,
     /// its changes are <see cref="ChangeOutcome.Failed"/>, or <see cref="ChangeOutcome.NotSent"/> if it never left, and the reason is a
     /// <see cref="ThrottledException"/>. What is sent and each change's outcome, whether sent or not, are logged at Debug level, under <c>SharePoint.Lists.Save</c>,
-    /// without any column value. A save sends the changes registered when it starts; one registered while it runs is sent
-    /// by the next save, and a second save while one runs is refused.
+    /// without any column value. If nothing was registered, a line there says so at Information level. A save sends the changes registered when it starts; one
+    /// registered while it runs is sent by the next save, and a second save while one runs is refused.
+    /// </para>
     /// <para>
     /// A save makes one change for each item. Two Updates of one object are one, made where the first was registered, which
     /// writes the columns of both. A <see cref="ListSet{TEntity}.Remove"/> takes back an Add of the object that is not saved yet.
@@ -206,7 +209,8 @@ public abstract class ListContext : IDisposable, IAsyncDisposable
     /// happened to each, the rest being <see cref="ChangeOutcome.NotSent"/>.
     /// </param>
     /// <returns>
-    /// The number of changes saved. Items that SharePoint removes along with a removed one, since that is a folder or a lookup column has Cascade delete, are not counted.
+    /// The number of changes saved, one for each item: 0 if nothing was registered. An Entity that was changed without an Update is not saved, and so not counted. Items that
+    /// SharePoint removes along with a removed one, since that is a folder or a lookup column has Cascade delete, are not counted either.
     /// </returns>
     /// <exception cref="SaveChangesException">
     /// Not every change succeeded. <see cref="SaveChangesException.Changes"/> gives every change of the save with its outcome.
