@@ -55,7 +55,7 @@ internal static partial class ListSelection
     /// others out, so they are asked for too.
     /// </summary>
     public static string OptionToAdd(string siteRole, SiteList list, bool everyVisibleList) =>
-        $"{(everyVisibleList ? $"--list \"{siteRole}:*\" " : "")}--list \"{siteRole}:{list.Url}\"";
+        $"{(everyVisibleList ? $"--list \"{siteRole}:*\" " : "")}--list \"{siteRole}:{UrlToPaste(list.Url)}\"";
 
     /// <summary>
     /// A List's URL for a <c>--list</c> that is printed to be pasted. Everything is percent-encoded that a shell may read as its own, also between quotes, and the
