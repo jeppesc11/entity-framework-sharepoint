@@ -12,7 +12,7 @@ There are two ways to do it:
 | Kind of permission | Delegated | Application |
 | Who consents | You, or an administrator | An administrator |
 
-A web application can also sign in [as each of its users](#as-each-of-your-users).
+A web application can also sign in [as each of its users](#as-each-of-your-users), and an application can serve [several tenants](#several-tenants).
 
 ## In the browser
 
@@ -218,6 +218,67 @@ service. No connection is then handed on to anybody else, which costs two more r
 ```csharp
 builder.Services.AddListContext<SalesContext>(factoryLifetime: ServiceLifetime.Scoped);
 ```
+
+## Several tenants
+
+If each of your customers has a tenant of its own, one application can still serve them all. PnP.Core has one default provider, and gives it the address with every request. So let that
+one go by the host, and hand the request on to the provider for that tenant:
+
+```csharp
+using PnP.Core.Services;
+
+namespace Contoso.Sales;
+
+public sealed class SignInByHost(IReadOnlyDictionary<string, IAuthenticationProvider> tenants) : IAuthenticationProvider
+{
+    public Task AuthenticateRequestAsync(Uri resource, HttpRequestMessage request) => For(resource).AuthenticateRequestAsync(resource, request);
+
+    public Task<string> GetAccessTokenAsync(Uri resource, string[] scopes) => For(resource).GetAccessTokenAsync(resource, scopes);
+
+    public Task<string> GetAccessTokenAsync(Uri resource) => For(resource).GetAccessTokenAsync(resource);
+
+    // Never the sign-in of another tenant instead: its token would go to a host that it is not for.
+    private IAuthenticationProvider For(Uri resource) =>
+        tenants.TryGetValue(resource.Host, out var signIn) ? signIn : throw new InvalidOperationException($"The application has no sign-in for {resource.Host}.");
+}
+```
+
+In `AddPnPCore`, give it a provider for each tenant. This one signs in to both with the same app registration and [certificate](#a-certificate-from-somewhere-else):
+
+```csharp
+using System.Security.Cryptography.X509Certificates;
+using PnP.Core.Auth;
+using PnP.Core.Services;
+
+var settings = builder.Configuration.GetSection("SignIn");
+builder.Services.AddPnPCore(options =>
+{
+    var certificate = X509Certificate2.CreateFromPemFile(settings["CertificateFile"]!, settings["KeyFile"]);
+    options.DefaultAuthenticationProvider = new SignInByHost(new Dictionary<string, IAuthenticationProvider>(StringComparer.OrdinalIgnoreCase)
+    {
+        ["contoso.sharepoint.com"] = new X509CertificateAuthenticationProvider(settings["ClientId"], "contoso.onmicrosoft.com", certificate),
+        ["fabrikam.sharepoint.com"] = new X509CertificateAuthenticationProvider(settings["ClientId"], "fabrikam.onmicrosoft.com", certificate),
+    });
+    options.HttpRequests.UserAgent = "NONISV|Contoso|Sales/1.0";
+    options.DisableTelemetry = true;
+});
+```
+
+Then [bind each context](sites.md#one-model-many-sites) to the Site of its customer. The contexts can run at the same time.
+
+- **A Site on a host that is not there is refused.** The first query or save on it fails, the error names the host, and nothing is sent. So an address that somebody else has changed gets
+  no token either.
+- **In Microsoft Entra ID**, either make the app registration one that other tenants can use, which is the account type *Accounts in any organizational directory*, or make one in each
+  tenant, and give each provider its own client id. Both ways, an administrator of each tenant consents, since these are application permissions.
+  [Microsoft's guide](https://learn.microsoft.com/entra/identity-platform/howto-convert-app-to-be-multi-tenant) has the first way. With `Sites.Selected`, the app is also to be
+  [given its Sites](#with-a-certificate) in each tenant.
+- **This is for SharePoint, not for Microsoft Graph.** Graph has one address for all tenants, so there the host does not tell which tenant is meant, and `SignInByHost` refuses. The library
+  asks nothing of Graph. If your application does through PnP.Core, open that context with the provider for its tenant: `IPnPContextFactory.CreateAsync` takes one.
+- **When SharePoint throttles your application in one tenant**, only the requests to that host [wait](querying.md#when-sharepoint-is-busy), and the others go on. PnP.Core also waits by itself, for
+  up to a minute, when SharePoint says that less than 10 % is left of what it allows, and that wait is for all tenants. `options.HttpRequests.RateLimiterMinimumCapacityLeft = 0`
+  turns it off: SharePoint then refuses requests sooner, but one tenant does not hold up the others.
+
+**A real sign-in to two tenants has not been tried.** That each request has the token for its own host is tested with a simulated SharePoint, with many contexts on two hosts at the same time.
 
 ## In other ways
 
