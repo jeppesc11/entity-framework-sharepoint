@@ -105,12 +105,18 @@ internal static class ScaffoldCommand
         }
     }
 
+    /// <summary>
+    /// The files whose names count. Without --force, none is replaced, so what the generated ones call a List is not kept, but the developer's own part of a class goes on being one.
+    /// </summary>
+    private static IReadOnlyList<ScaffoldedFile> FilesBeside(ScaffoldArguments scaffold) =>
+        OutputFolder.Read(scaffold.Output).Where(file => scaffold.Force || !file.WasGenerated).ToList();
+
     /// <summary>Reads the Lists and generates their code. The sign-in happens with the first request, so its failure is told from SharePoint's here.</summary>
     private static async Task<ScaffoldedCode> GenerateAsync(ScaffoldArguments scaffold, Func<SignIn, Scaffolder> signIn)
     {
         try
         {
-            return await signIn(scaffold.SignIn).ScaffoldAsync(scaffold.Sites, scaffold.Options, () => scaffold.Force ? OutputFolder.Read(scaffold.Output) : []);
+            return await signIn(scaffold.SignIn).ScaffoldAsync(scaffold.Sites, scaffold.Options, () => FilesBeside(scaffold));
         }
         catch (MsalException refused) when (scaffold.SignIn is BrowserSignIn)
         {

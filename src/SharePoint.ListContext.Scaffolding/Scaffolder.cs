@@ -40,7 +40,9 @@ public sealed class Scaffolder
     /// </summary>
     /// <param name="sites">The Sites, each in a Site Role of its own, and which of their Lists.</param>
     /// <param name="options">What the generated code is called, and what is part of it.</param>
-    /// <param name="earlier">The C# files in the folder that the new ones are for. Those that were not generated are passed over.</param>
+    /// <param name="earlier">
+    /// The C# files in the folder that the new ones are for. Of those that were not generated, only the names count that your own part of a generated class has: nothing new gets one.
+    /// </param>
     /// <param name="cancellationToken">Cancels the read between requests.</param>
     /// <returns>The files, and a warning for everything that was left out or that the model cannot do.</returns>
     /// <exception cref="ScaffoldingException">
@@ -75,7 +77,7 @@ public sealed class Scaffolder
         }
 
         var (lists, leftOut) = await ListSelection.ReadAsync(_reader, sites, cancellationToken).ConfigureAwait(false);
-        var code = CodeGenerator.Generate(lists, options, EarlierNames.In(earlier(), options.ContextName));
+        var code = CodeGenerator.Generate(lists, options, earlier());
         return code with { Warnings = [.. leftOut, .. code.Warnings] };
     }
 

@@ -13,6 +13,9 @@ public sealed record ScaffoldedFile(string Name, string Content)
     /// <summary>What the file of a generated class is called.</summary>
     internal static string NameOf(string className) => $"{className}.cs";
 
+    /// <summary>Whether this one is.</summary>
+    internal bool WasGenerated => IsGenerated(new StringReader(Content));
+
     /// <summary>
     /// Whether a file on disk is one that was generated: it starts with the whole header of a generated file, whatever its
     /// line endings. Anything else may be a developer's own code.

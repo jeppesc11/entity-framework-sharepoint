@@ -543,6 +543,109 @@ public sealed class KeptNamesTests : IDisposable
         Assert.DoesNotContain(_warnings, warning => warning.Contains("Before, "));
     }
 
+    /// <summary>
+    /// The first is found by the address of its Site, and the other by the class that the command names. A property that went on to another column would be saved there.
+    /// </summary>
+    [Theory]
+    [InlineData("Lists/Orders", $"Denmark={Sales}")]
+    [InlineData("Lists/Orders", $"Denmark={Sales}/", "--no-onconfiguring")]
+    [InlineData("Lists/SalesOrders", SalesSite)]
+    public async Task The_properties_of_a_class_keep_their_columns_when_its_Site_Role_or_the_address_of_its_List_is_changed(string url, string site, params string[] options)
+    {
+        ColumnSchema due = new("Due_x0020_Date", "Due Date", "DateTime"), added = new("DueDate", "Due", "DateTime");
+        var orders = _sites.Add(Sales, "Lists/Orders", due);
+        await ScaffoldAsync([.. options, "--site", SalesSite, "--list", "Lists/Orders=Order", "--context", "SalesContext"]);
+        orders.Add(added);
+        await ScaffoldAsync([.. options, "--site", SalesSite, "--list", "Lists/Orders=Order", "--context", "SalesContext"]);
+
+        _sites.Remove(Sales, "Lists/Orders");
+        _sites.Add(site.Split('=')[1], url, due, added);
+        await ScaffoldAsync([.. options, "--site", site, "--list", $"{url}=Order", "--context", "SalesContext"]);
+
+        Assert.Equal([("Title", "Title"), ("DueDate", "Due_x0020_Date"), ("DueDate2", "DueDate")], PropertiesOf("Order", NamesIn("SalesContext", options.Length > 0 ? site : null)));
+    }
+
+    /// <summary>Nothing is another than it was, so there is nothing to warn of.</summary>
+    [Fact]
+    public async Task A_Site_Role_that_is_renamed_changes_no_name_and_gives_no_warning()
+    {
+        _sites.Add(Sales, "Lists/Orders", new ColumnSchema("Due_x0020_Date", "Due Date", "DateTime"));
+        await ScaffoldAsync("--site", SalesSite, "--list", "Lists/Orders=Order", "--context", "SalesContext");
+
+        await ScaffoldAsync("--site", $"Denmark={Sales}", "--context", "SalesContext");
+
+        Assert.Equal(("Denmark:Lists/Orders", "Denmark:Lists/Orders"), (NamesIn("SalesContext")["Order"], NamesIn("SalesContext")["context.Orders"]));
+        Assert.Empty(_warnings);
+    }
+
+    [Fact]
+    public async Task A_Site_whose_Site_Role_is_renamed_when_another_is_added_keeps_its_names()
+    {
+        _sites.Add(Sales, "Lists/Orders");
+        _sites.Add(Archive, "Lists/Orders");
+        await ScaffoldAsync("--site", $"CustomerSite={Sales}", "--context", "SalesContext");
+
+        await ScaffoldAsync("--site", SalesSite, "--site", ArchiveSite, "--context", "SalesContext");
+
+        Assert.Equal(("Sales:Lists/Orders", "Sales:Lists/Orders"), (NamesIn("SalesContext")["Orders"], NamesIn("SalesContext")["context.Orders"]));
+        Assert.DoesNotContain(_warnings, warning => warning.Contains("Before, "));
+    }
+
+    /// <summary>A Site Role is what the model calls a Site, so it stays the same one if it is bound to a copy of it, also where the first one gets a Site Role of its own.</summary>
+    [Fact]
+    public async Task A_Site_Role_that_is_still_in_the_command_keeps_its_names_when_it_gets_another_Site()
+    {
+        _sites.Add(Sales, "Lists/Orders");
+        _sites.Add(Archive, "Lists/Orders");
+        await ScaffoldAsync("--site", SalesSite, "--context", "SalesContext");
+
+        await ScaffoldAsync("--site", $"Old={Sales}", "--site", $"Sales={Archive}", "--context", "SalesContext");
+
+        Assert.Equal(("Sales:Lists/Orders", "Old:Lists/Orders"), (NamesIn("SalesContext")["Orders"], NamesIn("SalesContext")["Orders2"]));
+    }
+
+    /// <summary>The class has one file. The List Context that is replaced does not know the column, but the other one says what the property stands for.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_class_that_two_List_Contexts_share_keeps_its_properties_whichever_is_scaffolded(bool anotherIsAdded)
+    {
+        string[] report = ["--site", SalesSite, "--list", "Lists/Orders=Order", "--context", "ReportContext"];
+        string[] sales = ["--site", SalesSite, "--list", "Lists/Orders=Order", "--context", "SalesContext"];
+        var orders = _sites.Add(Sales, "Lists/Orders");
+        await ScaffoldAsync(report);
+        await ScaffoldAsync(sales);
+        orders.Add(new ColumnSchema("Ship_x0020_Date", "Ship Date", "DateTime"));
+        await ScaffoldAsync(sales);
+
+        if (anotherIsAdded)
+        {
+            orders.Add(new ColumnSchema("ShipDate", "Ship", "DateTime"));
+        }
+
+        await ScaffoldAsync(report);
+
+        Assert.Equal("Ship_x0020_Date", NamesIn("ReportContext")["Order.ShipDate"]);
+        Assert.DoesNotContain(_warnings, warning => warning.Contains("Before, "));
+    }
+
+    /// <summary>Two List Contexts call the class of the List differently, and the command goes over to the name that the other one has.</summary>
+    [Fact]
+    public async Task Of_the_classes_of_a_List_the_one_that_is_written_says_what_its_properties_stand_for()
+    {
+        ColumnSchema due = new("Due_x0020_Date", "Due Date", "DateTime"), added = new("DueDate", "Due", "DateTime");
+        var orders = _sites.Add(Sales, "Lists/Orders", added);
+        await ScaffoldAsync("--site", SalesSite, "--list", "Lists/Orders=Purchase", "--context", "SalesContext");
+        orders.Remove(added);
+        orders.Add(due);
+        await ScaffoldAsync("--site", SalesSite, "--list", "Lists/Orders=Order", "--context", "ReportContext");
+        orders.Add(added);
+
+        await ScaffoldAsync("--site", SalesSite, "--list", "Lists/Orders=Order", "--context", "SalesContext");
+
+        Assert.Equal([("Title", "Title"), ("DueDate", "Due_x0020_Date"), ("DueDate2", "DueDate")], PropertiesOf("Order", NamesIn("SalesContext")));
+    }
+
     /// <summary>C# has no class with a property that is called like it.</summary>
     [Fact]
     public async Task A_property_loses_its_name_to_the_class_if_the_command_gives_it_that()
@@ -680,7 +783,7 @@ public sealed class KeptNamesTests : IDisposable
     }
 
     [Fact]
-    public async Task Names_in_a_developer_s_own_files_count_for_nothing_even_if_those_look_like_generated_ones()
+    public async Task What_a_List_is_called_in_a_developer_s_own_files_counts_for_nothing_even_if_those_look_like_generated_ones()
     {
         _sites.Add(Sales, "Lists/Orders", new ColumnSchema("Due_x0020_Date", "Due Date", "DateTime"));
         await File.WriteAllTextAsync(Path.Combine(_folder, "MyContext.cs"), """
@@ -707,6 +810,172 @@ public sealed class KeptNamesTests : IDisposable
         Assert.Equal(["MyContext.cs", "Orders.cs", "SalesContext.cs"], Files().Select(file => file.Name));
         Assert.Contains(" DueDate ", Files().Single(file => file.Name == "Orders.cs").Content);
         Assert.Contains(" Orders ", Files().Single(file => file.Name == "SalesContext.cs").Content);
+    }
+
+    /// <summary>
+    /// The guide of 0.1.1 had the developer write one for a calculated column, which that version left out. A class cannot have two properties of one name, and both can be on one
+    /// column.
+    /// </summary>
+    [Fact]
+    public async Task A_property_that_the_guide_of_0_1_1_had_the_developer_write_stays_and_the_generated_one_beside_it_gets_a_number()
+    {
+        await WriteAsync("SalesContext.cs", WrittenBy011.Context);
+        await WriteAsync("SupportCases.cs", WrittenBy011.Entity);
+        await WriteAsync("SupportCases.Own.cs", """
+            namespace Contoso.Sales;
+
+            public partial class SupportCases
+            {
+                /// <summary>What the case costs.</summary>
+                public double? Total { get; set; }
+            }
+            """);
+        _sites.Add(
+            Sales,
+            "Lists/SupportCases",
+            new("field_7", "Case no", "Text"),
+            new("Total", "Total", "Calculated") { ReadOnly = true, ResultType = "Number" });
+
+        await ScaffoldAsync("--site", SalesSite);
+
+        Assert.Equal(
+            "warning: SupportCases.Total2 is column 'Total' ('Total') of List Lists/SupportCases in Site Role Sales. " +
+            "It is not called Total, since Total is a member of yours, in SupportCases.Own.cs.",
+            Assert.Single(_warnings));
+        var gateway = new FakeSharePointGateway();
+        gateway.AddList(Sales, _sites.Schema(Sales, "Lists/SupportCases")).Rows.Add(
+            new SharePointRow(1, new Dictionary<string, object?> { ["Title"] = "Broken chair", ["Total"] = 100.0, ["owshiddenversion"] = 1 }));
+        var assembly = GeneratedAssembly.Compile(Files(), """
+            using System.Linq;
+            using System.Threading.Tasks;
+            using Contoso.Sales;
+            using SharePoint.Lists;
+
+            internal static class Program
+            {
+                public static async Task<object> RunAsync(SalesContext context)
+                {
+                    await context.ValidateModelAsync();
+                    var found = await context.SupportCases.Where(c => c.Total == 100 && c.Total2 == 100).SingleAsync();
+                    found.Title = "Mended chair";
+                    context.SupportCases.Update(found);
+                    context.SupportCases.Add(new SupportCases { Title = "Broken table" });
+                    return (found.Total, found.Total2, await context.SaveChangesAsync());
+                }
+            }
+            """);
+        await using var context = assembly.CreateContext("Contoso.Sales.SalesContext", new ListContextOptions().UseGateway(gateway));
+
+        Assert.Equal(((double?)100, (double?)100, 2), await assembly.RunAsync(context));
+    }
+
+    /// <summary>As the guide says to do, so that the code that uses the property goes on with the generated one.</summary>
+    [Fact]
+    public async Task A_generated_property_gets_the_name_of_the_developer_s_own_if_that_is_removed_first()
+    {
+        await WriteAsync("SalesContext.cs", WrittenBy011.Context);
+        await WriteAsync("SupportCases.cs", WrittenBy011.Entity);
+        _sites.Add(Sales, "Lists/SupportCases", new ColumnSchema("Total", "Total", "Calculated") { ReadOnly = true, ResultType = "Number" });
+
+        await ScaffoldAsync("--site", SalesSite);
+
+        Assert.Equal("Total", NamesIn("SalesContext")["SupportCases.Total"]);
+        Assert.Empty(_warnings);
+    }
+
+    /// <summary>However it is written: a name that is not found ends in a class that does not build.</summary>
+    [Theory]
+    [InlineData("public double? Stage { get; set; }")]
+    [InlineData("[System.Obsolete(\"Not { this = one\")] public string Stage => \"}\";")]
+    [InlineData("public (int From, int To) Stage() { var other = 1; return (other, other); }")]
+    [InlineData("private static readonly System.Collections.Generic.Dictionary<string, int[]>\n        Stage = new() { [\"a\"] = new[] { 1 } };")]
+    [InlineData("/* public int Other; */ int Stage;")]
+    [InlineData("public T? Stage<T>() where T : class => null; // { ")]
+    [InlineData("public sealed class Stage : global::System.Collections.Generic.List<int> { public int Other { get; set; } }")]
+    [InlineData("public string First { get; } = \"\"\"\n        { \"quoted\"\n        \"\"\"; private const char Brace = '{'; public string Stage { get; } = @\"\\\";")]
+    public async Task No_new_property_gets_the_name_of_any_member_that_the_developer_s_part_of_the_class_has(string member)
+    {
+        var orders = _sites.Add(Sales, "Lists/Orders");
+        await ScaffoldAsync("--site", SalesSite);
+        await WriteAsync("Own.cs", $$"""
+            #nullable enable
+            #pragma warning disable CS0169, CS0414
+            using System;
+
+            namespace Contoso.Sales
+            {
+                partial class Orders
+                {
+                    {{member}}
+                }
+
+                public partial class SalesContext
+                {
+                    /// <summary>Not a member of Orders.</summary>
+                    public int Other { get; set; }
+                }
+            }
+            """.Replace("public ", "internal ").Replace("internal partial", "public partial"));
+        orders.AddRange([new("Stage", "Stage", "Text"), new("Other", "Other", "Text")]);
+
+        await ScaffoldAsync("--site", SalesSite);
+
+        var order = GeneratedAssembly.Compile(Files()).Type("Contoso.Sales.Orders");
+        Assert.Equal(["Id", "Title", "Stage2", "Other"], order.GetProperties().Select(p => p.Name));
+        Assert.Contains("since Stage is a member of yours, in Own.cs.", Assert.Single(_warnings));
+    }
+
+    /// <summary>A field that the developer calls the same in lower case is in nobody's way.</summary>
+    [Fact]
+    public async Task A_ListSet_gets_no_name_that_the_developer_s_part_of_the_List_Context_has()
+    {
+        _sites.Add(Sales, "Lists/Customers");
+        await ScaffoldAsync("--site", SalesSite);
+        await WriteAsync("SalesContext.Own.cs", """
+            #pragma warning disable CS0169
+            using System.Linq;
+            using SharePoint.Lists;
+
+            namespace Contoso.Sales;
+
+            public partial class SalesContext
+            {
+                private readonly int regions;
+
+                /// <summary>The orders that count.</summary>
+                public IListQueryable<Customers> Orders => Customers.Where(c => c.Title != null);
+            }
+            """);
+        _sites.Add(Sales, "Lists/Orders");
+        _sites.Add(Sales, "Lists/Regions");
+
+        await ScaffoldAsync("--site", SalesSite);
+
+        GeneratedAssembly.Compile(Files());
+        Assert.Equal(
+            "warning: SalesContext.Orders2 is the ListSet of List Lists/Orders in Site Role Sales. It is not called Orders, since Orders is a member of yours, in SalesContext.Own.cs.",
+            Assert.Single(_warnings));
+        Assert.Contains("ListSet<Regions> Regions ", Files().Single(file => file.Name == "SalesContext.cs").Content);
+    }
+
+    /// <summary>The guide says to delete the generated files to have all names given anew. The developer's own are still there then.</summary>
+    [Fact]
+    public async Task The_developer_s_own_members_keep_their_names_without_force_too()
+    {
+        _sites.Add(Sales, "Lists/Orders", new ColumnSchema("Stage", "Stage", "Text"));
+        await WriteAsync("Orders.Own.cs", """
+            namespace Contoso.Sales;
+
+            public partial class Orders
+            {
+                /// <summary>Mine.</summary>
+                public int Stage => 1;
+            }
+            """);
+
+        Assert.Equal(0, await RunAsync(["--site", SalesSite], force: false, new StringWriter()));
+
+        Assert.Equal("Stage", NamesIn("SalesContext")["Orders.Stage2"]);
     }
 
     [Fact]
@@ -783,9 +1052,17 @@ public sealed class KeptNamesTests : IDisposable
         names.Where(name => name.Key.StartsWith($"{entity}.", StringComparison.Ordinal)).Select(name => (name.Key[(entity.Length + 1)..], name.Value));
 
     /// <summary>What every name in a generated List Context and its Entities stands for, as the library takes it.</summary>
-    private Dictionary<string, string> NamesIn(string contextName)
+    /// <param name="contextName">The List Context.</param>
+    /// <param name="site">A Site that it does not bind itself, as in a <c>--site</c>.</param>
+    private Dictionary<string, string> NamesIn(string contextName, string? site = null)
     {
-        using var context = GeneratedAssembly.Compile(Files()).CreateContext($"Contoso.Sales.{contextName}", new ListContextOptions().UseGateway(new FakeSharePointGateway()));
+        var options = new ListContextOptions().UseGateway(new FakeSharePointGateway());
+        if (site?.Split('=') is [var role, var url])
+        {
+            options.BindSiteRole(role, new Uri(url));
+        }
+
+        using var context = GeneratedAssembly.Compile(Files()).CreateContext($"Contoso.Sales.{contextName}", options);
         var names = new Dictionary<string, string>();
         foreach (var set in context.GetType().GetProperties())
         {
@@ -815,6 +1092,8 @@ public sealed class KeptNamesTests : IDisposable
         Assert.True(exitCode == 0, error.ToString());
         _warnings = Lines(error);
     }
+
+    private Task WriteAsync(string file, string content) => File.WriteAllTextAsync(Path.Combine(_folder, file), content);
 
     private Task<int> RunAsync(string[] options, bool force, StringWriter error) =>
         ScaffoldCommand.RunAsync(

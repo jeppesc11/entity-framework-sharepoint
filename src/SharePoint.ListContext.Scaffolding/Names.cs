@@ -87,7 +87,7 @@ internal static partial class Names
         var given = UniqueNames.Of(
             wanted,
             [TakenBy(options), .. InEveryClass, .. ListContextMembers.Select(n => new TakenName(n, "a member every List Context has"))],
-            reserved: [],
+            reserved: earlier.Developers[options.ContextName],
             earlier.ListSets.Select(e => new TakenName(e.SetName, Of(e))));
         warnings.AddRange(WarningsOf(wanted, given, $"{options.ContextName}."));
         return given.Select(n => n.Name).ToList();
@@ -108,14 +108,15 @@ internal static partial class Names
     /// <param name="entityName">The Entity's name.</param>
     /// <param name="wanted">What each property should be called.</param>
     /// <param name="earlier">What its properties stand for in the files that were generated earlier.</param>
+    /// <param name="developers">The members that the developer's own part of the class has.</param>
     /// <param name="warnings">Where a warning is added about every name that got a number, or stood for something else.</param>
     public static IReadOnlyList<string> Properties(
-        SelectedList list, string entityName, IReadOnlyList<WantedName> wanted, IReadOnlyList<EarlierProperty> earlier, List<string> warnings)
+        SelectedList list, string entityName, IReadOnlyList<WantedName> wanted, IReadOnlyList<EarlierProperty> earlier, IEnumerable<TakenName> developers, List<string> warnings)
     {
         var given = UniqueNames.Of(
             wanted,
             [.. InEveryClass, new TakenName(Key, "the item's id"), new TakenName(entityName, "the Entity itself")],
-            reserved: [],
+            developers,
             earlier.Select(p => new TakenName(p.Name, $"column '{p.Column}'")));
         warnings.AddRange(WarningsOf(wanted, given, $"{entityName}.", $" of {Of(list)}"));
         return given.Select(n => n.Name).ToList();

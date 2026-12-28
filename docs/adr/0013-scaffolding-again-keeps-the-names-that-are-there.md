@@ -6,7 +6,12 @@ So the names in the files that are replaced come first. A List or a column that 
 
 - A class that the command names gets that name, whatever the files say.
 - When a List or a column is gone, a new one can get its name. A warning then says what the name stood for before.
-- A class has one file in the folder, whichever List Contexts use it. So a class that another List Context uses is not free either.
+- A class has one file in the folder, whichever List Contexts use it. So a class that another List Context uses is not free either, and what its properties stand for is read from
+  every List Context that has it, the one that is replaced first.
+- A Site Role that is gone from the command, while its Site is there under another one, was renamed. The List Context says which Site it was, in `OnConfiguring`. A class whose List is
+  gone from the command, and whose name goes to another List, keeps its properties on their columns, since that may be the same List at another address.
+- What the developer's own part of a class has is not free. The tool reads that much of files that it did not write, without a compiler: where it finds a name too many, a property gets a
+  number that it did not need.
 
 For the columns of a SQL Server table, Entity Framework comes to the same: it names them in the order in which they were added.
 

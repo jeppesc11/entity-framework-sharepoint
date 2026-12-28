@@ -301,6 +301,10 @@ folder of the manifest.
 - **Names stay.** A List or a column that is in the files keeps the names it has there, and so your code goes on using the same one. If a column called `DueDate` is added
   next to `Due_x0020_Date`, the old one is still `DueDate`, and the new one is `DueDate2`, with a warning. The same goes for classes and sets, when somebody adds a List or
   you add a Site to the command. A property that is called after a display name stays when that changes, and so does a class that you named, if you leave its name out.
+- They also stay when you give a Site another Site Role, as long as the context binds its Sites itself. If you give a List's new address, name its class as before, and its
+  properties stay on their columns.
+- **What your own part of a class has, no new property is called.** With a `Total` of yours in `Order.Own.cs`, the property of a new column `Total` is `Total2`, with a warning. The
+  tool only sees the files in the folder that it writes to, so keep yours there.
 - When a List or a column is gone, a new one can get its name. **Read the warning that says so**: code using the name may still compile, but now reads something else.
 - To give a class another name, put it in the command: `--list Lists/Orders=Order`. To have all names given anew, delete the generated files first.
 - A generated file whose List is no longer scaffolded is reported, never deleted.
@@ -313,6 +317,11 @@ folder of the manifest.
   whatever yours is.
 
 ### Files that 0.1.1 or an earlier version wrote
+
+**Remove the properties that you wrote for calculated columns, and then scaffold.** Those versions left the columns out, and the tool generates them now. The one for `Total` is then
+called `Total`, as yours was, and your code goes on. If you leave yours in, the generated one is `Total2` beside it, with a warning, and both work. The same goes for a
+`ModerationStatus` of your own, in a List that requires approval. If your part of the class is in another folder than the generated one, the tool does not see it, and the class does
+not build until you remove yours.
 
 These have PnP.Core's types for hyperlinks, terms, and lookups to a List that is not scaffolded: `IFieldUrlValue?`, `IFieldTaxonomyValue?`, `IFieldLookupValue?` and
 `IFieldValueCollection?`. They work as before until you scaffold again. Then the properties keep their names, but get [the library's own types](#column-types). Update the package

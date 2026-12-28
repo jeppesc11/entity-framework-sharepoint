@@ -6,18 +6,18 @@ internal static class CodeGenerator
     /// <summary>Generates one file per List and one for the List Context.</summary>
     /// <param name="lists">The Lists.</param>
     /// <param name="options">What the generated code is called.</param>
-    /// <param name="earlier">What the names in the files stand for that this replaces; <c>null</c> if it replaces none.</param>
+    /// <param name="files">The C# files in the folder that the new ones are for; <c>null</c> for an empty folder.</param>
     /// <exception cref="ScaffoldingException">A name asked for cannot be used in C#.</exception>
-    public static ScaffoldedCode Generate(IReadOnlyList<SelectedList> lists, ScaffoldOptions options, EarlierNames? earlier = null)
+    public static ScaffoldedCode Generate(IReadOnlyList<SelectedList> lists, ScaffoldOptions options, IReadOnlyList<ScaffoldedFile>? files = null)
     {
-        earlier ??= EarlierNames.None;
+        var earlier = EarlierNames.In(files ?? [], options.ContextName, lists);
         Names.Check(options, [.. lists.Where(l => l.EntityName is not null).Select(l => new AskedName(l.EntityName!, l.SiteRole, l.Schema.Url))]);
 
         var warnings = new List<string>();
         var entityNames = Names.Entities(lists, options, earlier, warnings);
         var setNames = Names.Sets(lists, entityNames, options, earlier, warnings);
         var entities = lists
-            .Select((list, i) => EntityOf(list, entityNames[i], setNames[i], lookup => EntityReferencedBy(list, lookup), options, earlier.PropertiesOf(list), warnings))
+            .Select((list, i) => EntityOf(list, entityNames[i], setNames[i], lookup => EntityReferencedBy(list, lookup), options, earlier, warnings))
             .ToList();
         return new ScaffoldedCode(
             [
@@ -36,7 +36,7 @@ internal static class CodeGenerator
     /// <param name="setName">The name of its <c>ListSet</c>.</param>
     /// <param name="referencedBy">The name of the Entity of the List a lookup column points at; <c>null</c> for any other column, or if that List is not scaffolded.</param>
     /// <param name="options">What is part of the generated code.</param>
-    /// <param name="earlier">What its properties stand for in the files that were generated earlier.</param>
+    /// <param name="earlier">What the names stand for in the files that were generated earlier.</param>
     /// <param name="warnings">Where the warnings are added.</param>
     private static ScaffoldedEntity EntityOf(
         SelectedList list,
@@ -44,7 +44,7 @@ internal static class CodeGenerator
         string setName,
         Func<ColumnSchema, string?> referencedBy,
         ScaffoldOptions options,
-        IReadOnlyList<EarlierProperty> earlier,
+        EarlierNames earlier,
         List<string> warnings)
     {
         var properties = new List<ScaffoldedProperty>();
@@ -93,9 +93,10 @@ internal static class CodeGenerator
 
     /// <summary>Gives every property a name of its own, a navigation's id property included.</summary>
     private static List<ScaffoldedProperty> WithUniqueNames(
-        SelectedList list, string entityName, List<ScaffoldedProperty> properties, IReadOnlyList<EarlierProperty> earlier, List<string> warnings)
+        SelectedList list, string entityName, List<ScaffoldedProperty> properties, EarlierNames earlier, List<string> warnings)
     {
-        var names = new Queue<string>(Names.Properties(list, entityName, properties.SelectMany(WantedBy).ToList(), earlier, warnings));
+        var before = earlier.PropertiesOf(list, entityName);
+        var names = new Queue<string>(Names.Properties(list, entityName, properties.SelectMany(WantedBy).ToList(), before, earlier.Developers[entityName], warnings));
         return properties
             .Select(p => p with { Name = names.Dequeue(), Ids = p.Ids is null ? null : p.Ids with { Name = names.Dequeue() } })
             .ToList();
@@ -116,7 +117,7 @@ internal static class CodeGenerator
         }
 
         IReadOnlyList<string> EarlierNamesOf(ColumnSchema column, bool holdsIds) =>
-            earlier.Where(p => p.Column == column.InternalName && p.HoldsIds == holdsIds).Select(p => p.Name).ToList();
+            before.Where(p => p.Column == column.InternalName && p.HoldsIds == holdsIds).Select(p => p.Name).ToList();
     }
 
     /// <summary>The warning about an Entity holding a property the library does not write; <c>null</c> for any other.</summary>
