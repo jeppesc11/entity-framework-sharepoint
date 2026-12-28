@@ -151,6 +151,9 @@ public partial class Order
 
 - **A List that requires approval** also gives its class an `int? ModerationStatus`, which is only read, and a warning, since
   [a query may return items that are not approved](querying.md#lists-that-require-approval).
+- **A number** keeps about 15 digits, whichever type its property has. Keep a longer code, such as an 18-digit pallet number, in a text column: a `long`, a `ulong` or a
+  `decimal` with a whole number of more than 15 digits, not counting the zeros at its end, [is refused](saving.md#what-is-refused) when you save it. So is `long.MaxValue` for "no
+  limit", for which `null` does. A number with a fraction, such as `1m / 3`, is saved with the digits that the column keeps.
 - **Multiple lines** hold HTML if the column allows formatting, both when you read them and when you save them. HTML-encode plain text for such a column: SharePoint drops
   what follows a `<` otherwise, without an error.
 - **Choices** are text, since a choice such as `In progress` cannot be an enum member. In a class that you write yourself, an enum works for a column with one value, if every choice
