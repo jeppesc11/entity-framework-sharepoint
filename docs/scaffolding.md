@@ -169,12 +169,14 @@ public partial class Order
   `null`, or a list without any if the column takes several.
 - To save a hyperlink or a term, make a new one: `new HyperlinkValue("https://contoso.com", "Contoso")` or `new TermValue(termId, "Furniture")`. SharePoint goes by the `TermId`,
   and puts the term's own label, whatever yours says. `null` empties the column. One without a `Url` or a `TermId` is refused.
-- **A person** is the id of a user, which [Saving](saving.md#people) shows how to find. To read the name (`LookupValue`) and the e-mail (`Email`) too, add an
-  `IFieldUserValue?` in [your own code](#your-own-code), and let it take the column over from the generated property. For a column `Seller`:
+- **A person** is the id of a user, which [Saving](saving.md#people) shows how to find. To read the name too, add a `LookupItemValue? SellerShown` in
+  [your own code](#your-own-code), or a list of them for several people, and map it to the same column: `model.Entity<Order>().HasColumnName(o => o.SellerShown, "Seller")`.
+  Its `LookupValue` is the name. Save the person through `Seller`, and [name the columns](#two-properties-on-one-column).
+- **For a person's e-mail (`Email`), add an `IFieldUserValue?`**, and let it take the column over:
   `model.Entity<Order>().Ignore(o => o.Seller).HasColumnName(o => o.SellerUser, "Seller")`. From then on, save the person through `SellerUser` too, as a
-  `new FieldUserValue(userId)`: `Seller` is ignored. Without the `Ignore`, both are read, but [saving the whole order is refused](#two-properties-on-one-column).
-- **That type is PnP.Core's**, from `PnP.Core.Model.SharePoint`, and an empty column is not `null` in it, but a value whose `LookupId` is -1. Check that first, since reading the
-  `LookupValue` or `Email` of an empty one throws. A filter finds the empty ones with `== null` all the same.
+  `new FieldUserValue(userId)`: `Seller` is ignored. Without the `Ignore`, both are read, but [saving the whole order is refused](#two-properties-on-one-column). That type is
+  PnP.Core's, from `PnP.Core.Model.SharePoint`, and an empty column is not `null` in it, but a value whose `LookupId` is -1. Check that first, since reading the `LookupValue`
+  or `Email` of an empty one throws. A filter finds the empty ones with `== null` all the same.
 
 ### As JSON
 
@@ -200,8 +202,8 @@ look for that first.
 **PnP.Core's types cannot be returned as JSON, nor received.** That goes for the `IFieldUserValue?` that you add for a person, and for those in
 [the files of 0.1.1](#files-that-011-or-an-earlier-version-wrote). Returning one fails, also where the column is empty, with an error such as
 `Property Principal was not yet loaded`. The value refers to its column, and through that to the List and the whole of PnP.Core's context, and the JSON serializer goes there too.
-To return a person, take the parts that you need in a `Select`: `p => new { p.Title, Seller = p.SellerUser!.LookupId > 0 ? p.SellerUser.LookupValue : null }`. To receive one, take
-a record of your own with the user id.
+To return a person with the name, read it as a [`LookupItemValue?`](#column-types). For the e-mail, take the parts that you need in a `Select`:
+`p => new { p.Title, Seller = p.SellerUser!.LookupId > 0 ? p.SellerUser.Email : null }`. To receive a person, take the user id.
 
 ## Your own code
 
