@@ -31,6 +31,20 @@ public sealed class OwnTestsOfAnApplicationTests
         Assert.Equal((ChangeKind.Update, "Lists/Notes", Site, outcome, error), (change.Kind, change.List, change.Site, change.Outcome, change.Error));
     }
 
+    /// <summary>No item was read for it, so there is none to read again.</summary>
+    [Theory]
+    [InlineData(ChangeKind.Add, false)]
+    [InlineData(ChangeKind.Update, true)]
+    [InlineData(ChangeKind.Delete, true)]
+    public void A_Save_Conflict_is_a_Version_Conflict_unless_the_change_is_an_Add(ChangeKind kind, bool isConflict)
+    {
+        var change = new ChangeResult(new Note(), kind, "Lists/Notes", Site, ChangeOutcome.Failed, new SharePointError(409, "-2130575305, Microsoft.SharePoint.SPException", "Save Conflict."));
+
+        Assert.Equal(isConflict, change.IsVersionConflict);
+        Assert.Equal(isConflict, change.ToString().Contains("the item changed since it was read", StringComparison.Ordinal));
+        Assert.Contains("409 -2130575305", change.ToString(), StringComparison.Ordinal);
+    }
+
     [Fact]
     public void A_change_that_failed_has_an_error_and_no_other_has_one()
     {

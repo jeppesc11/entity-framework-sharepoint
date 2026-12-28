@@ -62,7 +62,7 @@ internal sealed class ListContextFactory<TContext>(
     /// <summary>Resolved only when a List Context first connects to a Site, so planning queries needs no PnP.Core.</summary>
     private static IPnPContextFactory PnPContextFactory(IServiceProvider scope) =>
         scope.GetService<IPnPContextFactory>()
-        ?? throw new InvalidOperationException(
+        ?? throw new NotSetUpException(
             $"List Context '{typeof(TContext).Name}' connects to SharePoint through PnP.Core, but no IPnPContextFactory is registered. " +
             "Register PnP.Core with services.AddPnPCore(...) and its authentication.");
 }

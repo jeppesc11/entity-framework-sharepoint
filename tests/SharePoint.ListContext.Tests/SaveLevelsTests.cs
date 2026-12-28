@@ -114,6 +114,26 @@ public sealed partial class SaveLevelsTests : IAsyncDisposable
             Written());
     }
 
+    /// <summary>No item was read for it, so nobody was faster, and an application that only looks for Version Conflicts would not hear of it.</summary>
+    [Fact]
+    public async Task An_Add_that_is_refused_with_a_Save_Conflict_is_a_Warning()
+    {
+        await RegisterAsync();
+        var conflict = new SharePointError(409, "-2130575305, Microsoft.SharePoint.SPException", "Secret");
+        (_list.RefusesAdd, _list.RefusesChange) = (_ => conflict, _ => conflict);
+
+        await Assert.ThrowsAsync<SaveChangesException>(() => _context.SaveChangesAsync());
+
+        Assert.Equal(
+            [
+                (LogLevel.Warning, Lines(
+                    $"SharePoint refused 1 of 3 changes in write batch 1 of 1 {To}:",
+                    "Add of Note to List Lists/Notes: Failed, 409 -2130575305, Microsoft.SharePoint.SPException")),
+                (LogLevel.Information, Ended("ended", succeeded: 1, failed: 2, conflicts: 1)),
+            ],
+            Written());
+    }
+
     [Fact]
     public async Task Changes_that_SharePoint_refuses_since_it_throttles_are_a_Warning()
     {
@@ -234,6 +254,41 @@ public sealed partial class SaveLevelsTests : IAsyncDisposable
         await Assert.ThrowsAsync<SaveChangesException>(() => context.SaveChangesAsync());
 
         Assert.EndsWith($"Add of Note to List Lists/Notes: Unknown, {reason}, request id {Id}", Written()[0].Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>The id is that of the request that was lost, which has none. That of the refusal before it would have Microsoft's support look at another.</summary>
+    [Fact]
+    public async Task The_Error_of_a_batch_that_is_refused_first_and_then_lost_does_not_have_the_id_of_the_refusal()
+    {
+        await using var sharePoint = ReusedConnectionTests.Serving(HttpSharePoint.ForListContexts());
+        await using var context = await TimeLimitTests.OpenAsync(sharePoint, options => options.UseLoggerFactory(_loggerFactory));
+        var asked = 0;
+        sharePoint.Refuses = _ => (HttpStatusCode.TooManyRequests, null);
+        sharePoint.AnswersAfter = _ => ++asked == 1 ? Task.CompletedTask : Task.FromException(new HttpRequestException("Secret"));
+        context.Notes.Add(new Note { Title = "Secret" });
+
+        await Assert.ThrowsAsync<SaveChangesException>(() => context.SaveChangesAsync());
+
+        Assert.Equal(2, asked);
+        Assert.EndsWith("Add of Note to List Lists/Notes: Unknown, HttpRequestException", Written()[0].Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_Error_of_changes_that_a_response_breaks_off_before_has_the_id_of_the_request()
+    {
+        await using var sharePoint = ReusedConnectionTests.Serving(HttpSharePoint.ForListContexts());
+        await using var context = await TimeLimitTests.OpenAsync(sharePoint, options => options.UseLoggerFactory(_loggerFactory));
+        sharePoint.AnswersAtMost = 1;
+        context.Notes.AddRange([new Note { Title = "Secret 1" }, new Note { Title = "Secret 2" }]);
+
+        await Assert.ThrowsAsync<SaveChangesException>(() => context.SaveChangesAsync());
+
+        Assert.EndsWith(
+            Lines(
+                $"Add of Note to List Lists/Notes: Unknown, no id in the response, 201, request id {Id}",
+                $"Add of Note to List Lists/Notes: Unknown, WriteOutcomeUnknownException, 200, request id {Id}"),
+            Written()[0].Message,
+            StringComparison.Ordinal);
     }
 
     /// <summary>An Add, an Update of note 5 and a Remove of note 6.</summary>

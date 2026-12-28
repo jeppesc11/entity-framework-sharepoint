@@ -26,7 +26,7 @@ be lifted one day.
 | Of a hyperlink, a term or a lookup that is a value, a filter asks only whether it is `null` | Library | Refused | [Compare in memory](#filters) |
 | More than one relationship away, a filter asks only about text, by lookups of one item | Library | Refused | [Find the ids first](#related-items) |
 | A filter has the library [find related items first](#related-items) across one relationship | Library | Refused | [Find the others' ids yourself](#in-order-with-more-than-500-related-items) |
-| Such a condition is joined by `\|\|` only to one on the same related item, or on the id that the lookup holds | Library | Refused | [`&&`, or the ids](#related-items) |
+| Such a condition is joined by `\|\|` only to one on the same related item, or on which id the lookup holds. Whether there is one, ask with `o.Customer == null` | Library | Refused | [`&&`, or the ids](#related-items) |
 | One `Any` with a condition on the items of a lookup with several values, without `!` | Library | Refused | [Find the ids first](#lookups-with-several-values) |
 | 500 related items found first, if the query is ordered | Library | Refused once there are more | [Find the ids first](#in-order-with-more-than-500-related-items) |
 | A relationship goes one way, and there is no lazy loading | Library | A customer has no `Orders`, and `Customer` is `null` | [Query the orders, or `Include`](#related-items) |
@@ -80,7 +80,7 @@ var either = await context.Orders
 
 Such a condition is read from left to right, as in C#, and what comes after a part that decides is never evaluated. So in
 `form != null && o.Stage == form.Stage && o.Customer!.City == form.City`, the first part protects both of the others: without a form, the query finds no orders. Unlike in C#,
-such a part may also stand to the right of what it protects, as in `o.Title!.Contains(text) || text == null`.
+such a part may also stand to the right of what it protects, as in `o.Title!.Contains(text) || text == null`. A `Where` that finds nothing decides for those after it too.
 
 ### Ordering
 
@@ -162,7 +162,9 @@ Call `AsListQueryable()` on the query first, or declare it as an `IListQueryable
 - A value whose type has an `==` of its own is refused, such as the `StringValues` that `Request.Query["city"]` gives. Put it in a `string?` first, which is `null` where the
   parameter is missing.
 - Text is compared as SharePoint does it, without regard to upper and lower case or to spaces at the end: `o.Title == "chairs"` finds `Chairs` too. Nor does it tell `æ` from
-  `ae`, or `ß` from `ss`. In memory they differ, so group by a text with `StringComparer.OrdinalIgnoreCase`. An empty search text finds nothing: leave the `Where` out then.
+  `ae`, or `ß` from `ss`. In memory they differ, so group by a text with `StringComparer.OrdinalIgnoreCase`.
+- Every text contains the empty one, as in C#: `o.Title!.Contains("")` finds the orders that have a title.
+- `string.IsNullOrEmpty(o.Title)` works, and `!` before it. `string.IsNullOrWhiteSpace` is refused, since CAML has nothing for a text of spaces alone.
 - A text that was cut after 20 characters may end in half an emoji. The error names the property and the character, such as
   `U+000B`, and not the text.
 - `NaN` and infinity, which no column holds, are refused. Leave the condition out where there is no limit.
@@ -175,7 +177,8 @@ Call `AsListQueryable()` on the query first, or declare it as an `IListQueryable
 - A column with several values is asked [whether it holds one, one of some, or any](#lookups-with-several-values).
 - For each of several values that are known before the query runs, such as the words in a search box, ask with `Any` or `All`, as in the first sample below. The condition can be
   any that a filter can have, and use several properties of each value: `pairs.Any(p => o.Stage == p.Stage && o.Customer!.City == p.City)`. For no values, `Any` finds nothing
-  and `All` everything, as in C#. Each word [is a condition](#many-conditions). Leave empty words out: one finds nothing, and so `All` would not either.
+  and `All` everything, as in C#. Each word [is a condition](#many-conditions). An empty word [is in every text](#filters), so leave empty ones out before
+  you ask with `Any`.
 - For "none of these", write `!` before `Contains` on a list, as in the second. It finds the orders without a stage too, unless there is a `null` in the list. Each value
   [is a condition](#many-conditions) there:
 
@@ -672,7 +675,8 @@ tenant then wait that long, and are sent again. So a query that takes long need 
 **The 100 seconds are for a request with all its tries and waits**, and a query can take several. When one is given up, the error says why:
 
 - **SharePoint throttles your application**: a query throws a `ThrottledException`. Its `RetryAfter` is how long SharePoint still asks to wait, or `null` if it did not say. A save
-  throws a `SaveChangesException` that has it as its `InnerException`, and the next save sends what was not saved.
+  throws a `SaveChangesException` that has it as its `InnerException`, and the next save sends what was not saved. Its batches have 100 seconds each, but once these are up for one,
+  the save sends no more to that Site.
 - **SharePoint is slow to answer**, or the connection has gone silent, as when a firewall drops it: a query throws a `TimeoutException`, and the next one asks again. A save has
   [an Unknown Outcome](saving.md#when-no-answer-arrives), or has sent nothing if it was still opening the Site.
 

@@ -1,7 +1,6 @@
 using System.Collections;
 using System.Collections.Immutable;
 using System.Diagnostics.CodeAnalysis;
-using System.Globalization;
 using System.Linq.Expressions;
 using System.Reflection;
 using System.Runtime.CompilerServices;
@@ -51,8 +50,10 @@ internal sealed partial class PredicateTranslator
             NotFiniteNumbers.ThrowIfIn(entity, filter);
             return filter == Filter.Everything ? null : filter;
         }
-        catch (InsufficientExecutionStackException) when (PartsIn(predicate.Body) is > ConditionLimit.Most and var parts)
+        catch (Exception failure)
+            when (failure is InsufficientExecutionStackException or NotSupportedException && PartsIn(predicate.Body) is > ConditionLimit.Most and var parts)
         {
+            // Also in place of what is wrong with one part: that message quotes the filter, which is as long, and with the part mended there are still too many.
             throw ConditionLimit.Passed(entity, parts);
         }
     }
@@ -122,6 +123,7 @@ internal sealed partial class PredicateTranslator
     /// <summary>A method call, by the first of these that recognises it.</summary>
     private Filter Method(MethodCallExpression call, bool negate) =>
         TextMatch(call, negate)
+        ?? NoText(call, negate)
         ?? Contains(call, negate)
         ?? HoldsAny(call, negate)
         ?? LeadsToOne(call, negate)
@@ -129,13 +131,13 @@ internal sealed partial class PredicateTranslator
         ?? OfEachValue(call, negate)
         ?? throw NoEquivalent(call, negate);
 
-    /// <summary><c>t.Title.Contains("a")</c> or <c>t.Title.StartsWith("a")</c>; <c>null</c> for any other call.</summary>
-    private ComparisonFilter? TextMatch(MethodCallExpression call, bool negate)
+    /// <summary><c>t.Title.Contains("a")</c> or <c>t.Title.StartsWith("a")</c>, or either with a <c>char</c>; <c>null</c> for any other call.</summary>
+    private Filter? TextMatch(MethodCallExpression call, bool negate)
     {
         if (call.Method.DeclaringType != typeof(string)
             || call.Method.Name is not (nameof(string.Contains) or nameof(string.StartsWith))
             || call is not { Object: { } target, Arguments: [var argument, ..] arguments }
-            || argument.Type != typeof(string)
+            || (argument.Type != typeof(string) && argument.Type != typeof(char))
             || ColumnOf(target) is not { } column)
         {
             return null;
@@ -151,15 +153,14 @@ internal sealed partial class PredicateTranslator
             throw Untranslatable(call, $"{IgnoresCase}write {Written(target)}!.{call.Method.Name}({Written(argument)})");
         }
 
-        if (!TryEvaluate(argument, out var text))
+        if (!TryEvaluate(argument, out var sought))
         {
             throw Untranslatable(call, $"the text to look for must be a value known before the query runs; {InMemory}");
         }
 
-        if (text is null)
+        if (sought?.ToString() is not { } text)
         {
-            // One of several texts: to leave out the condition on it would have Any find every item.
-            if (ParameterFinder.IsIn(argument, known: []))
+            if (IsOfAList(argument))
             {
                 throw Untranslatable(call, "one of the texts to look for is null; leave it out of the list");
             }
@@ -168,14 +169,35 @@ internal sealed partial class PredicateTranslator
                 $"the text to look for is null; leave the condition out, as in text == null || {Written(target)}!.{call.Method.Name}(text)");
         }
 
-        if (call.Method.Name == nameof(string.StartsWith))
+        if (column.ColumnName == EntityModel.ContentTypeColumnName && call.Method.Name == nameof(string.Contains))
         {
-            return new ComparisonFilter(ComparisonOperator.BeginsWith, column, text);
+            throw Untranslatable(call, "SharePoint refuses Contains on a content type; use StartsWith, or == with the id it has on the List");
         }
 
-        return column.ColumnName == EntityModel.ContentTypeColumnName
-            ? throw Untranslatable(call, "SharePoint refuses Contains on a content type; use StartsWith, or == with the id it has on the List")
-            : new ComparisonFilter(ComparisonOperator.Contains, column, text);
+        // In C#, and in Entity Framework, every text has the empty one in it. SharePoint finds it in none (verified on a tenant).
+        if (text.Length == 0)
+        {
+            return new NullFilter(column, IsNull: false);
+        }
+
+        return new ComparisonFilter(call.Method.Name == nameof(string.StartsWith) ? ComparisonOperator.BeginsWith : ComparisonOperator.Contains, column, text);
+    }
+
+    /// <summary>
+    /// <c>string.IsNullOrEmpty(t.Title)</c>, which is <c>t.Title == null || t.Title == ""</c>: a calculated column whose formula gives <c>""</c> is read as that, and any other
+    /// text column without a text as <c>null</c> (verified on a tenant). <c>null</c> for any other call.
+    /// </summary>
+    private Filter? NoText(MethodCallExpression call, bool negate)
+    {
+        if (call.Method.DeclaringType != typeof(string)
+            || call is not { Method.Name: nameof(string.IsNullOrEmpty), Arguments: [var text] }
+            || ColumnOf(text) is null)
+        {
+            return null;
+        }
+
+        var isNull = Expression.Equal(text, Expression.Constant(null, typeof(string)));
+        return Translate(Expression.OrElse(isNull, Expression.Equal(text, Expression.Constant(""))), negate);
     }
 
     /// <summary>
@@ -194,7 +216,7 @@ internal sealed partial class PredicateTranslator
         }
 
         return TryEvaluate(contains.Item, out var one) && one is not null
-            ? Holds(column, [one], negate)
+            ? Holds(column, [one], call, negate)
             : throw Untranslatable(call, "the value to look for must be known before the query runs, not null");
     }
 
@@ -229,7 +251,7 @@ internal sealed partial class PredicateTranslator
 
         if (IdsIn(onItem) is { } known)
         {
-            return Holds(ids, known, negate);
+            return Holds(ids, known, call, negate);
         }
 
         ConditionLimit.ThrowIfPassed(lookup.Referenced, onItem);
@@ -284,8 +306,8 @@ internal sealed partial class PredicateTranslator
 
         if (SeveralIn(any.Source) is { } column)
         {
-            return ValuesFor(one, condition.Body) is { } values
-                ? Holds(column, values, negate)
+            return ValuesFor(one, condition.Body, isAllFoundByNone: negate) is { } values
+                ? Holds(column, values, call, negate)
                 : throw Untranslatable(call,
                     $"column '{column.ColumnName}' holds several values, and SharePoint can only be asked whether it holds one of some, " +
                     $"as in Any({one.Name} => values.Contains({one.Name}))");
@@ -295,8 +317,8 @@ internal sealed partial class PredicateTranslator
             && ContainsIn(held) is { } contains
             && StripConversions(contains.Item) == one
             && SeveralIn(contains.Source) is { } asked
-            && KnownValues(any.Source) is { } known
-                ? Holds(asked, known, negate)
+            && KnownValues(any.Source, isAllFoundByNone: negate) is { } known
+                ? Holds(asked, known, call, negate)
                 : null;
     }
 
@@ -308,15 +330,15 @@ internal sealed partial class PredicateTranslator
         ColumnOf(expression) is { HoldsSeveral: true, Kind: not ValueKind.Presence } column ? column : null;
 
     /// <summary>The values that a condition asks one value of a column to be one of; <c>null</c> if it asks for anything else.</summary>
-    private IReadOnlyList<object>? ValuesFor(ParameterExpression one, Expression condition) =>
+    private IReadOnlyList<object>? ValuesFor(ParameterExpression one, Expression condition, bool isAllFoundByNone) =>
         condition switch
         {
-            BinaryExpression chain when JoinOf(chain) == ExpressionType.OrElse => InAny(PartsOf(chain), part => ValuesFor(one, part)),
+            BinaryExpression chain when JoinOf(chain) == ExpressionType.OrElse => InAny(PartsOf(chain), part => ValuesFor(one, part, isAllFoundByNone)),
             BinaryExpression { NodeType: ExpressionType.Equal } equal when ByRulesOfAType(equal) is { } refused && refused.Compared == one =>
                 throw Untranslatable(equal, refused.Reason),
             BinaryExpression { NodeType: ExpressionType.Equal } equal when StripConversions(equal.Left) == one => KnownValue(equal.Right),
             BinaryExpression { NodeType: ExpressionType.Equal } equal when StripConversions(equal.Right) == one => KnownValue(equal.Left),
-            MethodCallExpression call when ContainsIn(call) is { } contains && StripConversions(contains.Item) == one => KnownValues(contains.Source),
+            MethodCallExpression call when ContainsIn(call) is { } contains && StripConversions(contains.Item) == one => KnownValues(contains.Source, isAllFoundByNone),
             _ => null,
         };
 
@@ -332,14 +354,14 @@ internal sealed partial class PredicateTranslator
     }
 
     /// <summary>The different values, but for <c>null</c>, of a collection known before the query runs; <c>null</c> for any other expression.</summary>
-    private IReadOnlyList<object>? KnownValues(Expression expression) =>
-        KnownCollection(expression) is { } values ? [.. values.OfType<object>().Distinct()] : null;
+    private IReadOnlyList<object>? KnownValues(Expression expression, bool isAllFoundByNone) =>
+        KnownCollection(expression, isAllFoundByNone) is { } values ? [.. values.OfType<object>().Distinct()] : null;
 
     /// <summary>A collection known before the query runs; <c>null</c> for any other expression.</summary>
     /// <param name="expression">The expression.</param>
-    /// <param name="isAllFoundByNone">Whether an empty collection finds every item, as it does with <c>All</c>, or none.</param>
+    /// <param name="isAllFoundByNone">Whether an empty collection finds every item, as it does with <c>All</c>, or after a <c>!</c>, or none.</param>
     /// <exception cref="NotSupportedException">It is <c>null</c> itself. What is meant by that, only the application knows.</exception>
-    private IEnumerable? KnownCollection(Expression expression, bool isAllFoundByNone = false)
+    private IEnumerable? KnownCollection(Expression expression, bool isAllFoundByNone)
     {
         if (!TryEvaluate(expression, out var collection))
         {
@@ -355,8 +377,13 @@ internal sealed partial class PredicateTranslator
     }
 
     /// <summary>The condition that a column holding several values holds one of those given or, negated, none of them.</summary>
-    private static Filter Holds(FilterColumn column, IReadOnlyList<object> values, bool negate)
+    private Filter Holds(FilterColumn column, IReadOnlyList<object> values, Expression expression, bool negate)
     {
+        foreach (var value in values)
+        {
+            ThrowIfNoText(column, value, expression);
+        }
+
         if (values.Count == 0)
         {
             return negate ? Filter.Everything : Filter.Nothing;
@@ -389,7 +416,7 @@ internal sealed partial class PredicateTranslator
     /// <summary><c>ids.Contains(t.Id)</c>: whether a column holds one of the values known before the query runs. <c>null</c> for any other call.</summary>
     private Filter? OneOf(MethodCallExpression call, (Expression Source, Expression Item) contains, bool negate)
     {
-        if (KnownCollection(contains.Source) is not { } values)
+        if (KnownCollection(contains.Source, isAllFoundByNone: negate) is not { } values)
         {
             return null;
         }
@@ -480,8 +507,8 @@ internal sealed partial class PredicateTranslator
             throw Untranslatable(expression, $"column '{column.ColumnName}' {(column.HoldsSeveral ? "holds several values" : "can only be compared with null")}");
         }
 
-        var present = values.Where(v => v is not null).Select(v => ChoiceOrValue(column, v!, expression)).ToList();
-        var hasNull = present.Count < values.Count;
+        var present = values.Where(v => v is not null).SelectMany(v => ChoicesOrValue(column, v!, expression)).Distinct().ToList();
+        var hasNull = values.Contains(null);
 
         if (present.Count == 0)
         {
@@ -730,7 +757,7 @@ internal sealed partial class PredicateTranslator
             {
                 ComparisonOperator.Eq => new NullFilter(column, IsNull: true),
                 ComparisonOperator.Neq => new NullFilter(column, IsNull: false),
-                _ => throw Untranslatable(expression, "a column cannot be ordered against null"),
+                _ => throw WithoutLimit((BinaryExpression)expression, negated),
             };
         }
 
@@ -751,11 +778,14 @@ internal sealed partial class PredicateTranslator
                 "compare with == or !=, or use Contains on a local collection of the members you want");
         }
 
-        var comparison = new ComparisonFilter(op, column, ChoiceOrValue(column, value, expression));
+        var compared = ChoicesOrValue(column, value, expression);
         if (op is ComparisonOperator.Eq)
         {
-            return value is false ? OrEmpty(comparison, column) : comparison;
+            Filter equal = compared is [var one] ? new ComparisonFilter(op, column, one) : new InFilter(column, compared);
+            return value is false ? OrEmpty(equal, column) : equal;
         }
+
+        var comparison = Filter.AllOf([.. compared.Select(one => new ComparisonFilter(op, column, one))]);
 
         // In C# 'x != v' and a negated '<', '>' etc. are true for null, but few CAML comparisons match an empty column.
         var leavesOutEmpty = op is ComparisonOperator.Neq ? !column.NeqFindsEmpty : negated;
@@ -783,12 +813,12 @@ internal sealed partial class PredicateTranslator
     }
 
     /// <summary>
-    /// The value a column is compared with: for a Choice column, the name of the enum member, which the materializer maps
+    /// The value a column is compared with: for a Choice column, each name of the enum member (<see cref="EnumChoices"/>), which the materializer maps
     /// the choice of that name to. The C# compiler compares enums as numbers, so the value may arrive as one, also of a wider
     /// type than the enum's; a number that is no member's matches no choice, so it throws rather than sending a number. A
     /// <see cref="DateTime"/> that does not say which instant it is throws too, as a save refuses it.
     /// </summary>
-    private object ChoiceOrValue(FilterColumn column, object value, Expression expression)
+    private IReadOnlyList<object> ChoicesOrValue(FilterColumn column, object value, Expression expression)
     {
         if (value is DateTime { Kind: DateTimeKind.Unspecified })
         {
@@ -799,17 +829,26 @@ internal sealed partial class PredicateTranslator
 
         if (column.Kind != ValueKind.Choice)
         {
-            return value;
+            ThrowIfNoText(column, value, expression);
+            return [value];
         }
 
         var enumType = column.EnumType!;
-
-        // The members are made what the value is, as C# does it. The other way, a byte would keep 2 of 258.
-        var member = Enum.GetValues(enumType).Cast<object>()
-            .FirstOrDefault(member => value.Equals(Convert.ChangeType(member, value.GetType(), CultureInfo.InvariantCulture)));
-        return member is not null
-            ? Enum.GetName(enumType, member)!
+        return EnumChoices.NamesOf(enumType, value).ToList() is [_, ..] names
+            ? names
             : throw Untranslatable(expression, $"column '{column.ColumnName}' is compared with a value that is not a member of enum {enumType.Name}, so it matches no choice");
+    }
+
+    /// <summary>
+    /// Refuses an object of another type than <c>string</c> for a column that holds text: C# compares any two objects, and does not go by what the object prints itself as.
+    /// </summary>
+    private void ThrowIfNoText(FilterColumn column, object value, Expression expression)
+    {
+        if (column.Kind == ValueKind.Text && value is not string)
+        {
+            throw Untranslatable(expression,
+                $"column '{column.ColumnName}' holds text, and is compared with an object of type {PropertyTypes.NameOf(value.GetType())}; compare it with a string");
+        }
     }
 
     private static ComparisonOperator Invert(ComparisonOperator op) =>
@@ -840,15 +879,7 @@ internal sealed partial class PredicateTranslator
     /// </summary>
     private FilterColumn? ColumnOf(Expression expression)
     {
-        expression = StripConversions(expression);
-
-        // r.Cost.Value is the column itself.
-        if (expression is MemberExpression { Member.Name: nameof(Nullable<int>.Value), Expression: { } nullable }
-            && Nullable.GetUnderlyingType(nullable.Type) is not null)
-        {
-            return ColumnOf(nullable);
-        }
-
+        expression = WhatIsStored(expression);
         if (MemberPath.From(expression, _parameter) is not { } members)
         {
             return null;
@@ -1026,6 +1057,18 @@ internal sealed partial class PredicateTranslator
             && IsLossless(convert.Operand.Type, convert.Type))
         {
             expression = convert.Operand;
+        }
+
+        return expression;
+    }
+
+    /// <summary>The property itself, behind conversions that keep every value of it, and behind the <c>Value</c> of a nullable one: <c>r.Cost.Value</c> is the column.</summary>
+    internal static Expression WhatIsStored(Expression expression)
+    {
+        expression = StripConversions(expression);
+        while (expression is MemberExpression { Member.Name: nameof(Nullable<int>.Value), Expression: { } nullable } && Nullable.GetUnderlyingType(nullable.Type) is not null)
+        {
+            expression = StripConversions(nullable);
         }
 
         return expression;

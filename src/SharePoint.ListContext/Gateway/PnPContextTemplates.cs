@@ -65,7 +65,7 @@ internal static class PnPContextTemplates
     {
         if (provider is null)
         {
-            return factory.CreateAsync(site);
+            return OpenAsItSignsInAsync(factory, site);
         }
 
         return Templates.GetValue(scope, _ => new SiteTemplates<PnPContext>(Lifetime, scope.Clock))
@@ -76,6 +76,20 @@ internal static class PnPContextTemplates
             // Without the token of whoever needs it first: others may wait for it too.
             using var own = OwnRequestScope.Begin(CancellationToken.None);
             return await factory.CreateAsync(site, provider).ConfigureAwait(false);
+        }
+    }
+
+    private static async Task<PnPContext> OpenAsItSignsInAsync(IPnPContextFactory factory, Uri site)
+    {
+        try
+        {
+            return await factory.CreateAsync(site).ConfigureAwait(false);
+        }
+        catch (ArgumentNullException missing) when (missing.ParamName == "authenticationProvider")
+        {
+            // PnP.Core's error, which it makes for a parameter that nobody has given it: the setting is missing.
+            throw new NotSetUpException(
+                $"Nobody can sign in to Site {site}, since PnP.Core has no authentication provider. Give it one, for example with options.DefaultAuthenticationProvider in AddPnPCore.", missing);
         }
     }
 }

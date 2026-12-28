@@ -189,6 +189,11 @@ internal static class ItemPayload
                 value = zone.StartOf(day);
             }
 
+            if (value is Enum member && found.Type == FieldType.Choice)
+            {
+                value = EnumChoices.NameToSave(member, found.Choices);
+            }
+
             json.WritePropertyName(NameInRequest(column));
             return write(json, value, column.Property.PropertyType) ? null : new Refusal.OfModel($"{CannotBeWrittenTo(column, $"{found.Type}")}. Nothing was sent.");
         }
