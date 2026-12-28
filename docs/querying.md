@@ -224,7 +224,8 @@ customer that you find on an order is always whole.
 - A filter on a related text column is part of the join, and so is `==` on a calculated one that gives text. For any other type, a choice among them, and across a relationship
   of your own, the library finds the related items first, and then asks for the items that point at them. Such a condition can be combined with others by `&&`, but by `||` only
   with one on the same related item, or on the id that the lookup holds. A query can have it across one relationship only. Such a query cannot be ordered
-  [once more than 500 related items match](#in-order-with-more-than-500-related-items).
+  [once more than 500 related items match](#in-order-with-more-than-500-related-items). The comments in [the scaffolded classes](scaffolding.md#what-you-get) say which properties
+  this is true of.
 - Across a relationship of your own, `o.Product == null` is refused, and so are `!=` and `== null` on the columns of `Product`: they would find the orders without a product, which
   SharePoint cannot be asked for. `Include` the product, and look for `null` in memory.
 - A filter on `o.CustomerId`, or on `o.Customer!.Id`, goes by the id the lookup holds. `o.Customer == null` goes by the customer, as `Include` does: it finds the orders
