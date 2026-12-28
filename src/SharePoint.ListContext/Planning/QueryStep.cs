@@ -39,7 +39,7 @@ internal sealed class QueryStep(EntityModel entity, Uri site, QueryRequests requ
             QueryRequests.PerWalkedKeys walked =>
                 $", keeping items whose {KeyField} holds a key the Reverse Walk found{(walked.Fetch.FirstChunkAlso is null ? "" : ", or leads to no item")}, {InChunks}" +
                 (walked.IsOrdered
-                    ? $"; the query is ordered, so it is refused if there are more than {ChunkSize} keys, since SharePoint orders the items of each request on its own"
+                    ? $"; the query is ordered, so it is refused if there are more than {walked.Fetch.KeysPerRequest} keys, since SharePoint orders the items of each request on its own"
                     : string.Empty),
             _ => string.Empty,
         };

@@ -296,7 +296,7 @@ public sealed class ReverseWalkTests
             """<Joins><Join Type="LEFT" ListAlias="Account"><Eq><FieldRef Name="OrderAccount" RefType="Id" /><FieldRef List="Account" Name="ID" /></Eq></Join></Joins>""" +
             """<ProjectedFields><Field Name="Account_owshiddenversion" Type="Lookup" List="Account" ShowField="owshiddenversion" /><Field Name="Account_Title" Type="Lookup" List="Account" ShowField="Title" /><Field Name="Account_Revenue" Type="Lookup" List="Account" ShowField="Revenue" />""" +
             """<Field Name="Account_Since" Type="Lookup" List="Account" ShowField="Since" /><Field Name="Account_Balance" Type="Lookup" List="Account" ShowField="Balance" /></ProjectedFields><RowLimit Paged="TRUE">5</RowLimit></View>""";
-        Assert.Equal(string.Format(view, "<!--at most 500 OrderAccount values per chunk-->"), plan.Steps[1].Caml);
+        Assert.Equal(string.Format(view, "<!--at most 1500 OrderAccount values per chunk, in an In for each 500-->"), plan.Steps[1].Caml);
         Assert.Equal(["Account"], plan.Steps[1].ServerJoins);
         Assert.Equal("Account", plan.Steps[2].Navigation);
 
@@ -332,10 +332,10 @@ public sealed class ReverseWalkTests
     }
 
     [Fact]
-    public async Task An_ordered_query_whose_walk_finds_more_than_one_chunk_of_keys_fails_before_querying_the_Referencing_List()
+    public async Task An_ordered_query_whose_walk_finds_more_keys_than_one_request_carries_fails_before_querying_the_Referencing_List()
     {
         var (gateway, engagements, clients, _) = Fake();
-        for (var id = 1; id <= 500; id++)
+        for (var id = 1; id <= 1500; id++)
         {
             clients.Row(id, ("Title", "Contoso"), ("ClientNumber", $"C-{id}"), ("Revenue", null));
         }
@@ -344,21 +344,21 @@ public sealed class ReverseWalkTests
         var query = context.Engagements.Where(e => e.Client!.Title == "Contoso").OrderBy(e => e.Title);
 
         await query.ToListAsync();
-        Assert.Single(gateway.CamlRequests, r => r.ListId == engagements.Id);
+        AssertOneOrderedRequest(gateway, engagements, "Title", 500, 500, 500);
 
-        clients.Row(501, ("Title", "Contoso"), ("ClientNumber", "C-501"), ("Revenue", null));
+        clients.Row(1501, ("Title", "Contoso"), ("ClientNumber", "C-1501"), ("Revenue", null));
         var error = await Assert.ThrowsAsync<NotSupportedException>(() => query.ToListAsync());
 
         Assert.Contains("ordered", error.Message);
-        Assert.Contains("found 501 keys in List Lists/Clients", error.Message);
+        Assert.Contains("found 1501 keys in List Lists/Clients", error.Message);
+        Assert.Contains("more than the 1500 one request carries", error.Message);
         Assert.Contains("Engagement.Client", error.Message);
-        Assert.Contains(
-            "query HubClient with that condition first, select the ClientNumber of what it finds, without any null, and use keys.Contains(i.ClientNumber)", error.Message);
+        Assert.Contains("Narrow the filter so it matches fewer related items, or remove OrderBy and order the items in memory", error.Message);
         Assert.Single(gateway.CamlRequests, r => r.ListId == engagements.Id);
     }
 
     [Fact]
-    public async Task The_query_that_the_error_shows_across_a_Logical_Relationship_is_one_ordered_request()
+    public async Task An_ordered_query_that_names_the_keys_itself_is_one_request_too()
     {
         var (gateway, engagements, clients, _) = Fake();
         for (var id = 1; id <= 501; id++)
@@ -379,7 +379,7 @@ public sealed class ReverseWalkTests
     }
 
     [Fact]
-    public async Task Over_a_lookup_the_error_shows_a_query_that_is_one_ordered_request_with_the_items_that_lead_to_none()
+    public async Task Over_a_lookup_an_ordered_query_is_one_request_with_the_items_that_lead_to_none()
     {
         var (gateway, orders, accounts) = Accounts.Fake();
         for (var id = 1; id <= 501; id++)
@@ -390,17 +390,7 @@ public sealed class ReverseWalkTests
         orders.Row(1, ("Title", "O1"), ("OrderAccount", Relations.Lookup(501)));
         await using var context = Accounts.Context(gateway);
 
-        var error = await Assert.ThrowsAsync<NotSupportedException>(
-            () => context.Orders.Where(o => o.Account!.Notes != "VIP").OrderBy(o => o.Title).Take(10).ToListAsync());
-
-        Assert.Contains(
-            "query Account with that condition first, select the Id of what it finds, and use ids.Contains(i.AccountId!.Value), " +
-            "with || i.Account == null where the condition is also met without one",
-            error.Message);
-        Assert.DoesNotContain(gateway.CamlRequests, r => r.ListId == orders.Id);
-
-        var ids = await context.Accounts.Where(a => a.Notes != "VIP").Select(a => a.Id).ToListAsync();
-        var found = await context.Orders.Where(i => ids.Contains(i.AccountId!.Value) || i.Account == null).OrderBy(i => i.Title).Take(10).ToListAsync();
+        var found = await context.Orders.Where(o => o.Account!.Notes != "VIP").OrderBy(o => o.Title).Take(10).ToListAsync();
 
         Assert.Equal(["O1"], found.Select(o => o.Title));
         AssertOneOrderedRequest(gateway, orders, "Title", 500, 1);
@@ -408,9 +398,9 @@ public sealed class ReverseWalkTests
     }
 
     [Fact]
-    public async Task The_Query_Plan_says_of_an_ordered_query_only_that_it_is_refused_past_500_related_items()
+    public async Task The_Query_Plan_says_of_an_ordered_query_only_that_it_is_refused_past_1500_related_items()
     {
-        const string limit = "the query is ordered, so it is refused if there are more than 500 keys, since SharePoint orders the items of each request on its own";
+        const string limit = "the query is ordered, so it is refused if there are more than 1500 keys, since SharePoint orders the items of each request on its own";
         var (gateway, _, _, _) = Fake();
         var log = new RecordingLoggerProvider();
         using var loggerFactory = LoggerFactory.Create(logging => logging.AddProvider(log).SetMinimumLevel(LogLevel.Debug));
@@ -421,7 +411,8 @@ public sealed class ReverseWalkTests
         var plain = (await query.ToQueryPlanAsync()).ToString();
         await query.OrderBy(e => e.Title).ToListAsync();
 
-        Assert.Contains($"keeping items whose ClientNumber holds a key the Reverse Walk found, in chunks of at most 500 keys: number of chunks determined at run time; {limit}", ordered);
+        Assert.Contains($"keeping items whose ClientNumber holds a key the Reverse Walk found, in chunks of at most 1500 keys: number of chunks determined at run time; {limit}", ordered);
+        Assert.Contains("<!--at most 1500 ClientNumber values per chunk, in an In for each 500-->", ordered);
         Assert.DoesNotContain(limit, plain);
         Assert.Contains(limit, log.QueryPlan);
     }

@@ -43,6 +43,49 @@ public sealed class ManyRelatedItemsTests
         Assert.Equal([1], (await context.Orders.Where(condition).ToListAsync()).Select(o => o.Id));
     }
 
+    /// <summary>SharePoint orders the items of one request, and takes 1,500 ids in it.</summary>
+    [Fact]
+    public async Task An_ordered_query_comes_in_order_also_where_over_500_related_items_match()
+    {
+        await using var context = With600Accounts(ordersOf: [600, 1, 601, null, 300]);
+        var query = context.Orders.Where(o => o.Account!.Tier == AccountTier.Gold || o.AccountId == 601 || o.Account == null);
+
+        Assert.Equal([5, 4, 3, 2, 1], (await query.OrderByDescending(o => o.Title).ToListAsync()).Select(o => o.Id));
+        Assert.Equal([5, 4], (await query.OrderByDescending(o => o.Title).Take(2).ToListAsync()).Select(o => o.Id));
+    }
+
+    [Fact]
+    public async Task The_error_tells_ids_that_the_filter_names_from_those_that_the_library_found()
+    {
+        var (gateway, _, accounts) = Accounts.Fake();
+        accounts.Row(3, ("Title", "Contoso"), ("Tier", "Gold")).Row(2000, ("Title", "Fabrikam"), ("Tier", "Gold"));
+        await using var context = Accounts.Context(gateway);
+        var ids = Enumerable.Range(1, 1500).ToList();
+        var query = context.Orders.Where(o => ids.Contains(o.AccountId!.Value) || o.Account!.Tier == AccountTier.Gold).OrderBy(o => o.Title);
+
+        var refused = await Assert.ThrowsAsync<NotSupportedException>(() => query.ToListAsync());
+
+        Assert.Contains("it found 2 keys in List Lists/Accounts", refused.Message);
+        Assert.Contains("and the filter names 1499 others itself, together more than the 1500 one request carries then", refused.Message);
+        Assert.Single(gateway.CamlRequests);
+    }
+
+    [Fact]
+    public async Task More_ids_than_one_request_carries_that_the_filter_names_itself_are_refused_before_anything_is_sent()
+    {
+        var (gateway, _, _) = Accounts.Fake();
+        await using var context = Accounts.Context(gateway);
+        var ids = Enumerable.Range(1, 1501).ToList();
+        var query = context.Orders.Where(o => ids.Contains(o.AccountId!.Value) || o.Account!.Tier == AccountTier.Gold);
+
+        var refused = await Assert.ThrowsAsync<NotSupportedException>(() => query.OrderBy(o => o.Title).ToListAsync());
+
+        Assert.Contains("it names 1501 ids itself, which is more than the 1500 one request carries then", refused.Message);
+        Assert.Empty(gateway.CamlRequests);
+        await query.ToListAsync();
+        Assert.Equal(5, gateway.CamlRequests.Count());
+    }
+
     /// <summary>A context of the accounts 1 to 600, each of them Gold, and of an order for each of some accounts, whether that is there or not.</summary>
     private static AccountsContext With600Accounts(params int?[] ordersOf)
     {

@@ -182,7 +182,7 @@ public abstract class QueryPlanStep
     public string? KeyField => KeyedFetch?.Key.ColumnName;
 
     /// <summary>The most key values a step fetched by key sends in one request; <c>null</c> for a step that is not fetched by key.</summary>
-    public int? ChunkSize => KeyedFetch is null ? null : Planning.KeyedFetch.ChunkSize;
+    public int? ChunkSize => KeyedFetch?.KeysPerRequest;
 
     /// <summary>
     /// The number of chunks (requests, one per at most <see cref="ChunkSize"/> keys) a step fetched by key sent.

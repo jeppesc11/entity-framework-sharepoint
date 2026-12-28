@@ -463,7 +463,7 @@ public sealed partial class DocumentationTests : IDisposable
         ["More than one relationship away"] = """await context.Shipments.Where(s => s.Orders!.Any(o => o.Customer!.City == "Aarhus")).ToListAsync();""",
         ["is joined by"] = """await context.Orders.Where(o => o.Product!.Price > 5 || o.Title == "Chairs").ToListAsync();""",
         ["One `Any`"] = """await context.Shipments.Where(s => !s.Orders!.Any(o => o.Stage == "Planned")).ToListAsync();""",
-        ["500 related items found first"] = """await context.Shipments.Where(s => s.Orders!.Any(o => o.Stage == "Planned")).OrderBy(s => s.Title).ToListAsync();""",
+        ["or 500 by a lookup with several values"] = """await context.Shipments.Where(s => s.Orders!.Any(o => o.Stage == "Planned")).OrderBy(s => s.Title).ToListAsync();""",
     };
 
     /// <summary>What <c>LookupColumnThresholdTests</c>, <c>OwnValueTypeTests</c> and <c>ReverseWalkTests</c> hold.</summary>

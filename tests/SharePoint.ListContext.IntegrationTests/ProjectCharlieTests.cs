@@ -362,6 +362,34 @@ public sealed class ProjectCharlieTests(ITestOutputHelper output) : IAsyncLifeti
         }
     }
 
+    /// <summary>Those that the library finds itself, by a condition that no join answers, it asks for in one request too: up to 1,500, or the order would be one for each request.</summary>
+    [TenantFact]
+    public async Task Up_to_1500_related_items_that_the_library_finds_give_all_their_items_in_order_below_and_past_the_threshold()
+    {
+        await AssertInOrderAsync<Small>();
+        await AssertInOrderAsync<Large>();
+
+        async Task AssertInOrderAsync<TSet>() where TSet : IBenchmarkSet
+        {
+            await using var charlie = _tenant.Charlie<TSet>();
+            var tasks = await charlie.OrderTasks.ToListAsync();
+            var ordersOf = (await charlie.Orders.ToListAsync()).Where(o => o.CustomerId is not null).ToLookup(o => o.CustomerId!.Value, o => o.Id);
+            var (customers, orders) = (new List<int>(), new HashSet<int>());
+            foreach (var customer in ordersOf.OrderByDescending(customer => customer.Count()).Where(customer => orders.Count + customer.Count() <= 1500))
+            {
+                customers.Add(customer.Key);
+                orders.UnionWith(customer);
+            }
+
+            var query = charlie.OrderTasks.Where(t => customers.Contains(t.Order!.CustomerId!.Value)).OrderByDescending(t => t.Id);
+            var due = tasks.Where(t => t.OrderId is { } id && orders.Contains(id)).Select(t => t.Id).OrderDescending().ToList();
+
+            Assert.InRange(orders.Count, 501, 1500);
+            Assert.Equal(due, (await query.ToListAsync()).Select(t => t.Id));
+            Assert.Equal(due.Take(100), (await query.Take(100).ToListAsync()).Select(t => t.Id));
+        }
+    }
+
     [TenantFact]
     public async Task Queries_started_at_the_same_time_on_one_List_each_get_their_own_items()
     {

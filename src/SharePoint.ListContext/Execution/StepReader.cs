@@ -23,14 +23,14 @@ internal sealed class StepReader(ISharePointGateway gateway, QueryPlanStep step,
 
     /// <summary>
     /// The chunked fetch by key: the rows of the step's List whose key column holds one of <paramref name="keys"/>,
-    /// one CAML query (and its pages) per chunk of at most <see cref="KeyedFetch.ChunkSize"/> distinct keys. No keys,
+    /// one CAML query (and its pages) per chunk of at most <see cref="KeyedFetch.KeysPerRequest"/> distinct keys. No keys,
     /// no request. The caller matches the rows to its keys: a row holds its key as a PnP.Core-typed value (a Number
     /// column's as a double, a lookup's as a lookup value), which only the caller knows how to compare.
     /// </summary>
     public async IAsyncEnumerable<SharePointRow> RowsAsync(
         KeyedFetch fetch, IEnumerable<object> keys, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        foreach (var chunk in keys.Distinct().Chunk(KeyedFetch.ChunkSize))
+        foreach (var chunk in keys.Distinct().Chunk(fetch.KeysPerRequest))
         {
             sent.CountChunk(step);
             await foreach (var page in PagesAsync(fetch.Caml(chunk), cancellationToken).ConfigureAwait(false))
@@ -87,7 +87,7 @@ internal sealed class StepReader(ISharePointGateway gateway, QueryPlanStep step,
     {
         var fetch = new KeyedFetch(FilterColumn.Id, [new(EntityModel.KeyColumnName), .. columns.Select(column => new ViewField(column))]);
         var lookups = new Dictionary<int, IReadOnlyDictionary<string, object?>>(ids.Count);
-        foreach (var chunk in ids.Cast<object>().Chunk(KeyedFetch.ChunkSize))
+        foreach (var chunk in ids.Cast<object>().Chunk(fetch.KeysPerRequest))
         {
             sent.FetchesApart(step);
             await foreach (var page in RequestPagesAsync(fetch.Caml(chunk), cancellationToken).ConfigureAwait(false))
