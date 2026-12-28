@@ -192,7 +192,8 @@ metadata `Category` and `Topics`, and a lookup `Supplier` to a List that is not 
 }
 ```
 
-Where a column is empty, that is `null`, or `[]` for one that takes several.
+Where a column is empty, that is `null`, or `[]` for one that takes several terms, lookups or people. One that takes several choices is `null` too, so a page that lists them has to
+look for that first.
 
 **PnP.Core's types cannot be returned as JSON, nor received.** That goes for the `IFieldUserValue?` that you add for a person, and for those in
 [the files of 0.1.1](#files-that-011-or-an-earlier-version-wrote). Returning one fails, also where the column is empty, with an error such as
