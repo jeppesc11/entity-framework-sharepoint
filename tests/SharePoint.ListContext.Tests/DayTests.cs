@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using PnP.Core.Model.SharePoint;
 using SharePoint.Lists.Gateway;
+using SharePoint.Lists.Tests.RandomQueries;
 
 namespace SharePoint.Lists.Tests;
 
@@ -97,7 +98,7 @@ public sealed class DayTests
             { j => j.Due > day, $"<Geq>{end}</Geq>" },
             { j => j.Due >= day, $"<Geq>{start}</Geq>" },
             { j => j.Due == null, empty },
-            { j => days.Contains(j.Due!.Value), $"<Or><And><Geq>{start}</Geq><Lt>{end}</Lt></And><And><Geq>{winterStart}</Geq><Lt>{winterEnd}</Lt></And></Or>" },
+            { j => days.Contains(j.Due!.Value), $"<Or><And><Geq>{winterStart}</Geq><Lt>{winterEnd}</Lt></And><And><Geq>{start}</Geq><Lt>{end}</Lt></And></Or>" },
         };
     }
 
@@ -112,6 +113,125 @@ public sealed class DayTests
 
         Assert.Contains($"<Where>{where}</Where>", plan.Steps[0].Caml);
     }
+
+    /// <summary>90 days on a Site in Copenhagen, whose clocks are put forward on 29 March, in some orders.</summary>
+    public static TheoryData<string, DateOnly[]> OrdersOf90Days()
+    {
+        DateOnly[] days = [.. Enumerable.Range(0, 90).Select(new DateOnly(2026, 3, 1).AddDays)];
+        return new()
+        {
+            { "first to last", days },
+            { "last to first", [.. days.OrderDescending()] },
+            { "every third day first", [.. days.OrderBy(d => d.DayNumber % 3)] },
+            { "some twice", [.. days, .. days.Take(40)] },
+        };
+    }
+
+    [Theory]
+    [MemberData(nameof(OrdersOf90Days))]
+    public async Task Days_that_follow_each_other_are_asked_for_as_one_range(string order, DateOnly[] days)
+    {
+        var (_, _, context) = Fake();
+        await using var _1 = context;
+
+        var plan = await context.Jobs.Where(j => days.Contains(j.Due!.Value)).ToQueryPlanAsync();
+
+        Assert.True(plan.Steps[0].Caml.Contains($"<Where>{Range("2026-02-28T23:00:00Z", "2026-05-29T22:00:00Z")}</Where>"), $"{order}: {plan.Steps[0].Caml}");
+    }
+
+    [Fact]
+    public async Task Days_with_gaps_are_asked_for_as_a_range_for_each_run_of_them()
+    {
+        var (_, _, context) = Fake();
+        await using var _1 = context;
+        DateOnly[] days = [new(2026, 1, 20), new(2026, 1, 1), new(2025, 12, 31), new(2026, 1, 4), new(2026, 1, 2), new(2026, 1, 5)];
+
+        var plan = await context.Jobs.Where(j => days.Contains(j.Due!.Value)).ToQueryPlanAsync();
+
+        var (newYear, two, one) = (
+            Range("2025-12-30T23:00:00Z", "2026-01-02T23:00:00Z"), Range("2026-01-03T23:00:00Z", "2026-01-05T23:00:00Z"), Range("2026-01-19T23:00:00Z", "2026-01-20T23:00:00Z"));
+        Assert.Contains($"<Where><Or>{newYear}<Or>{two}{one}</Or></Or></Where>", plan.Steps[0].Caml);
+    }
+
+    /// <summary>A Site that holds these jobs, each with a day's instant or none, and with the job it comes after, if any.</summary>
+    private static JobsContext Holding(int timeZone, IEnumerable<(DateTime? Due, int? AfterId)> jobs)
+    {
+        var sharePoint = new SimulatedSharePoint { TimeZone = timeZone };
+        var context = new JobsContext(new ListContextOptions().BindSiteRole("CustomerSite", new Uri(Copenhagen)).UseGateway(sharePoint));
+        sharePoint.Hold(context.Model, context.SiteFor, _ => jobs.Select((job, i) =>
+            new SimulatedItem(i + 1, 1, new Dictionary<string, object?> { ["Due"] = job.Due, ["After"] = job.AfterId })));
+        return context;
+    }
+
+    [Fact]
+    public async Task One_day_no_days_and_days_with_null_among_them_find_their_items()
+    {
+        await using var context = Holding(3, [(Utc("2026-06-14T22:00:00Z"), null), (Utc("2026-06-16T21:59:59Z"), null), (Utc("2026-06-16T22:00:00Z"), null), (null, null)]);
+        var (first, second) = (new DateOnly(2026, 6, 15), new DateOnly(2026, 6, 16));
+
+        Assert.Equal([1], await FoundAsync(first));
+        Assert.Equal([1, 2], await FoundAsync(first, second));
+        Assert.Equal([], await FoundAsync());
+        Assert.Equal([1, 2, 4], await FoundAsync(second, null, first));
+        Assert.Equal([4], await FoundAsync([null]));
+        Assert.Equal([1, 2, 3], await FoundAsync(second, DateOnly.MaxValue, new DateOnly(2026, 6, 17), DateOnly.MinValue, first));
+
+        async Task<IEnumerable<int>> FoundAsync(params DateOnly?[] days) => (await context.Jobs.Where(j => days.Contains(j.Due)).ToListAsync()).Select(j => j.Id);
+    }
+
+    /// <summary>The clocks change on the third of the five days, also at midnight, so that a day lacks its first hour or has an hour twice.</summary>
+    [Theory]
+    [InlineData(3, "2026-03-27")] // Copenhagen
+    [InlineData(3, "2026-10-23")]
+    [InlineData(10, "2026-03-06")] // New York
+    [InlineData(10, "2026-10-30")]
+    [InlineData(17, "2026-04-03")] // Auckland
+    [InlineData(17, "2026-09-25")]
+    [InlineData(29, "2026-03-27")] // The Azores
+    [InlineData(29, "2026-10-23")]
+    [InlineData(80, "2026-03-27")] // Beirut
+    [InlineData(80, "2026-10-30")]
+    public async Task A_run_of_days_over_a_change_of_the_clocks_finds_the_items_of_each_of_them_also_of_a_related_item(int timeZone, string first)
+    {
+        var from = DateOnly.Parse(first, System.Globalization.CultureInfo.InvariantCulture);
+        DateOnly[] days = [.. Enumerable.Range(0, 5).Select(from.AddDays)];
+        var firstInstant = Utc($"{first}T00:00:00Z").AddDays(-2);
+        var instants = Enumerable.Range(0, 9 * 48).Select(i => firstInstant.AddMinutes(30 * i)).ToList();
+        await using var context = Holding(timeZone, [.. instants.Select(instant => ((DateTime?)instant, (int?)null)), .. instants.Select((_, i) => ((DateTime?)null, (int?)(i + 1)))]);
+
+        var oneByOne = new List<int>();
+        foreach (var day in days)
+        {
+            oneByOne.AddRange((await context.Jobs.Where(j => j.Due == day).ToListAsync()).Select(j => j.Id));
+        }
+
+        var site = new SiteTimeZone(new Uri(Copenhagen), timeZone);
+        var shown = Enumerable.Range(1, instants.Count).Where(id => days.Contains(site.DayOf(instants[id - 1]))).ToList();
+        Assert.InRange(shown.Count, (5 * 48) - 2, (5 * 48) + 2); // Not all: there are items before the days, and after them.
+        Assert.Equal(shown, oneByOne.Order());
+        Assert.Equal(shown, (await context.Jobs.Where(j => days.Contains(j.Due!.Value)).ToListAsync()).Select(j => j.Id).Order());
+        Assert.Equal(shown, (await context.Jobs.Where(j => days.Contains(j.After!.Due!.Value)).ToListAsync()).Select(j => j.AfterId!.Value).Order());
+    }
+
+    [Fact]
+    public async Task Days_of_a_related_item_that_follow_each_other_are_asked_for_as_one_range()
+    {
+        var (_, _, context) = Fake();
+        await using var _1 = context;
+        DateOnly[] days = [new(2026, 3, 30), new(2026, 3, 28), new(2026, 3, 29)];
+
+        var plan = await context.Jobs.Where(j => days.Contains(j.After!.Due!.Value)).ToQueryPlanAsync();
+
+        Assert.Equal(QueryPlanStepKind.ReverseWalk, plan.Steps[0].Kind);
+        Assert.Contains($"<Where>{Range("2026-03-27T23:00:00Z", "2026-03-30T22:00:00Z")}</Where>", plan.Steps[0].Caml);
+    }
+
+    /// <summary>The CAML for the instants from one on, and before another.</summary>
+    private static string Range(string from, string before) =>
+        $"""<And><Geq>{DueAt(from)}</Geq><Lt>{DueAt(before)}</Lt></And>""";
+
+    private static string DueAt(string instant) =>
+        $"""<FieldRef Name="Due" /><Value Type="DateTime" IncludeTimeValue="TRUE" StorageTZ="TRUE">{instant}</Value>""";
 
     [Fact]
     public async Task A_filter_on_a_related_day_walks_the_Referenced_List_with_whole_days()

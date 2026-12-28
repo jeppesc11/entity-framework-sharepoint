@@ -19,6 +19,9 @@ internal sealed class SimulatedSharePoint : ISharePointGateway
     /// <summary>The most items it looks through for one request that allows incremental results, whether it finds any or none among them; <c>null</c> for all.</summary>
     public int? LooksThrough { get; init; }
 
+    /// <summary>SharePoint's id of the time zone of its Sites: UTC, unless a test says otherwise.</summary>
+    public int TimeZone { get; init; } = 93;
+
     /// <summary>How many requests for items it has had.</summary>
     public int Requests { get; private set; }
 
@@ -62,7 +65,7 @@ internal sealed class SimulatedSharePoint : ISharePointGateway
         Task.FromResult<ListSchema?>(new ListSchema(ListWith(list.Id).Columns));
 
     public Task<SiteTimeZone> GetTimeZoneAsync(Uri site, CancellationToken cancellationToken) =>
-        Task.FromResult(new SiteTimeZone(site, 93));
+        Task.FromResult(new SiteTimeZone(site, TimeZone));
 
     public Task<CamlQueryPage> ExecuteCamlQueryAsync(CamlQueryRequest request, CancellationToken cancellationToken)
     {
