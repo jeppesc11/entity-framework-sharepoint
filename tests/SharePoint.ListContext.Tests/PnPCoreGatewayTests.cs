@@ -134,7 +134,7 @@ public sealed class PnPCoreGatewayTests
     }
 
     [Fact]
-    public async Task Writes_the_response_ends_before_are_unanswered()
+    public async Task Writes_the_response_ends_before_are_lost()
     {
         await using var sharePoint = await HttpSharePoint.ConnectAsync();
         sharePoint.Answer = CarriedOut;
@@ -144,12 +144,12 @@ public sealed class PnPCoreGatewayTests
 
         Assert.Equal(OneOfEach.Length, responses.Count);
         Assert.All(responses.Take(2), response => Assert.IsType<WriteResponse.Succeeded>(response));
-        Assert.All(responses.Skip(2), response => Assert.IsType<WriteResponse.Unanswered>(response));
+        AssertAreLost(responses.Skip(2), requestId: HttpSharePoint.RequestId);
     }
 
     /// <summary>Its status tells that the item was made, but not which it is, so the change is not taken off the queue as if it were known.</summary>
     [Fact]
-    public async Task An_Add_whose_answer_is_cut_off_is_unanswered()
+    public async Task An_Add_whose_answer_is_cut_off_is_unidentified_and_the_writes_after_it_are_lost()
     {
         await using var sharePoint = await HttpSharePoint.ConnectAsync();
         sharePoint.Answer = CarriedOut;
@@ -158,7 +158,8 @@ public sealed class PnPCoreGatewayTests
         var responses = await sharePoint.Gateway.SendWriteBatchAsync(HttpSharePoint.Site, OneOfEach, CancellationToken.None);
 
         Assert.IsType<WriteRequest.Add>(OneOfEach[0]);
-        Assert.All(responses, response => Assert.IsType<WriteResponse.Unanswered>(response));
+        Assert.Equal(new SharePointAnswer(201, null, HttpSharePoint.RequestId), Assert.IsType<WriteResponse.Unidentified>(responses[0]).Answer);
+        AssertAreLost(responses.Skip(1), requestId: HttpSharePoint.RequestId);
     }
 
     [Fact]
@@ -170,8 +171,13 @@ public sealed class PnPCoreGatewayTests
         var responses = await sharePoint.Gateway.SendWriteBatchAsync(HttpSharePoint.Site, OneOfEach, CancellationToken.None);
 
         Assert.Equal(OneOfEach.Length, responses.Count);
-        Assert.All(responses, response => Assert.IsType<WriteResponse.Unanswered>(response));
+        AssertAreLost(responses, requestId: null);
     }
+
+    /// <summary>The status is that of the response, which came.</summary>
+    private static void AssertAreLost(IEnumerable<WriteResponse> responses, string? requestId) =>
+        Assert.All(responses, response =>
+            Assert.Equal(new SharePointAnswer(200, null, requestId), Assert.IsType<WriteOutcomeUnknownException>(Assert.IsType<WriteResponse.Lost>(response).Reason).Answer));
 
     [Fact]
     public async Task A_batch_refused_as_a_whole_before_it_was_carried_out_fails_every_write_of_it()
