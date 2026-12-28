@@ -75,7 +75,12 @@ dotnet listcontext scaffold \
   --certificate-thumbprint 0000000000000000000000000000000000000000
 ```
 
-**Your application** gives the certificate to PnP.Core, whose default authentication provider the library uses:
+**Your application** gives the certificate to PnP.Core, whose default authentication provider the library uses. This is a whole console application. It needs one package more than
+[the README installs](../README.md#get-started):
+
+```sh
+dotnet add package Microsoft.Extensions.Hosting
+```
 
 ```csharp
 using System.Security.Cryptography.X509Certificates;

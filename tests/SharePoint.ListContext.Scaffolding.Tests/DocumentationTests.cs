@@ -95,6 +95,54 @@ public sealed partial class DocumentationTests : IDisposable
         }
     }
 
+    /// <summary>Its first sample is what a page does with the List Context that is injected, and the other one is what the application registers.</summary>
+    [Fact]
+    public async Task The_code_of_the_README_builds_in_a_new_web_application_with_its_own_packages_and_using_lines()
+    {
+        var readme = Guides.Text(Guides.Readme);
+        var files = (await ScaffoldAsync(Guides.Commands(Guides.Readme).Single())).Files;
+
+        Build(Guides.PackagesIn(readme), Guides.UsingsWith(Guides.Readme));
+
+        // Each of them is needed, and missed if it is not there.
+        Assert.All(Guides.PackagesIn(readme), package => Assert.Throws<InvalidOperationException>(() => Build(Guides.PackagesIn(readme).Except([package]), Guides.UsingsWith(Guides.Readme))));
+        Assert.All(Guides.UsingsWith(Guides.Readme), line => Assert.Throws<InvalidOperationException>(() => Build(Guides.PackagesIn(readme), Guides.UsingsWith(Guides.Readme).Except([line]))));
+
+        void Build(IEnumerable<string> packages, IEnumerable<string> usings)
+        {
+            var samples = Guides.Samples(Guides.Readme, "csharp").Select(sample => Guides.Parts(sample).Code).ToList();
+            NewApplication.Web(packages).Build(files, $$"""
+                {{string.Join('\n', usings)}}
+
+                var builder = WebApplication.CreateBuilder(args);
+                {{samples.Single(IsRegistration)}}
+                var app = builder.Build();
+                app.MapGet("/", async (SalesContext context) =>
+                {
+                {{samples.Single(sample => !IsRegistration(sample))}}
+                });
+                app.Run();
+                """);
+        }
+
+        static bool IsRegistration(string sample) => sample.Contains("builder.", StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_program_in_the_guide_to_signing_in_builds_in_a_new_console_application_after_the_commands_of_the_README_and_the_guide()
+    {
+        const string Hosting = "Microsoft.Extensions.Hosting";
+        var guide = Guides.Text(Guides.SigningIn);
+        var program = Guides.Samples(Guides.SigningIn, "csharp").Single(sample => sample.Contains(GuideSamples.CreatesContext, StringComparison.Ordinal));
+        string[] packages = [.. Guides.PackagesIn(Guides.Text(Guides.Readme)), .. Guides.PackagesIn(guide[..guide.IndexOf(program, StringComparison.Ordinal)])];
+        var files = (await ScaffoldAsync(Guides.Commands(Guides.Scaffolding).First())).Files;
+
+        NewApplication.Console(packages).Build(files, program);
+
+        var missing = Assert.Throws<InvalidOperationException>(() => NewApplication.Console(packages.Except([Hosting])).Build(files, program));
+        Assert.Contains("'Hosting' does not exist in the namespace 'Microsoft.Extensions'", missing.Message);
+    }
+
     /// <summary>It is for choosing the library, and for getting started with it. The guides have the rest.</summary>
     [Fact]
     public void The_README_has_at_most_90_lines_and_none_longer_than_180_characters()

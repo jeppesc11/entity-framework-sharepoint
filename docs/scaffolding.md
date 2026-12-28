@@ -31,6 +31,9 @@ Lists:
 | `Lists/Customers` on a sales Site | Title, City (text) |
 | `Lists/Shipments` on a sales Site | Title, Orders (lookup to `Lists/Orders` that allows several values) |
 
+Code that uses the model needs `using Contoso.Sales;` and `using SharePoint.Lists;` at the top of its file. The examples in these guides take those two for granted, and show any
+others that they need.
+
 **Read the warnings it prints.** They name every column it left out, other than hidden and system ones, and everything the model cannot do.
 
 Run it in the folder of your project.
@@ -175,6 +178,8 @@ To return one, take the parts that you need in a `Select`. The example's product
 lookups `Supplier` and `Suppliers` to a List that is not scaffolded, it would be:
 
 ```csharp
+using PnP.Core.Model.SharePoint;
+
 var products = await context.Products
     .Select(p => new
     {
