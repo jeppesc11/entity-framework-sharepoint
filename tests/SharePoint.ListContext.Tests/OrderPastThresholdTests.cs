@@ -173,6 +173,18 @@ public sealed class OrderPastThresholdTests
         Assert.Empty(await WarningsOfAsync(gateway, Denmark, orders => orders.OrderBy(o => o.DueDate)));
     }
 
+    /// <summary>The guide to querying says so to those who turn incremental results off: SharePoint refuses such a filter on a List of this size, and only that tells them.</summary>
+    [Fact]
+    public async Task Nothing_is_said_of_a_filter_without_an_index_also_where_incremental_results_are_not_allowed()
+    {
+        var (gateway, orders) = Fake();
+        orders.ItemCount = 5_001;
+        await using var context = Context(gateway);
+
+        Assert.DoesNotContain("index", (await context.Orders.Where(o => o.Stage == "Planned").WithoutIncrementalResults().ToQueryPlanAsync()).ToString());
+        Assert.Empty(await WarningsOfAsync(gateway, Denmark, orders => orders.Where(o => o.Stage == "Planned").WithoutIncrementalResults()));
+    }
+
     [Fact]
     public async Task Another_order_of_the_same_List_has_a_warning_of_its_own_and_one_that_SharePoint_carries_out_has_none()
     {

@@ -33,7 +33,7 @@ await context.SaveChangesAsync();
 - **One model, many Sites**, such as one for each customer or project.
 - **No transactions.** A change that SharePoint refuses fails by itself, and the others are saved: [what to do about it](docs/saving.md#changes-that-belong-together).
 - **No `GroupBy`, `Count` or `Skip`**, but [there are other ways](docs/querying.md#instead-of-the-linq-methods-join-groupby-count-and-skip).
-- **Past 5,000 items in a List**, filter by an indexed column to be fast. Order by one, or by the id: any other order throws. [More on large Lists](docs/querying.md#large-lists).
+- **Past 5,000 items in a List**, filter by an indexed column. Without that, any order but the id or one indexed column throws: [large Lists](docs/querying.md#large-lists).
 
 > [!NOTE]
 > This is version 0.1: its API may still change. One person maintains it: [what you can count on](docs/maintenance.md). It runs on .NET 8 and .NET 10 on Windows, Linux and macOS.

@@ -10,7 +10,7 @@ own may be lifted one day.
 
 | Limit | Whose | What happens there | Instead |
 |---|---|---|---|
-| One request looks through at most 5,000 items | SharePoint | More requests. An order other than by the id or one indexed column throws a `ListViewThresholdException` | [A condition on an indexed column](#large-lists) |
+| One request looks through at most 5,000 items | SharePoint | More requests. Without a condition on an indexed column, an order other than by the id or one such column throws a `ListViewThresholdException` | [A condition on an indexed column](#large-lists) |
 | A query has at most 500 conditions | Library | More are refused, since SharePoint refuses them somewhere above 1,000 | [`Contains` on a list](#many-conditions) |
 | `Contains` takes 500 values in one condition | SharePoint | A request for each 500 ids. On a lookup with several values, an order is refused | [Order in memory](#items-by-id) |
 | A query looks up 12 columns | SharePoint | More requests for what is only read. Too many `Include`s are refused | [Fewer of them](#related-items) |
@@ -137,8 +137,9 @@ var next = await context.Orders
     .ToListAsync();
 ```
 
-Orders without a due date are not among these: ask for them on their own. In the order of a text, LINQ cannot do it, since C# has no `>` for text: use
-[CAML of your own](#caml-of-your-own), or read as many as you need, and skip in memory. On [a large List](#large-lists), only the order of the id works.
+Orders without a due date are not among these: ask for them on their own. In the order of a text, LINQ cannot do it, since C# has no `>` for text: use [CAML of your
+own](#caml-of-your-own), or read as many as you need, and skip in memory. On [a large List](#large-lists), the order by a date and the id is refused, since it is by two
+columns, unless the filter also has a condition on an indexed column that leaves at most 5,000 items. The order of the id always works.
 
 ### With Entity Framework Core in the same file
 
@@ -538,11 +539,12 @@ whether an index helps:
 
 You index a column in SharePoint, in the List's settings, under *Indexed columns*. The library does not.
 
-**The indexed column to order by past 5,000 items cannot be a lookup or a person.** Any other order throws, however few items the query finds. If `Modified` is indexed,
-`OrderBy(o => o.Modified)` works, but not with `.ThenBy(o => o.Id)` after it. With a condition as above in the filter, you can order by anything.
+**Past 5,000 items, SharePoint orders by the id, or by one indexed column that is no lookup and no person.** Any other order throws, however few items the query finds, unless
+the filter has a condition as above. With that, you can order by anything. SharePoint indexes `Modified` by itself once a List is large, so `OrderBy(o => o.Modified)` works,
+but not with `.ThenBy(o => o.Id)` after it.
 
-You are told while the List is still small. The [Query Plan](#seeing-what-is-sent) says it of a List of any size. The log warns once the List has more than 2,500 items, one
-time for each List and order while your application runs:
+You are told of such an order while the List is still small. The [Query Plan](#seeing-what-is-sent) says it of a List of any size. The log warns once the List has more than
+2,500 items, one time for each List and order while your application runs:
 
 ```text
 A query on List Lists/Orders on Site https://contoso.sharepoint.com/sites/sales-denmark is ordered by DueDate. SharePoint refuses that once the List has more than 5,000 items, since column 'Due_x0020_Date' (DueDate) has no index. The List has 2501. Index that column, or start the filter with a condition on an indexed column, one that leaves at most 5,000 items. See https://github.com/jeppesc11/entity-framework-sharepoint/blob/main/docs/querying.md#large-lists
@@ -556,9 +558,10 @@ leads to the same List, so are all items. To hold less, [go on by the id](#inste
 To have a query refused rather than slow, end it with `WithoutIncrementalResults()`. It then throws the same exception.
 For every query of a context, call `options.AllowIncrementalResultsByDefault(false)` where you register it. *Incremental results* is SharePoint's name for an answer in parts.
 
-**If your application has many users, do that for every query.** SharePoint counts the requests of all of them [together](production.md#what-requests-cost), and when it has the
-application wait, they all wait: one search without an index, on a List of a million items, takes 200 requests. [The log](#seeing-what-is-sent) warns of a query that takes more
-than 20.
+**If your application has many users, do that for every query, once the columns that you filter by have an index.** From the day that a List has more than 5,000 items, a filter
+without one then throws, and nothing tells you before: the warning above is about orders only. It is worth it, since SharePoint counts the requests of all of them
+[together](production.md#what-requests-cost), and when it has the application wait, they all wait: one search without an index, on a List of a million items, takes 200
+requests. [The log](#seeing-what-is-sent) warns of a query that takes more than 20.
 
 ## Seeing what is sent
 
