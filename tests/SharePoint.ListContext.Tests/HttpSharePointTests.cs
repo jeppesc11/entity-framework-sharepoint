@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using PnP.Core;
 using PnP.Core.Model.SharePoint;
@@ -8,6 +9,9 @@ namespace SharePoint.Lists.Tests;
 /// <summary>What every test over PnP.Core rests on: its SharePoint answers what the test has told it, and nothing else.</summary>
 public sealed class HttpSharePointTests
 {
+    /// <summary>These tests call PnP.Core themselves, which sends a batch to a wrong address in Thai.</summary>
+    public HttpSharePointTests() => CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
+
     /// <summary>With an answer that fits anything, a List is found that nobody has made, and a test may be green for the wrong reason.</summary>
     [Theory]
     [InlineData("Notes")]

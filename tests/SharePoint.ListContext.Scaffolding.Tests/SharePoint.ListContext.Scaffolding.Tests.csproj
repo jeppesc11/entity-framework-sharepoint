@@ -37,6 +37,7 @@
     <Compile Include="..\SharePoint.ListContext.Tests\SharePointLookups.cs" Link="SharePointLookups.cs" />
     <Compile Include="..\SharePoint.ListContext.Tests\SharePointText.cs" Link="SharePointText.cs" />
     <Compile Include="..\SharePoint.ListContext.Tests\StubFieldValues.cs" Link="StubFieldValues.cs" />
+    <Compile Include="..\SharePoint.ListContext.Tests\TestCulture.cs" Link="TestCulture.cs" />
     <Compile Include="..\SharePoint.ListContext.Tests\WriteRequests.cs" Link="WriteRequests.cs" />
   </ItemGroup>
 

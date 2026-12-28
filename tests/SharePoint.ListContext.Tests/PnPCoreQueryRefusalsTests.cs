@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using PnP.Core;
 using SharePoint.Lists.Gateway;
@@ -11,6 +12,9 @@ public sealed class PnPCoreQueryRefusalsTests
     private const long LookupColumnThreshold = -2147024749;
     private const string Throttled = "Microsoft.SharePoint.SPQueryThrottledException";
     private const string Other = "Microsoft.SharePoint.SPException";
+
+    /// <summary>The gateway reads every answer in the invariant culture (<see cref="OwnRequestScope"/>).</summary>
+    public PnPCoreQueryRefusalsTests() => CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
 
     [Theory]
     [InlineData(ListViewThreshold, Other)]

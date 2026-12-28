@@ -227,7 +227,7 @@ internal sealed partial class HttpSharePoint : HttpMessageHandler, IAsyncDisposa
             return Json(FoundBy(await request.Content!.ReadAsStringAsync(cancellationToken)));
         }
 
-        if (!path.EndsWith("/_api/$batch", StringComparison.Ordinal))
+        if (url != "_api/$batch") // What SharePoint does with a batch at any other address, nobody has tried.
         {
             var query = Uri.UnescapeDataString(request.RequestUri.Query);
             var (status, json) = AnswerAlone(Uri.UnescapeDataString(path)) ?? (HttpStatusCode.OK, url switch
