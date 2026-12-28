@@ -149,6 +149,7 @@ Call `AsListQueryable()` on the query first, or declare it as an `IListQueryable
 ## Filters
 
 - Use `==`, `!=`, `<`, `<=`, `>`, `>=`, `&&`, `||`, `!` and `null`, `Contains` and `StartsWith` on text, and `Contains` on a list of values.
+  `&` and `|` between two conditions mean the same as `&&` and `||`. `^` is refused.
 - In place of `o.DueDate!.Value.Year == 2026`, use `o.DueDate >= from && o.DueDate < to`, and leave `ToLower` out.
 - A cast that keeps every value changes nothing: `(long)o.Id == 5` is `o.Id == 5`. One that does not is refused, as `(int)o.Amount == 5` is, which would find 5.5 too.
 - A filter, an order and an `Include` can come from a generic method of yours that reads the item by an interface, as with `where T : IHasId`. A property of the interface is
