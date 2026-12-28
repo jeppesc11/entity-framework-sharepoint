@@ -44,6 +44,21 @@ public sealed class BatchSizeTests
         Assert.Equal(2, gateway.WriteBatches.Count());
     }
 
+    /// <summary>The addresses and headers of a hundred small changes come to more than their values.</summary>
+    [Fact]
+    public async Task What_each_change_takes_besides_its_values_counts_too()
+    {
+        var (gateway, _) = Notes.Fake();
+        await using var context = Notes.Context(gateway);
+        context.Notes.Add(new Note { Title = new string('a', 1_850_000) });
+        context.Notes.AddRange(Enumerable.Range(1, 99).Select(_ => new Note { Title = "small" }));
+
+        await context.SaveChangesAsync();
+
+        Assert.InRange(gateway.WriteBatches.SelectMany(batch => batch.Requests).Sum(request => request.Body!.Length), 1_850_000, 1_860_000);
+        Assert.Equal(2, gateway.WriteBatches.Count());
+    }
+
     [Fact]
     public async Task A_change_too_big_for_any_request_is_sent_alone_so_its_refusal_says_nothing_about_the_others()
     {

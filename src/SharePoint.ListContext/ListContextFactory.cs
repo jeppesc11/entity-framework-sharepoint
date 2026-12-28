@@ -64,7 +64,7 @@ internal sealed class ListContextFactory<TContext>(
     /// </summary>
     private static IPnPContextFactory PnPContextFactory(IServiceProvider scope) =>
         scope.GetService<IPnPContextFactory>()
-        ?? throw new InvalidOperationException(
+        ?? throw new NotSetUpException(
             $"List Context '{typeof(TContext).Name}' connects to SharePoint through PnP.Core, but no IPnPContextFactory is registered. " +
             "Register PnP.Core with services.AddPnPCore(...) and its authentication.");
 }

@@ -1,3 +1,4 @@
+using System.Globalization;
 using PnP.Core.Model.SharePoint;
 using static SharePoint.Lists.Tests.Accounts;
 
@@ -108,10 +109,10 @@ public sealed class ProjectedColumnTypesTests
     }
 
     [Theory]
-    [InlineData("1E-07", 0.0000001)]
-    [InlineData("-2.5E-05", -0.000025)]
-    [InlineData("1.5E+20", 150000000000000000000d)]
-    public async Task A_number_with_an_exponent_comes_through_a_Server_Join_as_it_is(string text, double number)
+    [InlineData("1E-07", 0.0000001, "0.0000001")]
+    [InlineData("-2.5E-05", -0.000025, "-0.000025")]
+    [InlineData("1.5E+20", 150000000000000000000d, "150000000000000000000")]
+    public async Task A_number_with_an_exponent_comes_through_a_Server_Join_as_it_is(string text, double number, string balance)
     {
         var (gateway, orders, accounts) = Fake();
         orders.Row(1, ("Title", "O1"), ("OrderAccount", Relations.Lookup(7)), ("Account_Title", new Projected(7, "Contoso")),
@@ -122,7 +123,7 @@ public sealed class ProjectedColumnTypesTests
         var account = Assert.Single(await context.Orders.Include(o => o.Account).ToListAsync()).Account!;
 
         Assert.Equal(number, account.Revenue);
-        Assert.Equal((decimal)number, account.Balance);
+        Assert.Equal(balance, account.Balance?.ToString(CultureInfo.InvariantCulture));
     }
 
     [Theory]

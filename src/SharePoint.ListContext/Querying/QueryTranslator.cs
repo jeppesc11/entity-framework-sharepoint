@@ -161,8 +161,14 @@ internal static class QueryTranslator
         var query = Source(model, first);
         foreach (var predicate in predicates)
         {
+            // As after && in one Where: what comes after a part that decides is never evaluated.
+            if (query.Filter == Filter.Nothing)
+            {
+                break;
+            }
+
             var filter = PredicateTranslator.Translate(query.Root, predicate);
-            query = query with { Filter = query.Filter is null || filter is null ? query.Filter ?? filter : new AndFilter(query.Filter, filter) };
+            query = query with { Filter = query.Filter is null || filter is null ? query.Filter ?? filter : Filter.Both(query.Filter, filter) };
         }
 
         if (query.Filter is { } all)
@@ -343,7 +349,7 @@ internal static class QueryTranslator
         var body = selector.Body is UnaryExpression { NodeType: ExpressionType.Convert } boxed && boxed.Type == typeof(object)
             ? boxed.Operand
             : selector.Body;
-        if (MemberPath.From(PredicateTranslator.StripConversions(body), selector.Parameters[0]) is not [var member])
+        if (MemberPath.From(PredicateTranslator.WhatIsStored(body), selector.Parameters[0]) is not [var member])
         {
             return null;
         }

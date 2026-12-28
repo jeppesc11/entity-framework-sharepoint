@@ -85,7 +85,14 @@ internal sealed partial class QueryPlanner
         var related = condition.Columns.Where(c => c.Via is not null).ToList();
         var relationships = related.Select(c => c.Via!).Distinct().ToList();
         var far = related.Find(c => c.Before is not null);
-        if (relationships.Count > 1 || far is not null || condition.Leaves.Any(leaf => leaf.Column.Via is null && !IsOnHeldId(leaf, relationships[0])))
+        var others = condition.Leaves.Where(leaf => leaf.Column.Via is null && !IsOnHeldId(leaf, relationships[0])).ToList();
+        if (relationships is [SingleLookupRelationship lookup] && far is null && others is [NullFilter whether, ..]
+            && others.TrueForAll(other => other is NullFilter && other.Column == FilterColumn.LookupIdOf(lookup)))
+        {
+            throw WhetherItHoldsAnId(lookup, whether.IsNull, related);
+        }
+
+        if (relationships.Count > 1 || far is not null || others.Count > 0)
         {
             throw new NotSupportedException(
                 $"The filter on Entity '{_query.Root.Name}' combines a condition on {Describe(related)} with conditions on other columns or relationships, by || or in a negation. " +
@@ -105,6 +112,19 @@ internal sealed partial class QueryPlanner
         return crossed is MultiLookupRelationship several && (before is not null || condition is not AnyItemFilter)
             ? throw SeveralItems(several)
             : crossed;
+    }
+
+    /// <summary>
+    /// The error for <c>o.CustomerId == null || o.Customer.City == "Aarhus"</c>. SharePoint tells whether a lookup holds an id only of a view that reads it by that
+    /// (<see cref="IsOnHeldId"/>), but of any whether there is an item.
+    /// </summary>
+    private NotSupportedException WhetherItHoldsAnId(SingleLookupRelationship lookup, bool isNull, IEnumerable<FilterColumn> related)
+    {
+        var (item, asked) = ($"i.{lookup.Navigation.Name}", isNull ? "== null" : "!= null");
+        return new(
+            $"The filter on Entity '{_query.Root.Name}' combines a condition on {Describe(related)} with one on whether the lookup holds an id, by || or in a negation. " +
+            "The library finds the related items first, in a query of their own, and beside that it can only ask whether there is an item: write " +
+            $"{item} {asked} in place of {(lookup.IdProperty is { } id ? $"i.{id.Name}" : $"{item}!.{lookup.Referenced.IdProperty.Name}")} {asked}. An item that is deleted then counts as none.");
     }
 
     /// <summary>The error for a filter that asks more than once for an item of a multi-value lookup: each condition may be met by another item.</summary>

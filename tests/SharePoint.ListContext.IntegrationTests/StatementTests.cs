@@ -107,7 +107,6 @@ public sealed class StatementTests(CrossSites sites, ITestOutputHelper output) :
         Assert.Equal(10, (await context.Statements.FindAsync(found[0].Id))!.Doubled);
     }
 
-    /// <summary>Whether <c>string.IsNullOrEmpty</c> can be asked of SharePoint, and as what, goes by what this finds.</summary>
     [TenantFact]
     public async Task A_text_that_was_never_filled_or_was_emptied_is_found_as_it_is_read()
     {
@@ -131,6 +130,14 @@ public sealed class StatementTests(CrossSites sites, ITestOutputHelper output) :
         await FindsAsReadAsync(s => s.Remark == null);
         await FindsAsReadAsync(s => s.Remark == null || s.Remark == "");
         await FindsAsReadAsync(s => s.Remark != null && s.Remark != "");
+        await FindsAsReadAsync(s => string.IsNullOrEmpty(s.Remark));
+        await FindsAsReadAsync(s => !string.IsNullOrEmpty(s.Remark));
+        await FindsAsReadAsync(s => s.Remark != null && s.Remark.Contains(""));
+        await FindsAsReadAsync(s => s.Remark != null && s.Remark.StartsWith(""));
+        Assert.Equal(["remark filled"], (await remarks.Where(s => s.Remark!.Contains("")).ToListAsync()).Select(s => s.Title));
+
+        // Whether SharePoint looks for a space, as C# does, nobody has tried.
+        output.WriteLine($"Texts with a space in them: {(await remarks.Where(s => s.Title!.Contains(" ")).ToListAsync()).Count} of {all.Count}");
 
         // The library reads a calculated text of no characters as null, as SharePoint finds it.
         Assert.Equal(all.Select(s => s.Remark), all.Select(s => s.Echo));
@@ -215,7 +222,6 @@ public sealed class StatementTests(CrossSites sites, ITestOutputHelper output) :
         Assert.Equal(
             found.Order(StringComparer.Ordinal),
             (await context.Statements.Where(s => s.Title == title && s.Notes!.Contains("compared")).ToListAsync()).Select(s => s.Title!.TrimEnd()).Order(StringComparer.Ordinal));
-        Assert.Empty(await context.Statements.Where(s => s.Title!.Contains("")).ToListAsync());
     }
 
     [TenantFact]

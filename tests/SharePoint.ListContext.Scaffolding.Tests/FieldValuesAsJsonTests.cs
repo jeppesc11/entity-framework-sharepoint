@@ -29,6 +29,8 @@ public sealed partial class FieldValuesAsJsonTests
         new("Supplier", "Supplier", "Lookup"),
         new("Suppliers", "Suppliers", "LookupMulti"),
         new("Seller", "Seller", "User"),
+        new("Sellers", "Sellers", "UserMulti"),
+        new("Colors", "Colors", "MultiChoice"),
     ];
 
     /// <summary>
@@ -46,7 +48,9 @@ public sealed partial class FieldValuesAsJsonTests
           "Suppliers$SP.FieldLookupValue$  Array": [
             { "_ObjectType_": "SP.FieldLookupValue", "LookupId": 3, "LookupValue": "Fabrikam" },
             { "_ObjectType_": "SP.FieldLookupValue", "LookupId": 4, "LookupValue": "Northwind" } ],
-          "Seller": { "_ObjectType_": "SP.FieldUserValue", "LookupId": 11, "LookupValue": "Ann", "Email": "ann@contoso.com" }
+          "Seller": { "_ObjectType_": "SP.FieldUserValue", "LookupId": 11, "LookupValue": "Ann", "Email": "ann@contoso.com" },
+          "Sellers$SP.FieldUserValue$  Array": [ { "_ObjectType_": "SP.FieldUserValue", "LookupId": 11, "LookupValue": "Ann", "Email": "ann@contoso.com" } ],
+          "Colors": [ "Red", "Blue" ]
         },
         {
           "_ObjectType_": "SP.ListItem", "Id": 2, "Title": "Samples",
@@ -55,7 +59,9 @@ public sealed partial class FieldValuesAsJsonTests
           "Topics": { "_ObjectType_": "SP.Taxonomy.TaxonomyFieldValueCollection", "_Child_Items_": [] },
           "Supplier": null,
           "Suppliers$SP.FieldLookupValue$  Array": [],
-          "Seller": null
+          "Seller": null,
+          "Sellers$SP.FieldUserValue$  Array": [],
+          "Colors": null
         }
         """;
 
@@ -104,7 +110,7 @@ public sealed partial class FieldValuesAsJsonTests
     {
         var products = await RunAsync<object>(Files, "return await context.Products.ToListAsync();");
 
-        Assert.Equal("""{"id":2,"title":"Samples","link":null,"category":null,"topics":[],"supplier":null,"suppliers":[],"seller":null}""", Written(products[1]));
+        Assert.Equal("""{"id":2,"title":"Samples","link":null,"category":null,"topics":[],"supplier":null,"suppliers":[],"seller":null,"sellers":[],"colors":null}""", Written(products[1]));
         Assert.All(products[0].GetType().GetProperties(), property => Assert.NotNull(property.GetValue(products[0])));
         Assert.All(products, product =>
         {

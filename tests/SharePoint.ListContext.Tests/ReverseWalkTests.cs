@@ -1,3 +1,4 @@
+using System.Linq.Expressions;
 using System.Xml.Linq;
 using Microsoft.Extensions.Logging;
 using PnP.Core.Model.SharePoint;
@@ -544,11 +545,21 @@ public sealed class ReverseWalkTests
         var (gateway, _, _) = Accounts.Fake();
         await using var context = Accounts.Context(gateway);
 
-        var error = await Assert.ThrowsAsync<NotSupportedException>(
-            () => context.Orders.Where(o => o.Account!.Revenue > 1000 || o.AccountId == null).ToQueryPlanAsync());
-
-        Assert.Contains("but for the id that a lookup to that List holds", error.Message);
+        await AssertRefusedAsync(o => o.Account!.Revenue > 1000 || o.AccountId == null, "== null");
+        await AssertRefusedAsync(o => o.AccountId == null || o.Account!.Tier == AccountTier.Gold, "== null");
+        await AssertRefusedAsync(o => o.AccountId != null || o.Account!.Tier == AccountTier.Gold, "!= null");
         Assert.Empty(gateway.CamlRequests);
+
+        await context.Orders.Where(o => o.Account == null || o.Account.Tier == AccountTier.Gold).ToQueryPlanAsync();
+        await context.Orders.Where(o => o.Account != null || o.Account!.Tier == AccountTier.Gold).ToQueryPlanAsync();
+
+        async Task AssertRefusedAsync(Expression<Func<SalesOrder, bool>> filter, string asked)
+        {
+            var error = await Assert.ThrowsAsync<NotSupportedException>(() => context.Orders.Where(filter).ToQueryPlanAsync());
+
+            Assert.Contains($"write i.Account {asked} in place of i.AccountId {asked}", error.Message);
+            Assert.DoesNotContain("must stand alone", error.Message);
+        }
     }
 
     [Fact]

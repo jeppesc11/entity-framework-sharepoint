@@ -35,8 +35,8 @@ internal sealed class LibraryTypes
         return method.Name == "SaveChangesAsync" && IsSame(method.ContainingType, _listContext);
     }
 
-    /// <summary>Whether a method is one of the library's.</summary>
-    public bool IsOwn(IMethodSymbol method) => IsSame(method.ContainingAssembly, _listContext.ContainingAssembly);
+    /// <summary>Whether a method or a type is one of the library's.</summary>
+    public bool IsOwn(ISymbol symbol) => IsSame(symbol.ContainingAssembly, _listContext.ContainingAssembly);
 
     /// <summary>The Entity of a <c>ListSet</c>, or <c>null</c> if the type is no <c>ListSet</c>.</summary>
     public ITypeSymbol? EntityOf(ITypeSymbol? type) =>
@@ -46,21 +46,23 @@ internal sealed class LibraryTypes
     public bool IsQuery(ITypeSymbol type) => type.AllInterfaces.Concat([type]).Any(one => IsSame(one.OriginalDefinition, _listQueryable));
 
     /// <summary>
-    /// Whether a property of an Entity can be a column. The related item cannot: it is never saved, so no Update is missing if it is set, as to show it.
+    /// Whether a property of an Entity can be a column. One that is not public cannot, and nor can the related item: they are never saved, so no Update is missing if they are set, as
+    /// to show them.
     /// </summary>
-    public static bool CanBeColumn(IPropertySymbol property) => !HoldingTypes.IsDotNet(property) && !HasEntity(property.Type);
+    public bool CanBeColumn(IPropertySymbol property) =>
+        property is { DeclaredAccessibility: Accessibility.Public, IsIndexer: false } && !HoldingTypes.IsDotNet(property) && !HasEntity(property.Type);
 
     /// <summary>Whether a method makes the answer to a web request. It gets an item to show it, and registers nothing.</summary>
     public static bool IsAnswer(IMethodSymbol method) =>
         method.ContainingNamespace.ToDisplayString() is "Microsoft.AspNetCore.Http" or "Microsoft.AspNetCore.Mvc";
 
-    /// <summary>Whether a type is a class that is neither .NET's nor PnP.Core's, or a list of those.</summary>
-    private static bool HasEntity(ITypeSymbol type) =>
+    /// <summary>Whether a type is a class of the application's, or a list of those. The value of a column is of a class of .NET's, PnP.Core's or the library's own.</summary>
+    private bool HasEntity(ITypeSymbol type) =>
         type switch
         {
             IArrayTypeSymbol array => HasEntity(array.ElementType),
             INamedTypeSymbol { IsGenericType: true } generic when HoldingTypes.IsDotNet(generic) => generic.TypeArguments.Any(HasEntity),
-            { TypeKind: TypeKind.Class or TypeKind.Interface } => !HoldingTypes.IsDotNet(type) && !HoldingTypes.IsFrom(type, "PnP"),
+            { TypeKind: TypeKind.Class or TypeKind.Interface } => !HoldingTypes.IsDotNet(type) && !HoldingTypes.IsFrom(type, "PnP") && !IsOwn(type),
             _ => false,
         };
 

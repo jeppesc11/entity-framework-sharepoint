@@ -14,9 +14,16 @@ internal static class HoldingTypes
             INamedTypeSymbol { IsGenericType: true } generic => InGeneric(generic, entity, compilation),
             { IsValueType: true } => false,
 
+            // Which class a type parameter is shows only when the code runs.
+            { TypeKind: TypeKind.TypeParameter } => true,
+            _ when entity.TypeKind is TypeKind.TypeParameter => true,
+
             // A type of .NET's own that does not say what it holds, such as IEnumerator, can hold anything.
             _ => IsDotNet(type) || IsRelated(type, entity, compilation),
         };
+
+    /// <summary>Whether an Entity has a property itself. A class that derives from it, as one for a page does, may have more.</summary>
+    public static bool HasProperty(ITypeSymbol entity, IPropertySymbol property, Compilation compilation) => IsAlways(entity, property.ContainingType, compilation);
 
     /// <summary>Whether a type or a member is one of .NET's own.</summary>
     public static bool IsDotNet(ISymbol symbol) => IsFrom(symbol, "System");
@@ -40,6 +47,9 @@ internal static class HoldingTypes
 
     /// <summary>Whether an item can be this type too: the Entity, a class or an interface that it has, or a class that has it.</summary>
     private static bool IsRelated(ITypeSymbol type, ITypeSymbol entity, Compilation compilation) =>
-        compilation.ClassifyCommonConversion(entity, type) is { IsImplicit: true, IsUserDefined: false }
-        || compilation.ClassifyCommonConversion(type, entity) is { IsImplicit: true, IsUserDefined: false };
+        IsAlways(entity, type, compilation) || IsAlways(type, entity, compilation);
+
+    /// <summary>Whether whatever is of one type is of another too.</summary>
+    private static bool IsAlways(ITypeSymbol type, ITypeSymbol other, Compilation compilation) =>
+        compilation.ClassifyCommonConversion(type, other) is { IsImplicit: true, IsUserDefined: false };
 }
