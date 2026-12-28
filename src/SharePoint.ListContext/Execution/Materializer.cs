@@ -195,14 +195,14 @@ internal sealed class Materializer
         for (var i = 0; i < _selection.MultiLookupIds.Count; i++)
         {
             var multiLookup = _selection.MultiLookupIds[i];
-            multiLookup.IdProperty!.SetValue(instance, _lacking.Contains(multiLookup.LookupColumn) ? null : multiLookup.IdsIn(row, _site));
+            multiLookup.IdProperty!.SetUnlessHeld(instance, _lacking.Contains(multiLookup.LookupColumn) ? null : multiLookup.IdsIn(row, _site));
         }
 
         for (var i = 0; i < _selection.Columns.Count; i++)
         {
             var column = _selection.Columns[i];
             row.Values.TryGetValue(column.ColumnName, out var value);
-            column.Property.SetValue(instance, _reader.Read(value, column, row.Id));
+            column.Property.SetUnlessHeld(instance, _reader.Read(value, column, row.Id));
         }
 
         for (var i = 0; i < _selection.LookupIds.Count; i++)
@@ -230,7 +230,7 @@ internal sealed class Materializer
                 $"but property '{_entity.Name}.{idProperty.Name}' of type {idProperty.PropertyType.Name} cannot hold null. Make the property nullable.");
         }
 
-        idProperty.SetValue(instance, id);
+        idProperty.SetUnlessHeld(instance, id);
     }
 
     /// <summary>
@@ -256,7 +256,7 @@ internal sealed class Materializer
             var referenced = related.MaterializeJoined(child, row, page);
             if (referenced is not null && !item.IsCallers)
             {
-                child.Relationship.IdProperty?.SetValue(item.Instance, referenced.Id);
+                child.Relationship.IdProperty?.SetUnlessHeld(item.Instance, referenced.Id);
             }
 
             item.SetNavigation(include, referenced?.Instance);
@@ -276,7 +276,7 @@ internal sealed class Materializer
         {
             var projected = join.Columns[i];
             row.Values.TryGetValue(projected.FieldName, out var value);
-            projected.Column.Property.SetValue(item.Instance, _reader.ReadProjected(value, projected, id));
+            projected.Column.Property.SetUnlessHeld(item.Instance, _reader.ReadProjected(value, projected, id));
         }
 
         return item;

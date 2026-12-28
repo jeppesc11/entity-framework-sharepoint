@@ -139,6 +139,7 @@ There is nothing wrong with your `DbContext` then. Call `AsListQueryable()` on t
   `ae`, or `ß` from `ss`. In memory they differ, so group by a text with `StringComparer.OrdinalIgnoreCase`. An empty search text finds nothing: leave the `Where` out then.
 - A text with a character that no request can carry is refused: a control character other than a tab or a line break, or half an emoji, as a text has that was cut after
   20 characters. The error names the property and the character, such as `U+000B`, and not the text. Take such characters out of what users search for.
+- A comparison with `NaN` or infinity, which no column holds, is refused. Leave the condition out where there is no limit.
 - Any column can be compared with `null`, to find the items where it is empty, whatever its type. Otherwise an empty one counts as `null` does in C#: `o.Stage != "Closed"` finds
   the orders without a stage too, and `o.Customer!.City != "Aarhus"` those without a customer, while `o.DueDate < limit` leaves out those without a date.
 - Of a hyperlink, a term or a lookup that is a value, you can only ask whether it is `null`: `p.Link == null`, but not `p.Link!.Url == url`. Where the column takes
@@ -215,6 +216,8 @@ customer that you find on an order is always whole.
 
 - `Include` keeps every item, like a left join: the navigation is `null` if the lookup is empty, if the item it points at is deleted or in the recycle bin, or if no item
   has the key. The lookup keeps the id of a deleted item: `o.CustomerId` has it, and so does `o.Customer!.Id` in a `Select`.
+- Your class may keep the two in step itself, with a `Customer` whose setter writes `CustomerId`, or a `CustomerId` whose setter empties `Customer`. You get both all the
+  same: a query does not set a property that already holds the value, so it does not empty the id where the customer is gone.
 - There is no lazy loading: use `Include` and `ThenInclude`, or read the related columns in a `Select`.
 - A relationship goes one way. For the orders of a customer, query the orders: `context.Orders.Where(o => o.CustomerId == customer.Id)`.
 - A filter can follow several lookups, as a `Select` can. If a customer had a lookup to its country, `o.Customer!.Country!.Title == "Denmark"` would be one request too. Where one
@@ -495,6 +498,7 @@ works on a List of any size, but how long it takes depends on whether an index h
   `&&` joins them to it.
 - SharePoint goes by the first indexed column in the filter, so put that one before any other that is indexed: `o.CustomerId == 1 && o.Modified > date` took one request, and
   `o.Modified > date && o.CustomerId == 1` two, since 7,996 of the orders were modified after that date.
+- A filter on `Modified` finds what is new or changed, but never what is gone. To copy a List to another system, read [only what has changed](files.md#only-what-has-changed).
 - `||` takes one request between conditions on the same indexed column, as in `o.CustomerId == 1 || o.CustomerId == 2`, but not between two columns, even if both are indexed.
 - A related column has no index here, however many lookups away. A filter on one, such as `o.Customer!.City == "Aarhus"`, takes one request only with an indexed condition beside it.
 - A lookup or person column with several values cannot be indexed, and need not be. To [ask for one of its values, for one of some, or for none at all](#lookups-with-several-values)
