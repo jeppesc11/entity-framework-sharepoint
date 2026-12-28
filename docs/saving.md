@@ -147,6 +147,9 @@ There are [no transactions](#changes-that-belong-together), and a change can be 
 [somebody else was faster](#when-somebody-else-was-faster). `DiscardPendingChange` drops all that is registered for the object: to keep one of two changes, register that one
 again.
 
+**`DiscardPendingChange` does not stop a save that is running.** It returns `true` then too, but the save still sends all that was registered when it began. If the change is
+refused, it is not kept for the next save. To stop a save, as with a Cancel button, [cancel its token](#cancelling-a-save).
+
 **The library refuses what it can see is wrong.** `SaveChangesAsync` then throws an `InvalidChangeException`, and *nothing* is saved, the good changes neither. Its `Entity` is
 the object that you registered, its `PropertyName` the property that is wrong, such as `Stage`, and its message says what to do. That goes for:
 
