@@ -76,7 +76,7 @@ public sealed class EnumOfAnotherTypeFilterTests
 
         var error = await Assert.ThrowsAsync<NotSupportedException>(() => context.Parcels.Where(p => (byte?)p.Floor == 44).ToListAsync());
 
-        Assert.Contains("CAML can only compare a column", error.Message);
+        Assert.Contains("a cast to byte may change which items match; ask of p.Floor itself", error.Message);
     }
 
     private static string Is(string comparison, string column, string choice) =>

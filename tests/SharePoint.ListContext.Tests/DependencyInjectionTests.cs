@@ -210,31 +210,57 @@ public sealed class DependencyInjectionTests
         await using var context = services.GetRequiredService<IListContextFactory<ProjectsContext>>().Create();
 
         Assert.Single((await context.ProjectRequests.ToQueryPlanAsync()).Steps);
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.ProjectRequests.ToListAsync());
+        InvalidOperationException error = await Assert.ThrowsAsync<NotSetUpException>(() => context.ProjectRequests.ToListAsync());
 
         Assert.Contains("IPnPContextFactory", error.Message);
         Assert.Contains("AddPnPCore", error.Message);
     }
 
-    /// <summary>As with anything else that keeps a save from reaching a Site, so that one catch is enough.</summary>
+    /// <summary>A <see cref="SaveChangesException"/> would say that to save again may help. That goes for a Site that cannot be reached, and not for this.</summary>
     [Fact]
-    public async Task Without_PnP_Core_registered_a_save_sends_nothing_and_its_exception_has_the_one_suggesting_AddPnPCore()
+    public async Task Without_PnP_Core_registered_a_save_fails_suggesting_AddPnPCore()
     {
         var collection = new ServiceCollection();
         collection.AddListContext<ProjectsContext>(options => options.BindSiteRole("CustomerSite", new Uri(Projects.CustomerSiteUrl)));
         await using var services = collection.BuildServiceProvider();
         await using var context = services.GetRequiredService<IListContextFactory<ProjectsContext>>().Create();
-        var request = new ProjectRequest { Title = "New roof" };
-        context.ProjectRequests.Add(request);
+        context.ProjectRequests.Add(new ProjectRequest { Title = "New roof" });
 
-        var error = await Assert.ThrowsAsync<SaveChangesException>(() => context.SaveChangesAsync());
+        InvalidOperationException error = await Assert.ThrowsAsync<NotSetUpException>(() => context.SaveChangesAsync());
 
-        var change = Assert.Single(error.Changes);
-        Assert.Same(request, change.Entity);
-        Assert.Equal(ChangeOutcome.NotSent, change.Outcome);
-        var cause = Assert.IsType<InvalidOperationException>(error.InnerException);
-        Assert.Contains("no IPnPContextFactory is registered", cause.Message);
-        Assert.Contains("AddPnPCore", cause.Message);
+        Assert.Contains("no IPnPContextFactory is registered", error.Message);
+        Assert.Contains("AddPnPCore", error.Message);
+    }
+
+    [Fact]
+    public async Task A_save_of_a_List_Context_that_AddListContext_has_not_made_fails_suggesting_it()
+    {
+        await using var context = new ProjectsContext(new ListContextOptions().BindSiteRole("CustomerSite", new Uri(Projects.CustomerSiteUrl)));
+        context.ProjectRequests.Add(new ProjectRequest { Title = "New roof" });
+
+        InvalidOperationException error = await Assert.ThrowsAsync<NotSetUpException>(() => context.SaveChangesAsync());
+
+        Assert.StartsWith("No SharePoint gateway is configured", error.Message);
+        Assert.Contains("AddListContext<ProjectsContext>", error.Message);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Without_a_sign_in_registered_a_query_and_a_save_fail_suggesting_one(bool saves)
+    {
+        var collection = new ServiceCollection();
+        collection.AddPnPCore();
+        collection.AddListContext<ProjectsContext>(options => options.BindSiteRole("CustomerSite", new Uri(Projects.CustomerSiteUrl)));
+        await using var services = collection.BuildServiceProvider();
+        await using var context = services.GetRequiredService<IListContextFactory<ProjectsContext>>().Create();
+        context.ProjectRequests.Add(new ProjectRequest { Title = "New roof" });
+
+        InvalidOperationException error = await Assert.ThrowsAsync<NotSetUpException>(() => saves ? context.SaveChangesAsync() : context.ProjectRequests.ToListAsync());
+
+        Assert.Contains(Projects.CustomerSiteUrl, error.Message);
+        Assert.Contains("options.DefaultAuthenticationProvider", error.Message);
+        Assert.IsType<ArgumentNullException>(error.InnerException);
     }
 
     private static ServiceProvider Services(FakeSharePointGateway gateway, params (string Key, string Value)[] settings)

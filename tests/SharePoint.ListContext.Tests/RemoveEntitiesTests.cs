@@ -91,6 +91,26 @@ public sealed class RemoveEntitiesTests
         Assert.Equal(3, list.Rows.Count);
     }
 
+    /// <summary>Otherwise SharePoint would be asked to change an item that is gone, or one that has been restored since.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task An_Update_of_an_object_whose_item_was_removed_is_refused_before_anything_is_sent(bool permanently)
+    {
+        var (gateway, list) = Notes.Fake();
+        list.Row(1, ("Title", "A"), ("owshiddenversion", 2));
+        await using var context = Notes.Context(gateway);
+        var note = Assert.Single(await context.Notes.ToListAsync());
+        context.Notes.Remove(note, permanently);
+        Assert.Equal(1, await context.SaveChangesAsync());
+
+        context.Notes.Update(note, n => n.Title);
+        var error = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
+
+        Assert.Contains("its Item Version is unknown", error.Message);
+        Assert.Single(gateway.WriteBatches);
+    }
+
     [Fact]
     public async Task A_permanent_delete_whose_Item_Version_is_unknown_fails_the_save_before_anything_is_sent_but_a_recycle_needs_none()
     {

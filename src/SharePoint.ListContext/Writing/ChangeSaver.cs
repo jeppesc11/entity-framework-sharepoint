@@ -80,16 +80,18 @@ internal static class ChangeSaver
         ended.Write(outcomes.Values, isCancelled);
         trace?.Sent(outcomes.Values, sites.Sum(site => site.Requests), isCancelled);
 
-        // Why the first Site, in registration order, that stopped early did: a batch that never left, or one with an Unknown
-        // Outcome. If none did, why one gave up a batch that SharePoint refused each time.
-        var reason = sites.Select(site => site.Stopped).FirstOrDefault(stopped => stopped is not null)
+        // What has an Unknown Outcome has to be looked up, so why it has one goes before any other reason, the caller's cancellation too: the rest can just be saved again. After that comes why
+        // the first Site, in registration order, stopped early whose batch never left, and then why one gave up a batch that SharePoint refused each time.
+        var unknown = sites.FirstOrDefault(site => site.Outcomes.Values.Any(o => o.Outcome == ChangeOutcome.Unknown))?.Stopped;
+        var reason = unknown
+            ?? sites.Select(site => site.Stopped).FirstOrDefault(stopped => stopped is not null)
             ?? sites.Select(site => site.Throttled).FirstOrDefault(throttled => throttled is not null);
         if (isCancelled)
         {
             if (outcomes.Count > 0)
             {
                 // Some changes went through: say which, rather than hide them behind the cancellation.
-                throw Unsaved(changes, outcomes, new OperationCanceledException(cancellationToken));
+                throw Unsaved(changes, outcomes, unknown ?? new OperationCanceledException(cancellationToken));
             }
 
             cancellationToken.ThrowIfCancellationRequested();

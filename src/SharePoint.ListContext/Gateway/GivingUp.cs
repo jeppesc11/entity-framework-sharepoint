@@ -30,7 +30,7 @@ internal sealed record TimeLimit(int Seconds)
 /// </summary>
 /// <remarks>
 /// When its caller goes, it is given up only while it waits: at the Throttle Gate, or in PnP.Core for its next try. A try that has left goes on until it is answered, or until a time
-/// limit ends it, which another handler may have too.
+/// limit ends it, which another handler may have too. So a save that is cancelled waits for what comes of a batch that has left, and sends none that SharePoint has refused.
 /// </remarks>
 internal sealed class SentRequest : IDisposable
 {
@@ -153,7 +153,7 @@ internal sealed class GivingUpHandler(ThrottleGate gate, TimeLimit limit) : Dele
         {
             return await base.SendAsync(request, sent.GivenUp).ConfigureAwait(false);
         }
-        catch (Exception error) when (WhyGivenUp(sent, error, cancellationToken) is { } reason)
+        catch (Exception error) when (WhyGivenUp(sent, error, cancellationToken) is var (reason, isOutOfTime))
         {
             // Some applications look for a cancellation among the inner exceptions too, and would ignore this error for one that nobody has asked for.
             var replaced = error is OperationCanceledException ? null : error;
@@ -163,21 +163,23 @@ internal sealed class GivingUpHandler(ThrottleGate gate, TimeLimit limit) : Dele
             }
 
             throw sent.WasThrottled
-                ? ThrottledException.Refused(address.Authority, reason, gate.StillAsked(address.Authority), replaced)
+                ? ThrottledException.Refused(address.Authority, reason, isOutOfTime, gate.StillAsked(address.Authority), replaced)
                 : new TimeoutException($"SharePoint did not answer a request to {address.GetLeftPart(UriPartial.Path)} in time: {reason}", replaced);
         }
     }
 
-    /// <summary>What an error says of why the request was given up; <c>null</c> if it was not, but failed.</summary>
-    private string? WhyGivenUp(SentRequest sent, Exception error, CancellationToken cancellationToken)
+    /// <summary>What an error says of why the request was given up, and whether that was for its time; <c>null</c> if it was not, but failed.</summary>
+    private (string Reason, bool IsOutOfTime)? WhyGivenUp(SentRequest sent, Exception error, CancellationToken cancellationToken)
     {
         // PnP.Core gives up on a 504 in the same way, and then nobody throttles.
         if (error is ServiceException { Error.Type: ErrorType.TooManyRetries } && sent.WasThrottled)
         {
-            return "PnP.Core has tried it as often as options.HttpRequests.SharePointRest.MaxRetries in AddPnPCore allows, within the time that options.HttpRequests.Timeout sets.";
+            return (
+                "PnP.Core has tried it as often as options.HttpRequests.SharePointRest.MaxRetries in AddPnPCore allows, within the time that options.HttpRequests.Timeout sets.",
+                IsOutOfTime: false);
         }
 
-        return IsOutOfTime(sent, error, cancellationToken) ? limit.Ended(sent.Elapsed) : null;
+        return IsOutOfTime(sent, error, cancellationToken) ? (limit.Ended(sent.Elapsed), IsOutOfTime: true) : null;
     }
 
     /// <summary>
