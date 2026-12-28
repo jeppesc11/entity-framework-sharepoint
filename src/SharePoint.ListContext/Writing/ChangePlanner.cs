@@ -166,12 +166,11 @@ internal static class ChangePlanner
             return itemId;
         }
 
-        throw new InvalidChangeException(change.Entity, model.IdProperty.Name,
-            $"Cannot {change.Kind.Verb()} {model.Name} in List {model.List} on Site {site}: its {model.IdProperty.Name} is {itemId}, so it names no item. " +
+        throw change.Refused(site, model.IdProperty.Name,
+            $"its {model.IdProperty.Name} is {itemId}, so it names no item. " +
             (change.Kind == ChangeKind.Update
-                ? "Add it to create the item, or update an Entity read from the List. "
-                : $"Only an item of the List can be removed: remove an Entity read from the List, or one carrying its {model.IdProperty.Name}. ") +
-            "Nothing was sent.");
+                ? "Add it to create the item, or update an Entity read from the List."
+                : $"Only an item of the List can be removed: remove an Entity read from the List, or one carrying its {model.IdProperty.Name}."));
     }
 
     /// <summary>The Item Version of the item an Update or permanent delete is for, sent as <c>If-Match</c>.</summary>
@@ -211,9 +210,8 @@ internal static class ChangePlanner
     /// </summary>
     private static InvalidOperationException FilesLost(PendingChange change, Uri site) =>
         change.Refused(site, propertyName: null,
-            "it is a folder or a document set, so all its files would be lost with it, and none of them would be in the recycle bin. The change stays registered, so call " +
-            "DiscardPendingChange(entity) first. Then Remove(entity, permanently: true, recursive: true) deletes it with all that is in it, and Remove(entity) moves all of " +
-            "that to the recycle bin instead.");
+            "it is a folder or a document set, so all its files would be lost with it, and none of them would be in the recycle bin. " +
+            "Remove(entity, permanently: true, recursive: true) deletes it with all that is in it, and Remove(entity) moves all of that to the recycle bin instead.");
 
     /// <summary>Why an Update or permanent delete is refused whose Item Version is unknown, and where it can have one from.</summary>
     private static string UnknownVersion(PendingChange change)
@@ -223,7 +221,7 @@ internal static class ChangePlanner
             ? ($", as '{model.Name}.{property.Name}' is {property.GetValue(change.Entity) ?? "null"}",
                "Set the property to the version the item was read with, or read the item again")
             : ("",
-               $"{char.ToUpperInvariant(verb[0])}{verb[1..]} an instance this List Context read, or map a version property with " +
+               $"Read the item, again if this List Context has read it before, and {verb} the object that this gives, or map a version property with " +
                "HasVersion and carry the version the item was read with");
         return $"its Item Version is unknown{why}, so SharePoint could not refuse the {change.Kind.Noun()} if someone changed the item since, and " +
             $"it is never sent without one. {remedy}" +

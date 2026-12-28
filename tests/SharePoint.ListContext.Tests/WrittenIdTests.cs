@@ -139,7 +139,7 @@ public sealed class WrittenIdTests
 
         var error = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
 
-        Assert.EndsWith(whatToDo, error.Message);
+        Assert.Contains($"{whatToDo} The Add stays registered. ", error.Message);
     }
 
     [Theory]
@@ -154,7 +154,7 @@ public sealed class WrittenIdTests
         var error = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
 
         Assert.Contains($"'PlainOrder.{neverSet}'", error.Message);
-        Assert.EndsWith(", or set null for none. Make the property an int?: an int cannot be null, and is 0 until it is set. Nothing was sent.", error.Message);
+        Assert.Contains(", or set null for none. Make the property an int?: an int cannot be null, and is 0 until it is set. Nothing was sent. The Add stays registered. ", error.Message);
         Assert.Empty(gateway.WriteBatches);
     }
 

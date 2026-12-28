@@ -250,10 +250,9 @@ internal static class InvalidChanges
         var id = model.IdOf(change.Entity);
         if (id != 0)
         {
-            throw new InvalidChangeException(change.Entity, model.IdProperty.Name,
-                $"Cannot add {model.Name} to List {model.List} on Site {site}: its '{model.Name}.{model.IdProperty.Name}' is {id}, but SharePoint " +
-                $"gives a new item its id. To change item {id}, Update the Entity instead; to add a copy of it, set {model.IdProperty.Name} to 0. " +
-                "Nothing was sent.");
+            throw change.Refused(site, model.IdProperty.Name,
+                $"its '{model.Name}.{model.IdProperty.Name}' is {id}, but SharePoint gives a new item its id. To change item {id}, Update the Entity instead; to add a copy of it, set " +
+                $"{model.IdProperty.Name} to 0.");
         }
     }
 }

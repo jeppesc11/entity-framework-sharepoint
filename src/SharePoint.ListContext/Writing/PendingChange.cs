@@ -53,9 +53,14 @@ internal sealed class PendingChange(ChangeKind kind, object entity, EntityModel 
     /// <summary>The id of the item the change is for; <c>null</c> for an Add, whose item has none before it is made.</summary>
     public int? ItemId => Kind != ChangeKind.Add && Model.IdOf(Entity) is > 0 and var id ? id : null;
 
-    /// <summary>The item the change is for, in a message: e.g. <c>Note item 3</c>, or <c>a new Note</c> for an Add.</summary>
+    /// <summary>The item the change is for, in a message: e.g. <c>Note item 3</c>, <c>a new Note</c> for an Add, or <c>Note</c> if it should have an id and has none.</summary>
     public string Item =>
-        ItemId is { } id ? $"{Model.Name} item {id}" : $"a new {Model.Name}";
+        (Kind, ItemId) switch
+        {
+            (_, { } id) => $"{Model.Name} item {id}",
+            (ChangeKind.Add, _) => $"a new {Model.Name}",
+            _ => Model.Name,
+        };
 
     /// <summary>What the change is, in a message about two of them: e.g. <c>Recycle of Note</c>, or <c>Update of Note with overwrite: true</c>.</summary>
     public string Noun => $"{Kind.Noun()} of {Model.Name}{(Overwrites ? " with overwrite: true" : "")}{(IsRecursive ? " with recursive: true" : "")}";
@@ -76,14 +81,14 @@ internal sealed class PendingChange(ChangeKind kind, object entity, EntityModel 
         Refused(new Refusal.OfChange(MessageOf(site, reason), propertyName));
 
     /// <summary>
-    /// The error refusing the change before anything is sent, given why, as its whole message. That may advise to register an Update in another way, such as with fewer
-    /// columns. The one refused is still registered, though, and would be one with it, so the error says how to register one in its place.
+    /// The error refusing the change before anything is sent, given why, as its whole message. That may advise to register another change of the object, or an Update with fewer
+    /// columns. The one refused is still registered, though: another Update would be one with it, and any other change would be refused beside it. So the error says how to register
+    /// one in its place.
     /// </summary>
     public InvalidOperationException Refused(Refusal refusal)
     {
-        var message = Kind == ChangeKind.Update
-            ? $"{refusal.Reason} The Update stays registered, and another Update of the object adds to it. To register one in its place, call DiscardPendingChange(entity) first."
-            : refusal.Reason;
+        var message = $"{refusal.Reason} The {Kind.Noun()} stays registered{(Kind == ChangeKind.Update ? ", and another Update of the object adds to it" : "")}. " +
+            "To register another change in its place, call DiscardPendingChange(entity) first.";
         return refusal is Refusal.OfChange { PropertyName: var property } ? new InvalidChangeException(Entity, property, message) : new InvalidOperationException(message);
     }
 

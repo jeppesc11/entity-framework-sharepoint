@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using PnP.Core.Model.SharePoint;
 using SharePoint.Lists.Gateway;
 
@@ -80,7 +81,7 @@ public sealed class InvalidChangeTests
         var invalid = Assert.IsType<InvalidChangeException>(caught);
         Assert.Same(registered, invalid.Entity);
         Assert.Equal(property, invalid.PropertyName);
-        Assert.EndsWith("Nothing was sent.", invalid.Message.Split(" The Update stays registered")[0]);
+        Assert.EndsWith("Nothing was sent.", Regex.Split(invalid.Message, " The (?:Add|Update|Recycle|permanent Delete) stays registered")[0]);
         Assert.Empty(gateway.WriteBatches);
 
         Assert.True(context.DiscardPendingChange(registered));

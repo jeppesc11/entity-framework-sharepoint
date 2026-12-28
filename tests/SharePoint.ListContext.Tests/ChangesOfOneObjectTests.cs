@@ -13,7 +13,7 @@ public sealed class ChangesOfOneObjectTests
 
     /// <summary>How the error ends that refuses an Update.</summary>
     private const string HowToReplaceIt =
-        "Nothing was sent. The Update stays registered, and another Update of the object adds to it. To register one in its place, call DiscardPendingChange(entity) first.";
+        "Nothing was sent. The Update stays registered, and another Update of the object adds to it. To register another change in its place, call DiscardPendingChange(entity) first.";
 
     [Fact]
     public async Task Two_Updates_are_sent_as_one_change_that_writes_the_columns_of_both()
@@ -155,6 +155,62 @@ public sealed class ChangesOfOneObjectTests
         context.Orders.Update(order, o => o.Stage);
         Assert.Equal(1, await context.SaveChangesAsync());
         Assert.Equal(new WriteRequest.Update(list.Id, 8, new ItemVersion(1), """{"Stage":"Planned"}"""), Sent(gateway).Last());
+    }
+
+    /// <summary>
+    /// What the error advises is another change of the same object, which would be refused beside the one that is still registered. Each: the change that is refused, what the
+    /// error says to do instead, and that.
+    /// </summary>
+    private static readonly Dictionary<string, (Order Order, Action<ListSet<Order>, Order> Refused, string Advice, Action<ListSet<Order>, Order> Instead)> Replacements = new()
+    {
+        ["an Update without an id"] = (new() { Title = "Benches" }, (orders, order) => orders.Update(order), "Add it to create the item", (orders, order) => orders.Add(order)),
+        ["an Add with an id"] =
+            (new() { Id = 5, Title = "Benches" }, (orders, order) => orders.Add(order), "Update the Entity instead", (orders, order) => orders.Update(order, o => o.Title, overwrite: true)),
+        ["a permanent Remove without a version"] =
+            (new() { Id = 5 }, (orders, order) => orders.Remove(order, permanently: true), "recycle the item with Remove(entity)", (orders, order) => orders.Remove(order)),
+        ["an Update without a version"] =
+            (new() { Id = 5, Title = "Benches" }, (orders, order) => orders.Update(order, o => o.Title), "pass overwrite: true", (orders, order) => orders.Update(order, o => o.Title, overwrite: true)),
+    };
+
+    public static TheoryData<string> WhatIsReplaced => [.. Replacements.Keys];
+
+    [Theory]
+    [MemberData(nameof(WhatIsReplaced))]
+    public async Task What_an_error_advises_instead_is_saved_by_doing_all_that_it_says(string refused)
+    {
+        var (gateway, _, context) = Fake();
+        await using var _1 = context;
+        var (order, register, advice, instead) = Replacements[refused];
+        register(context.Orders, order);
+
+        var error = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
+
+        Assert.Contains(advice, error.Message);
+        Assert.Contains(" stays registered", error.Message);
+        Assert.EndsWith("To register another change in its place, call DiscardPendingChange(entity) first.", error.Message);
+        Assert.Empty(gateway.WriteBatches);
+        Assert.True(context.DiscardPendingChange(order));
+        instead(context.Orders, order);
+        Assert.Equal(1, await context.SaveChangesAsync());
+    }
+
+    /// <summary>An overwrite leaves the version unknown, though this List Context has read the object.</summary>
+    [Fact]
+    public async Task After_an_overwrite_the_error_says_to_read_the_item_again()
+    {
+        var (_, _, context) = Fake();
+        await using var _1 = context;
+        var order = (await context.Orders.ToListAsync())[0];
+        context.Orders.Update(order, o => o.Stage, overwrite: true);
+        await context.SaveChangesAsync();
+        context.Orders.Update(order, o => o.Stage);
+
+        var error = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
+
+        Assert.Contains("Read the item, again if this List Context has read it before, and update the object that this gives", error.Message);
+        context.DiscardPendingChange(order);
+        context.Orders.Update((await context.Orders.FindAsync(5))!, o => o.Stage);
+        Assert.Equal(1, await context.SaveChangesAsync());
     }
 
     [Theory]

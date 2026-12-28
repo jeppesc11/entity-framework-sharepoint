@@ -333,7 +333,7 @@ public sealed class OptionalColumnTests
         Assert.All([direct, included, save], error =>
         {
             Assert.StartsWith("Property 'HubClient.ClientNumber' maps to column 'ClientNumber', but List Lists/Clients on Site ", error.Message);
-            Assert.EndsWith(
+            Assert.Contains(
                 "Map the property to the column's internal name with HasColumnName(e => e.ClientNumber, \"InternalName\"). Every Site has to have the column, " +
                 "since Logical Relationship 'Engagement.Client' finds its items by it.",
                 error.Message);
