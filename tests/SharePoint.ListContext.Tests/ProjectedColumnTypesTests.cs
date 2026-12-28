@@ -108,6 +108,24 @@ public sealed class ProjectedColumnTypesTests
     }
 
     [Theory]
+    [InlineData("1E-07", 0.0000001)]
+    [InlineData("-2.5E-05", -0.000025)]
+    [InlineData("1.5E+20", 150000000000000000000d)]
+    public async Task A_number_with_an_exponent_comes_through_a_Server_Join_as_it_is(string text, double number)
+    {
+        var (gateway, orders, accounts) = Fake();
+        orders.Row(1, ("Title", "O1"), ("OrderAccount", Relations.Lookup(7)), ("Account_Title", new Projected(7, "Contoso")),
+            ("Account_Revenue", new Projected(7, text)), ("Account_Since", new Projected(7, "")), ("Account_Balance", new Projected(7, text)));
+        accounts.Row(7, ("Title", "Contoso"), ("Notes", null), ("Revenue", null), ("Since", null), ("Tier", "Gold"), ("AccountRegion", Relations.NoLookup()));
+        await using var context = Context(gateway);
+
+        var account = Assert.Single(await context.Orders.Include(o => o.Account).ToListAsync()).Account!;
+
+        Assert.Equal(number, account.Revenue);
+        Assert.Equal((decimal)number, account.Balance);
+    }
+
+    [Theory]
     [InlineData("Account_Revenue", "1.234,5")]
     [InlineData("Account_Balance", "kr 12")]
     [InlineData("Account_Since", "2019-04-01 23:30:00")]

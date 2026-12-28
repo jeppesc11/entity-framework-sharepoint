@@ -105,7 +105,8 @@ internal sealed class NamedReads : ExpressionVisitor
 
     protected override Expression VisitBinary(BinaryExpression node)
     {
-        if (node.Right is not ConstantExpression { Value: null } || PathOf(node.Left) is not { } compared)
+        var (value, other) = node.Left is ConstantExpression ? (node.Right, node.Left) : (node.Left, node.Right);
+        if (other is not ConstantExpression { Value: null } || PathOf(value) is not { } compared)
         {
             return base.VisitBinary(node);
         }

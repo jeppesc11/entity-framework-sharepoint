@@ -21,17 +21,16 @@ internal sealed partial class SaveEndLog(ListContext context, int changes)
     public void Write(IReadOnlyCollection<ChangeResult> sent, bool isCancelled)
     {
         Action<ILogger, string, long, int, int, int, int, int> line = isCancelled ? CancelledSave : EndedSave;
+        var (succeeded, failed, versionConflicts, notSent, unknown) = SaveCounts.Of(sent, changes);
         line(
             context.SaveLogger,
             context.GetType().Name,
             (long)context.Clock.GetElapsedTime(_begun).TotalMilliseconds,
-            Of(ChangeOutcome.Succeeded),
-            Of(ChangeOutcome.Failed),
-            sent.Count(change => change.IsVersionConflict),
-            changes - sent.Count,
-            Of(ChangeOutcome.Unknown));
-
-        int Of(ChangeOutcome outcome) => sent.Count(change => change.Outcome == outcome);
+            succeeded,
+            failed,
+            versionConflicts,
+            notSent,
+            unknown);
     }
 
     // Generated, unlike the other lines of the log: LoggerMessage.Define takes six values at most.

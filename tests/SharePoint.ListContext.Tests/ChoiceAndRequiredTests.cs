@@ -206,6 +206,35 @@ public sealed class ChoiceAndRequiredTests
         Assert.Equal("""{"Title":"Renamed"}""", Assert.Single(gateway.WriteBatches).Requests.Single().Body);
     }
 
+    /// <summary>For an empty column of these types a query gives a value that holds nothing, and not <c>null</c> (<see cref="StubUrlValue"/>, <see cref="People.Nobody"/>).</summary>
+    [Theory]
+    [InlineData(nameof(Page.Link))]
+    [InlineData(nameof(Page.Department))]
+    [InlineData(nameof(Page.Owner))]
+    [InlineData(nameof(Page.Crew))]
+    public async Task A_value_that_holds_nothing_as_a_query_reads_it_leaves_a_required_column_empty_like_null(string empty)
+    {
+        var (gateway, list) = Pages.Fake();
+        list.Row(1, Pages.Values(empty: null)).Row(2, Pages.Values(empty));
+        await using var context = Pages.Context(gateway);
+        var pages = await context.Pages.OrderBy(p => p.Id).ToListAsync();
+        var (full, lacking) = (pages[0], pages[1]);
+        var copy = new Page { Link = lacking.Link, Department = lacking.Department, Owner = lacking.Owner, Crew = lacking.Crew };
+        Assert.NotNull(typeof(Page).GetProperty(empty)!.GetValue(lacking));
+
+        foreach (var (page, register) in new (Page, Action<Page>)[] { (lacking, context.Pages.Update), (copy, context.Pages.Add) })
+        {
+            register(page);
+            var error = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
+            Assert.Contains($"property 'Page.{empty}' leaves required column '{empty}' empty", error.Message);
+            context.DiscardPendingChange(page);
+        }
+
+        Assert.Empty(gateway.WriteBatches);
+        context.Pages.Update(full);
+        Assert.Equal(1, await context.SaveChangesAsync());
+    }
+
     private static ListContextOptions Options(FakeSharePointGateway gateway) =>
         new ListContextOptions().BindSiteRole("CustomerSite", new Uri(Typed.CustomerSiteUrl)).UseGateway(gateway);
 
@@ -253,6 +282,52 @@ public sealed class ChoiceAndRequiredTests
                 .HasOne(t => t.Note).ViaLookup("TicketNote", t => t.NoteId)
                 .HasMany(t => t.Related).ViaLookup("TicketRelated", t => t.RelatedIds);
         }
+    }
+
+    /// <summary>A page whose every column is required, and is read as PnP.Core's own value.</summary>
+    public sealed class Page
+    {
+        public int Id { get; set; }
+        public IFieldUrlValue? Link { get; set; }
+        public IFieldTaxonomyValue? Department { get; set; }
+        public IFieldUserValue? Owner { get; set; }
+        public IFieldValueCollection? Crew { get; set; }
+    }
+
+    private sealed class PagesContext(ListContextOptions options) : ListContext(options)
+    {
+        public ListSet<Page> Pages { get; set; } = null!;
+
+        protected override void OnModelCreating(ListModelBuilder model) => model.Entity<Page>().ToList("Lists/Pages").InSiteRole("CustomerSite");
+    }
+
+    private static class Pages
+    {
+        private static readonly Guid It = Guid.Parse("1aeadc34-77b6-49a7-abd3-bd7e6f067b0d");
+
+        public static (FakeSharePointGateway Gateway, FakeSharePointGateway.FakeList List) Fake()
+        {
+            var gateway = new FakeSharePointGateway();
+            var list = gateway.AddList(Typed.CustomerSiteUrl, "Lists/Pages")
+                .Column(nameof(Page.Link), FieldType.URL, required: true)
+                .Column(nameof(Page.Department), FieldType.Invalid, typeAsString: "TaxonomyFieldType", required: true)
+                .Column(nameof(Page.Owner), FieldType.User, required: true)
+                .Column(nameof(Page.Crew), FieldType.User, allowsMultipleValues: true, required: true);
+            list.Terms[It] = "IT";
+            return (gateway, list);
+        }
+
+        public static PagesContext Context(FakeSharePointGateway gateway) => new(Options(gateway));
+
+        /// <summary>What a query gives for a page's columns, of which one may be empty.</summary>
+        public static (string, object?)[] Values(string? empty) =>
+        [
+            ("owshiddenversion", 1),
+            (nameof(Page.Link), empty == nameof(Page.Link) ? new StubUrlValue(null, null) : new StubUrlValue("https://contoso.com", "Contoso")),
+            (nameof(Page.Department), empty == nameof(Page.Department) ? new StubTermValue(Guid.Empty, null) : new StubTermValue(It, "IT")),
+            (nameof(Page.Owner), empty == nameof(Page.Owner) ? People.Nobody() : People.Person(3)),
+            (nameof(Page.Crew), empty == nameof(Page.Crew) ? People.Nobody() : People.Persons(3, 4)),
+        ];
     }
 
     private static class Tickets

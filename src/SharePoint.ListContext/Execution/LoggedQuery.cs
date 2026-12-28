@@ -1,19 +1,24 @@
+using SharePoint.Lists.Modeling;
 using SharePoint.Lists.Querying;
+using SharePoint.Lists.Tracing;
 
 namespace SharePoint.Lists.Execution;
 
 /// <summary>
 /// A query on its way to its caller. It counts the items, and the time that the caller waits for them, and has the <see cref="QueryLog"/> told once the query has ended, however it did.
-/// What the caller does between two items takes no time of the query's.
+/// What the caller does between two items takes no time of the query's. The query is an activity of its own too (<see cref="TracedOperation"/>), if the application wants to know.
 /// </summary>
 /// <typeparam name="TEntity">What the query gives: Entities, or what a <c>Select</c> makes of them.</typeparam>
 internal sealed class LoggedQuery<TEntity> : IAsyncEnumerator<TEntity>
 {
     private readonly QueryAttempts<TEntity> _entities;
     private readonly QueryLog _log;
-    private readonly TimeProvider _clock;
+    private readonly ListContext _context;
+    private readonly EntityModel _root;
     private readonly CancellationToken _cancellationToken;
 
+    private TracedOperation? _trace;
+    private bool _hasBegun;
     private TimeSpan _waited;
     private int _items;
     private bool _hasEnded;
@@ -26,7 +31,8 @@ internal sealed class LoggedQuery<TEntity> : IAsyncEnumerator<TEntity>
     {
         _entities = new QueryAttempts<TEntity>(query, context, takeBack is null ? null : TakeBack, cancellationToken);
         _log = new QueryLog(context, query.Root);
-        _clock = context.Clock;
+        _context = context;
+        _root = query.Root;
         _cancellationToken = cancellationToken;
 
         void TakeBack()
@@ -69,23 +75,64 @@ internal sealed class LoggedQuery<TEntity> : IAsyncEnumerator<TEntity>
 
     private async ValueTask<bool> WaitForNextAsync()
     {
-        var asked = _clock.GetTimestamp();
+        var asked = _context.Clock.GetTimestamp();
         try
         {
+            GoOnInTrace();
             return await _entities.MoveNextAsync().ConfigureAwait(false);
         }
         finally
         {
-            _waited += _clock.GetElapsedTime(asked);
+            _waited += _context.Clock.GetElapsedTime(asked);
+        }
+    }
+
+    /// <summary>
+    /// Has what is sent from here on belong to the query's activity, for every item anew: in between, .NET goes back to that of the caller, who may be in another one by now.
+    /// </summary>
+    private void GoOnInTrace()
+    {
+        if (_hasBegun)
+        {
+            _trace?.Resume();
+            return;
+        }
+
+        _hasBegun = true;
+        if (TracedOperation.IsListenedTo)
+        {
+            var list = _root.List.Name;
+            _trace = TracedOperation.Start("query", list, [new("db.collection.name", list), new("db.namespace", _context.SiteFor(_root.SiteRole).ToString())]);
         }
     }
 
     private void End(QueryEnd end)
     {
-        if (!_hasEnded)
+        if (_hasEnded)
         {
-            _hasEnded = true;
+            return;
+        }
+
+        _hasEnded = true;
+        _trace?.Resume(); // So that the trace has the line of the log too.
+        try
+        {
             _log.Ended(end, _waited, Plan);
         }
+        finally
+        {
+            EndTrace(end);
+        }
+    }
+
+    private void EndTrace(QueryEnd end)
+    {
+        _trace?.Tell("db.response.returned_rows", _items);
+        if (end is QueryEnd.Failed { Error: var error })
+        {
+            _trace?.Failed(error);
+        }
+
+        _trace?.End(end.GetType().Name, Plan?.Requests ?? 0);
     }
 }

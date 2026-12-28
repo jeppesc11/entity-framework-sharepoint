@@ -32,6 +32,9 @@ internal sealed class GuideSamples
     /// <summary>The line of a sample that is a file of a test project, which <c>dotnet new xunit</c> gives the packages of xUnit.</summary>
     private const string UsesXunit = "using Xunit;";
 
+    /// <summary>The line of the sample that turns on the traces, for which the guide to querying has the packages to add.</summary>
+    private const string UsesOpenTelemetry = "using OpenTelemetry.Trace;";
+
     private GuideSamples(GeneratedAssembly assembly, IReadOnlyList<string> statements)
     {
         Assembly = assembly;
@@ -60,7 +63,12 @@ internal sealed class GuideSamples
             .Concat(programs.Select(p => p[(p.IndexOf(CreatesContext, StringComparison.Ordinal) + CreatesContext.Length)..]))
             .ToList();
         var assembly = GeneratedAssembly.Compile(
-            NewApplication.Web([.. Guides.PackagesIn(Guides.Text(Guides.Readme)), .. own.Any(s => Guides.Parts(s).Usings.Contains(UsesXunit)) ? ["xunit.core", "xunit.assert"] : Array.Empty<string>()]),
+            NewApplication.Web(
+            [
+                .. Guides.PackagesIn(Guides.Text(Guides.Readme)),
+                .. AnyIsUsing(UsesXunit) ? ["xunit.core", "xunit.assert"] : Array.Empty<string>(),
+                .. AnyIsUsing(UsesOpenTelemetry) ? Guides.PackagesIn(Guides.Text(Guides.Querying)) : [],
+            ]),
             files,
             [
                 NewApplication.ForEveryFile(NewApplication.ConsoleUsings),
@@ -76,6 +84,8 @@ internal sealed class GuideSamples
             ]);
 
         return new GuideSamples(assembly, statements);
+
+        bool AnyIsUsing(string line) => own.Any(sample => Guides.Parts(sample).Usings.Contains(line));
     }
 
     /// <summary>

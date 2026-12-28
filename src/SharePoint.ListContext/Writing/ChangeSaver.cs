@@ -28,6 +28,22 @@ internal static class ChangeSaver
     /// <exception cref="SaveChangesException">Not every change succeeded.</exception>
     public static async Task<int> SaveAsync(ListContext context, IReadOnlyList<PendingChange> queue, CancellationToken cancellationToken)
     {
+        var trace = SaveTrace.Start(context, queue);
+        try
+        {
+            var saved = await SaveAsync(context, queue, trace, cancellationToken).ConfigureAwait(false);
+            trace?.Ended();
+            return saved;
+        }
+        catch (Exception error)
+        {
+            trace?.Threw(error, cancellationToken.Caused(error));
+            throw;
+        }
+    }
+
+    private static async Task<int> SaveAsync(ListContext context, IReadOnlyList<PendingChange> queue, SaveTrace? trace, CancellationToken cancellationToken)
+    {
         if (queue.Count == 0)
         {
             SaveLog.NothingToSave(context.SaveLogger, context.GetType().Name);
@@ -62,6 +78,7 @@ internal static class ChangeSaver
         var outcomes = sites.SelectMany(site => site.Outcomes).ToDictionary(o => o.Key, o => o.Value);
         var isCancelled = sites.Any(site => site.Cancelled);
         ended.Write(outcomes.Values, isCancelled);
+        trace?.Sent(outcomes.Values, sites.Sum(site => site.Requests), isCancelled);
 
         // Why the first Site, in registration order, that stopped early did: a batch that never left, or one with an Unknown
         // Outcome. If none did, why one gave up a batch that SharePoint refused each time.
