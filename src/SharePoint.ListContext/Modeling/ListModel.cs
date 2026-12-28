@@ -1,7 +1,9 @@
 using System.Collections;
 using System.Reflection;
+using System.Text;
 using PnP.Core.Model.SharePoint;
 using SharePoint.Lists.Gateway;
+using SharePoint.Lists.Querying;
 
 namespace SharePoint.Lists.Modeling;
 
@@ -454,33 +456,34 @@ internal sealed record KeyProperty(PropertyInfo Property, string ColumnName)
     public static object? ValueOrNone(object? value) =>
         value switch
         {
-            string text when KeyComparer.AsSharePoint.Equals(text, "") => null,
+            string text when KeyComparer.OnEverySite.Equals(text, "") => null,
             IFieldUserValue person => person.LookupId > 0 ? person.LookupId : null,
             _ => value,
         };
 }
 
-/// <summary>Compares Logical Relationship keys: text regardless of case, and of what more each of the two says; anything else by value.</summary>
+/// <summary>
+/// Compares Logical Relationship keys: text regardless of case, and of what more each of these says; anything else by value. Which texts SharePoint takes for
+/// one depends on the language of the Site: an English one does not tell <c>æ</c> from <c>ae</c>, and a Danish one does (verified on a tenant). So none of these
+/// is SharePoint's own answer, and where it matters, SharePoint is asked.
+/// </summary>
 internal sealed class KeyComparer : IEqualityComparer<object>
 {
-    /// <summary>
-    /// Tells which keys are one, as SharePoint does: spaces at the end of a text do not count, nor whether it is <c>æ</c> or <c>ae</c>, <c>ß</c> or
-    /// <c>ss</c> (verified on a tenant with <c>Eq</c>). It may take more texts for one than these: nobody knows them all.
-    /// </summary>
-    public static readonly KeyComparer AsSharePoint = new(text => text
-        .TrimEnd(' ')
-        .Replace("æ", "ae", StringComparison.OrdinalIgnoreCase)
-        .Replace("ß", "ss", StringComparison.OrdinalIgnoreCase));
+    /// <summary>Tells which keys are one on every Site: spaces at the end of a text do not count (verified on a tenant, on an English and a Danish Site).</summary>
+    public static readonly KeyComparer OnEverySite = new(text => text.TrimEnd(' '));
 
     /// <summary>
-    /// Tells which keys SharePoint need not be asked for twice: those that differ in case alone. It is asked for each other way to write one, since
-    /// nobody has tried whether it takes them for one everywhere, as in an indexed column or on a Site in another language. Where it does not, the item
-    /// with one of them would be lost without a word.
+    /// Tells which keys may be one on some Site. It takes more texts for one than any Site was seen to: those with one compatibility form in Unicode, as
+    /// <c>ﬁ</c> and <c>fi</c> have, <c>²</c> and <c>2</c>, or an accent that is a character of its own and one that is not; and <c>æ</c> and <c>ae</c>,
+    /// <c>œ</c> and <c>oe</c>, <c>ß</c> and <c>ss</c>.
+    /// </summary>
+    public static readonly KeyComparer OnSomeSite = new(Folded);
+
+    /// <summary>
+    /// Tells which keys SharePoint need not be asked for twice: those that differ in case alone. It is asked for each other way to write one, since it may tell
+    /// them apart. The item with one of them would then be lost without a word.
     /// </summary>
     public static readonly KeyComparer ButForCase = new(text => text);
-
-    /// <summary>What <see cref="AsSharePoint"/> disregards in a text, as an error says it.</summary>
-    public const string Disregarded = "case, spaces at the end, æ for ae and ß for ss";
 
     /// <summary>Gives a text without what is disregarded of it, except its case.</summary>
     private readonly Func<string, string> _folded;
@@ -492,6 +495,24 @@ internal sealed class KeyComparer : IEqualityComparer<object>
 
     public int GetHashCode(object value) =>
         value is string text ? StringComparer.OrdinalIgnoreCase.GetHashCode(_folded(text)) : value.GetHashCode();
+
+    private static string Folded(string text)
+    {
+        // .NET has no form of a text that is not Unicode, such as one with half an emoji, and throws. No request can carry such a key either.
+        if (Ascii.IsValid(text) || UnsendableText.In(text) is not null)
+        {
+            return text.TrimEnd(' ');
+        }
+
+        // Decomposed, so that a letter below is found under an accent too. An application without the data of any culture (InvariantGlobalization) gets the text
+        // as it is: there, an item found by a key that differs in more than the letters below fails the query, unless the key that is its own is asked for too.
+        return text.Normalize(NormalizationForm.FormKD)
+            .Replace("æ", "ae", StringComparison.OrdinalIgnoreCase)
+            .Replace("œ", "oe", StringComparison.OrdinalIgnoreCase)
+            .Replace("ß", "ss", StringComparison.OrdinalIgnoreCase)
+            .Replace("ẞ", "ss", StringComparison.Ordinal)
+            .TrimEnd(' ');
+    }
 }
 
 /// <summary>A property mapped to a column, by the column's internal name.</summary>
