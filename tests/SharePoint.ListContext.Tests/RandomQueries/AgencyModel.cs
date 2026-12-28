@@ -9,18 +9,36 @@ public enum Level
     Lead,
 }
 
+/// <summary>Of a small type, as C# compares it: by its number, made an <c>int</c>.</summary>
+public enum Grade : byte
+{
+    Basic = 1,
+    Certified,
+    Expert = 200,
+}
+
+/// <summary>What a filter that is shared between Entities reads them by.</summary>
+public interface ITitled
+{
+    string? Title { get; }
+}
+
 /// <summary>
 /// Has a Relationship of every kind: to its own List and to others, with an id property and without, and by keys of every type. It reads
 /// what so many lookups show that a query with a few joins passes SharePoint's lookup column threshold. The Entities it leads to have
 /// lookups with several values too, so that one can follow any kind of Relationship, and any kind can follow one.
 /// </summary>
-public sealed class Colleague
+public sealed class Colleague : ITitled
 {
     public int Id { get; set; }
     public int Version { get; set; }
     public string? Title { get; set; }
     public double? Rate { get; set; }
     public DateTime? Hired { get; set; }
+    public DateOnly? Birthday { get; set; }
+
+    /// <summary>Several choices.</summary>
+    public IReadOnlyList<string>? Languages { get; set; }
     public bool? Active { get; set; }
     public bool IsRemote { get; set; }
     public Level? Level { get; set; }
@@ -61,7 +79,7 @@ public sealed class Colleague
 }
 
 /// <summary>Names people, whose ids a query past SharePoint's lookup column threshold reads by those alone.</summary>
-public sealed class Office
+public sealed class Office : ITitled
 {
     public int Id { get; set; }
     public string? Title { get; set; }
@@ -78,6 +96,9 @@ public sealed class Office
     public int? FacilitiesId { get; set; }
     public int? SecurityId { get; set; }
     public int? SupportId { get; set; }
+
+    /// <summary>Several people.</summary>
+    public IReadOnlyList<int> GuardIds { get; set; } = [];
     public int? HeadId { get; set; }
     public Colleague? Head { get; set; }
     public LookupItemValue? HeadShown { get; set; }
@@ -85,12 +106,14 @@ public sealed class Office
     public IReadOnlyList<Skill>? Needs { get; set; }
 }
 
-public sealed class Skill
+public sealed class Skill : ITitled
 {
     public int Id { get; set; }
     public string? Title { get; set; }
     public string? Kind { get; set; }
     public Level Demand { get; set; }
+    public Grade? Grade { get; set; }
+    public IReadOnlyList<string>? Tools { get; set; }
     public bool IsCore { get; set; }
     public int? SponsorId { get; set; }
     public Colleague? Sponsor { get; set; }
@@ -104,7 +127,7 @@ public sealed class Skill
     public Client? Buyer { get; set; }
 }
 
-public sealed class Client
+public sealed class Client : ITitled
 {
     public int Id { get; set; }
     public int? Version { get; set; }
@@ -113,6 +136,7 @@ public sealed class Client
     public decimal? Budget { get; set; }
     public DateTime? Since { get; set; }
     public DateTime Met { get; set; }
+    public DateOnly Signed { get; set; }
     public bool IsPaying { get; set; }
     public int? OwnerId { get; set; }
     public int? RegionId { get; set; }
@@ -124,7 +148,7 @@ public sealed class Client
     public IEnumerable<Region>? Markets { get; set; }
 }
 
-public sealed class Region
+public sealed class Region : ITitled
 {
     public int Id { get; set; }
     public string? Title { get; set; }
@@ -147,6 +171,7 @@ internal sealed class AgencyContext(ListContextOptions options) : ListContext(op
         ["FacilitiesId"] = FieldType.User,
         ["SecurityId"] = FieldType.User,
         ["SupportId"] = FieldType.User,
+        ["GuardIds"] = FieldType.User,
     };
 
     /// <summary>The formula of an office's label, which gives text. It is not empty where the city is.</summary>

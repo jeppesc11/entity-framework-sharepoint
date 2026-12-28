@@ -18,7 +18,11 @@ internal sealed class RandomItems
     /// <summary>How many more there have been of each, with the ids after those, that are gone.</summary>
     public const int Gone = 3;
 
+    /// <summary>The days on which the clocks change in Europe, one of which is an hour shorter and the other an hour longer.</summary>
+    private static readonly DateOnly[] ClocksChange = [new(2026, 3, 29), new(2026, 10, 25)];
+
     private readonly Random _random;
+    private readonly bool _manyLeadNowhere;
     private readonly Func<RandomItems, EntityModel, object, int> _versionOf;
     private readonly bool _someAreGone;
     private readonly bool _someKeysEndInSpaces;
@@ -39,22 +43,29 @@ internal sealed class RandomItems
     /// which adds the items there, keeps them.
     /// </param>
     /// <param name="someAreEmpty">Whether some columns are empty whose property cannot be <c>null</c>. An item with one cannot be read whole.</param>
+    /// <param name="manyLeadNowhere">Whether half of the lookups and keys lead to no item, rather than a fifth.</param>
+    /// <param name="countOf">How many there are of an Entity; <c>null</c> for <see cref="Each"/> of every one.</param>
+    /// <param name="namesPeople">Whether columns with several people have any. Not for a tenant, where those that are made up here are nobody.</param>
     public RandomItems(
         ListModel model,
         Random random,
         Func<RandomItems, EntityModel, object, int> versionOf,
         bool someAreGone = false,
         bool someKeysEndInSpaces = false,
-        bool someAreEmpty = false)
+        bool someAreEmpty = false,
+        bool manyLeadNowhere = false,
+        Func<EntityModel, int>? countOf = null,
+        bool namesPeople = true)
     {
         _random = random;
         _versionOf = versionOf;
         _someAreGone = someAreGone;
+        _manyLeadNowhere = manyLeadNowhere;
         _someKeysEndInSpaces = someKeysEndInSpaces;
-        _entities = model.Entities.ToDictionary(entity => entity, entity => (IReadOnlyList<object>)Enumerable.Range(1, Each).Select(entity.NewInstance).ToList());
+        _entities = model.Entities.ToDictionary(entity => entity, entity => (IReadOnlyList<object>)Enumerable.Range(1, countOf?.Invoke(entity) ?? Each).Select(entity.NewInstance).ToList());
         ForEach((entity, instance) =>
         {
-            foreach (var column in OwnColumnsOf(entity).Where(column => PropertyTypes.CanBeNull(column.Property.PropertyType) && TypeOf(column) is not FieldType.URL))
+            foreach (var column in OwnColumnsOf(entity).Where(column => PropertyTypes.CanBeNull(column.Property.PropertyType) && !IsFilledLast(column)))
             {
                 column.Property.SetValue(instance, TypeOf(column) is FieldType.Calculated ? AgencyContext.LabelOf(instance) : ValueFor(column));
             }
@@ -97,9 +108,10 @@ internal sealed class RandomItems
         });
         ForEach((entity, instance) =>
         {
-            foreach (var link in entity.Columns.Where(column => TypeOf(column) is FieldType.URL))
+            foreach (var column in entity.Columns.Where(IsFilledLast))
             {
-                link.Property.SetValue(instance, ValueFor(link));
+                var isNobody = !namesPeople && TypeOf(column) is FieldType.User;
+                column.Property.SetValue(instance, isNobody ? new List<int>() : ValueFor(column));
             }
         });
     }
@@ -115,6 +127,9 @@ internal sealed class RandomItems
 
     /// <summary>The Entities of a class, by id.</summary>
     public IReadOnlyList<object> Of(EntityModel entity) => _entities[entity];
+
+    /// <summary>The highest id that an item of an Entity has, or has had: the last <see cref="Gone"/> of them are gone.</summary>
+    public int HighestIdOf(EntityModel entity) => _entities[entity].Count + Gone;
 
     /// <summary>The Entity an item was made of.</summary>
     public object Find(EntityModel entity, int id) => _entities[entity][id - 1];
@@ -133,6 +148,17 @@ internal sealed class RandomItems
     public object? ValueFor(ColumnMapping column)
     {
         var type = PropertyTypes.WithoutNull(column.Property.PropertyType);
+        if (HoldsSeveral(type))
+        {
+            var some = Enumerable.Range(1, 4).OrderBy(_ => _random.Next()).Take(_random.Next(4)).ToList();
+            return TypeOf(column) switch
+            {
+                FieldType.User => some,
+                _ when some.Count == 0 => null, // As PnP.Core gives a column with several choices that is empty.
+                _ => some.Select(each => $"{column.ColumnName} {each}").ToList(),
+            };
+        }
+
         if (PropertyTypes.CanBeNull(column.Property.PropertyType) && _random.Next(5) == 0)
         {
             return null;
@@ -147,6 +173,7 @@ internal sealed class RandomItems
         {
             _ when TypeOf(column) is FieldType.User => _random.Next(1, 5),
             _ when type == typeof(HyperlinkValue) => new HyperlinkValue($"https://contoso.com/{_random.Next(1, 5)}", $"{column.ColumnName} {_random.Next(1, 5)}"),
+            _ when type == typeof(DateOnly) => _random.Pick(ClocksChange).AddDays(_random.Next(-3, 4)),
             TypeCode.String => $"{column.ColumnName} {_random.Next(1, 5)}",
             TypeCode.Boolean => _random.Next(2) == 0,
             TypeCode.DateTime => new DateTime(2026, 1, 1, 8, 0, 0, DateTimeKind.Utc).AddHours(_random.Next(100)),
@@ -170,6 +197,7 @@ internal sealed class RandomItems
         {
             _ when PropertyTypes.CanHoldLookupValue(type) || HoldsSeveralShown(type) => FieldType.Lookup,
             _ when type == typeof(HyperlinkValue) => FieldType.URL,
+            _ when PropertyTypes.IsTextList(type) => FieldType.MultiChoice,
             _ when type.IsEnum => FieldType.Choice,
             _ when PropertyTypes.IsDay(type) => FieldType.DateTime,
             TypeCode.String => FieldType.Text,
@@ -182,6 +210,13 @@ internal sealed class RandomItems
 
     /// <summary>Whether a property holds what a lookup with several values shows.</summary>
     public static bool HoldsSeveralShown(Type type) => type == typeof(IReadOnlyList<LookupItemValue>);
+
+    /// <summary>Whether a property that may be empty is of a kind that came to the model after others.</summary>
+    private static bool IsFilledLast(ColumnMapping column) =>
+        TypeOf(column) is FieldType.URL || HoldsSeveral(column.Property.PropertyType) || column.Property.PropertyType == typeof(DateOnly?) || column.Property.PropertyType == typeof(Grade?);
+
+    /// <summary>Whether a property holds several choices, or the ids of several people.</summary>
+    public static bool HoldsSeveral(Type type) => PropertyTypes.IsTextList(type) || PropertyTypes.IsIdList(type);
 
     /// <summary>What a lookup of an Entity's item shows, as a property of a type holds it.</summary>
     private object? ShownBy(object instance, LookupRelationship lookup, Type type)
@@ -223,14 +258,14 @@ internal sealed class RandomItems
             return;
         }
 
-        var one = _random.Next(5) == 0 ? null : _random.Pick(_entities[relationship.Referenced]);
+        var one = _random.Next(10) < (_manyLeadNowhere ? 5 : 2) ? null : _random.Pick(_entities[relationship.Referenced]);
         relationship.Navigation.SetValue(entity, one);
         switch (relationship)
         {
             case SingleLookupRelationship lookup:
                 if (_someAreGone && one is null && _random.Next(2) == 0)
                 {
-                    _gone.Add((entity, lookup), _random.Next(Each + 1, Each + Gone + 1));
+                    _gone.Add((entity, lookup), HighestIdOf(lookup.Referenced) - _random.Next(Gone));
                 }
 
                 lookup.IdProperty?.SetValue(entity, IdIn(entity, lookup));

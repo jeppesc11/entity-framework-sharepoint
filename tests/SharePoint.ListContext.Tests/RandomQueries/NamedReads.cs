@@ -94,6 +94,11 @@ internal sealed class NamedReads : ExpressionVisitor
 
     protected override Expression VisitMember(MemberExpression node)
     {
+        if (node.Expression is UnaryExpression { NodeType: ExpressionType.Convert, Type.IsInterface: true } shared)
+        {
+            return Visit(Expression.Property(shared.Operand, node.Member.Name))!;
+        }
+
         if (PathOf(node) is not { } path)
         {
             return base.VisitMember(node);

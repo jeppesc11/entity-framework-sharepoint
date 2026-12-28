@@ -29,16 +29,41 @@ internal sealed class RandomQuery(ListModel model, RandomItems items, Random ran
     private static readonly ExpressionType[] Inequalities =
         [ExpressionType.LessThan, ExpressionType.LessThanOrEqual, ExpressionType.GreaterThan, ExpressionType.GreaterThanOrEqual];
 
+    /// <summary>How long a list in a filter now and then is: longer than SharePoint lets conditions be nested, and longer than an In, or two of them, may be.</summary>
+    private static readonly int[] Long = [100, 170, 240, 500, 501, 700, 1000, 1300];
+
+    /// <summary>
+    /// Whether a list may be so long that the query is several requests. In what order the items of those come, nothing says, so it is not for one that depends on it.
+    /// </summary>
+    public bool MayHaveLongLists { get; set; }
+
     /// <summary>The navigations it follows of each Entity, of those that lead to one item.</summary>
     private readonly Dictionary<EntityModel, List<Relationship>> _singles = model.Entities.ToDictionary(entity => entity, entity => FollowedOf(entity, random, isWide));
 
     /// <summary>The properties an Entity holds a value of its own in: its id, its columns with one value, and the ids of what its lookups point at.</summary>
     public static IReadOnlyList<PropertyInfo> ValuesOf(EntityModel entity) =>
-        [entity.IdProperty, .. entity.Columns.Select(column => column.Property).Except(SeveralShownOf(entity)), .. entity.LookupsWithIdProperty.Select(lookup => lookup.IdProperty!)];
+        [entity.IdProperty, .. entity.Columns.Select(column => column.Property).Except(SeveralShownOf(entity)).Except(SeveralHeldBy(entity)), .. entity.LookupsWithIdProperty.Select(lookup => lookup.IdProperty!)];
 
     /// <summary>The properties that hold what the lookups of an Entity with several values show.</summary>
     public static IEnumerable<PropertyInfo> SeveralShownOf(EntityModel entity) =>
         entity.Columns.Select(column => column.Property).Where(property => RandomItems.HoldsSeveralShown(property.PropertyType));
+
+    /// <summary>The properties that hold several choices, or the ids of several people.</summary>
+    public static IEnumerable<PropertyInfo> SeveralHeldBy(EntityModel entity) =>
+        entity.Columns.Select(column => column.Property).Where(property => RandomItems.HoldsSeveral(property.PropertyType));
+
+    /// <summary>
+    /// A condition of many parts, all on one lookup or on what it leads to: whether there is an item, which it is, and what it holds. The library finds the related items
+    /// first for some of these, and then the items that lead to them, for each of which the lookup has to say enough.
+    /// </summary>
+    public Expression<Func<T, bool>> ConditionOnOneLookup<T>()
+    {
+        var parameter = Expression.Parameter(typeof(T), "x");
+        var entity = model.GetEntity(typeof(T));
+        var lookups = LookupsOf(entity).ToList();
+        return Expression.Lambda<Func<T, bool>>(
+            lookups.Count == 0 ? Condition(parameter, entity, depth: 2) : OnOneLookup(parameter, random.Pick(lookups), random.Next(1, 4), mayAskIfThere: true), parameter);
+    }
 
     public Expression<Func<T, bool>> Condition<T>()
     {
@@ -197,8 +222,13 @@ internal sealed class RandomQuery(ListModel model, RandomItems items, Random ran
     }
 
     /// <summary>What the item of a lookup holds and which it is, in one condition: x.Office.Capacity > 5 || ids.Contains(x.OfficeId).</summary>
-    private Expression OnOneLookup(Expression from, SingleLookupRelationship lookup, int depth)
+    private Expression OnOneLookup(Expression from, SingleLookupRelationship lookup, int depth, bool mayAskIfThere = false)
     {
+        if (mayAskIfThere && random.Next(6) == 0)
+        {
+            return depth == 0 ? WithNull(Expression.Property(from, lookup.Navigation)) : Expression.Not(OnOneLookup(from, lookup, depth - 1, mayAskIfThere));
+        }
+
         if (depth == 0)
         {
             var id = lookup.IdProperty is { } own && random.Next(2) == 0
@@ -207,15 +237,65 @@ internal sealed class RandomQuery(ListModel model, RandomItems items, Random ran
             return random.Next(4) switch
             {
                 0 or 1 => Related(from, lookup),
-                2 => Compared(random.Pick(random.Next(4) == 0 ? Inequalities : Equalities), id, Expression.Constant(AnId(), typeof(int?))),
-                _ => Expression.Call(typeof(Enumerable), nameof(Enumerable.Contains), [typeof(int?)], Expression.Constant(new int?[] { AnId(), AnId() }), id),
+                2 => ComparedAsAnother(random.Pick(random.Next(4) == 0 ? Inequalities : Equalities), id, AnId()),
+                _ => OneOf([AnId(), AnId()], id),
             };
         }
 
-        var (one, other) = (OnOneLookup(from, lookup, depth - 1), OnOneLookup(from, lookup, random.Next(depth)));
+        var (one, other) = (OnOneLookup(from, lookup, depth - 1, mayAskIfThere), OnOneLookup(from, lookup, random.Next(depth), mayAskIfThere));
         return random.Next(3) == 0 ? Expression.AndAlso(one, other) : Expression.OrElse(one, other);
 
-        int? AnId() => IdFor(lookup, RandomItems.Each + RandomItems.Gone);
+        int? AnId() => IdFor(lookup, items.HighestIdOf(lookup.Referenced));
+    }
+
+    /// <summary>
+    /// Whether a value is one of some that may be, which now and then are many: then the others are such as no item holds. Its type may be another, which holds the same values,
+    /// as ids do that come from a database or from JSON.
+    /// </summary>
+    private MethodCallExpression OneOf(IReadOnlyList<object?> some, Expression value)
+    {
+        if (MayHaveLongLists && random.Next(20) == 0 && UnheldLike(value.Type) is { } unheld)
+        {
+            some = [.. some, .. Enumerable.Range(some.Count, random.Pick(Long)).Select(unheld)];
+        }
+
+        var type = OtherTypeFor(value.Type);
+        var several = Array.CreateInstance(type, some.Count);
+        some.Select(one => As(type, one)).ToArray().CopyTo(several, 0);
+        return Expression.Call(typeof(Enumerable), nameof(Enumerable.Contains), [type], Expression.Constant(several), type == value.Type ? value : Expression.Convert(value, type));
+    }
+
+    /// <summary>Makes values of a type that no item holds, each different; <c>null</c> for a type that has none, or few.</summary>
+    private static Func<int, object?>? UnheldLike(Type type) =>
+        PropertyTypes.WithoutNull(type) switch
+        {
+            var text when text == typeof(string) => i => $"none {i}",
+            var id when id == typeof(int) => i => 1000 + i,
+            var number when number == typeof(double) || number == typeof(decimal) => i => Convert.ChangeType(1000 + i, number, CultureInfo.InvariantCulture),
+            var day when day == typeof(DateOnly) => i => new DateOnly(2030, 1, 1).AddDays(i + (i / 7)),
+            _ => null,
+        };
+
+    /// <summary>For an <c>int</c>, now and then another type that a cast makes of it without a loss, and otherwise the type itself.</summary>
+    private Type OtherTypeFor(Type type) =>
+        PropertyTypes.IsId(type) && random.Next(6) == 0
+            ? type == typeof(int) ? random.Pick([typeof(long), typeof(double), typeof(decimal)]) : random.Pick([typeof(long?), typeof(double?), typeof(decimal?)])
+            : type;
+
+    private static object? As(Type type, object? value) =>
+        value is null || PropertyTypes.WithoutNull(type) == value.GetType() ? value : Convert.ChangeType(value, PropertyTypes.WithoutNull(type), CultureInfo.InvariantCulture);
+
+    /// <summary>A comparison of an <c>int</c> with one, now and then as one of another type, and then maybe with a number that has a fraction.</summary>
+    private BinaryExpression ComparedAsAnother(ExpressionType comparison, Expression held, int? value)
+    {
+        var type = OtherTypeFor(held.Type);
+        if (type == held.Type)
+        {
+            return Compared(comparison, held, Expression.Constant(value, type));
+        }
+
+        var hasFraction = PropertyTypes.WithoutNull(type) != typeof(long) && random.Next(3) == 0;
+        return Compared(comparison, Expression.Convert(held, type), Expression.Constant(As(type, hasFraction ? value + 0.5m : value), type));
     }
 
     /// <summary>An id to look for in a lookup: mostly one that some item holds there, as any other finds little.</summary>
@@ -256,6 +336,9 @@ internal sealed class RandomQuery(ListModel model, RandomItems items, Random ran
                     ? Expression.Call(typeof(Enumerable), nameof(Enumerable.Any), [typeof(LookupItemValue)], Expression.Property(from, shown))
                     : OneOfSeveral(Expression.Property(from, ids), holding);
 
+            case 8 when SeveralHeldBy(entity).FirstOrDefault() is { } choicesOrPeople:
+                return OneOfSeveral(from, entity, choicesOrPeople);
+
             case 6 when SeveralOf(entity) is { } several:
                 return AnyOfSeveral(Expression.Property(from, several.Navigation), several.Referenced);
 
@@ -282,20 +365,35 @@ internal sealed class RandomQuery(ListModel model, RandomItems items, Random ran
     }
 
     /// <summary>Whether several ids hold one, or one of some, or any at all.</summary>
-    private MethodCallExpression OneOfSeveral(Expression ids, MultiLookupRelationship lookup)
+    private MethodCallExpression OneOfSeveral(Expression ids, MultiLookupRelationship lookup) => OneOfSeveral(ids, () => IdFor(lookup, items.HighestIdOf(lookup.Referenced)));
+
+    /// <summary>The same of several choices, or people.</summary>
+    private MethodCallExpression OneOfSeveral(Expression from, EntityModel entity, PropertyInfo several)
     {
-        var one = Expression.Parameter(typeof(int), "id");
+        var column = entity.Columns.Single(column => column.Property == several);
+        return PropertyTypes.IsIdList(several.PropertyType)
+            ? OneOfSeveral(Expression.Property(from, several), () => random.Next(1, 6))
+            : OneOfSeveral(Expression.Property(from, several), () => $"{column.ColumnName} {random.Next(1, 6)}");
+    }
+
+    private MethodCallExpression OneOfSeveral<T>(Expression several, Func<T> value)
+    {
+        var one = Expression.Parameter(typeof(T), "one");
         return random.Next(4) switch
         {
-            0 => Call(nameof(Enumerable.Any), ids),
-            1 => Call(nameof(Enumerable.Contains), ids, Expression.Constant(AnId())),
-            2 => Call(nameof(Enumerable.Any), ids, Expression.Lambda<Func<int, bool>>(Call(nameof(Enumerable.Contains), Some(), one), one)),
-            _ => Call(nameof(Enumerable.Any), Some(), Expression.Lambda<Func<int, bool>>(Call(nameof(Enumerable.Contains), ids, one), one)),
+            0 => Call(nameof(Enumerable.Any), several),
+            1 => Call(nameof(Enumerable.Contains), several, Expression.Constant(value(), typeof(T))),
+            2 => Call(nameof(Enumerable.Any), several, Expression.Lambda<Func<T, bool>>(Call(nameof(Enumerable.Contains), Some(), one), one)),
+            _ => Call(nameof(Enumerable.Any), Some(), Expression.Lambda<Func<T, bool>>(Call(nameof(Enumerable.Contains), several, one), one)),
         };
 
-        ConstantExpression Some() => Expression.Constant(Enumerable.Range(0, random.Next(4)).Select(_ => AnId()).ToArray());
-        int AnId() => IdFor(lookup, RandomItems.Each);
-        static MethodCallExpression Call(string method, params Expression[] arguments) => Expression.Call(typeof(Enumerable), method, [typeof(int)], arguments);
+        ConstantExpression Some()
+        {
+            var some = Enumerable.Range(0, random.Next(4)).Select(_ => value());
+            return Expression.Constant((MayHaveLongLists && random.Next(20) == 0 ? some.Concat(Enumerable.Range(0, random.Pick(Long)).Select(UnheldLike(typeof(T))!).Cast<T>()) : some).ToArray());
+        }
+
+        static MethodCallExpression Call(string method, params Expression[] arguments) => Expression.Call(typeof(Enumerable), method, [typeof(T)], arguments);
     }
 
     /// <summary>Whether a navigation leads to several items one of which meets a condition on the values it holds itself, or to any at all.</summary>
@@ -350,7 +448,9 @@ internal sealed class RandomQuery(ListModel model, RandomItems items, Random ran
     /// <summary>A comparison of a property with a value that some item holds in it.</summary>
     private Expression Comparison(Expression from, EntityModel entity, PropertyInfo property)
     {
-        var value = Value(from, property);
+        // As a condition that is shared between Entities reads it.
+        var isShared = property.Name == nameof(ITitled.Title) && random.Next(5) == 0;
+        var value = isShared ? Expression.Property(Expression.Convert(from, typeof(ITitled)), nameof(ITitled.Title)) : Value(from, property);
         if (PropertyTypes.IsFieldValue(value.Type))
         {
             return WithNull(value);
@@ -365,9 +465,7 @@ internal sealed class RandomQuery(ListModel model, RandomItems items, Random ran
         var held = Enumerable.Range(0, random.Next(1, 5)).Select(_ => property.GetValue(random.Pick(items.Of(entity)))).ToArray();
         if (random.Next(4) == 0)
         {
-            var several = Array.CreateInstance(value.Type, held.Length);
-            held.CopyTo(several, 0);
-            var isOneOf = Expression.Call(typeof(Enumerable), nameof(Enumerable.Contains), [value.Type], Expression.Constant(several), value);
+            var isOneOf = OneOf(held, value);
             return random.Next(2) == 0 ? isOneOf : Expression.Not(isOneOf);
         }
 
@@ -385,6 +483,7 @@ internal sealed class RandomQuery(ListModel model, RandomItems items, Random ran
             // SharePoint keeps whole seconds, but a query may ask for what is before or after a part of one.
             DateTime instant when random.Next(2) == 0 => Compared(
                 random.Pick(Inequalities), value, Expression.Constant(instant.AddMilliseconds(random.Next(4) == 0 ? 500 : 0), value.Type)),
+            int number => ComparedAsAnother(random.Pick(isOrdered && random.Next(2) == 0 ? Inequalities : Equalities), value, number),
             var one => Compared(random.Pick(isOrdered && random.Next(2) == 0 ? Inequalities : Equalities), value, Expression.Constant(one, value.Type)),
         };
     }
@@ -430,6 +529,7 @@ internal sealed class RandomQuery(ListModel model, RandomItems items, Random ran
             2 when from is not ParameterExpression || random.Next(2) == 0 => from,
             2 when SeveralOf(entity) is { } several => Expression.Property(from, several.Navigation),
             3 when SeveralOf(entity) is { IdProperty: { } ids } && random.Next(4) == 0 => Expression.Property(from, random.Pick([ids, .. SeveralShownOf(entity)])),
+            3 when random.Next(4) == 0 && SeveralHeldBy(entity).FirstOrDefault() is { } held => Expression.Property(from, held),
             _ => PartOf(Value(from, random.Pick(ValuesOf(entity)))),
         };
     }

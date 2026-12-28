@@ -1,3 +1,5 @@
+using Microsoft.Extensions.Logging;
+
 namespace SharePoint.Lists.Tests.RandomQueries;
 
 /// <summary>
@@ -11,6 +13,9 @@ namespace SharePoint.Lists.Tests.RandomQueries;
 public sealed class RandomQueryTests
 {
     private const int Queries = 500;
+
+    /// <summary>SharePoint's ids of time zones: of Copenhagen, one that is not put forward, one half an hour off, and UTC.</summary>
+    private static readonly int[] TimeZones = [3, 17, 88, 93];
 
     [Fact]
     public Task A_query_returns_what_it_does_in_memory() => RandomTrial.ForManyAsync(Queries, seed => OnItemsOfItsOwn(seed), trial => trial.QueryAsync());
@@ -31,6 +36,48 @@ public sealed class RandomQueryTests
         RandomTrial.ForManyAsync(Queries, seed => OnItemsOfItsOwn(seed, someAreEmpty: true), trial => trial.AnyAsync());
 
     /// <summary>
+    /// The library finds the related items first, and asks for the items that lead to 500 of them at a time. Only with more of them does a query pass that.
+    /// </summary>
+    [Fact]
+    public Task A_filter_finds_what_it_does_in_memory_also_with_over_500_related_items()
+    {
+        // It takes a while to make so many items, so some trials share them.
+        var (made, sharePoint, items) = (-1, new SimulatedSharePoint(), (RandomItems?)null);
+        return RandomTrial.ForManyAsync(
+            Queries,
+            seed =>
+            {
+                if (seed / 25 != made)
+                {
+                    made = seed / 25;
+                    var random = new Random(made + 2_000_000);
+                    sharePoint = new SimulatedSharePoint { PageSize = random.Next(2) == 0 ? null : 100 };
+                    using var context = ContextOf(sharePoint, hub: "hub");
+                    items = new RandomItems(
+                        context.Model,
+                        random,
+                        versionOf: (_, _, _) => 1,
+                        someAreGone: true,
+                        manyLeadNowhere: true,
+                        countOf: entity => entity.Name is nameof(Colleague) ? 60 : 640);
+                    sharePoint.Hold(items, context.Model, context.SiteFor);
+                }
+
+                return new RandomTrial(seed, ContextOf(sharePoint, hub: "hub"), items!);
+            },
+            trial => trial.FindOnOneLookupAsync());
+    }
+
+    private static AgencyContext ContextOf(SimulatedSharePoint sharePoint, string hub, ILoggerFactory? log = null)
+    {
+        var options = new ListContextOptions()
+            .BindSiteRole("Agency", new Uri("https://contoso.sharepoint.com/sites/agency"))
+            .BindSiteRole("Hub", new Uri($"https://contoso.sharepoint.com/sites/{hub}"))
+            .UseGateway(sharePoint);
+        return new AgencyContext(log is null ? options : options.UseLoggerFactory(log));
+    }
+
+    /// <summary>
     /// A trial on items that no other has, some of which are gone or none, on two Sites or on one, which come in pages of a few or all at once, and which
     /// SharePoint looks through a few or all at a time.
     /// </summary>
@@ -42,13 +89,10 @@ public sealed class RandomQueryTests
         {
             PageSize = random.Next(2) == 0 ? null : random.Next(1, 6),
             LooksThrough = random.Next(2) == 0 ? null : random.Next(1, 8),
+            TimeZone = random.Pick(TimeZones),
         };
         var log = new LoggedRequests(sharePoint);
-        var context = new AgencyContext(new ListContextOptions()
-            .BindSiteRole("Agency", new Uri("https://contoso.sharepoint.com/sites/agency"))
-            .BindSiteRole("Hub", new Uri($"https://contoso.sharepoint.com/sites/{(random.Next(4) == 0 ? "agency" : "hub")}"))
-            .UseGateway(sharePoint)
-            .UseLoggerFactory(log));
+        var context = ContextOf(sharePoint, hub: random.Next(4) == 0 ? "agency" : "hub", log);
         var items = new RandomItems(
             context.Model,
             random,

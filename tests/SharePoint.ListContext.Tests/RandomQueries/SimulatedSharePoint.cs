@@ -29,7 +29,7 @@ internal sealed class SimulatedSharePoint : ISharePointGateway
 
     /// <summary>Makes a List for each Entity of a model, on the Site of its Site Role, that holds its random items.</summary>
     public void Hold(RandomItems items, ListModel model, Func<string, Uri> siteFor) =>
-        Hold(model, siteFor, entity => items.Of(entity).Select(instance => ItemOf(entity, instance, items)));
+        Hold(model, siteFor, entity => items.Of(entity).Select(instance => ItemOf(entity, instance, items, new SiteTimeZone(siteFor(entity.SiteRole), TimeZone))));
 
     /// <summary>
     /// Makes a List for each Entity of a model, on the Site of its Site Role, that holds these items. A column that an item has no value for is empty on it.
@@ -41,7 +41,7 @@ internal sealed class SimulatedSharePoint : ISharePointGateway
         {
             foreach (var column in RandomItems.OwnColumnsOf(entity))
             {
-                list.AddColumn(column.ColumnName, RandomItems.TypeOf(column), dateOnly: PropertyTypes.IsDay(column.Property.PropertyType));
+                list.AddColumn(column.ColumnName, RandomItems.TypeOf(column), dateOnly: PropertyTypes.IsDay(column.Property.PropertyType), PropertyTypes.IsIdList(column.Property.PropertyType));
             }
 
             foreach (var lookup in entity.Lookups)
@@ -96,11 +96,11 @@ internal sealed class SimulatedSharePoint : ISharePointGateway
     public Task<IReadOnlyList<WriteResponse>> SendWriteBatchAsync(Uri site, IReadOnlyList<WriteRequest> requests, CancellationToken cancellationToken) =>
         throw OnlyReads();
 
-    private static SimulatedItem ItemOf(EntityModel entity, object instance, RandomItems items)
+    private static SimulatedItem ItemOf(EntityModel entity, object instance, RandomItems items, SiteTimeZone zone)
     {
         var values = RandomItems.OwnColumnsOf(entity).ToDictionary(
             column => column.ColumnName,
-            column => items.IsEmpty(instance, column.Property.Name) ? null : Stored(column.Property.GetValue(instance), RandomItems.TypeOf(column)));
+            column => items.IsEmpty(instance, column.Property.Name) ? null : Stored(column.Property.GetValue(instance), RandomItems.TypeOf(column), zone));
         foreach (var lookup in entity.Lookups)
         {
             values.Add(lookup.LookupColumn, lookup is SingleLookupRelationship single ? items.IdIn(instance, single) : items.IdsIn(instance, lookup).ToArray());
@@ -110,12 +110,15 @@ internal sealed class SimulatedSharePoint : ISharePointGateway
     }
 
     /// <summary>A property's value as a column of a type holds it.</summary>
-    private static object? Stored(object? value, FieldType type) =>
+    private static object? Stored(object? value, FieldType type, SiteTimeZone zone) =>
         (type, value) switch
         {
             (_, null) => null,
             (FieldType.Number or FieldType.Currency, _) => Convert.ToDouble(value, CultureInfo.InvariantCulture),
             (FieldType.Choice, _) => value.ToString(),
+            (FieldType.MultiChoice, IEnumerable<string> choices) => choices.ToArray(),
+            (FieldType.User, IEnumerable<int> people) => people.ToArray(),
+            (FieldType.DateTime, DateOnly day) => zone.StartOf(day),
             _ => value,
         };
 
@@ -141,8 +144,14 @@ internal sealed class SimulatedList(Uri site, ListIdentity identity)
 
     public List<SimulatedItem> Items { get; } = [];
 
-    public void AddColumn(string name, FieldType type, bool dateOnly) =>
-        _columns.Add(new ColumnSchema(name, type) { ResultType = type is FieldType.Calculated ? FieldType.Text : null, IsDateOnly = dateOnly });
+    /// <summary>Its items by their ids, once all are there.</summary>
+    private Dictionary<int, SimulatedItem>? _byId;
+
+    /// <summary>The item with an id; <c>null</c> for one that is gone.</summary>
+    public SimulatedItem? Find(int id) => (_byId ??= Items.ToDictionary(item => item.Id)).GetValueOrDefault(id);
+
+    public void AddColumn(string name, FieldType type, bool dateOnly, bool holdsSeveral) =>
+        _columns.Add(new ColumnSchema(name, type, holdsSeveral) { ResultType = type is FieldType.Calculated ? FieldType.Text : null, IsDateOnly = dateOnly });
 
     public void AddLookup(LookupRelationship lookup, SimulatedList target)
     {
@@ -166,6 +175,6 @@ internal sealed class SimulatedList(Uri site, ListIdentity identity)
 
 /// <summary>
 /// An item, with the value of each column by its name: a number as a <c>double</c>, a lookup or a person by id, several of them as an
-/// <c>int[]</c>, and an empty one as <c>null</c>.
+/// <c>int[]</c>, several choices as a <c>string[]</c>, and an empty one as <c>null</c>.
 /// </summary>
 internal sealed record SimulatedItem(int Id, int Version, IReadOnlyDictionary<string, object?> Values);
