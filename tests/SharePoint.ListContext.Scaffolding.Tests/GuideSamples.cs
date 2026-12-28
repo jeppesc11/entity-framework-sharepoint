@@ -8,6 +8,9 @@ internal sealed class GuideSamples
     /// <summary>The end of the statement in a program after which it has a List Context.</summary>
     public const string CreatesContext = "await using var context = factory.Create();";
 
+    /// <summary>The query that the README begins with, up to what runs it. The guide to alternatives has it too, and what to do for it without the library.</summary>
+    public static string FirstQueryOfTheReadme { get; } = Guides.Samples(Guides.Readme, "csharp").First().Split(".ToListAsync();")[0].TrimEnd();
+
     private const string Context = "global::Contoso.Sales.SalesContext context";
 
     private GuideSamples(GeneratedAssembly assembly, IReadOnlyList<string> statements)
