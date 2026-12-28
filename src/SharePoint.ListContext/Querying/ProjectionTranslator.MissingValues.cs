@@ -130,7 +130,7 @@ internal static partial class ProjectionTranslator
         /// </summary>
         protected override Expression VisitMethodCall(MethodCallExpression node)
         {
-            var isOperator = node.Method.DeclaringType == typeof(Enumerable) || node.Method.DeclaringType == typeof(MemoryExtensions);
+            var isOperator = SelectorPaths.IsOperator(node.Method) || node.Method.DeclaringType == typeof(MemoryExtensions);
             var needsAll = isOperator || (node.Object is not null && IsOfDotNet(node.Method));
             var arguments = node.Arguments
                 .Select((argument, i) => argument switch
@@ -236,7 +236,7 @@ internal static partial class ProjectionTranslator
                     call.Object is { } on
                         ? IsOfQuery(on)
                         : SelectorPaths.SourcesOf(call).Any(IsOfQuery)
-                            || (SelectorPaths.Projects(call) && call.Arguments.OfType<LambdaExpression>().Any(lambda => IsOfQuery(lambda.Body))),
+                            || (SelectorPaths.Projects(call) && SelectorPaths.LambdasOf(call).Any(lambda => IsOfQuery(lambda.Body))),
                 _ => false,
             };
 
