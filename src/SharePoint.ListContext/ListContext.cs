@@ -182,7 +182,7 @@ public abstract class ListContext : IDisposable, IAsyncDisposable
     /// Update told to overwrite, are not version-checked. SharePoint has no transactions, so one change failing does not stop or undo the others, on its Site
     /// or another: the changes that succeeded leave the queue, the others stay, so fixing the cause and saving again sends
     /// only them. Under <c>SharePoint.Lists.Save</c>, and without any column value, each save logs a line at Information level that counts the outcomes, or says that nothing was
-    /// registered. The changes that got no answer are logged at Error level, those refused or not sent at Warning level, and what is sent and every change's outcome at Debug level. A save sends the changes registered when it starts; one
+    /// registered. One that the library refuses logs nothing. The changes that got no answer are logged at Error level, those refused or not sent at Warning level, and what is sent and every change's outcome at Debug level. A save sends the changes registered when it starts; one
     /// registered while it runs is sent by the next save, and a second save while one runs is refused.
     /// </para>
     /// <para>
@@ -228,9 +228,9 @@ public abstract class ListContext : IDisposable, IAsyncDisposable
     /// Column values are written as SharePoint takes them, each column type verified on a tenant: Text, Note, Number,
     /// Currency and Integer (in invariant culture, whatever the Site's locale), Boolean, DateTime (a <c>Utc</c> value as is,
     /// a <c>Local</c> one converted to UTC, one of <c>Unspecified</c> kind refused before anything is sent; SharePoint keeps
-    /// whole seconds, and no offset, so a <c>DateTimeOffset</c> is saved as its instant), a date-only DateTime from a <c>DateOnly</c> (as midnight in the Site's time zone), Choice (an enum by its member's name, or text), MultiChoice (a list of text), Hyperlink (an
-    /// <c>IFieldUrlValue</c>: its URL and description), single-value managed metadata (an <c>IFieldTaxonomyValue</c>, by
-    /// its term id), Lookup and multi-value Lookup by the id properties of their Relationships, Person and multi-person
+    /// whole seconds, and no offset, so a <c>DateTimeOffset</c> is saved as its instant), a date-only DateTime from a <c>DateOnly</c> (as midnight in the Site's time zone), Choice (an enum by its member's name, or text), MultiChoice (a list of text), Hyperlink (a
+    /// <see cref="HyperlinkValue"/>, or PnP.Core's <c>IFieldUrlValue</c>: its URL and description), managed metadata with one term (a <see cref="TermValue"/>, or an
+    /// <c>IFieldTaxonomyValue</c>, by its term id), Lookup and multi-value Lookup by the id properties of their Relationships, Person and multi-person
     /// by user id or a person value (<c>IFieldUserValue</c>), and the item's content type (<c>ContentTypeId</c>) by its id on the List or the Site, one the List does not
     /// have being refused, since SharePoint would give the item the default one. A lookup or Person column <c>X</c> is refused
     /// if the List also has a column <c>XId</c>, which SharePoint would write instead. A written column of any other type, a multi-value managed metadata column among them, fails the save
