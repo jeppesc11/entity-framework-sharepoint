@@ -59,7 +59,7 @@ internal static partial class ListSelection
 
     /// <summary>
     /// A List's URL for a <c>--list</c> that is printed to be pasted. Everything is percent-encoded that a shell may read as its own, also between quotes, and the
-    /// <c>=</c>, after which the option has a name. <see cref="Named"/> finds the List all the same.
+    /// <c>=</c>, after which the option has a name; and so is the <c>%</c>, since <see cref="Named"/> decodes the URL before it looks for the List.
     /// </summary>
     public static string UrlToPaste(string url) => NotPlain().Replace(url, text => Uri.EscapeDataString(text.Value));
 
@@ -73,8 +73,9 @@ internal static partial class ListSelection
         var named = new List<(SiteList List, string? EntityName)>();
         foreach (var (url, entityName) in site.Lists)
         {
-            // A URL copied from the browser is percent-encoded.
-            var found = existing.FirstOrDefault(l => IsAt(l, url)) ?? existing.FirstOrDefault(l => IsAt(l, Uri.UnescapeDataString(url)));
+            // A URL copied from the browser is percent-encoded, and so is one that UrlToPaste wrote. That is tried first: where one List is called what the encoded address of another
+            // is, that is the other's, as it is for the library.
+            var found = existing.FirstOrDefault(l => IsAt(l, Uri.UnescapeDataString(url))) ?? existing.FirstOrDefault(l => IsAt(l, url));
             if (found is null)
             {
                 problems.Add($"List {url} on Site {site.Url} was not found, or you have no access to it.");

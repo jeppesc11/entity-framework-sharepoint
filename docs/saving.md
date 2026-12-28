@@ -154,11 +154,13 @@ do. That goes for:
 - an id of 0 or less for a customer or a person: a new customer's `Id` is 0 until [it is saved](#related-items), and an `int` of your own is 0 until you set it
 - a content type that the List does not have
 - a folder or a document set that you delete for good, unless you [say that you mean it](#a-folder-or-a-document-set)
+- an object that belongs to another List: with `class SpecialOrder : Order` and a List for each, C# takes a special order in `context.Orders.Update` too, where its id is that of
+  another item. Register it in the `ListSet` of its own class
 - two changes to one item that are not [one change](#many-at-once): an update and a remove, for example, changes of two objects with the same `Id`, or two updates of which only
   one has `overwrite: true`
 - an `Update(order)` without columns, if a `Select` read only some of the order's
 
-`PropertyName` is `null` for the last two and for the folder, where no property is wrong. If the version is not known, it is the [property that you have for it](#an-edit-form), or
+`PropertyName` is `null` for the last three and for the folder, where no property is wrong. If the version is not known, it is the [property that you have for it](#an-edit-form), or
 `null` if you have none.
 
 **No message of the library quotes what an item holds**, since your application may log it: a key can be somebody's e-mail address. It names the property, the column and the id of the

@@ -7,8 +7,11 @@ namespace SharePoint.Lists.Gateway;
 internal sealed class SharePointAnswerMissingException(Exception? readingError = null)
     : Exception("The response has the status of a success, but not what was asked for.", readingError)
 {
+    /// <summary>What has happened, and what may be to blame.</summary>
+    public const string Cause =
+        "the response has the status of a success, but not what was asked for. A proxy or a gateway between the application and SharePoint may have emptied or replaced it.";
+
     /// <summary>What an error says after it has named the answer that is missing.</summary>
     public const string Explanation =
-        "the response has the status of a success, but not what was asked for. A proxy or a gateway between the application and SharePoint may have emptied or replaced it. " +
-        "Nothing is known of what SharePoint has, so this is not taken for a List that is empty or does not exist. Try again.";
+        Cause + " Nothing is known of what SharePoint has, so this is not taken for a List that is empty or does not exist. Try again.";
 }

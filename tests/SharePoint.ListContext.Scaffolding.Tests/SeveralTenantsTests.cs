@@ -107,6 +107,14 @@ public sealed class SeveralTenantsTests
         var error = await Record.ExceptionAsync(() => fabrikam.Notes.ToListAsync());
 
         Assert.Equal(leastLeft is null ? typeof(ThrottledException) : null, error?.GetType());
+        if (error is not null)
+        {
+            Assert.DoesNotContain("SharePoint throttles", error.Message);
+            Assert.StartsWith($"A request to {Fabrikam} was given up before it was sent", error.Message);
+            Assert.Contains("for all hosts together, so another tenant may have said it", error.Message);
+            Assert.Contains("RateLimiterMinimumCapacityLeft", error.Message);
+        }
+
         Assert.Equal(leastLeft is null ? [Contoso] : [Contoso, Fabrikam], sharePoint.SentAs.Select(sent => sent.Host).Distinct());
     }
 

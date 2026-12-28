@@ -18,11 +18,11 @@ internal static partial class VersionsSent
     /// be read as such a batch does not have them.
     /// </summary>
     /// <param name="batch">The body of the batch.</param>
-    /// <param name="given">The <c>If-Match</c> header that PnP.Core was given for each request, in their order; <c>null</c> for one without.</param>
-    public static bool AreIn(string batch, IReadOnlyList<string?> given)
+    /// <param name="given">The requests as PnP.Core was given them, in their order.</param>
+    public static bool AreIn(string batch, IReadOnlyList<RestRequest> given)
     {
-        var sent = RequestHead().Matches(batch);
-        return sent.Count == given.Count && given.Zip(sent).All(pair => !IsVersion(pair.First) || IsTheOnlyOneIn(pair.Second.Groups["headers"].Value, pair.First!));
+        var sent = RequestsInBatch.In(batch);
+        return sent.Count == given.Count && given.Zip(sent).All(pair => !IsVersion(pair.First.IfMatch) || IsTheOnlyOneIn(pair.Second.Groups["headers"].Value, pair.First.IfMatch!));
     }
 
     /// <summary>Why a batch is held back.</summary>
@@ -42,13 +42,6 @@ internal static partial class VersionsSent
         var sent = IfMatch().Matches(headers);
         return sent.Count == 1 && sent[0].Groups["value"].Value.Trim() == version;
     }
-
-    /// <summary>
-    /// The first line of a request in a batch, with the headers after it, up to the empty line before its body. No body has a line like the first, since a line break in a value is escaped
-    /// in JSON.
-    /// </summary>
-    [GeneratedRegex(@"^[A-Za-z]+ \S+ HTTP/[0-9.]+\r?\n(?<headers>(?:[^\r\n]+\r?\n)*)", RegexOptions.Multiline | RegexOptions.CultureInvariant)]
-    private static partial Regex RequestHead();
 
     /// <summary>The header in any spelling: SharePoint reads them all.</summary>
     [GeneratedRegex(@"^If-Match[ \t]*:(?<value>[^\r\n]*)", RegexOptions.Multiline | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]

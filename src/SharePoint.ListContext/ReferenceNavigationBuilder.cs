@@ -52,7 +52,8 @@ public sealed class ReferenceNavigationBuilder<TEntity, TRelated>
     /// not). The referenced key must be unique on the Referenced List: a key held by two items fails the query. Text is
     /// compared as SharePoint does it: keys that differ only in case, in spaces at the end, by <c>æ</c> and <c>ae</c>, or by
     /// <c>ß</c> and <c>ss</c> are one. Should SharePoint find an item by a key that differs from its own in any other way,
-    /// the query fails too.
+    /// the query fails too, unless it reads that item's own key next to the other one: the navigation of the other one may then
+    /// be <c>null</c> without an error. So it is safest to write a key alike in both Lists.
     /// </summary>
     /// <typeparam name="TReferencingKey">The type of the referencing key.</typeparam>
     /// <typeparam name="TReferencedKey">The type of the referenced key.</typeparam>

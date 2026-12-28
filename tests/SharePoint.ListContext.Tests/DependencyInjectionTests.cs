@@ -216,6 +216,27 @@ public sealed class DependencyInjectionTests
         Assert.Contains("AddPnPCore", error.Message);
     }
 
+    /// <summary>As with anything else that keeps a save from reaching a Site, so that one catch is enough.</summary>
+    [Fact]
+    public async Task Without_PnP_Core_registered_a_save_sends_nothing_and_its_exception_has_the_one_suggesting_AddPnPCore()
+    {
+        var collection = new ServiceCollection();
+        collection.AddListContext<ProjectsContext>(options => options.BindSiteRole("CustomerSite", new Uri(Projects.CustomerSiteUrl)));
+        await using var services = collection.BuildServiceProvider();
+        await using var context = services.GetRequiredService<IListContextFactory<ProjectsContext>>().Create();
+        var request = new ProjectRequest { Title = "New roof" };
+        context.ProjectRequests.Add(request);
+
+        var error = await Assert.ThrowsAsync<SaveChangesException>(() => context.SaveChangesAsync());
+
+        var change = Assert.Single(error.Changes);
+        Assert.Same(request, change.Entity);
+        Assert.Equal(ChangeOutcome.NotSent, change.Outcome);
+        var cause = Assert.IsType<InvalidOperationException>(error.InnerException);
+        Assert.Contains("no IPnPContextFactory is registered", cause.Message);
+        Assert.Contains("AddPnPCore", cause.Message);
+    }
+
     private static ServiceProvider Services(FakeSharePointGateway gateway, params (string Key, string Value)[] settings)
     {
         var collection = new ServiceCollection();

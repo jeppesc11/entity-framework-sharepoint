@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Linq.Expressions;
 using System.Runtime.CompilerServices;
+using System.Text.Json;
 using PnP.Core;
 using PnP.Core.Model.SharePoint;
 using PnP.Core.QueryModel;
@@ -63,7 +64,18 @@ internal sealed class PnPCoreSharePointGateway(Func<IPnPContextFactory> contextF
 
         return connection;
 
-        async Task<PnPCoreSite> OpenAsync() => new(await PnPContextTemplates.CreateAsync(factory, provider, site, metadataScope).ConfigureAwait(false), metadataScope.Clock);
+        async Task<PnPCoreSite> OpenAsync()
+        {
+            try
+            {
+                return new PnPCoreSite(await PnPContextTemplates.CreateAsync(factory, provider, site, metadataScope).ConfigureAwait(false), metadataScope.Clock);
+            }
+            catch (Exception error) when (error is JsonException or ClientException { Error.Type: ErrorType.PropertyNotLoaded })
+            {
+                // PnP.Core passes over an answer without anything in it, and then finds that it lacks the Site's address or id.
+                throw new InvalidOperationException($"Opening Site {site} failed: SharePoint's answer is missing: {SharePointAnswerMissingException.Cause} Try again.", error);
+            }
+        }
     }
 
     /// <summary>

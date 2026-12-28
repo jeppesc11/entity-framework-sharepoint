@@ -97,6 +97,47 @@ public sealed class EntitiesMadeBySelectTests
         Assert.Equal(("Desks", null), (orders.Rows.Single().Values["Title"], orders.Rows.Single().Values["Stage"]));
     }
 
+    /// <summary>The Add wrote every column, so there is none left that the copy does not know, also if it was added in part before.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_copy_that_was_added_whole_is_known_whole_and_can_be_updated_so(bool isAddedInPartBefore)
+    {
+        var (gateway, orders) = Fake();
+        await using var context = Context(gateway);
+        var copy = await context.Orders.Select(o => new Order { Title = o.Title }).SingleAsync();
+        if (isAddedInPartBefore)
+        {
+            context.Orders.Add(copy, o => o.Title);
+            await context.SaveChangesAsync();
+            copy.Id = 0;
+        }
+
+        context.Orders.Add(copy);
+        await context.SaveChangesAsync();
+        copy.Stage = "Planned";
+        context.Orders.Update(copy);
+        await context.SaveChangesAsync();
+
+        Assert.Equal(("Desks", "Planned"), (orders.Rows.Last().Values["Title"], orders.Rows.Last().Values["Stage"]));
+    }
+
+    /// <summary>The class it is derived from has fewer columns, so an Add as that leaves the others with their defaults.</summary>
+    [Fact]
+    public async Task A_copy_that_was_added_as_an_Entity_with_fewer_columns_is_still_known_only_in_part()
+    {
+        var (gateway, _) = Fake();
+        await using var context = Context(gateway);
+        var copy = await context.OrdersWithRemarks.Select(o => new OrderWithRemarks { Title = o.Title }).SingleAsync();
+
+        context.Orders.Add(copy);
+        await context.SaveChangesAsync();
+        context.OrdersWithRemarks.Update(copy);
+
+        var error = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
+        Assert.Contains("knows it only partly", error.Message);
+    }
+
     private static async Task IsSavedByNamedColumnsOnlyAsync(SalesContext context, FakeSharePointGateway gateway, FakeSharePointGateway.FakeList orders, Order order)
     {
         Assert.Equal((1, 4, "Desks"), (order.Id, order.Version, order.Title));
@@ -121,7 +162,7 @@ public sealed class EntitiesMadeBySelectTests
     private static (FakeSharePointGateway Gateway, FakeSharePointGateway.FakeList Orders) Fake()
     {
         var gateway = new FakeSharePointGateway();
-        var orders = gateway.AddList(Projects.CustomerSiteUrl, "Lists/Orders").Column("Title", FieldType.Text).Column("Stage", FieldType.Text)
+        var orders = gateway.AddList(Projects.CustomerSiteUrl, "Lists/Orders").Column("Title", FieldType.Text).Column("Stage", FieldType.Text).Column("Remarks", FieldType.Text)
             .Row(1, ("Title", "Desks"), ("Stage", "Open"), ("owshiddenversion", 4));
         gateway.AddList(Projects.CustomerSiteUrl, "Lists/Shipments").Column("Orders", FieldType.Lookup, allowsMultipleValues: true)
             .Row(1, ("Orders", Catalog.Lookups(1)));
@@ -164,6 +205,12 @@ public sealed class EntitiesMadeBySelectTests
         public IEnumerator GetEnumerator() => _lines.GetEnumerator();
     }
 
+    /// <summary>An order with one more of the columns of the same List.</summary>
+    public sealed class OrderWithRemarks : Order
+    {
+        public string? Remarks { get; set; }
+    }
+
     public sealed class Shipment
     {
         public int Id { get; set; }
@@ -174,11 +221,13 @@ public sealed class EntitiesMadeBySelectTests
     private sealed class SalesContext(ListContextOptions options) : ListContext(options)
     {
         public ListSet<Order> Orders { get; set; } = null!;
+        public ListSet<OrderWithRemarks> OrdersWithRemarks { get; set; } = null!;
         public ListSet<Shipment> Shipments { get; set; } = null!;
 
         protected override void OnModelCreating(ListModelBuilder model)
         {
             model.Entity<Order>().ToList("Lists/Orders").InSiteRole("Sales").HasVersion(o => o.Version);
+            model.Entity<OrderWithRemarks>().ToList("Lists/Orders").InSiteRole("Sales").HasVersion(o => o.Version);
             model.Entity<Shipment>().ToList("Lists/Shipments").InSiteRole("Sales").HasMany(s => s.Orders).ViaLookup("Orders");
         }
     }

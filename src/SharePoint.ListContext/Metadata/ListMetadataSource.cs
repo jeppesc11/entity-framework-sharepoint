@@ -83,6 +83,10 @@ internal sealed class ListMetadataSource(
         return schema;
     }
 
+    /// <summary>The id of an Entity's List on its Site; <c>null</c> if the Site does not have the List.</summary>
+    public async Task<Guid?> FindIdAsync(EntityModel entity, CancellationToken cancellationToken) =>
+        (await ResolveAsync(entity, siteFor(entity.SiteRole), cancellationToken).ConfigureAwait(false))?.Id;
+
     /// <summary>The id that an Entity's List is known by, without a request; <c>null</c> if it has to be looked up first.</summary>
     public Guid? KnownIdOf(EntityModel entity) => _cache.KnownIdOf(siteFor(entity.SiteRole), entity.List, lifetime, clock.GetUtcNow());
 
