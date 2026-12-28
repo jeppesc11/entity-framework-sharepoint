@@ -21,6 +21,8 @@ public sealed class ReusedConnectionTests
 
     internal static readonly Guid NotesId = new("11111111-1111-1111-1111-111111111111");
 
+    private static readonly Guid CommentsId = new("44444444-4444-4444-4444-444444444444");
+
     [Fact]
     public async Task The_next_List_Context_on_a_Site_sends_nothing_but_its_queries()
     {
@@ -97,6 +99,38 @@ public sealed class ReusedConnectionTests
         await ReadAsync(sharePoint);
 
         Assert.Equal([LoadsAList, LoadsAList, Asks], sharePoint.Sent);
+    }
+
+    /// <summary>The request for the List that failed would otherwise be sent again along with that for another, which then fails too.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task While_SharePoint_cannot_give_one_List_another_is_read_and_nothing_asks_for_the_first(bool bySameListContext)
+    {
+        await using var sharePoint = Serving(HttpSharePoint.ForListContexts());
+        await using var other = sharePoint.CreateListContext();
+        await other.Notes.ToListAsync();
+        sharePoint.Refuses = _ => sharePoint.QueryStrings.Last().Contains($"{CommentsId}", StringComparison.Ordinal) ? (HttpStatusCode.InternalServerError, null) : null;
+        sharePoint.Answer = request => request.Url.Contains($"{CommentsId}", StringComparison.Ordinal) ? (HttpStatusCode.InternalServerError, "") : (HttpStatusCode.NoContent, "");
+        await using var failed = sharePoint.CreateListContext();
+        await Assert.ThrowsAsync<SharePointRestServiceException>(() => failed.Comments.ToListAsync());
+        sharePoint.Sent.Clear();
+        sharePoint.QueryStrings.Clear();
+        sharePoint.Batched.Clear();
+
+        if (bySameListContext)
+        {
+            Assert.Equal("A", Assert.Single(await failed.Notes.ToListAsync()).Title);
+        }
+        else
+        {
+            await failed.DisposeAsync();
+            await ReadAsync(sharePoint);
+        }
+
+        Assert.Equal([LoadsAList, Asks], sharePoint.Sent);
+        Assert.DoesNotContain(sharePoint.QueryStrings, query => query.Contains($"{CommentsId}", StringComparison.Ordinal));
+        Assert.Empty(sharePoint.Batched);
     }
 
     /// <summary>PnP.Core's contexts are not thread-safe, so two that use the same one would get each other's answers.</summary>
@@ -275,11 +309,14 @@ public sealed class ReusedConnectionTests
     internal static void GiveNotes(HttpSharePoint sharePoint, params ColumnSchema[] columns)
     {
         var notes = HttpSharePoint.ListOf(NotesId, columns);
-        var comments = HttpSharePoint.ListOf(Guid.NewGuid(), new("Title", FieldType.Text), new("CommentNote", FieldType.Lookup));
+        var comments = HttpSharePoint.ListOf(CommentsId, new("Title", FieldType.Text), new("CommentNote", FieldType.Lookup));
         sharePoint.Answer = request => request.Method == "POST"
             ? (HttpStatusCode.Created, """{"odata.etag":"\"1\"","Id":2}""")
             : (HttpStatusCode.OK, request.Url.Contains("NoteComments", StringComparison.Ordinal) ? comments : notes);
-        sharePoint.AnswerAlone = path => path.EndsWith(LoadsAList, StringComparison.Ordinal) ? (HttpStatusCode.OK, $$"""{"value":[{{notes}}]}""") : null;
+        sharePoint.AnswerAlone = path =>
+            path.EndsWith(LoadsAList, StringComparison.Ordinal) ? (HttpStatusCode.OK, $$"""{"value":[{{notes}}]}""")
+            : path.EndsWith("/getlist('/sites/a/Lists/Notes')", StringComparison.Ordinal) ? (HttpStatusCode.OK, notes)
+            : null;
     }
 
     private static async Task ReadAsync(HttpSharePoint sharePoint, TimeProvider? clock = null, Uri? site = null)
