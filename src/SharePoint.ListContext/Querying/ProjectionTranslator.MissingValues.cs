@@ -349,7 +349,7 @@ internal static partial class ProjectionTranslator
         /// <param name="node">The member, as the selector has it.</param>
         private Expression Read(Expression from, MemberExpression node)
         {
-            if (paths.To(node) is not [.., var relationship])
+            if (paths.NavigationOf(node) is not { } relationship)
             {
                 return Expression.MakeMemberAccess(from, node.Member);
             }
@@ -363,7 +363,7 @@ internal static partial class ProjectionTranslator
 
         /// <summary>The navigation that a member of an Entity is, if it is not filled; <c>null</c> for one that is, and for any other member.</summary>
         private Relationship? UnfilledOf(MemberExpression node) =>
-            paths.To(node) is [.., var navigation] path && usage.Own.Find(path.SkipLast(1)) is { } from && !from.IsFilled(navigation) ? navigation : null;
+            paths.NavigationOf(node) is { } navigation && paths.To(node) is { } path && usage.Own.Find(path.SkipLast(1)) is { } from && !from.IsFilled(navigation) ? navigation : null;
 
         /// <summary>Finds a navigation that is not filled.</summary>
         private sealed class UnfilledFinder(MissingValues values) : ExpressionVisitor
@@ -392,7 +392,7 @@ internal static partial class ProjectionTranslator
 
         /// <summary>What a collection navigation of an Entity that is not there holds; <c>null</c> for any other member.</summary>
         private UnaryExpression? NoItemsOf(MemberExpression node) =>
-            paths.To(node) is [.., MultiLookupRelationship several]
+            paths.NavigationOf(node) is MultiLookupRelationship several
                 ? Expression.Convert(Expression.New(typeof(List<>).MakeGenericType(several.Referenced.ClrType)), node.Type)
                 : null;
 

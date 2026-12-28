@@ -19,7 +19,8 @@ internal sealed class EarlierNames
         string contextName,
         IReadOnlyList<EarlierEntity> entities,
         ILookup<string, string> properties,
-        ILookup<string, TakenName> developers)
+        ILookup<string, TakenName> developers,
+        ILookup<string, TakenName> developersTypes)
     {
         var replaced = entities.Where(e => e.ContextName == contextName).ToList();
         Elsewhere = [.. entities.Except(replaced)];
@@ -29,6 +30,7 @@ internal sealed class EarlierNames
         _lists = lists;
         _properties = properties;
         Developers = developers;
+        DevelopersTypes = developersTypes;
     }
 
     /// <summary>
@@ -49,6 +51,9 @@ internal sealed class EarlierNames
     /// <summary>The members that the developer's own part of each class has, by the class's name. Nothing new can be called the same beside them.</summary>
     public ILookup<string, TakenName> Developers { get; }
 
+    /// <summary>The types that the developer has in the folder, by their namespace. No new class can be called the same in it.</summary>
+    public ILookup<string, TakenName> DevelopersTypes { get; }
+
     /// <summary>Reads them from the files that were generated earlier, and what is the developer's own from the others.</summary>
     /// <param name="files">The files.</param>
     /// <param name="contextName">The name of the List Context that is generated now.</param>
@@ -66,7 +71,9 @@ internal sealed class EarlierNames
             [.. generated.SelectMany(ListContextFile.Read).Select(e => e with { IsSiteRoleGone = !siteRoles.Contains(e.SiteRole) })],
             generated.SelectMany(EntityFile.PropertiesIn, (file, property) => (Class: EntityFile.ClassIn(file), property)).ToLookup(p => p.Class, p => p.property),
             byOrigin[false].SelectMany(file => DeveloperPart.MembersIn(file.Content), (file, own) => (own.Class, new TakenName(own.Member, $"a member of yours, in {file.Name}")))
-                .ToLookup(own => own.Class, own => own.Item2));
+                .ToLookup(own => own.Class, own => own.Item2),
+            byOrigin[false].SelectMany(file => DeveloperPart.TypesIn(file.Content), (file, own) => (own.Namespace, new TakenName(own.Type, $"a type of yours, in {file.Name}")))
+                .ToLookup(own => own.Namespace, own => own.Item2));
     }
 
     /// <summary>

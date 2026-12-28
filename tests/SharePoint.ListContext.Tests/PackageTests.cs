@@ -28,6 +28,7 @@ public sealed class PackageTests
                 "SharePoint.Lists.IListQueryable`1",
                 "SharePoint.Lists.InvalidChangeException",
                 "SharePoint.Lists.IOrderedListQueryable`1",
+                "SharePoint.Lists.IUnsupportedGroupJoin`1",
                 "SharePoint.Lists.ListContext",
                 "SharePoint.Lists.ListContextOptions",
                 "SharePoint.Lists.ListModelBuilder",

@@ -56,6 +56,10 @@ internal sealed class LibraryTypes
     public static bool IsAnswer(IMethodSymbol method) =>
         method.ContainingNamespace.ToDisplayString() is "Microsoft.AspNetCore.Http" or "Microsoft.AspNetCore.Mvc";
 
+    /// <summary>Whether a method writes to a log, .NET's own or one that .NET makes of the application's method.</summary>
+    public static bool IsLog(IMethodSymbol method) =>
+        method.ContainingNamespace.ToDisplayString() is "Microsoft.Extensions.Logging" || method.GetAttributes().Any(attribute => attribute.AttributeClass?.Name == "LoggerMessageAttribute");
+
     /// <summary>Whether a type is a class of the application's, or a list of those. The value of a column is of a class of .NET's, PnP.Core's or the library's own.</summary>
     private bool HasEntity(ITypeSymbol type) =>
         type switch

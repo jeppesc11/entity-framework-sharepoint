@@ -130,7 +130,7 @@ internal static class QueryTranslator
                 var source = Source(model, call);
                 if (source.Projection is not null)
                 {
-                    throw new NotSupportedException(
+                    throw LetBefore(call, source) ?? new NotSupportedException(
                         $"A second 'Select' on Entity '{source.Root.Name}' cannot be translated to a SharePoint query. " +
                         "Project everything the query returns in one Select.");
                 }
@@ -302,7 +302,7 @@ internal static class QueryTranslator
         var source = Translate(model, call.Arguments[0]);
         if (source.Projection is not null && call.Method.Name is not (nameof(Queryable.Take) or nameof(Queryable.Select)))
         {
-            throw AfterSelect(call.Method.Name, source);
+            throw LetBefore(call, source) ?? AfterSelect(call.Method.Name, source);
         }
 
         // Select neither filters nor orders, so it may follow Take.
@@ -323,6 +323,35 @@ internal static class QueryTranslator
     private static NotSupportedException AfterSelect(string @operator, LogicalQuery source) =>
         new($"The LINQ operator '{@operator}' after 'Select' on Entity '{source.Root.Name}' cannot be translated to a SharePoint query, " +
             $"because it would work on the projected values rather than on the List's items. Move '{@operator}' before 'Select'.");
+
+    /// <summary>
+    /// The refusal of a <c>let</c>. C# makes a <c>Select</c> of it, which takes the item on beside the value, so what comes after it is refused, and not what the developer has
+    /// written. <c>null</c> if the operator does not come after one.
+    /// </summary>
+    private static NotSupportedException? LetBefore(MethodCallExpression call, LogicalQuery source) =>
+        StripQuotes(call.Arguments[^1]) is LambdaExpression { Parameters: [var carried, ..] } && SelectorCode.CarriesVariables(carried)
+        && call.Arguments[0] is MethodCallExpression { Arguments: [_, var selector] }
+        && StripQuotes(selector) is LambdaExpression { Body: NewExpression { Members: [_, var let], Arguments: [_, var value] } }
+            ? new($"'let {let.Name} = {SelectorCode.Of(value)}' in a query on Entity '{source.Root.Name}' cannot be translated to a SharePoint query. " +
+                $"Write '{SelectorCode.Of(value)}' where '{let.Name}' is used.")
+            : null;
+
+    /// <summary>The refusal of a condition that a method such as <c>AnyAsync</c> is given on a query with a <c>Select</c>; <c>null</c> for a query without.</summary>
+    /// <param name="source">The query.</param>
+    /// <param name="method">The method.</param>
+    public static NotSupportedException? ConditionAfterSelect(Expression source, string method)
+    {
+        for (var call = source as MethodCallExpression; call is not null; call = call.Arguments[0] as MethodCallExpression)
+        {
+            if (call.Method.DeclaringType == typeof(Queryable) && call.Method.Name == nameof(Queryable.Select))
+            {
+                return new($"'{method}' with a condition after 'Select' on Entity '{EntityName(call)}' cannot be translated to a SharePoint query, " +
+                    "because it would work on the projected values rather than on the List's items. Give the condition to a 'Where' before 'Select'.");
+            }
+        }
+
+        return null;
+    }
 
     /// <summary>What to do instead of an ordering that SharePoint does not have.</summary>
     private const string InMemory = "Order the items in memory once the query has run, e.g. (await query.ToListAsync()).OrderBy(...).";

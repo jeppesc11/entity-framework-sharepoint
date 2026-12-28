@@ -148,6 +148,45 @@ public sealed class ThrowingCustomer
     }
 }
 
+/// <summary>An order whose customer may not be read before it is included, and writes the id.</summary>
+public sealed class KeepingOrder
+{
+    private StockItem? _item;
+    private ThrowingCustomer? _customer;
+
+    public int Id { get; set; }
+    public int Version { get; set; }
+    public int? CustomerId { get; set; }
+    public int? ItemNumber { get; set; }
+
+    public ThrowingCustomer Customer
+    {
+        get => _customer ?? throw new InvalidOperationException("Include the customer.");
+        set => (_customer, CustomerId) = (value, value?.Id);
+    }
+
+    public StockItem Item
+    {
+        get => _item ?? throw new InvalidOperationException("Include the item.");
+        set => (_item, ItemNumber) = (value, value?.Number);
+    }
+}
+
+/// <summary>An order whose customer may not be read before it is included, and takes no <c>null</c>.</summary>
+public sealed class DemandingOrder
+{
+    private ThrowingCustomer? _customer;
+
+    public int Id { get; set; }
+    public int? CustomerId { get; set; }
+
+    public ThrowingCustomer Customer
+    {
+        get => _customer ?? throw new InvalidOperationException("Include the customer.");
+        set => _customer = value ?? throw new ArgumentNullException(nameof(value));
+    }
+}
+
 /// <summary>An order that makes itself a customer when it is asked for one that it does not have.</summary>
 public sealed class MakingOrder
 {
@@ -218,6 +257,8 @@ public sealed class ThrowingContext(ListContextOptions options) : ListContext(op
 {
     public ListSet<ThrowingOrder> Orders { get; set; } = null!;
     public ListSet<MakingOrder> Made { get; set; } = null!;
+    public ListSet<KeepingOrder> Keeping { get; set; } = null!;
+    public ListSet<DemandingOrder> Demanding { get; set; } = null!;
 
     protected override void OnModelCreating(ListModelBuilder model)
     {
@@ -225,6 +266,13 @@ public sealed class ThrowingContext(ListContextOptions options) : ListContext(op
         model.Entity<ThrowingCustomer>().ToList("Lists/Customers").InSiteRole("CustomerSite").HasOne(c => c.Parent).ViaLookup("CustomerParent");
         model.Entity<ThrowingOrder>().ToList("Lists/Orders").InSiteRole("CustomerSite").HasOne(o => o.Customer).ViaLookup("OrderCustomer");
         model.Entity<MakingOrder>().ToList("Lists/Orders").InSiteRole("CustomerSite").HasOne(o => o.Item).ViaKey(o => o.ItemNumber, i => i.Number);
+        model.Entity<KeepingOrder>()
+            .ToList("Lists/Orders")
+            .InSiteRole("CustomerSite")
+            .HasVersion(o => o.Version)
+            .HasOne(o => o.Customer).ViaLookup("OrderCustomer")
+            .HasOne(o => o.Item).ViaKey(o => o.ItemNumber, i => i.Number);
+        model.Entity<DemandingOrder>().ToList("Lists/Orders").InSiteRole("CustomerSite").HasOne(o => o.Customer).ViaLookup("OrderCustomer");
     }
 }
 

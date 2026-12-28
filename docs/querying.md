@@ -26,7 +26,7 @@ own may be lifted one day.
 | No query carries half an emoji, or a control character other than a tab or a line break | SharePoint | Refused | [Take it out](#filters) |
 | Across a relationship of your own, no filter finds the items without a related one | SharePoint | Refused | [Look for `null` in memory](#related-items) |
 | An application uses so many resource units a minute, and a day | SharePoint | Its requests wait | [Send less](production.md#what-requests-cost) |
-| One `Select`, with `Where` and `OrderBy` before it | Library | Refused | [Make everything in one](#what-a-query-can-do) |
+| One `Select`, with `Where` and `OrderBy` before it, and no `let` | Library | Refused | [Make everything in one](#what-a-query-can-do) |
 | Queries are asynchronous | Library | `ToList()` and `foreach` throw | [`ToListAsync`](#what-a-query-can-do) |
 | A filter asks of a hyperlink, a term or a `LookupItemValue?` only whether it is `null` | Library | Refused | [Compare in memory](#filters) |
 | More than one relationship away, as in `o.Customer!.Country!.Title`, a filter takes only text, through lookups with one value | Library | Refused | [Find the ids first](#related-items) |
@@ -46,6 +46,8 @@ own may be lifted one day.
   [`CancellationToken`](production.md#cancelling-a-query), `AsAsyncEnumerable` with `.WithCancellation(token)`.
 - A `Select` runs in memory once its columns are there, so it can call any method of yours. If you hand a method the whole order, its `Customer` is `null` unless you `Include`
   it, or the `Select` returns both the order and its customer. An empty column does not end the query: see [what it gives](#empty-values-in-a-select).
+- C# makes a `Select` of a `let`, so a query on a List takes none: write what it stands for where it is used. On the items of a lookup with several values, inside the one
+  `Select`, it works.
 - You can start several queries at the same time on one context, as with `Task.WhenAll`. To run those on one Site in parallel, give each a context of its own.
 - For what LINQ cannot say here, there is [CAML of your own](files.md#caml-of-your-own).
 
@@ -100,8 +102,8 @@ SharePoint goes by the name, or by what the lookup shows.
 ### Instead of the LINQ methods Join, GroupBy, Count and Skip
 
 The compiler refuses the common ones (CS0619), and says what to write instead: `Join`, `LeftJoin`, `RightJoin`, `GroupJoin`, `GroupBy`, `Count`, `Sum`, `Max`, `Min`, `Average`,
-`Skip`, `ElementAt`, `Last`, `All`, `Contains` and `Distinct`, and Entity Framework Core's own, such as `AsNoTracking`, `TagWith`, `ForEachAsync`, `ExecuteUpdate`,
-`ExecuteDelete` and `Include("Customer")`. After another, such as `SkipWhile`, `ToListAsync` does not compile: its type arguments cannot be inferred (CS0411), or it is not
+`Skip`, `ElementAt`, `Last`, `All`, `Contains`, `Distinct` and `SelectMany`, and Entity Framework Core's own, such as `AsNoTracking`, `TagWith`, `ForEachAsync`,
+`ExecuteUpdate`, `ExecuteDelete` and `Include("Customer")`. After another, such as `SkipWhile`, `ToListAsync` does not compile: its type arguments cannot be inferred (CS0411), or it is not
 found (CS1061). On .NET 10, the error may name `AsyncEnumerable.ToListAsync`.
 
 If you write one of the asynchronous ones yourself, such as a `CountAsync` that counts in memory, have it take an `IListQueryable<T>`: the compiler then uses yours. If it takes an
@@ -125,6 +127,9 @@ only need to know whether there is one, use `AnyAsync`. It fetches nothing that 
 order](#the-limits) would be refused.
 
 **Last**: order it the other way, and take the first: `context.Orders.OrderByDescending(o => o.Id).FirstOrDefaultAsync()`.
+
+**SelectMany**, which a second `from` is too: read the items with what they hold, as in `Select(s => new { s.Title, Orders = s.Orders!.Select(o => o.Title).ToList() })`, and
+spread that out in memory, after `ToListAsync`.
 
 **Skip**: go on from the last item you have. In the order of the id:
 
@@ -348,6 +353,8 @@ foreach (var customer in customers)
     Console.WriteLine($"{customer.Title}: {ordersOf[customer.Id].Count()}");
 }
 ```
+
+A query inside a `Select`, which Entity Framework has the database run for each customer, is refused.
 
 ## Lookups with several values
 

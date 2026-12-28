@@ -19,18 +19,34 @@ internal static class Functions
         return new[] { function }.Concat(lambdas.Concat(locals).SelectMany(In));
     }
 
-    /// <summary>The variables that a lambda or a local function uses and does not have itself, other than to go to a property of the item in it.</summary>
-    public static ISet<ISymbol> SharedIn(IOperation member) =>
-        new HashSet<ISymbol>(
-            member.Descendants()
-                .Where(operation => VariableOf(operation) is { } variable && IsUsedElsewhere(operation, variable))
-                .Select(operation => VariableOf(operation)!),
-            SymbolEqualityComparer.Default);
+    /// <summary>What a lambda or a local function uses of the variables that it does not have itself.</summary>
+    public static SharedVariables SharedIn(IOperation member)
+    {
+        var uses = member.Descendants()
+            .Where(operation => VariableOf(operation) is { } variable && IsElsewhere(operation, variable) && !IsCompared(operation))
+            .ToLookup(use => PropertyOf(use) is null);
+        return new SharedVariables(
+            new HashSet<ISymbol>(uses[true].Select(use => VariableOf(use)!), SymbolEqualityComparer.Default),
+            uses[false].Where(use => !IsCompared(use.Parent!)).Select(use => (VariableOf(use)!, PropertyOf(use)!.Name)).ToList());
+    }
 
-    private static bool IsUsedElsewhere(IOperation use, ISymbol variable) =>
-        FunctionOf(use) is { } function
-        && !SymbolEqualityComparer.Default.Equals(function, variable.ContainingSymbol)
-        && (use.Parent is not IPropertyReferenceOperation { Property: var property } || HoldingTypes.IsDotNet(property));
+    private static bool IsElsewhere(IOperation use, ISymbol variable) =>
+        FunctionOf(use) is { } function && !SymbolEqualityComparer.Default.Equals(function, variable.ContainingSymbol);
+
+    /// <summary>The property of the application's that a variable is used to go to, if it is.</summary>
+    private static IPropertySymbol? PropertyOf(IOperation use) =>
+        use.Parent is IPropertyReferenceOperation { Property: var property } && !HoldingTypes.IsDotNet(property) ? property : null;
+
+    /// <summary>Whether a value is only compared, as in the filter of a query.</summary>
+    private static bool IsCompared(IOperation value)
+    {
+        while (value.Parent is IConversionOperation conversion)
+        {
+            value = conversion;
+        }
+
+        return value.Parent is IBinaryOperation { OperatorKind: BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals };
+    }
 
     private static ISymbol? VariableOf(IOperation operation) =>
         operation switch

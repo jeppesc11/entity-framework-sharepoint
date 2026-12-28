@@ -28,7 +28,8 @@ internal static class QueryExecutor
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         var plan = await QueryPlanner.PlanAsync(query, context, isToRun: true, cancellationToken).ConfigureAwait(false);
-        var run = new QueryRun(plan, context.Metadata, context.Gateway, context.ItemVersions, new UnsendableKeys(context), sentBefore, cancellationToken);
+        var failed = new FailedFormulas(context);
+        var run = new QueryRun(plan, context.Metadata, context.Gateway, context.ItemVersions, new UnsendableKeys(context), failed, sentBefore, cancellationToken);
         try
         {
             await foreach (var page in run.PagesAsync().ConfigureAwait(false))
@@ -43,6 +44,7 @@ internal static class QueryExecutor
         }
         finally
         {
+            failed.Warn();
             onEnded(run);
         }
     }
