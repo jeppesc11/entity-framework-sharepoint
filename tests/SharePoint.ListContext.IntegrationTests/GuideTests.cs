@@ -32,6 +32,7 @@ public sealed class GuideTests(CrossSites sites, ITestOutputHelper log) : IDispo
         ("open.GroupBy(", "", "Planned: 7\nIn progress: 4"),
         ("var lastId = 0;", "Print(page.Select(o => o.Id));", "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14"),
         ("var last = new {", "Print(next.Select(o => o.Title));", "Chairs for the canteen, Tables for the meeting room"),
+        ("var withAnyWord =", "Print(withAnyWord.Select(o => o.Id).Order()); Print([withEveryWord.Count]);", "1, 3, 11\n0"),
         ("IListQueryable<Order> rest", "Print(untouched.Select(o => o.Id).Order());", "1, 3, 5, 7, 8, 11, 12"),
         ("var orders = await context.Orders\n    .Include(o => o.Customer)\n    .Where(o => o.Customer!.City == \"Aarhus\")",
             "Print(orders.OrderBy(o => o.Id).Select(o => $\"{o.Id} {o.Customer!.Title}\"));",

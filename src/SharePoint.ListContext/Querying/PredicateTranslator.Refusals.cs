@@ -24,8 +24,8 @@ internal sealed partial class PredicateTranslator
     }
 
     /// <summary>The one of two expressions that reads the item; <c>null</c> if both do, or none.</summary>
-    private static Expression? ItemSideOf(Expression left, Expression right) =>
-        (ParameterFinder.IsIn(left), ParameterFinder.IsIn(right)) switch
+    private Expression? ItemSideOf(Expression left, Expression right) =>
+        (ReadsItem(left), ReadsItem(right)) switch
         {
             (true, false) => left,
             (false, true) => right,
@@ -197,7 +197,7 @@ internal sealed partial class PredicateTranslator
         };
 
         string Dot(Expression of, string member) =>
-            WithoutConversions(of) != _parameter && ParameterFinder.IsIn(of) && (!of.Type.IsValueType || member == nameof(Nullable<int>.Value)) ? "!." : ".";
+            WithoutConversions(of) != _parameter && ReadsItem(of) && (!of.Type.IsValueType || member == nameof(Nullable<int>.Value)) ? "!." : ".";
     }
 
     private static Expression WithoutConversions(Expression expression)
