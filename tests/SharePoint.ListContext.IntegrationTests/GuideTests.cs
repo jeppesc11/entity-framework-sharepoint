@@ -76,6 +76,7 @@ public sealed class GuideTests(CrossSites sites, ITestOutputHelper log) : IDispo
         ("var packed =", "Print(packed.Where(s => s.Title == \"Aarhus\").Select(s => string.Join('+', s.OrdersIds!))); Print(titles.Order());",
             "1+3+8\nAarhus: Chairs, Lamps, Cabinets, Copenhagen: Tables, Tables for the meeting room, Jutland: Shelves, Curtains, Chairs, Nothing packed yet: "),
         ("Uri[] countries =", "Print(open.Single(o => o.country == countries[1]).orders.OrderBy(o => o.DueDate).Select(o => o.Title));", "Chairs, Lamps, Benches"),
+        ("overview.AddRange(", "Print([overview.Count]);", "0"),
     ];
 
     private readonly string _folder = Path.Combine(Path.GetTempPath(), $"listcontext-it-{Guid.NewGuid():N}");

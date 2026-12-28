@@ -298,7 +298,7 @@ folder of the manifest.
 - To give a class another name, put it in the command: `--list Lists/Orders=Order`. To have all names given anew, delete the generated files first.
 - A generated file whose List is no longer scaffolded is reported, never deleted.
 - To learn at startup that a List no longer fits your classes, call `await context.ValidateModelAsync()`. It throws, and names every column that is gone or has another
-  type.
+  type. `GetModelDeviationsAsync` returns the same as a list, for [an overview of many Sites](sites.md#an-overview-of-many-sites).
 - The same Lists give the same files again, so a diff shows only what changed in SharePoint. They do whoever signs in: columns are named in the Site's own language,
   whatever yours is.
 
