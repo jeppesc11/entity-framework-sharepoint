@@ -37,6 +37,7 @@ internal static partial class ProjectionTranslator
 {
     public static LogicalQuery Translate(LogicalQuery source, LambdaExpression selector)
     {
+        selector = HeldLambdas.WrittenOut(selector);
         var paths = new SelectorPaths(source.Root, selector.Parameters[0]);
         var usage = new Usage(source.Root, paths);
         usage.Visit(selector.Body);
@@ -264,8 +265,8 @@ internal static partial class ProjectionTranslator
 
             // What gives something else than Entities, such as Count, has read what its lambda does. A method of the application's may read anything of them,
             // and so may whoever is given a result that holds them.
-            VisitSources(node, areUsedWhole: node.Method.DeclaringType != typeof(Enumerable) || paths.MayHoldEntities(node.Type) || !paths.TellsWhatIsRead(node));
-            foreach (var lambda in node.Arguments.OfType<LambdaExpression>())
+            VisitSources(node, areUsedWhole: !SelectorPaths.IsOperator(node.Method) || paths.MayHoldEntities(node.Type) || !paths.TellsWhatIsRead(node));
+            foreach (var lambda in SelectorPaths.LambdasOf(node))
             {
                 Visit(lambda);
             }
@@ -278,7 +279,7 @@ internal static partial class ProjectionTranslator
         {
             paths.Enter(call);
             VisitSources(call, areUsedWhole: !paths.TellsWhatIsRead(call));
-            foreach (var lambda in call.Arguments.OfType<LambdaExpression>())
+            foreach (var lambda in SelectorPaths.LambdasOf(call))
             {
                 if (SelectorPaths.Projects(call))
                 {

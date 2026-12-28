@@ -1,4 +1,5 @@
 using System.Linq.Expressions;
+using System.Reflection;
 using SharePoint.Lists.Modeling;
 
 namespace SharePoint.Lists.Querying;
@@ -14,7 +15,7 @@ internal sealed class SelectorPaths(EntityModel root, ParameterExpression parame
     /// <summary>The operators whose result holds no Entities but those of their one source, whatever it takes them as.</summary>
     private static readonly HashSet<string> Passing =
     [
-        nameof(Enumerable.AsEnumerable), nameof(Enumerable.Cast), nameof(Enumerable.OfType), nameof(Enumerable.ToList), nameof(Enumerable.ToArray), nameof(Enumerable.ToHashSet),
+        nameof(Enumerable.AsEnumerable), nameof(Queryable.AsQueryable), nameof(Enumerable.Cast), nameof(Enumerable.OfType), nameof(Enumerable.ToList), nameof(Enumerable.ToArray), nameof(Enumerable.ToHashSet),
         nameof(Enumerable.Where), nameof(Enumerable.Distinct), nameof(Enumerable.DistinctBy), nameof(Enumerable.Reverse), nameof(Enumerable.Chunk),
         nameof(Enumerable.OrderBy), nameof(Enumerable.OrderByDescending), nameof(Enumerable.ThenBy), nameof(Enumerable.ThenByDescending),
         nameof(Enumerable.Take), nameof(Enumerable.TakeLast), nameof(Enumerable.TakeWhile), nameof(Enumerable.Skip), nameof(Enumerable.SkipLast), nameof(Enumerable.SkipWhile),
@@ -75,7 +76,7 @@ internal sealed class SelectorPaths(EntityModel root, ParameterExpression parame
         var known = sources.Select(To).OfType<IReadOnlyList<Relationship>>().ToList();
         var isOfQuery = known.Count > 0 || sources.Exists(IsOfQuery);
         var isNeverRun = sources is [var only] && HoldsNone(only);
-        foreach (var one in call.Arguments.OfType<LambdaExpression>().SelectMany(lambda => lambda.Parameters))
+        foreach (var one in LambdasOf(call).SelectMany(lambda => lambda.Parameters))
         {
             if (isNeverRun)
             {
@@ -108,7 +109,7 @@ internal sealed class SelectorPaths(EntityModel root, ParameterExpression parame
         !Looking.Contains(call.Method.Name)
         && !(Distinguishing.Contains(call.Method.Name) && SourcesOf(call).Any(source => To(source) is { } path && ComparesByValue(EntityAt(path).ClrType)))
         && !SourcesOf(call).Any(argument => To(argument) is null && MayHoldEntities(argument.Type))
-        && call.Arguments.OfType<LambdaExpression>().SelectMany(lambda => lambda.Parameters).All(one => _items.GetValueOrDefault(one) is not null || !MayHoldEntities(one.Type));
+        && LambdasOf(call).SelectMany(lambda => lambda.Parameters).All(one => _items.GetValueOrDefault(one) is not null || !MayHoldEntities(one.Type));
 
     /// <summary>Whether a value of a type can be an instance of a class, or hold some: as a sequence, or as anything else made with it as a type argument.</summary>
     public static bool Holds(Type type, Type entity)
@@ -134,22 +135,35 @@ internal sealed class SelectorPaths(EntityModel root, ParameterExpression parame
 
     /// <summary>What a call takes its Entities from: the object it is called on and its arguments, but for lambdas.</summary>
     public static IEnumerable<Expression> SourcesOf(MethodCallExpression call) =>
-        (call.Object is { } instance ? call.Arguments.Prepend(instance) : call.Arguments).Where(argument => argument is not LambdaExpression);
+        (call.Object is { } instance ? call.Arguments.Prepend(instance) : call.Arguments).Where(argument => LambdaIn(argument) is null);
+
+    /// <summary>The lambdas that a call is given.</summary>
+    public static IEnumerable<LambdaExpression> LambdasOf(MethodCallExpression call) => call.Arguments.Select(LambdaIn).OfType<LambdaExpression>();
+
+    /// <summary>Whether a method is one of LINQ's operators, on items in memory or, after <c>AsQueryable</c>, on a query over them.</summary>
+    public static bool IsOperator(MethodInfo method) => method.DeclaringType == typeof(Enumerable) || method.DeclaringType == typeof(Queryable);
 
     /// <summary>Whether a call is of a method whose lambda says what its result holds, as in <c>p.Topics.Select(t => t.Area)</c>.</summary>
     public static bool Projects(MethodCallExpression call) =>
-        call.Method.DeclaringType == typeof(Enumerable) && call.Method.Name is nameof(Enumerable.Select) or nameof(Enumerable.SelectMany);
+        IsOperator(call.Method) && call.Method.Name is nameof(Enumerable.Select) or nameof(Enumerable.SelectMany);
+
+    /// <summary>
+    /// The lambda that an argument of a call is; <c>null</c> for any other argument. An operator on a query is given it quoted, and runs it as the one on items in
+    /// memory does.
+    /// </summary>
+    public static LambdaExpression? LambdaIn(Expression argument) =>
+        argument is UnaryExpression { NodeType: ExpressionType.Quote } quoted ? quoted.Operand as LambdaExpression : argument as LambdaExpression;
 
     private IReadOnlyList<Relationship>? Through(MethodCallExpression call)
     {
         if (Projects(call))
         {
             Enter(call);
-            return call.Arguments is [_, LambdaExpression selector] ? To(selector.Body) : null;
+            return call.Arguments is [_, var selector] && LambdaIn(selector) is { } lambda ? To(lambda.Body) : null;
         }
 
         // The groups of a GroupBy hold the items too, unless it takes a further lambda to say what they hold. p.Topics[0] is a call of get_Item.
-        var passes = call.Method.DeclaringType == typeof(Enumerable)
+        var passes = IsOperator(call.Method)
             ? Passing.Contains(call.Method.Name) || (call.Method.Name == nameof(Enumerable.GroupBy) && call.Arguments.Count == 2)
             : call is { Object: not null, Method.Name: "get_Item" };
         return passes ? To(call.Object ?? call.Arguments[0]) : null;

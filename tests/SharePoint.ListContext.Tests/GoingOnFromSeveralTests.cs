@@ -1,3 +1,4 @@
+using System.Linq.Expressions;
 using System.Xml.Linq;
 using PnP.Core.Model.SharePoint;
 using static SharePoint.Lists.Tests.Offers;
@@ -135,6 +136,21 @@ public sealed class GoingOnFromSeveralTests
         Assert.Equal([["Acme"], [null, "Acme"], []], result.Select(r => r.Suppliers));
         Assert.Equal([["Garden"], ["Garden"], []], result.Select(r => r.Categories));
         Assert.Equal(["Rake: ", "Saw: Acme"], result[1].ByTitle);
+    }
+
+    [Fact]
+    public async Task A_condition_that_a_variable_holds_may_have_another_in_it()
+    {
+        Expression<Func<ProductCategory, bool>> isHigh = c => c.Rank > 1;
+        Expression<Func<Product, bool>> hasHigh = p => p.Categories!.AsQueryable().Any(isHigh);
+        var (gateway, _, _, _) = Fake();
+        await using var context = Context(gateway);
+
+        var held = context.Offers.Select(o => o.Products!.AsQueryable().Where(hasHigh).Select(p => p.Title).ToList());
+        var written = context.Offers.Select(o => o.Products!.Where(p => p.Categories!.Any(c => c.Rank > 1)).Select(p => p.Title).ToList());
+
+        Assert.Equal([["Saw"], ["Saw"], []], await held.ToListAsync());
+        Assert.Equal((await written.ToQueryPlanAsync()).Steps.Select(step => step.Caml), (await held.ToQueryPlanAsync()).Steps.Select(step => step.Caml));
     }
 
     [Fact]
