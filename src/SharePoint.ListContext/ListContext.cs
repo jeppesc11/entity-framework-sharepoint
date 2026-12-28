@@ -198,7 +198,7 @@ public abstract class ListContext : IDisposable, IAsyncDisposable
     /// </exception>
     /// <exception cref="InvalidOperationException">
     /// A save of this List Context is already running; or a change cannot be written, e.g. its Entity maps a column type the
-    /// library does not write, an Update's or permanent delete's Item Version is unknown, or a queued change has an Unknown
+    /// library does not write, an Update's or permanent delete's Item Version is unknown, its Entity's <c>Id</c> was changed after it was read or saved, or a queued change has an Unknown
     /// Outcome not yet resolved; or the model alone tells it is wrong: an Add of an Entity whose <c>Id</c> is set, two
     /// changes for one item (or one instance) in one save, a navigation that points at another item than the id or key
     /// property the change writes (navigations are never saved; one that agrees, or is null, is ignored), an Add whose
