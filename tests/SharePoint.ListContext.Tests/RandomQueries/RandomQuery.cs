@@ -96,11 +96,12 @@ internal sealed class RandomQuery(ListModel model, RandomItems items, Random ran
         }
 
         var one = Condition(from, entity, depth - 1);
-        return random.Next(6) switch
+        return random.Next(7) switch
         {
             0 => Expression.Not(one),
             1 or 2 => Expression.AndAlso(one, Condition(from, entity, depth - 1)),
             3 => WithKnown(one),
+            4 => Guarded(() => Condition(from, entity, depth - 1)),
             _ => Expression.OrElse(one, Condition(from, entity, depth - 1)),
         };
     }
@@ -111,6 +112,40 @@ internal sealed class RandomQuery(ListModel model, RandomItems items, Random ran
         Expression known = Expression.MakeBinary(random.Pick(Equalities), Expression.Constant(random.Next(2) == 0 ? null : "a", typeof(string)), Expression.Constant(null, typeof(string)));
         var (one, other) = random.Next(2) == 0 ? (known, condition) : (condition, known);
         return random.Next(2) == 0 ? Expression.AndAlso(one, other) : Expression.OrElse(one, other);
+    }
+
+    /// <summary>
+    /// As of a search whose form may not be there: form == null || x.Stage == form.Stage || x.City == form.City, or form != null with the others joined to it by and.
+    /// Something may come before the guard. All that comes after it compares with what the form holds, so without one it throws when it is evaluated.
+    /// </summary>
+    private Expression Guarded(Func<Expression> condition)
+    {
+        var (isAnd, search) = (random.Next(2) == 0, new Search(hasForm: random.Next(2) == 0));
+        var before = Enumerable.Range(0, random.Next(2)).Select(_ => condition());
+        var guard = Expression.MakeBinary(isAnd ? ExpressionType.NotEqual : ExpressionType.Equal, search.Form, Expression.Constant(null, typeof(Form)));
+        var after = Enumerable.Range(0, random.Next(1, 4)).Select(_ => search.Visit(condition()));
+        return before.Append(guard).Concat(after).Aggregate((all, next) => isAnd ? Expression.AndAlso(all, next) : Expression.OrElse(all, next));
+    }
+
+    private sealed class Form
+    {
+        public List<object?> Values { get; } = [];
+
+        public T Value<T>(int at) => (T)Values[at]!;
+    }
+
+    /// <summary>Has conditions compare with what its form holds, whether there is one or not.</summary>
+    private sealed class Search(bool hasForm) : ExpressionVisitor
+    {
+        private readonly Form _filledIn = new();
+
+        public ConstantExpression Form => Expression.Constant(hasForm ? _filledIn : null, typeof(Form));
+
+        protected override Expression VisitConstant(ConstantExpression node)
+        {
+            _filledIn.Values.Add(node.Value);
+            return Expression.Call(Form, nameof(_filledIn.Value), [node.Type], Expression.Constant(_filledIn.Values.Count - 1));
+        }
     }
 
     /// <summary>What the item of a lookup holds and which it is, in one condition: x.Office.Capacity > 5 || ids.Contains(x.OfficeId).</summary>
@@ -201,6 +236,10 @@ internal sealed class RandomQuery(ListModel model, RandomItems items, Random ran
         {
             var other = Comparison(item, entity, random.Pick(ValuesOf(entity)));
             condition = random.Next(2) == 0 ? Expression.AndAlso(condition, other) : Expression.OrElse(condition, other);
+        }
+        else if (random.Next(4) == 0)
+        {
+            condition = Guarded(() => Comparison(item, entity, random.Pick(ValuesOf(entity))));
         }
 
         return Expression.Call(typeof(Enumerable), nameof(Enumerable.Any), [entity.ClrType], navigation, Expression.Lambda(condition, item));
