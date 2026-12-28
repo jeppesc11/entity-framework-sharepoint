@@ -106,6 +106,33 @@ public sealed class EmptyValueTests
         AssertSays(await OrdersErrorAsync(o => o.Customer!.Id), 2, "'o.Customer' for null", "(int?)o.Customer.Id");
     }
 
+    /// <summary>Order 2 has a title and no stage, and nothing by which .NET could look for it.</summary>
+    [Fact]
+    public async Task A_method_of_NETs_that_takes_no_null_is_not_called_with_an_empty_column()
+    {
+        await AssertOrdersAsync([false, false, false], o => o.Title!.Contains(o.Stage!));
+        await AssertOrdersAsync([true, true, true], o => !o.Title!.StartsWith(o.Stage!));
+        await AssertOrdersAsync([false, false, false], o => o.Title!.Contains(o.Customer!.City!));
+        await AssertOrdersAsync<int?>([-1, null, -1], o => (int?)o.Title!.IndexOf(o.Stage!));
+        await AssertOrdersAsync<string?>(["ActiveDesks", null, "NewLamps"], o => o.Title!.Insert(0, o.Stage!));
+        await AssertOrdersAsync<string?>(["running", null, null], o => Meanings[o.Stage!]);
+        await AssertOrdersAsync<int?>([3, null, null], o => (int?)o.Title!.Take(3).Concat(o.Stage!).Take(o.Count!.Value).Count());
+
+        AssertSays(await OrdersErrorAsync(o => o.Title!.IndexOf(o.Stage!)), 2, "'o.Title.IndexOf(o.Stage)' of type int", "'o.Stage' is null", "(int?)o.Title.IndexOf(o.Stage)");
+    }
+
+    /// <summary>What .NET makes of a null, such as an order, counts.</summary>
+    [Fact]
+    public async Task A_method_of_NETs_that_takes_a_null_is_called_with_an_empty_column()
+    {
+        await AssertOrdersAsync<string?>(["Dks", "Chairs", "Lamps"], o => o.Title!.Replace("es", o.Marks!.FirstOrDefault(m => m == "c")));
+        await AssertOrdersAsync([false, true, false], o => o.Title!.CompareTo(o.Stage) > 0 && o.Stage == null);
+        await AssertOrdersAsync([false, false, false], o => o.Title!.Equals(o.Stage));
+        await AssertOrdersAsync([true, true, false], o => Stages.Contains(o.Stage));
+        await AssertOrdersAsync([true, true, false], o => StagesArray.Contains(o.Stage));
+        await AssertOrdersAsync([1, 1, 1], o => o.Title!.Split(o.Stage, StringSplitOptions.None).Length);
+    }
+
     [Fact]
     public async Task What_is_read_of_the_items_of_a_lookup_with_several_values_goes_by_the_same_rules()
     {
@@ -225,6 +252,12 @@ public sealed class EmptyValueTests
     private static readonly List<int> Counts = [3, 4];
 
     private static readonly int[] CountsArray = [3, 4];
+
+    private static readonly List<string?> Stages = ["Active", null];
+
+    private static readonly string?[] StagesArray = ["Active", null];
+
+    private static readonly Dictionary<string, string?> Meanings = new() { ["Active"] = "running", ["New"] = null };
 
     private static string OrNone(string? text) => text ?? "(none)";
 

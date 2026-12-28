@@ -125,8 +125,9 @@ internal static partial class ProjectionTranslator
         }
 
         /// <summary>
-        /// A method is not called on something that is missing, and one of .NET's not with a value that is either. LINQ's operators read as methods of
-        /// their source, and count as such. Every other static method is called, and so are the application's own: with <c>null</c> where they take it.
+        /// A method is not called on something that is missing, and one of .NET's not with a value that is either, or with a <c>null</c> of the query that it
+        /// does not take. LINQ's operators read as methods of their source, and count as such. Every other static method is called, and so are the
+        /// application's own: with <c>null</c> where they take it.
         /// </summary>
         protected override Expression VisitMethodCall(MethodCallExpression node)
         {
@@ -136,6 +137,7 @@ internal static partial class ProjectionTranslator
                 .Select((argument, i) => argument switch
                 {
                     _ when isOperator && i == 0 => Source(argument),
+                    _ when needsAll && IsOfQuery(argument) && TakesNoNull(node.Method, i) => Source(argument),
                     _ when needsAll => Operand(argument),
                     _ => new Part(Found(argument, base.Visit(argument), takenBy: node), MayBeMissing: false),
                 });
@@ -144,6 +146,19 @@ internal static partial class ProjectionTranslator
             return node.Object is { } on
                 ? IfThere([Source(on), .. arguments], node.Type, there => node.Update(there[0], there.Skip(1)), condition)
                 : IfThere([.. arguments], node.Type, there => node.Update(null, there), condition);
+        }
+
+        /// <summary>
+        /// Whether .NET says that a parameter takes no <c>null</c>, as a text's <c>Contains</c> does and its <c>CompareTo</c> does not. Only the definition of a
+        /// generic type tells that a <c>List</c> takes one and a <c>Dictionary</c> none for a key. An item that a generic method looks for may be <c>null</c>,
+        /// though a span's <c>Contains</c> says otherwise.
+        /// </summary>
+        private static bool TakesNoNull(MethodInfo method, int parameter)
+        {
+            var type = method.DeclaringType!;
+            var definition = (MethodInfo)(type.IsGenericType ? type.GetGenericTypeDefinition() : type).GetMemberWithSameMetadataDefinitionAs(method);
+            var taken = definition.GetParameters()[parameter];
+            return !taken.ParameterType.IsGenericMethodParameter && new NullabilityInfoContext().Create(taken).WriteState == NullabilityState.NotNull;
         }
 
         /// <summary>Part of an expression, as rewritten.</summary>
