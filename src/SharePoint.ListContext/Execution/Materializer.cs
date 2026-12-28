@@ -36,6 +36,9 @@ internal sealed class Materializer
     /// <summary>The Optional Columns the List lacks.</summary>
     private readonly HashSet<string> _lacking;
 
+    /// <summary>Those of them that hold no lookup. A Server Join does not ask for these, nor does what is fetched after it, while the ids in a lookup are fetched all the same.</summary>
+    private readonly string[] _notJoined;
+
     /// <summary>
     /// Creates a materializer for the Entity whose List a step reads, after checking that every mapped column and lookup
     /// column exists in the List's schema, unless it is an Optional Column.
@@ -70,6 +73,7 @@ internal sealed class Materializer
         _zone = zone;
         _reader = new ColumnReader(entity, site, zone);
         _lacking = entity.OptionalColumns.Where(column => entity.Lacks(column, schema)).ToHashSet(StringComparer.Ordinal);
+        _notJoined = entity.Columns.Select(column => column.ColumnName).Where(_lacking.Contains).ToArray();
         if (entity.Columns.FirstOrDefault(c => schema.FindColumn(c.ColumnName) is null && !_lacking.Contains(c.ColumnName)) is { } missing)
         {
             throw entity.NoSuchColumn(missing, site);
@@ -142,7 +146,7 @@ internal sealed class Materializer
         RememberFolder(row);
         if (!item.IsCallers)
         {
-            _items.Remember(item, _list, ItemVersions.Of(row.Values));
+            _items.Remember(item, _list, ItemVersions.Of(row.Values), unread: []); // The query asks for every column that is mapped, whether or not the List is known to have it.
             FillColumns(item, row);
         }
 
@@ -271,7 +275,7 @@ internal sealed class Materializer
         var item = _items.Meet(id);
 
         // The version read in the same row as the projected columns: never newer than the values it guards.
-        _items.Remember(item, _list, version);
+        _items.Remember(item, _list, version, _notJoined);
         for (var i = 0; i < join.Columns.Count; i++) // Indexed, as in FillColumns: it may run once per row.
         {
             var projected = join.Columns[i];

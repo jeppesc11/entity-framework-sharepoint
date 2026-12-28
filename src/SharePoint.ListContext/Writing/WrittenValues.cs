@@ -16,7 +16,7 @@ internal static class WrittenValues
     /// <param name="versions">What the List Context remembers of the instances it read.</param>
     /// <param name="schema">The List's schema.</param>
     public static IReadOnlyList<WrittenColumn> ColumnsOf(PendingChange change, ItemVersions versions, ListSchema schema) =>
-        change.Columns.Of(change.Model, schema).Where(c => !IsLeftOut(change, c, schema) && !IsAsRead(change, c, versions)).ToList();
+        change.Columns.Of(change.Model, schema).Where(c => !IsLeftOut(change, c, versions, schema) && !IsAsRead(change, c, versions)).ToList();
 
     /// <summary>Why the change is refused, as a whole message; <c>null</c> if it is not.</summary>
     /// <param name="change">The Add or Update.</param>
@@ -51,12 +51,12 @@ internal static class WrittenValues
 
     /// <summary>
     /// Whether a change leaves out a column that it does not name, because the Entity holds nothing for it: an
-    /// Optional Column the Site lacks, or a content type, without which SharePoint gives a new item the List's default and
+    /// Optional Column the Site lacks, or lacked as far as was known when the Entity was read, or a content type, without which SharePoint gives a new item the List's default and
     /// leaves an existing item's as it is.
     /// </summary>
-    private static bool IsLeftOut(PendingChange change, WrittenColumn column, ListSchema schema) =>
+    private static bool IsLeftOut(PendingChange change, WrittenColumn column, ItemVersions versions, ListSchema schema) =>
         !change.Columns.Names(column.Property) &&
-        (change.Model.Lacks(column.ColumnName, schema) || schema.FindColumn(column.ColumnName) is { IsContentType: true }) &&
+        (change.Model.Lacks(column.ColumnName, schema) || versions.WasReadWithout(change.Entity, column.ColumnName) || schema.FindColumn(column.ColumnName) is { IsContentType: true }) &&
         IsEmpty(column.Property.GetValue(change.Entity));
 
     /// <summary>

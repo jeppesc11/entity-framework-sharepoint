@@ -52,8 +52,9 @@ internal sealed class SelectedItems(Selection selection, ItemVersions versions, 
     /// <summary>An item nothing else in the query reaches: it is not kept, so a streamed page is not kept alive for the rest of the run.</summary>
     public QueryItem New(int id) => new(id, _entity.NewInstance(id), _areReadPartly, unfilled);
 
-    /// <summary>Remembers which item of which List an instance is, and the Item Version of the row it is filled from, if the row carries one.</summary>
-    public void Remember(QueryItem item, Guid list, ItemVersion? version) => versions.Record(_entity, item.Instance, list, item.Id, version);
+    /// <summary>Remembers which item of which List an instance is, the Item Version of the row it is filled from, if the row carries one, and the Optional Columns that the row was read without.</summary>
+    public void Remember(QueryItem item, Guid list, ItemVersion? version, IReadOnlyCollection<string> unread) =>
+        versions.Record(_entity, item.Instance, list, item.Id, version, unread);
 
     /// <summary>Remembers that an item of a List is a folder.</summary>
     public void RememberFolder(Guid list, int id) => versions.RecordFolder(list, id);

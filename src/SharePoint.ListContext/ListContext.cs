@@ -222,7 +222,7 @@ public abstract class ListContext : IDisposable, IAsyncDisposable
     /// <c>Created</c>, <c>Modified</c>, <c>Author</c>, <c>Editor</c>) and the columns SharePoint marks read-only or computes
     /// (Calculated, Computed) are left out, so an Entity may map them to read them; an Update naming one fails before
     /// anything is sent. An Update naming no columns also leaves out a multi-value lookup whose ids are as this List Context
-    /// read them, since SharePoint may have left items out of those.
+    /// read them, since SharePoint may have left items out of those, and an empty Optional Column that the item was read without, since the List got it only just before.
     /// </para>
     /// <para>
     /// Column values are written as SharePoint takes them, each column type verified on a tenant: Text, Note, Number,
