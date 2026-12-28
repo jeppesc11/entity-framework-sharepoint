@@ -55,7 +55,8 @@ internal sealed class ListContextFactory<TContext>(
         throw new InvalidOperationException(
             $"List Context '{name}' would sign in as whoever used the application first, whoever uses it now. {PropertyTypes.NameOf(service)} is registered for each " +
             "scope, such as a web request, but the List Context is created from the root service provider, as by a factory that is a singleton. " +
-            $"Register it with AddListContext<{name}>(factoryLifetime: ServiceLifetime.Scoped), and get it, or its factory, from the scope.");
+            $"Register it with AddListContext<{name}>(factoryLifetime: ServiceLifetime.Scoped), or with AddListContext<{name}>(options => ..., ServiceLifetime.Scoped) if you " +
+            "bind its Sites in code, and get it, or its factory, from the scope.");
     }
 
     /// <summary>

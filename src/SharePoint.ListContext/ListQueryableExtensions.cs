@@ -57,8 +57,8 @@ public static class ListQueryableExtensions
 
     /// <summary>
     /// Orders the query by a column of the List itself, lowest first, and the items where it is empty before those. It replaces any earlier
-    /// ordering. SharePoint does not sort by a related column, a lookup's id, a person, multiple lines of text or several values as meant, so
-    /// ordering by one is refused.
+    /// ordering. SharePoint does not sort by a related column, a lookup's id, a person's id, multiple lines of text or several values as meant, so
+    /// ordering by one is refused. A person or a lookup that the class holds as a value is ordered by what it shows.
     /// </summary>
     /// <param name="source">The query.</param>
     /// <param name="keySelector">The column, e.g. <c>r => r.Deadline</c>.</param>
@@ -334,19 +334,14 @@ public static class ListQueryableExtensions
         WithQueryOption(source, QueryMarkers.WithoutIncrementalResultsMethod.MakeGenericMethod(typeof(TEntity)));
 
     /// <summary>
-    /// Loads the Entity a navigation property points at along with each item, like Entity Framework's <c>Include</c>.
-    /// A navigation of a Lookup Relationship runs as a Server Join: one CAML query that joins the Referenced List and
-    /// projects its columns. The navigation is <c>null</c> where the item references nothing, or an item that is deleted or in
-    /// the recycle bin, and an item referenced by many rows is one instance within the query result. Text, Number, Currency
-    /// and DateTime columns, and calculated ones that give text, travel through a Server Join (Projectable Columns); the included Entity's other columns are fetched
-    /// by id from the Referenced List in a follow-up step,
-    /// in chunks of at most 500 ids, and merged into the same instances before they are returned. A navigation of a
-    /// Logical Relationship runs as an In-Memory Join: the Referenced List, possibly on another Site, is fetched by the
-    /// items' key values in chunks of at most 500, and each item gets the referenced item holding its key, or
-    /// <c>null</c> if none does. A key held by more than one referenced item fails the query.
-    /// A collection navigation over a multi-value lookup (declared with <c>HasMany</c>) always runs as an In-Memory Join, since SharePoint
-    /// refuses a join through one: once a page's items are known, the items they reference are fetched by id from the Referenced List in
-    /// chunks of at most 500 ids, and each collection is filled in the order of the item's lookup values (empty where it references nothing).
+    /// Loads the item that a navigation property points at along with each item, as Entity Framework's <c>Include</c> does. SharePoint joins the item that a lookup
+    /// points at, in the query's own request. What it cannot join the library fetches in further requests, 500 items in each: the items of a lookup with several
+    /// values, those of a relationship by key (<c>ViaKey</c>), which may be on another Site, and the columns of a joined item other than a line of text, a number, an
+    /// amount, a date, or a calculation that gives text. The navigation is <c>null</c> if there is no item, or if it is deleted or in the recycle bin.
+    /// <para>
+    /// An item that many items point at is one object within the result. The items of a lookup with several values come in the order of the lookup, and there are none
+    /// where it is empty. If more than one item holds the key that a relationship by key looks for, the query fails.
+    /// </para>
     /// <para>
     /// A <c>Select</c> needs no <c>Include</c>: it follows the navigations it reads the same way, and fetches by each only the
     /// columns it reads by that one, e.g. <c>Select(r => new { r.User.Email, r.Customer.Title })</c>. A member read through a

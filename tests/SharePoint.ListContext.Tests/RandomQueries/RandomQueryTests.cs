@@ -79,7 +79,7 @@ public sealed class RandomQueryTests
 
     /// <summary>
     /// A trial on items that no other has, some of which are gone or none, on two Sites or on one, which come in pages of a few or all at once, and which
-    /// SharePoint looks through a few or all at a time.
+    /// SharePoint looks through a few or all at a time. The Sites are English or Danish, which compare text otherwise.
     /// </summary>
     private static RandomTrial OnItemsOfItsOwn(int seed, bool someAreEmpty = false)
     {
@@ -89,6 +89,7 @@ public sealed class RandomQueryTests
         {
             PageSize = random.Next(2) == 0 ? null : random.Next(1, 6),
             LooksThrough = random.Next(2) == 0 ? null : random.Next(1, 8),
+            Language = random.Next(2) == 0 ? SharePointText.English : SharePointText.Danish,
             TimeZone = random.Pick(TimeZones),
         };
         var log = new LoggedRequests(sharePoint);
@@ -98,8 +99,9 @@ public sealed class RandomQueryTests
             random,
             versionOf: (_, entity, original) => 10 * entity.IdOf(original),
             someAreGone: random.Next(2) == 0,
-            someKeysEndInSpaces: random.Next(2) == 0,
-            someAreEmpty: someAreEmpty);
+            someKeysAreWrittenOtherwise: random.Next(2) == 0,
+            someAreEmpty: someAreEmpty,
+            language: sharePoint.Language);
         sharePoint.Hold(items, context.Model, context.SiteFor);
         return new RandomTrial(seed, context, items) { CheckLog = log.Check };
     }

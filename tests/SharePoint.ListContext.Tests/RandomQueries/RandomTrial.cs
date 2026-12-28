@@ -116,7 +116,7 @@ internal sealed class RandomTrial : IAsyncDisposable
         _query.MayHaveLongLists = orderings.Count > 0;
         var (asked, meant) = Filtered<T>();
         var included = Paths();
-        (asked, meant) = (asked.By(orderings), meant.By(orderings, IdOf));
+        (asked, meant) = (asked.By(orderings), meant.By(orderings, IdOf, _items.Language));
         if (_random.Next(3) == 0)
         {
             var most = _random.Next(6);

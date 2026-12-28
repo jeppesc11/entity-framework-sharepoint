@@ -54,8 +54,25 @@ public static class ListContextServiceCollectionExtensions
         services.AddListContext<TContext>(ServiceLifetime.Singleton, configuration, configure);
 
     /// <summary>
+    /// Registers a List Context whose fixed Site Roles are bound in code, and sets the lifetime of its <see cref="IListContextFactory{TContext}"/>, in the order that Entity
+    /// Framework's <c>AddDbContextFactory</c> has.
+    /// </summary>
+    /// <inheritdoc cref="AddListContext{TContext}(IServiceCollection, ServiceLifetime, IConfiguration, Action{ListContextOptions})" path="/remarks" />
+    /// <param name="services">The services.</param>
+    /// <param name="configure">Binds the fixed Site Roles, e.g. <c>options => options.BindSiteRole("Hub", hubUrl)</c>.</param>
+    /// <param name="factoryLifetime">The lifetime of the factory. The List Contexts that it creates sign in as the scope that it was got from.</param>
+    [RequiresUnreferencedCode(TrimmingWarnings.Trimmed, Url = TrimmingWarnings.Guide)]
+    [RequiresDynamicCode(TrimmingWarnings.NativeAot, Url = TrimmingWarnings.Guide)]
+    public static IServiceCollection AddListContext<TContext>(
+        this IServiceCollection services,
+        Action<ListContextOptions>? configure,
+        ServiceLifetime factoryLifetime)
+        where TContext : ListContext =>
+        services.AddListContext<TContext>(factoryLifetime, configuration: null, configure);
+
+    /// <summary>
     /// Registers a List Context, and sets the lifetime of its <see cref="IListContextFactory{TContext}"/>, as Entity Framework's <c>AddDbContextFactory</c> does. With
-    /// the other overloads it is a singleton, which can be had anywhere, also from the root service provider of a console application.
+    /// an overload that does not take a lifetime it is a singleton, which can be had anywhere, also from the root service provider of a console application.
     /// </summary>
     /// <remarks>
     /// Make it <see cref="ServiceLifetime.Scoped"/> if your application registers how it signs in for each scope, such as a web request: an

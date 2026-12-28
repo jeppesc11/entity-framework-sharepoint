@@ -70,12 +70,13 @@ internal sealed class SimulatedView
     /// <summary>Every item of the List, in the view's order, and by id among those that come out equal.</summary>
     public IReadOnlyList<SimulatedItem> Items()
     {
+        var order = new FieldOrder(_list.Language);
         var items = _list.Items.OrderBy(_ => 0);
         foreach (var field in _view.Elements("Query").Elements("OrderBy").Elements("FieldRef"))
         {
             items = field.Attribute("Ascending")?.Value == "FALSE"
-                ? items.ThenByDescending(item => Held(item, field), FieldOrder.Instance)
-                : items.ThenBy(item => Held(item, field), FieldOrder.Instance);
+                ? items.ThenByDescending(item => Held(item, field), order)
+                : items.ThenBy(item => Held(item, field), order);
         }
 
         return items.ThenBy(item => item.Id).ToList();
@@ -186,7 +187,7 @@ internal sealed class SimulatedView
         return from?.Values[join.Column] is int id ? join.To.Find(id) : null;
     }
 
-    private static bool Holds(object? held, XElement value) =>
+    private bool Holds(object? held, XElement value) =>
         held switch
         {
             null => false,
@@ -195,10 +196,10 @@ internal sealed class SimulatedView
         };
 
     /// <summary>How a value held compares with one in the view. SharePoint finds nothing for one typed wrongly, without an error.</summary>
-    private static int Compare(object held, XElement value) =>
+    private int Compare(object held, XElement value) =>
         (held, Text(value, "Type")) switch
         {
-            (string text, "Text" or "Choice" or "Lookup") => SharePointText.Comparer.Compare(text, value.Value),
+            (string text, "Text" or "Choice" or "Lookup") => _list.Language.Compare(text, value.Value),
             (double number, "Number") => number.CompareTo(double.Parse(value.Value, CultureInfo.InvariantCulture)),
             (int id, "Counter" or "Integer" or "Lookup") => id.CompareTo(int.Parse(value.Value, CultureInfo.InvariantCulture)),
             (bool flag, "Boolean") => flag.CompareTo(value.Value == "1"),

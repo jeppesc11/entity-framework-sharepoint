@@ -50,10 +50,10 @@ public sealed class ReferenceNavigationBuilder<TEntity, TRelated>
     /// may span Sites, e.g. from a List on a customer Site to a List on the hub; <c>Include</c> follows it as an In-Memory
     /// Join. Both keys are the item id or properties mapped to columns, of the same string or number type (nullable or
     /// not). The referenced key must be unique on the Referenced List: a key held by two items fails the query. Text is
-    /// compared as SharePoint does it: keys that differ only in case, in spaces at the end, by <c>æ</c> and <c>ae</c>, or by
-    /// <c>ß</c> and <c>ss</c> are one. Should SharePoint find an item by a key that differs from its own in any other way,
-    /// the query fails too, unless it reads that item's own key next to the other one: the navigation of the other one may then
-    /// be <c>null</c> without an error. So it is safest to write a key alike in both Lists.
+    /// compared as SharePoint does it: keys that differ only in case or in spaces at the end are one, and so may others be, by the
+    /// language of the Site of <typeparamref name="TRelated"/>'s List: an English one takes <c>æ</c> for <c>ae</c>, and a Danish one
+    /// does not. An item whose key is written alike goes before one whose key is not. Should SharePoint find an item by a key
+    /// that the library cannot tell to be the same as its own, the query fails too. So it is safest to write a key alike in both Lists.
     /// </summary>
     /// <typeparam name="TReferencingKey">The type of the referencing key.</typeparam>
     /// <typeparam name="TReferencedKey">The type of the referenced key.</typeparam>

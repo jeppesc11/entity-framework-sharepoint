@@ -25,7 +25,7 @@ internal sealed class RandomItems
     private readonly bool _manyLeadNowhere;
     private readonly Func<RandomItems, EntityModel, object, int> _versionOf;
     private readonly bool _someAreGone;
-    private readonly bool _someKeysEndInSpaces;
+    private readonly bool _someKeysAreWrittenOtherwise;
     private readonly Dictionary<EntityModel, IReadOnlyList<object>> _entities;
 
     /// <summary>The ids that lookups keep of items that are gone.</summary>
@@ -38,11 +38,12 @@ internal sealed class RandomItems
     /// <param name="random">What they are made from.</param>
     /// <param name="versionOf">The Item Version the item made of an Entity will have.</param>
     /// <param name="someAreGone">Whether some lookups keep the id of an item that is gone.</param>
-    /// <param name="someKeysEndInSpaces">
-    /// Whether some text keys have spaces at the end that those of the items they lead to do not have. Not for a tenant: nobody has tried whether PnP.Core,
-    /// which adds the items there, keeps them.
+    /// <param name="someKeysAreWrittenOtherwise">
+    /// Whether some text keys have spaces at the end that those of the items they lead to do not have, or <c>ae</c> for their <c>æ</c>, by which they lead there
+    /// on a Site in some languages only. Not for a tenant: nobody has tried whether PnP.Core, which adds the items there, keeps the spaces.
     /// </param>
     /// <param name="someAreEmpty">Whether some columns are empty whose property cannot be <c>null</c>. An item with one cannot be read whole.</param>
+    /// <param name="language">How the Sites that will hold them compare text: as English ones do, unless a test says otherwise.</param>
     /// <param name="manyLeadNowhere">Whether half of the lookups and keys lead to no item, rather than a fifth.</param>
     /// <param name="countOf">How many there are of an Entity; <c>null</c> for <see cref="Each"/> of every one.</param>
     /// <param name="namesPeople">Whether columns with several people have any. Not for a tenant, where those that are made up here are nobody.</param>
@@ -51,17 +52,19 @@ internal sealed class RandomItems
         Random random,
         Func<RandomItems, EntityModel, object, int> versionOf,
         bool someAreGone = false,
-        bool someKeysEndInSpaces = false,
+        bool someKeysAreWrittenOtherwise = false,
         bool someAreEmpty = false,
+        SharePointText? language = null,
         bool manyLeadNowhere = false,
         Func<EntityModel, int>? countOf = null,
         bool namesPeople = true)
     {
+        Language = language ?? SharePointText.English;
         _random = random;
         _versionOf = versionOf;
         _someAreGone = someAreGone;
         _manyLeadNowhere = manyLeadNowhere;
-        _someKeysEndInSpaces = someKeysEndInSpaces;
+        _someKeysAreWrittenOtherwise = someKeysAreWrittenOtherwise;
         _entities = model.Entities.ToDictionary(entity => entity, entity => (IReadOnlyList<object>)Enumerable.Range(1, countOf?.Invoke(entity) ?? Each).Select(entity.NewInstance).ToList());
         ForEach((entity, instance) =>
         {
@@ -78,7 +81,7 @@ internal sealed class RandomItems
             foreach (var key in keys[entity])
             {
                 var id = entity.IdOf(instance);
-                key.Property.SetValue(instance, key.Property.PropertyType == typeof(string) ? $"{entity.Name} {id}" : 100 + id);
+                key.Property.SetValue(instance, key.Property.PropertyType == typeof(string) ? $"{entity.Name}{(someKeysAreWrittenOtherwise ? " æ" : "")} {id}" : 100 + id);
             }
         });
 
@@ -115,6 +118,9 @@ internal sealed class RandomItems
             }
         });
     }
+
+    /// <summary>How the Sites that hold them compare text.</summary>
+    public SharePointText Language { get; }
 
     /// <summary>
     /// Whether an Entity's item has nothing in the column of a property that cannot be <c>null</c>. The property holds something all the same: <c>false</c>, if
@@ -271,7 +277,13 @@ internal sealed class RandomItems
                 lookup.IdProperty?.SetValue(entity, IdIn(entity, lookup));
                 break;
             case LogicalRelationship logical:
-                logical.ReferencingKey.Property.SetValue(entity, one is null ? NoKey(logical.ReferencingKey) : Written(logical.ReferencedKey.ValueOf(one)!));
+                var key = one is null ? NoKey(logical.ReferencingKey) : Written(logical.ReferencedKey.ValueOf(one)!);
+                logical.ReferencingKey.Property.SetValue(entity, key);
+                if (one is not null && key is string written && !Language.Equals(written, (string)logical.ReferencedKey.ValueOf(one)!))
+                {
+                    logical.Navigation.SetValue(entity, null);
+                }
+
                 break;
         }
     }
@@ -280,7 +292,10 @@ internal sealed class RandomItems
     private static string? TitleOf(object? instance, EntityModel entity) =>
         instance is null ? null : (string?)entity.Columns.Single(column => column.ColumnName == "Title").Property.GetValue(instance);
 
-    /// <summary>A key as it may be written in another List: SharePoint compares text regardless of case, and of spaces at the end.</summary>
+    /// <summary>
+    /// A key as it may be written in another List: SharePoint compares text regardless of case, and of spaces at the end, and on a Site in some languages
+    /// it does not tell <c>æ</c> from <c>ae</c>.
+    /// </summary>
     private object Written(object key)
     {
         if (key is not string text)
@@ -289,7 +304,17 @@ internal sealed class RandomItems
         }
 
         var written = _random.Next(3) == 0 ? text.ToUpperInvariant() : text;
-        return _someKeysEndInSpaces && _random.Next(3) == 0 ? $"{written}  " : written;
+        if (!_someKeysAreWrittenOtherwise)
+        {
+            return written;
+        }
+
+        return _random.Next(6) switch
+        {
+            0 or 1 => $"{written}  ",
+            2 or 3 => written.Replace("æ", "ae", StringComparison.OrdinalIgnoreCase),
+            _ => written,
+        };
     }
 
     /// <summary>A key that leads to no item: none, or one that no item has.</summary>

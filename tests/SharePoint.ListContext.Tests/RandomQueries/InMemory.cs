@@ -75,7 +75,7 @@ internal sealed class InMemory(ListModel model, RandomItems items) : ExpressionV
     {
         if (node.Left.Type == typeof(string))
         {
-            var same = Call(nameof(Same), Visit(node.Left), Visit(node.Right));
+            var same = Call(nameof(Same), Expression.Constant(items.Language), Visit(node.Left), Visit(node.Right));
             return node.NodeType == ExpressionType.Equal ? same : Expression.Not(same);
         }
 
@@ -101,7 +101,7 @@ internal sealed class InMemory(ListModel model, RandomItems items) : ExpressionV
 
         if (node.Arguments[^1].Type == typeof(string))
         {
-            return Call(nameof(OneOf), OrEmpty(node.Arguments[0]), Visit(node.Arguments[1]));
+            return Call(nameof(OneOf), Expression.Constant(items.Language), OrEmpty(node.Arguments[0]), Visit(node.Arguments[1]));
         }
 
         if (node.Arguments[0].Type == typeof(IReadOnlyList<string>))
@@ -158,13 +158,13 @@ internal sealed class InMemory(ListModel model, RandomItems items) : ExpressionV
 
     private static MethodCallExpression Call(string method, params Expression[] arguments) => Expression.Call(typeof(InMemory), method, null, arguments);
 
-    private static bool Same(string? one, string? other) => SharePointText.Comparer.Equals(one, other);
+    private static bool Same(SharePointText language, string? one, string? other) => language.Equals(one, other);
 
     private static bool StartsWith(string? text, string start) => text?.StartsWith(start, StringComparison.OrdinalIgnoreCase) == true;
 
     private static bool Contains(string? text, string part) => text?.Contains(part, StringComparison.OrdinalIgnoreCase) == true;
 
-    private static bool OneOf(IEnumerable<string?> several, string? text) => several.Contains(text, SharePointText.Comparer);
+    private static bool OneOf(SharePointText language, IEnumerable<string?> several, string? text) => several.Contains(text, language);
 
     private static bool IsFalse(object? value) => value is false;
 
