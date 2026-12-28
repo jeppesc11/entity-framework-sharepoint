@@ -535,19 +535,19 @@ public sealed partial class DocumentationTests : IDisposable
         var logged = Logged(services).ToList();
         Assert.Equal([.. LevelsInTable(), "Information"], logged.Select(line => $"{line.Level}"));
         Assert.Equal(
-            Assert.Single(Guides.Samples(Guides.Querying, "text"), sample => sample.Contains(" failed after ", StringComparison.Ordinal)).Split('\n').Select(Guides.WithoutFigures),
+            Assert.Single(Guides.Samples(Guides.Production, "text"), sample => sample.Contains(" failed after ", StringComparison.Ordinal)).Split('\n').Select(Guides.WithoutFigures),
             logged.Skip(1).Select(line => Guides.WithoutFigures(line.Message)));
 
         // Its last row is for two of the queries: one that was cancelled, and one that was left.
-        static IEnumerable<string> LevelsInTable() => Level().Matches(Guides.Prose(Guides.Querying)).Select(row => row.Groups[1].Value);
+        static IEnumerable<string> LevelsInTable() => Level().Matches(Guides.Prose(Guides.Production)).Select(row => row.Groups[1].Value);
     }
 
     /// <summary>A query and a save that go well, and a query that SharePoint refuses, in an application that has turned the traces on with the sample.</summary>
     [Fact]
-    public async Task An_application_that_turns_on_the_traces_as_the_guide_to_querying_does_gets_the_tags_that_the_guide_names_and_no_other()
+    public async Task An_application_that_turns_on_the_traces_as_the_guide_to_production_does_gets_the_tags_that_the_guide_names_and_no_other()
     {
         const string Works = "context.Orders.Add(new Order { Title = \"Desks\" }); await context.SaveChangesAsync(); await context.Orders.ToListAsync();";
-        var turnsOn = Assert.Single(Guides.Samples(Guides.Querying, "csharp"), sample => sample.Contains("AddOpenTelemetry", StringComparison.Ordinal));
+        var turnsOn = Assert.Single(Guides.Samples(Guides.Production, "csharp"), sample => sample.Contains("AddOpenTelemetry", StringComparison.Ordinal));
         var samples = GuideSamples.Compile(Guides.Scaffolding, (await ScaffoldAsync(Guides.Commands(Guides.Scaffolding).First())).Files, [turnsOn, Works]);
         await using var services = Services(samples.Assembly, out var factory, out var orders);
         var application = Host.CreateApplicationBuilder();
@@ -566,7 +566,7 @@ public sealed partial class DocumentationTests : IDisposable
         var own = traced.All.Where(activity => activity.TraceId == caller.TraceId).ToList();
         Assert.Equal(["save SalesContext", "query Lists/Orders", "save SalesContext", "query Lists/Orders"], own.Select(activity => activity.DisplayName));
         Assert.Equal(
-            Tag().Matches(Guides.Prose(Guides.Querying)).Select(tag => tag.Value).Distinct().Order(StringComparer.Ordinal),
+            Tag().Matches(Guides.Prose(Guides.Production)).Select(tag => tag.Value).Distinct().Order(StringComparer.Ordinal),
             own.SelectMany(activity => activity.TagObjects).Select(tag => tag.Key).Distinct().Order(StringComparer.Ordinal));
     }
 
@@ -607,7 +607,7 @@ public sealed partial class DocumentationTests : IDisposable
         const string repository = "https://github.com/jeppesc11/entity-framework-sharepoint/blob/main/";
 
         var link = Assert.Single(
-            Guides.Samples(Guides.Querying, "text").SelectMany(sample => sample.Split(' ', '\n')).Where(word => word.StartsWith(repository, StringComparison.Ordinal)).Distinct());
+            new[] { Guides.Querying, Guides.Production }.SelectMany(guide => Guides.Samples(guide, "text")).SelectMany(sample => sample.Split(' ', '\n')).Where(word => word.StartsWith(repository, StringComparison.Ordinal)).Distinct());
 
         var parts = link[repository.Length..].Split('#');
         Assert.Contains(parts[1], Anchors(parts[0]));
@@ -628,7 +628,7 @@ public sealed partial class DocumentationTests : IDisposable
 
     /// <summary>One save of which SharePoint refuses a change, and one that gets no answer.</summary>
     [Fact]
-    public async Task The_lines_of_the_log_that_the_guide_to_saving_shows_of_a_save_are_those_of_the_log()
+    public async Task The_lines_of_the_log_that_the_guide_to_production_shows_of_a_save_are_those_of_the_log()
     {
         const string IsRefused = """
             var chairs = await context.Orders.FirstAsync(o => o.Title == "Chairs");
@@ -651,7 +651,7 @@ public sealed partial class DocumentationTests : IDisposable
 
         var logged = Logged(services).Where(entry => entry.Category == "SharePoint.Lists.Save").ToList();
         Assert.Equal([LogLevel.Warning, LogLevel.Information, LogLevel.Error, LogLevel.Information], logged.Select(line => line.Level));
-        var lines = Guides.Samples(Guides.Saving, "text").ToList();
+        var lines = Guides.Samples(Guides.Production, "text").ToList();
         Assert.Equal(
             Guides.WithoutFigures(Assert.Single(lines, sample => sample.StartsWith("A save of", StringComparison.Ordinal))), Guides.WithoutFigures(logged[1].Message));
         Assert.Equal(

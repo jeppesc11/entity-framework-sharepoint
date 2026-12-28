@@ -22,6 +22,9 @@ internal static partial class Guides
 
     public const string Files = "docs/files.md";
 
+    /// <summary>What an error means, the log and the rest that whoever runs an application needs, and not whoever writes it.</summary>
+    public const string Production = "docs/production.md";
+
     public const string SigningIn = "docs/sign-in.md";
 
     public const string Alternatives = "docs/alternatives.md";

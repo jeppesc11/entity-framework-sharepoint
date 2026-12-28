@@ -8,7 +8,7 @@ Most of it is as you know it. This is what is not:
 | The number that `SaveChangesAsync` returns | How many changes were saved, one for each item. It is 0 if nothing was registered, and does not count an item that you changed without an `Update` |
 | `SaveChangesAsync` is a transaction | What SharePoint refuses fails by itself, and `SaveChangesException` says what happened to each change. [How to save changes that belong together](saving.md#changes-that-belong-together) |
 | Overriding `SaveChangesAsync` to fill in who changed what, and when | You can override it, but an override cannot read what is registered. SharePoint fills in `Created`, `Author`, `Modified` and `Editor` [itself](saving.md#which-columns-are-written) |
-| `EnableRetryOnFailure`, `RetryLimitExceededException` | The library always waits and tries again [when SharePoint asks it to](querying.md#when-sharepoint-is-busy), and throws a `ThrottledException` when it gives up |
+| `EnableRetryOnFailure`, `RetryLimitExceededException` | The library always waits and tries again [when SharePoint asks it to](production.md#when-sharepoint-is-busy), and throws a `ThrottledException` when it gives up |
 | `DbUpdateConcurrencyException` | A `SaveChangesException`, with a change whose `IsVersionConflict` is true |
 | Saving an order together with its new customer | Save the customer first, then set `CustomerId`: only the id is saved, never `Customer` |
 | `customer.Orders` | Relationships go one way: `context.Orders.Where(o => o.CustomerId == customer.Id)` |

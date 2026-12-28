@@ -45,7 +45,7 @@ public sealed class ThrottledTests
         Assert.Equal([Query], sharePoint.Sent);
     }
 
-    /// <summary>As two instances of one application are, which the guide to querying warns of.</summary>
+    /// <summary>As two instances of one application are, which the guide to production warns of.</summary>
     [Fact]
     public async Task Another_application_does_not_know_of_the_wait_and_sends_its_query()
     {

@@ -80,10 +80,10 @@ With the same `using` lines, inject `SalesContext` or [an interface](docs/testin
 
 ## Documentation
 
-- [Signing in](docs/sign-in.md): in the browser, with a certificate, or as each of your users
-- [Scaffolding](docs/scaffolding.md): options, column types, and your own code
+- [Signing in](docs/sign-in.md) in the browser, with a certificate or as each of your users, and [scaffolding](docs/scaffolding.md): options, column types, and your own code
 - [Querying](docs/querying.md): filters, joins, large Lists, and seeing what is sent
 - [Saving](docs/saving.md): what is refused, conflicts, edit forms, and people
+- [In production](docs/production.md): what an error means, the log, traces, throttling, and time limits
 - [Several Sites](docs/sites.md) with one model, [testing](docs/testing.md) your own code, and [files and everything else](docs/files.md) in SharePoint
 - [If you know Entity Framework Core](docs/entity-framework.md): what is different
 

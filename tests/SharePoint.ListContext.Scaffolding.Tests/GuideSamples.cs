@@ -32,7 +32,7 @@ internal sealed class GuideSamples
     /// <summary>The line of a sample that is a file of a test project, which <c>dotnet new xunit</c> gives the packages of xUnit.</summary>
     private const string UsesXunit = "using Xunit;";
 
-    /// <summary>The line of the sample that turns on the traces, for which the guide to querying has the packages to add.</summary>
+    /// <summary>The line of the sample that turns on the traces, for which the guide to production has the packages to add.</summary>
     private const string UsesOpenTelemetry = "using OpenTelemetry.Trace;";
 
     private GuideSamples(GeneratedAssembly assembly, IReadOnlyList<string> statements)
@@ -67,7 +67,7 @@ internal sealed class GuideSamples
             [
                 .. Guides.PackagesIn(Guides.Text(Guides.Readme)),
                 .. AnyIsUsing(UsesXunit) ? ["xunit.core", "xunit.assert"] : Array.Empty<string>(),
-                .. AnyIsUsing(UsesOpenTelemetry) ? Guides.PackagesIn(Guides.Text(Guides.Querying)) : [],
+                .. AnyIsUsing(UsesOpenTelemetry) ? Guides.PackagesIn(Guides.Text(Guides.Production)) : [],
             ]),
             files,
             [
