@@ -23,5 +23,9 @@
   <PropertyGroup Condition="'$(PnPCoreVersion)' == ''">
     <PnPCoreVersion>1.18.0</PnPCoreVersion>
   </PropertyGroup>
+  <!-- What runs on a tenant has a newer one, as many applications do. A project takes it as its PnPCoreVersion, and one that is given on the command line wins over that. -->
+  <PropertyGroup>
+    <PnPCoreVersionOnTenant>1.19.0</PnPCoreVersionOnTenant>
+  </PropertyGroup>
 
 </Project>

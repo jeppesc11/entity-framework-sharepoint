@@ -200,7 +200,7 @@ public sealed partial class SaveLevelsTests : IAsyncDisposable
     {
         _context.Notes.Add(new Note { Id = 5, Title = "Secret" });
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => _context.SaveChangesAsync());
+        await Assert.ThrowsAsync<InvalidChangeException>(() => _context.SaveChangesAsync());
 
         Assert.Empty(Written());
     }

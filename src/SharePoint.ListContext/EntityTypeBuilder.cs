@@ -17,6 +17,10 @@ public sealed class EntityTypeBuilder<TEntity>
     /// Maps the Entity to the List with this web-relative URL, e.g. <c>Lists/ProjectRequests</c>. Several Entities can map to one List, and each may name it in its own way: in upper or lower case,
     /// as the browser encodes it, or by its title (<see cref="ToListWithTitle"/>).
     /// </summary>
+    /// <param name="webRelativeUrl">
+    /// The URL, whatever characters it has, as SharePoint shows it or percent-encoded as the browser gives it: <c>Lists/Support cases</c> and <c>Lists/Support%20cases</c> are one List. Only
+    /// a <c>%</c> that is part of the URL itself, with the code of a character after it, has to be written <c>%25</c>.
+    /// </param>
     public EntityTypeBuilder<TEntity> ToList(string webRelativeUrl)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(webRelativeUrl);
@@ -28,6 +32,7 @@ public sealed class EntityTypeBuilder<TEntity>
     /// Maps the Entity to the List with this title, for Lists whose URL is not known in advance.
     /// Prefer <see cref="ToList(string)"/> where possible: users can rename a List, but not change its URL (ADR 0003).
     /// </summary>
+    /// <param name="title">The title as SharePoint shows it, whatever characters it has. Nothing in it is encoded or doubled: <c>Children's orders</c>, <c>100% done</c>.</param>
     public EntityTypeBuilder<TEntity> ToListWithTitle(string title)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(title);

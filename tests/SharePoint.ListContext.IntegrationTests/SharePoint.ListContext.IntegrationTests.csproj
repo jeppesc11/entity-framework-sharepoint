@@ -5,8 +5,7 @@
     <TargetFramework>net10.0</TargetFramework>
     <RootNamespace>SharePoint.Lists.IntegrationTests</RootNamespace>
     <IsPackable>false</IsPackable>
-    <!-- Newer than what the library asks for, as in many applications. One that is given on the command line wins over this. -->
-    <PnPCoreVersion>1.19.0</PnPCoreVersion>
+    <PnPCoreVersion>$(PnPCoreVersionOnTenant)</PnPCoreVersion>
   </PropertyGroup>
 
   <!-- The samples of the guides are for web applications too. It has Microsoft.Extensions.Hosting. -->

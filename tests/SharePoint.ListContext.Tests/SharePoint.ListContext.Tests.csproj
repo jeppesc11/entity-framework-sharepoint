@@ -42,4 +42,9 @@
     <ProjectReference Include="..\..\src\SharePoint.ListContext\SharePoint.ListContext.csproj" />
   </ItemGroup>
 
+  <!-- What the benchmarks compare, and how. Left out is what needs a tenant: its settings, and what makes Sites on it. -->
+  <ItemGroup>
+    <Compile Include="..\SharePoint.ListContext.Benchmarks\*.cs" Exclude="..\SharePoint.ListContext.Benchmarks\Program.cs;..\SharePoint.ListContext.Benchmarks\TenantSites.cs" LinkBase="Benchmarks" />
+  </ItemGroup>
+
 </Project>

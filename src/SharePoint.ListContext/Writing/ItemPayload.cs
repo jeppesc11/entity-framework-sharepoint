@@ -17,8 +17,8 @@ internal abstract record Payload
     /// <param name="Columns">The columns.</param>
     public sealed record Written(string Json, IReadOnlyList<WrittenColumn> Columns) : Payload;
 
-    /// <param name="Reason">The message for the developer: which property cannot be written to which column, and why.</param>
-    public sealed record Refused(string Reason) : Payload;
+    /// <param name="Why">The message for the developer, which says what cannot be written to which column, and why.</param>
+    public sealed record Refused(Refusal Why) : Payload;
 }
 
 /// <summary>
@@ -71,7 +71,7 @@ internal static class ItemPayload
     {
         private readonly EntityModel _model = change.Model;
 
-        public string? Write(WrittenColumn column) =>
+        public Refusal? Write(WrittenColumn column) =>
             column.As switch
             {
                 WrittenAs.LookupId => WriteLookup(column, several: false),
@@ -80,17 +80,17 @@ internal static class ItemPayload
             };
 
         /// <summary>What a lookup column points at, from the id property of its Relationship: one id, or several.</summary>
-        private string? WriteLookup(WrittenColumn column, bool several)
+        private Refusal.OfModel? WriteLookup(WrittenColumn column, bool several)
         {
             var found = schema.FindColumn(column.ColumnName);
             if (found is not { Type: FieldType.Lookup } || found.AllowsMultipleValues != several)
             {
-                return $"Property '{NameOf(column)}' holds the {(several ? "ids of a multi-value" : "id of a")} lookup column '{column.ColumnName}', " +
+                return new($"Property '{NameOf(column)}' holds the {(several ? "ids of a multi-value" : "id of a")} lookup column '{column.ColumnName}', " +
                     $"but List {_model.List} on Site {site} " +
                     (found is null
                         ? $"has no such column. {EntityModel.OptionalColumnHint(column.Property.Name)}"
                         : $"has it as a {(found.AllowsMultipleValues ? "multi-value " : "")}{found.Type} column.") +
-                    " Nothing was sent.";
+                    " Nothing was sent.");
             }
 
             json.WritePropertyName(NameById(column));
@@ -107,11 +107,11 @@ internal static class ItemPayload
         }
 
         /// <summary>A mapped column, by the type it has in the List's schema.</summary>
-        private string? WriteColumn(WrittenColumn column)
+        private Refusal? WriteColumn(WrittenColumn column)
         {
             if (schema.FindColumn(column.ColumnName) is not { } found)
             {
-                return _model.NoSuchColumn(new ColumnMapping(column.Property, column.ColumnName), site).Message;
+                return new Refusal.OfModel(_model.NoSuchColumn(new ColumnMapping(column.Property, column.ColumnName), site).Message);
             }
 
             if (found.Type is FieldType.User)
@@ -121,10 +121,10 @@ internal static class ItemPayload
 
             if (found.Type is FieldType.Lookup)
             {
-                return $"Property '{NameOf(column)}' maps to {(found.AllowsMultipleValues ? "multi-value " : "")}Lookup " +
+                return new Refusal.OfModel($"Property '{NameOf(column)}' maps to {(found.AllowsMultipleValues ? "multi-value " : "")}Lookup " +
                     $"{ColumnOf(column)} as a column, which the library does not write: a lookup " +
                     $"is written by id, through the id property of its Relationship, e.g. HasOne(e => e.Navigation).ViaLookup(\"{column.ColumnName}\", " +
-                    $"e => e.NavigationId). Map it that way, or mark it with HasReadOnlyColumn(e => e.{column.Property.Name}). Nothing was sent.";
+                    $"e => e.NavigationId). Map it that way, or mark it with HasReadOnlyColumn(e => e.{column.Property.Name}). Nothing was sent.");
             }
 
             if (found.IsTaxonomy)
@@ -134,8 +134,8 @@ internal static class ItemPayload
 
             if (ColumnWriters.Of(found.Type) is not { } write)
             {
-                return $"Property '{NameOf(column)}' maps to {found.TypeName} {ColumnOf(column)}, " +
-                    $"which the library does not write: only {WrittenTypes} columns are verified for writing. Nothing was sent.";
+                return new Refusal.OfModel($"Property '{NameOf(column)}' maps to {found.TypeName} {ColumnOf(column)}, " +
+                    $"which the library does not write: only {WrittenTypes} columns are verified for writing. Nothing was sent.");
             }
 
             var value = ValueOf(column);
@@ -145,14 +145,14 @@ internal static class ItemPayload
             }
 
             json.WritePropertyName(NameInRequest(column));
-            return write(json, value, column.Property.PropertyType) ? null : $"{CannotBeWrittenTo(column, $"{found.Type}")}. Nothing was sent.";
+            return write(json, value, column.Property.PropertyType) ? null : new Refusal.OfModel($"{CannotBeWrittenTo(column, $"{found.Type}")}. Nothing was sent.");
         }
 
         /// <summary>
         /// A Person column's user id, or <c>null</c> for nobody; a multi-person column's user ids, <c>[]</c> for nobody. SharePoint
         /// stores any id it is given, without checking that it is a user of the Site.
         /// </summary>
-        private string? WritePeople(WrittenColumn column, ColumnSchema found)
+        private Refusal? WritePeople(WrittenColumn column, ColumnSchema found)
         {
             var (value, type) = (ValueOf(column), column.Property.PropertyType);
             if (found.AllowsMultipleValues && UserIdsOf(value, type) is { } ids)
@@ -169,9 +169,14 @@ internal static class ItemPayload
                 return null;
             }
 
-            return $"{CannotBeWrittenTo(column, found.AllowsMultipleValues ? "multi-person" : "Person")}: " +
+            var reason = $"{CannotBeWrittenTo(column, found.AllowsMultipleValues ? "multi-person" : "Person")}: " +
                 $"map a Person column to an int? holding a user id, or an {nameof(IFieldUserValue)}, and a multi-person column to an IReadOnlyList<int>, or " +
                 $"an {nameof(IFieldValueCollection)} of them. Nothing was sent.";
+
+            // A collection fits several people by its type, so this one holds something else.
+            return found.AllowsMultipleValues && typeof(IFieldValueCollection).IsAssignableFrom(type)
+                ? new Refusal.OfChange(reason, column.Property.Name)
+                : new Refusal.OfModel(reason);
         }
 
         /// <summary>The user a property holds, by id or as a person value, which has the id -1 for nobody.</summary>
@@ -201,22 +206,22 @@ internal static class ItemPayload
         }
 
         /// <summary>A managed metadata column's term, by its id. Only a column holding one term is written.</summary>
-        private string? WriteTerm(WrittenColumn column, ColumnSchema found)
+        private Refusal.OfModel? WriteTerm(WrittenColumn column, ColumnSchema found)
         {
             if (found.AllowsMultipleValues)
             {
                 // Verified on a tenant: SharePoint refuses every array of terms for the column (500, "Cannot deserialize
                 // data for type TaxonomyFieldValueCollection"), [] included, and null (400); it takes terms only through the
                 // column's hidden note column, which the library does not write.
-                return $"Property '{NameOf(column)}' maps to multi-value managed metadata {ColumnOf(column)}, which the library does not write: " +
+                return new($"Property '{NameOf(column)}' maps to multi-value managed metadata {ColumnOf(column)}, which the library does not write: " +
                     "SharePoint's REST API refuses its terms as a collection. To save the other columns, name them, or mark this one with " +
-                    $"HasReadOnlyColumn(e => e.{column.Property.Name}). Nothing was sent.";
+                    $"HasReadOnlyColumn(e => e.{column.Property.Name}). Nothing was sent.");
             }
 
             // By the property's type, not its value: a null of any other type is refused too.
             if (!PropertyTypes.IsTerm(column.Property.PropertyType))
             {
-                return $"{CannotBeWrittenTo(column, "managed metadata")}: map it to a {nameof(TermValue)}, or an {nameof(IFieldTaxonomyValue)}, whose term id is written. Nothing was sent.";
+                return new($"{CannotBeWrittenTo(column, "managed metadata")}: map it to a {nameof(TermValue)}, or an {nameof(IFieldTaxonomyValue)}, whose term id is written. Nothing was sent.");
             }
 
             json.WritePropertyName(NameInRequest(column));

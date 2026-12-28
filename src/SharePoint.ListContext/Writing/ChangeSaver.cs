@@ -23,7 +23,8 @@ internal static class ChangeSaver
     /// <summary>
     /// Sends every Pending Change of <paramref name="context"/> and returns how many succeeded.
     /// </summary>
-    /// <exception cref="InvalidOperationException">A change cannot be written; nothing was sent.</exception>
+    /// <exception cref="InvalidChangeException">A change is wrong, and the application can correct it; nothing was sent.</exception>
+    /// <exception cref="InvalidOperationException">A change cannot be written, whatever it holds, or has an Unknown Outcome; nothing was sent.</exception>
     /// <exception cref="SaveChangesException">Not every change succeeded.</exception>
     public static async Task<int> SaveAsync(ListContext context, IReadOnlyList<PendingChange> queue, CancellationToken cancellationToken)
     {

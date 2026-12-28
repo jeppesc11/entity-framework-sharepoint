@@ -106,7 +106,7 @@ public sealed class ColumnTypeWriteTests(CrossSites sites, ITestOutputHelper out
         await using (var context = Context(site))
         {
             context.Items.Add(new ItTypedItem { Title = run, Due = new DateTime(2026, 12, 22, 0, 0, 0) });
-            var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+            var refused = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
             output.WriteLine(refused.Message);
             Assert.Contains("Unspecified", refused.Message);
         }
@@ -160,7 +160,7 @@ public sealed class ColumnTypeWriteTests(CrossSites sites, ITestOutputHelper out
         {
             context.LooseItems.Add(new ItLooseTypedItem { Title = run, Stage = "Active" });
             context.LooseItems.Add(new ItLooseTypedItem { Title = run, Stage = "Not a choice" });
-            var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+            var error = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
 
             output.WriteLine(error.Message);
             Assert.Contains("'ItLooseTypedItem.Stage'", error.Message);

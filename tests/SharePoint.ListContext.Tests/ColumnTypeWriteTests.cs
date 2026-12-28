@@ -175,7 +175,7 @@ public sealed class ColumnTypeWriteTests
         context.Items.Add(new TypedItem { Title = "Fine" });
         context.Items.Add(new TypedItem { Due = new DateTime(2026, 12, 21, 23, 30, 0) });
 
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+        var error = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
 
         Assert.Contains("TypedItem.Due", error.Message);
         Assert.Contains("Unspecified", error.Message);
@@ -297,7 +297,7 @@ public sealed class ColumnTypeWriteTests
         Assert.Equal(["""{"Title":"Edited"}""", """{"Title":"New"}"""], Assert.Single(gateway.WriteBatches).Requests.Select(r => r.Body));
 
         context.Links.Update(read, l => new { l.Title, l.Website });
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+        var error = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
 
         Assert.Contains("'ComputedLink.Website'", error.Message);
         Assert.Contains("read-only", error.Message);
@@ -428,7 +428,7 @@ public sealed class ColumnTypeWriteTests
         await using var context = Typed.Context(gateway);
         context.Items.Add(new TypedItem { Stage = (Stage)99 });
 
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+        var error = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
 
         Assert.Contains("TypedItem.Stage", error.Message);
         Assert.Contains("99", error.Message);
@@ -444,7 +444,7 @@ public sealed class ColumnTypeWriteTests
         await using var context = Typed.Context(gateway);
         context.Items.Add(new TypedItem { Amount = amount });
 
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+        var error = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
 
         Assert.Contains("TypedItem.Amount", error.Message);
         Assert.Empty(gateway.WriteBatches);
@@ -457,7 +457,7 @@ public sealed class ColumnTypeWriteTests
         await using var context = new MeasuresContext(Options(gateway));
         context.Measures.Add(new Measure { Amount = float.NaN });
 
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+        var error = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
 
         Assert.Contains("'Measure.Amount', written to column 'Amount', it is not a finite number", error.Message);
         Assert.Empty(gateway.WriteBatches);

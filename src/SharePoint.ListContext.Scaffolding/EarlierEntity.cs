@@ -5,14 +5,15 @@ namespace SharePoint.Lists.Scaffolding;
 /// <param name="Name">The class's name.</param>
 /// <param name="SetName">The name of its <c>ListSet</c> property on the List Context.</param>
 /// <param name="SiteRole">The Site Role its List is in.</param>
-/// <param name="ListUrl">The web-relative URL of its List.</param>
+/// <param name="ListUrl">The web-relative URL of its List, as the List Context has it.</param>
 /// <param name="Properties">What its properties stand for.</param>
 internal sealed record EarlierEntity(
     string ContextName, string Name, string SetName, string SiteRole, string ListUrl, IReadOnlyList<EarlierProperty> Properties)
 {
-    /// <summary>Whether it is the Entity of this List. SharePoint tells no casings apart in a URL, nor does configuration in a Site Role.</summary>
+    /// <summary>Whether it is the Entity of this List. SharePoint tells no casings apart in a URL, nor does configuration in a Site Role. Version 0.1.1 wrote every URL as it is.</summary>
     public bool IsOf(SelectedList list) =>
-        SiteRole.Equals(list.SiteRole, StringComparison.OrdinalIgnoreCase) && ListUrl.Equals(list.Schema.Url, StringComparison.OrdinalIgnoreCase);
+        SiteRole.Equals(list.SiteRole, StringComparison.OrdinalIgnoreCase) &&
+        (ListUrl.Equals(ListContextFile.AddressOf(list.Schema.Url), StringComparison.OrdinalIgnoreCase) || ListUrl.Equals(list.Schema.Url, StringComparison.OrdinalIgnoreCase));
 }
 
 /// <summary>A property of an <see cref="EarlierEntity"/>.</summary>

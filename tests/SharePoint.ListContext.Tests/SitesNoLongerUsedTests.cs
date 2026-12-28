@@ -76,7 +76,7 @@ public sealed class SitesNoLongerUsedTests
         await ReadAsync(sharePoint, site: 1);
         open.Notes.Add(new Note { Title = "Draft" });
 
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => open.SaveChangesAsync());
+        var error = await Assert.ThrowsAsync<InvalidChangeException>(() => open.SaveChangesAsync());
         Assert.Contains("'Draft', which is not among the choices", error.Message);
     }
 

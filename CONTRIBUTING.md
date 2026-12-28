@@ -16,8 +16,8 @@ You need the .NET 10 SDK and the runtimes of .NET 8 and ASP.NET Core 8, but no S
 
 ## Other versions of PnP.Core
 
-The library is built and tested with the lowest version of PnP.Core that it takes, `PnPCoreVersion` in [`Directory.Build.props`](Directory.Build.props). The integration tests have a newer
-one, in their project file. An application may bring any version from the lowest on, so [a workflow](.github/workflows/nightly.yml) tries `dev` every night, without a tenant:
+The library is built and tested with the lowest version of PnP.Core that it takes, `PnPCoreVersion` in [`Directory.Build.props`](Directory.Build.props). What runs on a tenant has a
+newer one, `PnPCoreVersionOnTenant`. An application may bring any version from the lowest on, so [a workflow](.github/workflows/nightly.yml) tries `dev` every night, without a tenant:
 
 - with the newest nightly version of PnP.Core, and with the newest stable one. Obsolete members and vulnerable packages, which are PnP.Core's own then, are only warnings.
 - as `dev` stands. This fails when a vulnerability becomes known in a package that the library brings along.

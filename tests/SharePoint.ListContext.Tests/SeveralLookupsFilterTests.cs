@@ -246,7 +246,7 @@ public sealed class SeveralLookupsFilterTests
     private const string ByCustomer =
         "query Customer with that condition first, select the Id of what it finds, and use ids.Contains(i.Customer!.Id), with || i.Customer == null where the condition is also met without one";
 
-    private const string ByPayer = "query Customer with that condition first, select the Number of what it finds, and use keys.Contains(i.PayerNumber)";
+    private const string ByPayer = "query Customer with that condition first, select the Number of what it finds, without any null, and use keys.Contains(i.PayerNumber)";
 
     private const string ByOrder = "query Order with that condition first, select the Id of what it finds, and use i.Orders!.Any(one => ids.Contains(one.Id))";
 

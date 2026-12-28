@@ -125,13 +125,17 @@ internal sealed class QueryRun(
 
     /// <summary>
     /// The error for an ordered query whose Reverse Walk found more keys than one request carries: SharePoint orders
-    /// each request's items on its own, so the items of several chunks cannot come back in one order.
+    /// each request's items on its own, so the items of several chunks cannot come back in one order. Ids or keys that the filter names itself go in
+    /// one request, however many there are, but for those that a multi-value lookup holds (<see cref="IdChunks"/>).
     /// </summary>
     private static NotSupportedException OrderedAcrossChunks(ReverseWalkStep walk, QueryStep query, int keys) =>
         new($"The query on List {query.List} on Site {query.Site} is ordered, but its Reverse Walk across '{walk.Relationship}' " +
-            $"found {keys} keys in List {walk.List} on Site {walk.Site}, more than the {KeyedFetch.ChunkSize} one request carries. " +
-            "SharePoint orders the items of each request on its own, so the items of several chunks cannot be returned in one order, " +
-            "and a filter is never evaluated in memory. Narrow the filter so it matches fewer related items, or remove OrderBy.");
+            $"found {keys} keys in List {walk.List} on Site {walk.Site}, more than the {KeyedFetch.ChunkSize} one request carries after a Reverse Walk. " +
+            "SharePoint orders the items of each request on its own, so the items of several chunks cannot be returned in one order. " +
+            (walk.Relationship is MultiLookupRelationship
+                ? "Narrow the filter so it matches fewer related items, or remove OrderBy and order the items in memory."
+                : $"Instead, {SeveralRelationships.Instead(walk.Relationship)}: what a filter names itself goes in one request, in order, however much it is. " +
+                  "Or narrow the filter so it matches fewer related items."));
 
     /// <summary>
     /// Whether a navigation path of the query shares the instances of the items it starts from (<see cref="SharedItems"/>). Only then are those

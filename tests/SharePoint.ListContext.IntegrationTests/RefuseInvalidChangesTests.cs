@@ -37,7 +37,7 @@ public sealed class RefuseInvalidChangesTests(CrossSites sites, ITestOutputHelpe
         await using var context = _tenant.Context<ItTicketsContext>();
         context.Tickets.Add(first);
         context.Tickets.Add(empty);
-        var add = await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+        var add = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
         output.WriteLine(add.Message);
         Assert.Contains("a new ItTicket", add.Message);
         Assert.Contains("'ItTicket.Reference' leaves required column 'Reference' empty", add.Message);
@@ -48,7 +48,7 @@ public sealed class RefuseInvalidChangesTests(CrossSites sites, ITestOutputHelpe
 
         first.Reference = null;
         context.Tickets.Update(first);
-        var update = await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+        var update = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
         Assert.Contains($"ItTicket item {first.Id}", update.Message);
 
         await using var reader = _tenant.Context<ItTicketsContext>();
@@ -84,12 +84,12 @@ public sealed class RefuseInvalidChangesTests(CrossSites sites, ITestOutputHelpe
             Assert.Equal(1, await context.SaveChangesAsync());
 
             context.Notes.Update(read, n => new { n.Title, n.Modified });
-            var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+            var error = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
             Assert.Contains("system column 'Modified'", error.Message);
             Assert.True(context.DiscardPendingChange(read));
 
             context.Notes.Update(read, n => n.UiVersion);
-            error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+            error = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
             output.WriteLine(error.Message);
             Assert.Contains("column '_UIVersionString', which is read-only", error.Message);
         }
