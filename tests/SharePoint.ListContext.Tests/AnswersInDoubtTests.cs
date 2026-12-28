@@ -196,7 +196,7 @@ public sealed class AnswersInDoubtTests
     }
 
     /// <summary>A List Context with an Add, an Update, an Update that overwrites, a Recycle and a permanent delete registered, in this order.</summary>
-    private static async Task<NotesContext> WithOneChangeOfEachKindAsync(HttpSharePoint sharePoint)
+    internal static async Task<NotesContext> WithOneChangeOfEachKindAsync(HttpSharePoint sharePoint)
     {
         sharePoint.Items = string.Join(",", Enumerable.Range(1, 4).Select(id => $$"""{"_ObjectType_":"SP.ListItem","Id":{{id}},"Title":"A","owshiddenversion":3}"""));
         var context = sharePoint.CreateListContext();
