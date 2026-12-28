@@ -11,7 +11,8 @@ internal static partial class ProjectionTranslator
     /// <summary>
     /// Has a selector find nothing in what is not there, as Entity Framework does: each <c>.</c> on something of the query works as <c>?.</c> would, which C# does
     /// not allow in an expression. So an empty column, and an item that a navigation or an operator does not find, make <c>null</c> of what can be
-    /// <c>null</c>, no items of a collection navigation, and <c>false</c> of a condition. Any other value fails with a message that says how to project it.
+    /// <c>null</c>, no items of a collection navigation, and <c>false</c> of a condition. A yes/no value that is itself a condition is not met then, nor is its
+    /// opposite, as in a filter. Any other value fails with a message that says how to project it.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -121,10 +122,36 @@ internal static partial class ProjectionTranslator
 
         protected override Expression VisitConditional(ConditionalExpression node)
         {
-            var (test, one, other) = (Visit(node.Test), Operand(node.IfTrue), Operand(node.IfFalse));
+            var (test, one, other) = (Condition(node.Test, isNegated: false), Operand(node.IfTrue), Operand(node.IfFalse));
             return one.MayBeMissing || other.MayBeMissing
                 ? Expression.Condition(test, OrNull(one.Value), OrNull(other.Value))
                 : node.Update(test, one.Value, other.Value);
+        }
+
+        /// <summary>
+        /// A condition, or its opposite, that is always met or not. The <c>!</c> is taken to its parts, as <see cref="PredicateTranslator"/> does: a yes/no value that
+        /// is missing meets neither.
+        /// </summary>
+        private Expression Condition(Expression node, bool isNegated)
+        {
+            switch (node)
+            {
+                case UnaryExpression { NodeType: ExpressionType.Not, Method: null } not:
+                    return Condition(not.Operand, !isNegated);
+                case BinaryExpression { NodeType: ExpressionType.AndAlso or ExpressionType.OrElse, Method: null } both:
+                    var isAnd = both.NodeType == ExpressionType.AndAlso != isNegated;
+                    return Expression.MakeBinary(isAnd ? ExpressionType.AndAlso : ExpressionType.OrElse, Condition(both.Left, isNegated), Condition(both.Right, isNegated));
+            }
+
+            var met = base.Visit(node);
+            return IsMissable(node, met) ? Expression.Equal(met, Expression.Constant(!isNegated, typeof(bool?))) : isNegated ? Expression.Not(met) : met;
+        }
+
+        /// <summary>A lambda by which a method of .NET's chooses items.</summary>
+        private Expression ConditionIn(Expression argument, LambdaExpression condition)
+        {
+            var met = Expression.Lambda(condition.Type, Condition(condition.Body, isNegated: false), condition.Parameters);
+            return argument.NodeType == ExpressionType.Quote ? Expression.Quote(met) : met;
         }
 
         /// <summary>
@@ -147,6 +174,8 @@ internal static partial class ProjectionTranslator
                 .Select((argument, i) => argument switch
                 {
                     _ when isOperator && i == 0 => Source(argument),
+                    _ when IsOfDotNet(node.Method) && SelectorPaths.LambdaIn(argument) is { } condition && TakesCondition(node.Method, i) =>
+                        new Part(ConditionIn(argument, condition), MayBeMissing: false),
                     _ when isOperator && i == 1 && node.Method.Name == nameof(Enumerable.SelectMany) => new Part(OrNone(argument, node.Method), MayBeMissing: false),
                     _ when needsAll && IsOfQuery(argument) && TakesNoNull(node.Method, i) => Source(argument),
                     _ when needsAll => Operand(argument),
@@ -168,11 +197,25 @@ internal static partial class ProjectionTranslator
         /// </summary>
         private static bool TakesNoNull(MethodInfo method, int parameter)
         {
-            var type = method.DeclaringType!;
-            var definition = (MethodInfo)(type.IsGenericType ? type.GetGenericTypeDefinition() : type).GetMemberWithSameMetadataDefinitionAs(method);
+            var definition = DefinitionOf(method);
             var taken = definition.GetParameters()[parameter];
             return IsKeyOfDictionary(definition, taken.ParameterType)
                 || (!taken.ParameterType.IsGenericMethodParameter && new NullabilityInfoContext().Create(taken).WriteState == NullabilityState.NotNull);
+        }
+
+        /// <summary>Whether a method takes a lambda that always gives a <c>bool</c>, as <c>Where</c> does, and not one of any value, as <c>Select</c> and <c>OrderBy</c> do.</summary>
+        private static bool TakesCondition(MethodInfo method, int parameter)
+        {
+            var type = DefinitionOf(method).GetParameters()[parameter].ParameterType;
+            var taken = type.IsAssignableTo(typeof(LambdaExpression)) ? type.GetGenericArguments()[0] : type;
+            return taken.GetMethod(nameof(Action.Invoke))?.ReturnType == typeof(bool);
+        }
+
+        /// <summary>A method as its class has it, whatever it is used for.</summary>
+        private static MethodInfo DefinitionOf(MethodInfo method)
+        {
+            var type = method.DeclaringType!;
+            return (MethodInfo)(type.IsGenericType ? type.GetGenericTypeDefinition() : type).GetMemberWithSameMetadataDefinitionAs(method);
         }
 
         /// <summary>Whether a type is that of the keys of a dictionary, which a method is of or is given.</summary>

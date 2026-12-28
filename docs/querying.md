@@ -299,6 +299,7 @@ var cards = await context.Orders
 |---|---|
 | Something that can be `null`: a text, `(int?)o.Stage!.Length`, or `o.Stage!.Length` for a property that is an `int?` | `null` |
 | A condition: `o.Stage!.Length > 3`, `o.Stage!.Contains("a")` | `false`, so `true` after `!`. `==` and `!=` go by `null` as in C#: `o.Stage!.Length != 3` is `true` |
+| A yes/no value that is itself the condition: `s.Orders!.Where(o => o.Done!.Value)`, `o.Done!.Value ? "yes" : "no"` | Not met, and with `!` neither, as in a filter |
 | Anything else: `o.Stage!.Length`, `o.DueDate!.Value`, `o.Done!.Value` | An `InvalidOperationException`, which names the item and its List, and says what to write |
 
 - The same goes for the items of a lookup with several values, and for one that `FirstOrDefault`, `DefaultIfEmpty`, `??` or `let` does not find.

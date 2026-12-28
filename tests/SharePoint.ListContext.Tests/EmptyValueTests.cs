@@ -59,6 +59,45 @@ public sealed class EmptyValueTests
         await AssertOrdersAsync<bool?>([true, null, null], o => (bool?)o.Done!.Value);
     }
 
+    /// <summary>
+    /// As a filter of the library's has it, and so Entity Framework: neither the condition nor its opposite finds an order where the yes/no column is empty, or that has no
+    /// customer to ask.
+    /// </summary>
+    [Fact]
+    public async Task A_yes_or_no_that_is_missing_meets_neither_the_condition_nor_its_opposite()
+    {
+        await AssertNorthAsync([1], s => s.Orders!.Where(o => o.Customer!.Regular).Select(o => o.Id));
+        await AssertNorthAsync([3], s => s.Orders!.Where(o => !o.Customer!.Regular).Select(o => o.Id));
+        await AssertNorthAsync([1], s => s.Orders!.Where(o => o.Done!.Value).Select(o => o.Id));
+        await AssertNorthAsync<int>([], s => s.Orders!.Where(o => !o.Done!.Value).Select(o => o.Id));
+        await AssertNorthAsync([1], s => s.Orders!.AsQueryable().Where(o => (bool)o.Done!).Select(o => o.Id));
+
+        // In parts of a condition, each for itself.
+        await AssertNorthAsync([1, 2], s => s.Orders!.Where(o => o.Done!.Value || o.Id == 2).Select(o => o.Id));
+        await AssertNorthAsync([3], s => s.Orders!.Where(o => o.Id > 1 && !o.Customer!.Regular).Select(o => o.Id));
+        await AssertNorthAsync([1, 3], s => s.Orders!.Where(o => !(o.Customer!.Regular && o.Id > 1)).Select(o => o.Id));
+        await AssertNorthAsync([3], s => s.Orders!.Where(o => !(o.Customer!.Regular || o.Id == 2)).Select(o => o.Id));
+        await AssertNorthAsync([1], s => s.Orders!.Where(o => !!o.Customer!.Regular).Select(o => o.Id));
+
+        await AssertOrdersAsync(["yes", "no", "no"], o => o.Done!.Value ? "yes" : "no");
+        await AssertOrdersAsync(["no", "no", "yes"], o => !o.Customer!.Regular ? "yes" : "no");
+
+        await using var context = Context(Fake());
+        Assert.Equal([(1, 1, true, false), (0, 0, false, true)], await context.Shipments.Select(s => new ValueTuple<int, int, bool, bool>(
+            s.Orders!.Count(o => o.Done!.Value), s.Orders!.Count(o => !o.Customer!.Regular), s.Orders!.Any(o => o.Customer!.Regular), s.Orders!.All(o => o.Done!.Value))).ToListAsync());
+        Assert.Equal([1, null], await context.Shipments.Select(s => (int?)s.Orders!.FirstOrDefault(o => o.Done!.Value)!.Id).ToListAsync());
+    }
+
+    /// <summary>As a value, it is one that cannot be null.</summary>
+    [Fact]
+    public async Task A_yes_or_no_that_is_missing_still_fails_where_it_is_not_a_condition()
+    {
+        AssertSays(await OrdersErrorAsync(o => !o.Done!.Value), 2, "(bool?)Not(o.Done.Value)");
+        await using var context = Context(Fake());
+        await Assert.ThrowsAsync<InvalidOperationException>(() => context.Shipments.Select(s => s.Orders!.Select(o => o.Done!.Value).ToList()).ToListAsync());
+        await Assert.ThrowsAsync<InvalidOperationException>(() => context.Shipments.Select(s => s.Orders!.OrderBy(o => o.Done!.Value).ToList()).ToListAsync());
+    }
+
     /// <summary>As C# compares values that can be null, and as Entity Framework does.</summary>
     [Fact]
     public async Task What_is_missing_equals_only_what_is_missing_too()
