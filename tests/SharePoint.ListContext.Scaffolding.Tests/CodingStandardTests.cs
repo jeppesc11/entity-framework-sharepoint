@@ -54,6 +54,15 @@ public sealed partial class CodingStandardTests
                 .Concat(All<NullableDirectiveTriviaSyntax>()),
             "suppresses warnings. Change the code instead.");
 
+    /// <summary>An application tells the lines of the log apart by it, whatever they say.</summary>
+    [Fact]
+    public void Every_line_of_the_log_has_an_event_id_of_its_own() =>
+        AssertNone(
+            All<ObjectCreationExpressionSyntax>().Where(created => created.Type.ToString() == "EventId")
+                .GroupBy(id => id.ArgumentList!.Arguments[0].ToString())
+                .SelectMany(same => same.Skip(1)),
+            "gives a line of the log the event id of another. Take a number that none has.");
+
     [Fact]
     public void No_comment_puts_work_off()
     {

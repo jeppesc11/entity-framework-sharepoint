@@ -198,7 +198,7 @@ public sealed class ThrottleGateTests
         await invoker.SendAsync(Get(Site), CancellationToken.None);
         _ = invoker.SendAsync(Get(Site), CancellationToken.None); // It waits, which is no news.
 
-        var (level, category, message) = Assert.Single(_log.Entries);
+        var (level, category, message, _) = Assert.Single(_log.Entries);
         Assert.Equal(LogLevel.Warning, level);
         Assert.Equal("SharePoint.Lists.Throttling", category);
         Assert.Equal($"SharePoint is throttling the application: contoso.sharepoint.com answered {number}, and every request to it now waits 12 seconds", message);

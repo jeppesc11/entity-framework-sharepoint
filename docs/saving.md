@@ -1,5 +1,7 @@
 # Saving
 
+**Changes are not tracked: an item that you changed is saved only if you call `Update` for it.** No error tells you [if you forget](#if-you-forget-an-update).
+
 `Add`, `Update` and `Remove` register a change. Nothing is sent until `SaveChangesAsync`, which sends the changes in batches of up to 100, and below the 2 MB SharePoint
 takes in one request. What is saved is what your objects hold at that moment. The examples use [the model from Scaffolding](scaffolding.md).
 
@@ -10,6 +12,20 @@ await context.SaveChangesAsync(); // order.Id is now the new item's id.
 ```
 
 Afterwards an object has its new id, but not what SharePoint filled in or rounded: read the item again for that.
+
+## If you forget an `Update`
+
+The change is lost, without an error. The number that `SaveChangesAsync` returns can tell you. It is how many changes were saved, one for each item, and it is 0 if nothing was
+registered. What you forgot is not counted: if you change two orders, and call `Update` for one of them, it is 1.
+
+A save with nothing registered also writes a line to the log, at `Information` in the category `SharePoint.Lists.Save`:
+
+```text
+Nothing to save in List Context SalesContext: no Add, Update or Remove is registered. Changes are not tracked, so an item that was changed needs an Update.
+```
+
+It is no warning, since code that saves at the end of every request often has nothing to save. To do without it, set the category to `Warning`. If anything else is registered, the
+line does not come, and only the number can tell you.
 
 ## Which columns are written
 

@@ -5,7 +5,7 @@
     <RootNamespace>SharePoint.Lists</RootNamespace>
 
     <PackageId>SharePoint.ListContext</PackageId>
-    <Description>Entity Framework-style LINQ querying and saving of SharePoint list items, built on PnP.Core.</Description>
+    <Description>Entity Framework-style LINQ querying and saving of SharePoint list items, built on PnP.Core. Changes are not tracked: an item that you changed is saved only if you call Update for it.</Description>
     <PackageTags>SharePoint;PnP;LINQ;CAML</PackageTags>
   </PropertyGroup>
 
