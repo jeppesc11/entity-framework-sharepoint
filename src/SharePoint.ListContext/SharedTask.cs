@@ -26,7 +26,11 @@ namespace SharePoint.Lists;
 /// <typeparam name="T">What the work gives.</typeparam>
 internal sealed class SharedTask<T>
 {
-    private readonly TaskCompletionSource<T> _done = new();
+    /// <summary>
+    /// What everybody waits for. They go on each by themselves, and not one after another on the thread that has the result: the next thing that one of them does may be to block it, as in a
+    /// sign-in of their own.
+    /// </summary>
+    private readonly TaskCompletionSource<T> _done = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly Action _giveUp;
 
     /// <summary>What starts the work, until somebody has.</summary>
