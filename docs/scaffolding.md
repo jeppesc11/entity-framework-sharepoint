@@ -59,7 +59,7 @@ Run it in the folder of your project.
 - A List is named by its URL on the Site, not by its title, and after `=` comes the class for its items: `--list Lists/Orders=Order`. The URL is what comes between the
   Site's address and the page, when you open the List: `Lists/Orders` for `…/sales-denmark/Lists/Orders/AllItems.aspx`. One with a space needs quotes:
   `--list "Lists/Support cases=SupportCase"`. Characters that your shell or the tool reads as its own, such as `$` and `=`, can be percent-encoded:
-  `--list "Lists/Budget %24year"`. The options that the tool prints are written that way.
+  `--list "Lists/Budget %24year"`. A `%` in the URL itself is `%25`. The options that the tool prints are written that way.
 - A class that you do not name is called what the List's URL is called: `Orders`, not `Order`.
 - With several Sites, start with the Site Role: `--list Sales:Lists/Orders=Order`.
 - A Site without a `--list` has every visible List scaffolded that is not a document library. That includes the Events calendar that comes with new communication Sites, and
