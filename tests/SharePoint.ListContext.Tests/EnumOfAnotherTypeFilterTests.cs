@@ -51,7 +51,7 @@ public sealed class EnumOfAnotherTypeFilterTests
         { p => (int?)p.Size != 258, "'258' is not a member of enum Size" },
         { p => (int?)p.Shift == 255, "'255' is not a member of enum Shift" },
         { p => (int?)p.Floor == 65236, "'65236' is not a member of enum Floor" },
-        { p => (int?)p.Zone == -5536, "'-5536' is not a member of enum Zone" },
+        { p => (int?)p.Zone == -5536, $"'{-5536}' is not a member of enum Zone" }, // A number as the caller writes it.
         { p => new[] { 1, 258 }.Contains((int)p.Size!), "'258' is not a member of enum Size" },
         { p => (long?)p.Color == 4294967297, "'4294967297' is not a member of enum Color" },
         { p => (decimal?)p.Size == 2.5m, " is not a member of enum Size" },
