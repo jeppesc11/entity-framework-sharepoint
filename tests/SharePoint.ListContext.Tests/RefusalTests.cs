@@ -29,6 +29,9 @@ public sealed class RefusalTests
         var day = new DateOnly(2026, 1, 1);
         var (from, to) = (new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc), new DateTime(2027, 1, 1, 0, 0, 0, DateTimeKind.Utc));
         DateTime[] days = [from];
+        double? noLimit = null;
+        double?[] limits = [5, null];
+        var form = new { From = (DateTime?)null };
 
         const string Case = "SharePoint ignores case: leave";
         const string Dates = "work out the dates first, as in o.DueDate >= from && o.DueDate < to";
@@ -113,6 +116,12 @@ public sealed class RefusalTests
             { o => days.Contains(o.DueDate!.Value.Date), Dates, null },
             { o => DateOnly.FromDateTime(o.DueDate!.Value) == day, Dates, o => o.DueDate >= from && o.DueDate < to },
             { o => DateOnly.FromDateTime(o.DueDate!.Value).Year == 2026, Dates, o => o.DueDate >= from && o.DueDate < to },
+
+            // A limit that was left empty.
+            { o => o.Total < noLimit, "is null; leave the condition out, as in noLimit == null || o.Total < noLimit", o => noLimit == null || o.Total < noLimit },
+            { o => form.From <= o.DueDate, "is null; leave the condition out, as in form.From == null || form.From <= o.DueDate", o => form.From == null || form.From <= o.DueDate },
+            { o => !(o.Total >= noLimit), "is null; leave the condition out, as in noLimit == null || !(o.Total >= noLimit)", o => noLimit == null || !(o.Total >= noLimit) },
+            { o => limits.All(limit => o.Total > limit), "one of the values that it is compared with is null; leave it out of the list", null },
 
             // What nothing in CAML comes to.
             { o => o.Title!.EndsWith("a"), $"CAML has no equivalent; {InMemory}", null },

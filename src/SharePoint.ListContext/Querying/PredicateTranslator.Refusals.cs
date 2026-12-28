@@ -23,6 +23,30 @@ internal sealed partial class PredicateTranslator
         return Untranslatable(comparison, instead ?? $"CAML can only compare a column of the Entity, or of an Entity it references, with a value; {InMemory}");
     }
 
+    /// <summary>The error for <c>o.Total &lt; limit</c> with a limit that is <c>null</c>, as one is that a user left empty.</summary>
+    private NotSupportedException WithoutLimit(BinaryExpression comparison, bool negate)
+    {
+        var limit = ReadsItem(comparison.Left) ? comparison.Right : comparison.Left;
+        if (IsOfAList(limit))
+        {
+            return Untranslatable(comparison, "one of the values that it is compared with is null; leave it out of the list");
+        }
+
+        var symbol = comparison.NodeType switch
+        {
+            ExpressionType.LessThan => "<",
+            ExpressionType.LessThanOrEqual => "<=",
+            ExpressionType.GreaterThan => ">",
+            _ => ">=",
+        };
+        var written = $"{Written(comparison.Left)} {symbol} {Written(comparison.Right)}";
+        return Untranslatable(comparison,
+            $"what it is compared with is null; leave the condition out, as in {Written(limit)} == null || {(negate ? $"!({written})" : written)}");
+    }
+
+    /// <summary>Whether a value is one of a list that <c>Any</c> or <c>All</c> goes through. To leave out the condition on it would have <c>Any</c> find every item.</summary>
+    private static bool IsOfAList(Expression value) => ParameterFinder.IsIn(value, known: []);
+
     /// <summary>The one of two expressions that reads the item; <c>null</c> if both do, or none.</summary>
     private Expression? ItemSideOf(Expression left, Expression right) =>
         (ReadsItem(left), ReadsItem(right)) switch

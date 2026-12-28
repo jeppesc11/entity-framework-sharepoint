@@ -158,8 +158,7 @@ internal sealed partial class PredicateTranslator
 
         if (sought?.ToString() is not { } text)
         {
-            // One of several texts: to leave out the condition on it would have Any find every item.
-            if (ParameterFinder.IsIn(argument, known: []))
+            if (IsOfAList(argument))
             {
                 throw Untranslatable(call, "one of the texts to look for is null; leave it out of the list");
             }
@@ -756,7 +755,7 @@ internal sealed partial class PredicateTranslator
             {
                 ComparisonOperator.Eq => new NullFilter(column, IsNull: true),
                 ComparisonOperator.Neq => new NullFilter(column, IsNull: false),
-                _ => throw Untranslatable(expression, "a column cannot be ordered against null"),
+                _ => throw WithoutLimit((BinaryExpression)expression, negated),
             };
         }
 
