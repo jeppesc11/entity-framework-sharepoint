@@ -60,7 +60,6 @@ public sealed class QueryPlan
         return new(Root, Query is null ? null : Ran(Query), Keyed.Select(Ran).ToList())
         {
             Projection = Projection,
-            OrderedByText = OrderedByText,
             Requests = requests,
         };
     }
@@ -70,12 +69,6 @@ public sealed class QueryPlan
     /// (<see cref="Execution.QueryItem.LookupIds"/>) and where the navigations lead that only the selector goes by; <c>null</c> to return the items.
     /// </summary>
     internal Func<object, IReadOnlyList<int?>, UnfilledNavigations, object?>? Projection { get; init; }
-
-    /// <summary>
-    /// The text properties the query is ordered by. Which of them hold multiple lines, by which SharePoint does not sort, only the List's schema
-    /// tells. The run looks, since it always has the schema: a query can be planned without a connection.
-    /// </summary>
-    internal IReadOnlyList<ColumnMapping> OrderedByText { get; init; } = [];
 
     /// <inheritdoc />
     public override string ToString()

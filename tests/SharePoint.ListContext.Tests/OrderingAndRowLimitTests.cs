@@ -23,6 +23,25 @@ public sealed class OrderingAndRowLimitTests
         Assert.Single(gateway.CamlRequests);
     }
 
+    /// <summary>Otherwise AnyAsync passes a query that fails with ToListAsync, and the Query Plan says that an index would help.</summary>
+    [Fact]
+    public async Task Ordering_by_a_column_with_multiple_lines_of_text_is_refused_wherever_it_is_asked()
+    {
+        var (gateway, _, categories) = Catalog.Fake();
+        categories.Row(1, ("Title", "Chairs"), ("Notes", "a"), ("Rank", 2d));
+        await using var context = Catalog.Context(gateway);
+        var query = context.Categories.Where(c => c.Rank > 1).OrderBy(c => c.Rank).ThenBy(c => c.Notes);
+
+        await AssertRefusedAsync(() => query.ToListAsync());
+        await AssertRefusedAsync(() => query.AnyAsync());
+        await AssertRefusedAsync(() => query.ToQueryPlanAsync());
+
+        Assert.Empty(gateway.CamlRequests);
+
+        static async Task AssertRefusedAsync(Func<Task> askAsync) =>
+            Assert.Contains("does not sort by column 'Notes', which holds multiple lines of text", (await Assert.ThrowsAsync<NotSupportedException>(askAsync)).Message);
+    }
+
     private const string ViewFields =
         """<ViewFields><FieldRef Name="ID" /><FieldRef Name="owshiddenversion" /><FieldRef Name="Title" /><FieldRef Name="Budget" /><FieldRef Name="Cost" /><FieldRef Name="Deadline" /><FieldRef Name="Approved" /></ViewFields>""";
 

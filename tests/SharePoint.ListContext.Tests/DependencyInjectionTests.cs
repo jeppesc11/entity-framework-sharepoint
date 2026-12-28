@@ -216,6 +216,30 @@ public sealed class DependencyInjectionTests
         Assert.Contains("AddPnPCore", error.Message);
     }
 
+    /// <summary>Whether SharePoint takes the order, only the List's schema tells. That is an extra, which is not to cost an application's own tests the plan.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Without_PnP_Core_or_a_way_to_sign_in_an_ordered_query_can_be_planned_too(bool hasPnPCore)
+    {
+        var collection = new ServiceCollection();
+        collection.AddListContext<ProjectsContext>(options => options.BindSiteRole("CustomerSite", new Uri(Projects.CustomerSiteUrl)));
+        if (hasPnPCore)
+        {
+            collection.AddLogging().AddPnPCore();
+        }
+
+        await using var services = collection.BuildServiceProvider();
+        await using var context = services.GetRequiredService<IListContextFactory<ProjectsContext>>().Create();
+        var query = context.ProjectRequests.Where(r => r.Title == "A").OrderBy(r => r.Budget);
+
+        var plan = await query.ToQueryPlanAsync();
+
+        Assert.Contains("""<OrderBy><FieldRef Name="Budget" /></OrderBy>""", Assert.Single(plan.Steps).Caml);
+        Assert.DoesNotContain("Order: ", plan.ToString(), StringComparison.Ordinal);
+        Assert.NotNull(await Record.ExceptionAsync(() => query.ToListAsync()));
+    }
+
     /// <summary>As with anything else that keeps a save from reaching a Site, so that one catch is enough.</summary>
     [Fact]
     public async Task Without_PnP_Core_registered_a_save_sends_nothing_and_its_exception_has_the_one_suggesting_AddPnPCore()

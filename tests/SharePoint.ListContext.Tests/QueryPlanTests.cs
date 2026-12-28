@@ -3,6 +3,32 @@ namespace SharePoint.Lists.Tests;
 public sealed class QueryPlanTests
 {
     [Fact]
+    public async Task A_Site_that_cannot_be_reached_does_not_cost_an_ordered_query_its_plan_but_ends_a_run_at_once()
+    {
+        var (gateway, _) = Projects.Fake();
+        gateway.FailNextConnect = true;
+        await using var context = Projects.Context(gateway);
+        var query = context.ProjectRequests.OrderBy(r => r.Title);
+
+        Assert.DoesNotContain("Order: ", (await query.ToQueryPlanAsync()).ToString(), StringComparison.Ordinal);
+        Assert.Contains("Order: ", (await query.ToQueryPlanAsync()).ToString(), StringComparison.Ordinal);
+
+        await using var another = Projects.Context(gateway);
+        gateway.FailNextConnect = true;
+        await Assert.ThrowsAnyAsync<Exception>(() => another.ProjectRequests.OrderBy(r => r.Title).ToListAsync());
+        Assert.Empty(gateway.CamlRequests);
+    }
+
+    [Fact]
+    public async Task A_caller_who_cancels_the_plan_of_an_ordered_query_gets_none()
+    {
+        var (gateway, _) = Projects.Fake();
+        await using var context = Projects.Context(gateway);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => context.ProjectRequests.OrderBy(r => r.Title).ToQueryPlanAsync(new CancellationToken(canceled: true)));
+    }
+
+    [Fact]
     public async Task ToQueryPlanAsync_names_the_Site_the_List_and_the_CAML_without_running_the_query()
     {
         var (gateway, _) = Projects.Fake();

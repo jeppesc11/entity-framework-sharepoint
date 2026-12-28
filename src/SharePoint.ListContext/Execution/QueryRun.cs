@@ -1,4 +1,3 @@
-using PnP.Core.Model.SharePoint;
 using SharePoint.Lists.Gateway;
 using SharePoint.Lists.Metadata;
 using SharePoint.Lists.Modeling;
@@ -52,14 +51,7 @@ internal sealed class QueryRun(
             yield break;
         }
 
-        var (schema, reader, materializer) = await PrepareAsync(query, query.Selection).ConfigureAwait(false);
-
-        // SharePoint would give the items in no order, without an error (verified on a tenant).
-        if (plan.OrderedByText.FirstOrDefault(column => schema.FindColumn(column.ColumnName)?.Type is FieldType.Note) is { } lines)
-        {
-            throw QueryTranslator.LinesOrdering(plan.Root, lines);
-        }
-
+        var (reader, materializer) = await PrepareAsync(query, query.Selection).ConfigureAwait(false);
         var rounds = await RoundsAsync().ConfigureAwait(false);
         Func<SharePointRow, ItemPage, QueryItem> materialize = ReachesItsOwnItems(query) ? materializer.Resolve : materializer.Materialize;
         await foreach (var rows in RowsAsync(query, reader, camls).ConfigureAwait(false))
@@ -194,7 +186,7 @@ internal sealed class QueryRun(
 
     private async Task<NavigationFiller> FillerAsync(KeyedStep step)
     {
-        var (_, reader, materializer) = await PrepareAsync(step, step.Selection).ConfigureAwait(false);
+        var (reader, materializer) = await PrepareAsync(step, step.Selection).ConfigureAwait(false);
         return step.Fills switch
         {
             FollowUp followUp => new FollowUpFiller(step, followUp, reader, materializer),
@@ -207,7 +199,7 @@ internal sealed class QueryRun(
     /// <summary>What a step needs to run: a reader of its List, and a materializer checked against the schema of every List it reads.</summary>
     /// <param name="step">The step.</param>
     /// <param name="selection">What its items are filled with.</param>
-    private async Task<(ListSchema Schema, StepReader Reader, Materializer Materializer)> PrepareAsync(QueryPlanStep step, Selection selection)
+    private async Task<(StepReader Reader, Materializer Materializer)> PrepareAsync(QueryPlanStep step, Selection selection)
     {
         var found = await metadata.GetAsync(step.Entity, cancellationToken).ConfigureAwait(false);
         var readsDays = step.Entity.HasDays || step.Joins.Any(join => join.Relationship.Referenced.HasDays);
@@ -225,7 +217,7 @@ internal sealed class QueryRun(
             joined.Add(join.Path, from.AddJoin(join, referenced));
         }
 
-        return (found.Schema, new StepReader(gateway, step, found.List.Id, _sent), materializer);
+        return (new StepReader(gateway, step, found.List.Id, _sent), materializer);
     }
 
     /// <summary>

@@ -58,7 +58,10 @@ internal sealed class ListContextFactory<TContext>(
             $"Register it with AddListContext<{name}>(factoryLifetime: ServiceLifetime.Scoped), and get it, or its factory, from the scope.");
     }
 
-    /// <summary>Resolved only when a List Context first connects to a Site, so planning queries needs no PnP.Core.</summary>
+    /// <summary>
+    /// Resolved only when a List Context first connects to a Site, so a query that takes no schema can be planned without PnP.Core. One that is ordered would use the schema
+    /// to say whether SharePoint will refuse the order, and is planned without it all the same.
+    /// </summary>
     private static IPnPContextFactory PnPContextFactory(IServiceProvider scope) =>
         scope.GetService<IPnPContextFactory>()
         ?? throw new InvalidOperationException(
