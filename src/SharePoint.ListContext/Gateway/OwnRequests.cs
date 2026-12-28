@@ -34,7 +34,7 @@ internal sealed class OwnRequestScope : FlowMark<OwnRequestScope>, IDisposable
     /// </summary>
     /// <param name="isOwn">Tells which requests they are, one of <see cref="OwnRequests"/>.</param>
     /// <param name="caller">
-    /// The caller's token, or none if the answers are wanted also without the caller: List Contexts share some, and a save has to tell what came of it.
+    /// The caller's token, or none if the answers are wanted also without the caller, since List Contexts share some.
     /// </param>
     public static OwnRequestScope Begin(IsOwnRequest isOwn, CancellationToken caller)
     {
@@ -129,7 +129,12 @@ internal sealed class WholeAnswerHandler : DelegatingHandler
         }
         finally
         {
-            sent.ComesBack();
+            // From here on the request may be let go if its caller has gone. Not a save that SharePoint may have carried out: a handler of the application's that saw it cancelled then
+            // could lose the answer, which nobody else would tell the caller of.
+            if (WriteScope.Current is not { MayHaveBeenCarriedOut: true })
+            {
+                sent.ComesBack();
+            }
         }
     }
 }

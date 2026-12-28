@@ -18,6 +18,7 @@ internal sealed partial class WriteScope : FlowMark<WriteScope>, IDisposable
 {
     private readonly long _begun = Stopwatch.GetTimestamp();
     private int _unrefused;
+    private (HttpStatusCode? Refusal, string? RequestId) _before;
 
     private readonly IReadOnlyList<RestRequest> _requests;
 
@@ -26,7 +27,7 @@ internal sealed partial class WriteScope : FlowMark<WriteScope>, IDisposable
     /// <summary>How long ago sending the batch began, with every attempt and the waits between them.</summary>
     public TimeSpan Elapsed => Stopwatch.GetElapsedTime(_begun);
 
-    /// <summary>How many times the batch was sent: more than once only after refusals.</summary>
+    /// <summary>How many times the batch was sent: more than once only after refusals. An attempt that no connection could be made for does not count.</summary>
     public int Attempts { get; private set; }
 
     /// <summary>Whether the latest attempt was kept from leaving, since it did not have the versions that PnP.Core was given.</summary>
@@ -86,6 +87,7 @@ internal sealed partial class WriteScope : FlowMark<WriteScope>, IDisposable
         }
 
         Attempts++;
+        _before = (Refusal, RequestId);
         Refusal = null;
         RequestId = null;
         _unrefused++;
@@ -96,6 +98,14 @@ internal sealed partial class WriteScope : FlowMark<WriteScope>, IDisposable
     {
         _unrefused--;
         Refusal = status;
+    }
+
+    /// <summary>There was no connection for the attempt to leave by, so all is as it was before it: the batch may be sent.</summary>
+    internal void NeverLeft()
+    {
+        _unrefused--;
+        Attempts--;
+        (Refusal, RequestId) = _before;
     }
 
     /// <summary>The first of a response arrived, whatever it says.</summary>
@@ -127,7 +137,8 @@ internal sealed partial class WriteScope : FlowMark<WriteScope>, IDisposable
 /// PnP.Core's retry handler from resending one that SharePoint may have carried out (ADR 0005): a resent Add can create a duplicate. It sits inside the retry handler, so it sees every attempt. Inside a <see cref="WriteScope"/>, a failed send
 /// and an answer that does not tell what SharePoint did, such as a <c>504</c>, become a <see cref="WriteOutcomeUnknownException"/>, and a
 /// send that a time limit ended a <see cref="TimeoutException"/>, neither of which the retry handler retries; a refusal passes through, so
-/// the retry handler resends it after the Throttle Gate. Any other request passes untouched: reads keep PnP.Core's retries.
+/// the retry handler resends it after the Throttle Gate, and so does the error of a connection that could not be made. Any
+/// other request passes untouched: reads keep PnP.Core's retries.
 /// </summary>
 /// <param name="limit">PnP.Core's time limit, for what the error says of it.</param>
 internal sealed class WriteGuardHandler(TimeLimit limit) : DelegatingHandler
@@ -151,6 +162,12 @@ internal sealed class WriteGuardHandler(TimeLimit limit) : DelegatingHandler
                 // buffered for PnP.Core.
                 scope.Answered(await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false));
             }
+        }
+        catch (HttpRequestException error) when (IsUnconnected(error))
+        {
+            // PnP.Core's retry handler may try again, as it does for a query.
+            scope.NeverLeft();
+            throw;
         }
         catch (Exception lost)
         {
@@ -184,6 +201,13 @@ internal sealed class WriteGuardHandler(TimeLimit limit) : DelegatingHandler
     private static bool IsRefusal(HttpResponseMessage response) =>
         response.StatusCode == HttpStatusCode.TooManyRequests ||
         (response.StatusCode == HttpStatusCode.ServiceUnavailable && response.Headers.RetryAfter is not null);
+
+    /// <summary>
+    /// Whether a request failed since no connection could be made. .NET sends nothing before it has one. An error of a connection that was there is of another kind, and may come after
+    /// SharePoint has got the batch.
+    /// </summary>
+    private static bool IsUnconnected(HttpRequestException error) =>
+        error.HttpRequestError is HttpRequestError.NameResolutionError or HttpRequestError.ConnectionError or HttpRequestError.SecureConnectionError or HttpRequestError.ProxyTunnelError;
 
     /// <summary>
     /// What to throw for a batch that got no response. The error that lost it is not the inner exception: the retry handler resends when the innermost one is a
@@ -232,8 +256,8 @@ internal sealed class WriteOutcomeUnknownException(string message, Exception? ca
 }
 
 /// <summary>
-/// A write batch never left, e.g. no access token could be acquired, or it was held back (<see cref="WriteScope.IsHeldBack"/>): SharePoint carried out none of it, so its changes
-/// were not sent and can be sent again.
+/// A write batch never left, e.g. no access token could be acquired, no connection could be made, or it was held back (<see cref="WriteScope.IsHeldBack"/>): SharePoint carried out none
+/// of it, so its changes were not sent and can be sent again.
 /// </summary>
 internal sealed class WriteBatchNotSentException(Exception cause) : Exception($"The write batch was not sent: {cause.Message}", cause)
 {
