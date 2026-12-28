@@ -237,9 +237,11 @@ internal static partial class Names
 
     /// <summary>
     /// The capital of a letter, or the letter itself, if there is none that .NET takes for one: on Linux and macOS the capitals come from the operating
-    /// system, which may know letters that the compiler does not.
+    /// system, which may know letters that the compiler does not. A Georgian letter stays as it is too: its capital is new in Unicode 11, and the compiler that
+    /// runs on .NET Framework refuses it (tried). Georgian text does not start its words with one either.
     /// </summary>
-    private static char CapitalOf(char letter) => char.ToUpperInvariant(letter) is var capital && char.IsLetter(capital) ? capital : letter;
+    private static char CapitalOf(char letter) =>
+        char.ToUpperInvariant(letter) is var capital && char.IsLetter(capital) && capital is not (>= '\u1C90' and <= '\u1CBF') ? capital : letter;
 
     /// <summary>Whether a character is an accent or the like, written on the letter before it.</summary>
     private static bool IsMark(char c) =>
