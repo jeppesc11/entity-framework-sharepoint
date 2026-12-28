@@ -67,7 +67,8 @@ internal interface ISharePointGateway
     /// the PnP.Core implementation clears the PnP.Core list's <c>Items</c> before loading the next page.
     /// <see cref="CamlQueryRequest.AllowIncrementalResults"/> is sent to SharePoint only when set.
     /// A multi-value column's value is an <see cref="IFieldValueCollection"/>, also a managed metadata column's, which PnP.Core
-    /// by itself reads as one term without a value. An item's content type is the text of its id.
+    /// by itself reads as one term without a value. An item's content type is the text of its id. A text is read as it is, also one such as
+    /// <c>/Date(0)/</c>, which PnP.Core by itself reads as a date.
     /// </summary>
     /// <exception cref="SharePointThresholdException">
     /// SharePoint refused the query for exceeding the list view threshold, in whichever form it reported that.
