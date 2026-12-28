@@ -276,6 +276,11 @@ internal static partial class ProjectionTranslator
 
         protected override Expression VisitMethodCall(MethodCallExpression node)
         {
+            if (QueriesInSelect.RefusalOf(node) is { } inner)
+            {
+                throw new NotSupportedException(inner);
+            }
+
             if (_compared.RefusalOf(node) is { } reason)
             {
                 throw new NotSupportedException(reason);

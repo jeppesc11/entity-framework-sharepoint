@@ -350,6 +350,8 @@ foreach (var customer in customers)
 }
 ```
 
+A query inside a `Select`, which Entity Framework has the database run for each customer, is refused.
+
 ## Lookups with several values
 
 A shipment holds several orders, in one lookup column that allows several values. In the class, it is their ids, `OrdersIds`, which are always read, and the orders themselves,
