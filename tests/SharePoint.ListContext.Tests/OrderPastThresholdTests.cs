@@ -135,6 +135,35 @@ public sealed class OrderPastThresholdTests
         Assert.Equal(2, log.Entries.Count(entry => entry.Level == LogLevel.Information));
     }
 
+    /// <summary>An application may go through thousands of Sites. What it was warned of first may then come once more, which does no harm.</summary>
+    [Fact]
+    public async Task The_log_remembers_the_last_1000_orders_that_it_has_warned_of()
+    {
+        var gateway = new FakeSharePointGateway();
+        var log = new RecordingLoggerProvider();
+        using var loggerFactory = LoggerFactory.Create(logging => logging.AddProvider(log));
+        var sites = Enumerable.Range(0, 1_001).Select(number => $"https://contoso.sharepoint.com/sites/{number}").ToList();
+        foreach (var site in sites)
+        {
+            AddLists(gateway, site, isDueDateIndexed: false).ItemCount = 2_501;
+            await AskAsync(site);
+        }
+
+        Assert.Equal(1_001, Warnings());
+        await AskAsync(sites[1]);
+        Assert.Equal(1_001, Warnings());
+        await AskAsync(sites[0]);
+        Assert.Equal(1_002, Warnings());
+
+        async Task AskAsync(string site)
+        {
+            await using var context = Context(gateway.ForAnotherListContext(), loggerFactory, site);
+            await context.Orders.OrderBy(o => o.DueDate).ToListAsync();
+        }
+
+        int Warnings() => log.Entries.Count(entry => entry.Level == LogLevel.Warning);
+    }
+
     [Fact]
     public async Task A_List_of_2500_items_gives_no_warning()
     {
