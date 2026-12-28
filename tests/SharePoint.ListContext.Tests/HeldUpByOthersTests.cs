@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Http.Headers;
 using Microsoft.Extensions.DependencyInjection;
 using PnP.Core.Auth;
@@ -165,6 +166,20 @@ public sealed class HeldUpByOthersTests
         Assert.True(isLetGo);
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => his);
         Assert.Single(await hers);
+    }
+
+    /// <summary>PnP.Core keeps the properties of a Web where the first List that is loaded writes too, so whoever read the time zone at that moment could find that there was none.</summary>
+    [Fact]
+    public async Task The_time_zone_of_a_Site_is_read_when_it_is_opened_and_not_while_a_List_is_loaded()
+    {
+        await using var sharePoint = await HttpSharePoint.ConnectAsync();
+        var context = await sharePoint.CreatePnPContextAsync();
+        using var site = new PnPCoreSite(context, TimeProvider.System);
+
+        sharePoint.AnswerAlone = _ => (HttpStatusCode.OK, """{"Id":"00000000-0000-0000-0000-000000000000","RegionalSettings":{"TimeZone":{"Id":3}}}""");
+        await context.Web.LoadAsync(web => web.RegionalSettings);
+
+        Assert.Equal((3, 93), (context.Web.RegionalSettings.TimeZone.Id, site.TimeZone));
     }
 
     /// <summary>So that each List costs a request of its own, and the first to need one is the one who sends it.</summary>

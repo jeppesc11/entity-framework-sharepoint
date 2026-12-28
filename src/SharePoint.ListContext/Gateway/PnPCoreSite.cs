@@ -37,6 +37,12 @@ internal sealed class PnPCoreSite(PnPContext context, TimeProvider clock) : IDis
     public PnPContext Context { get; } = context;
 
     /// <summary>
+    /// SharePoint's id of the Site's time zone. PnP.Core reads a Web's regional settings when it opens a context, and copies them to its clones. They are taken from there before anybody else
+    /// has the context: PnP.Core writes what it loads later to the same dictionary, which no two threads may use at a time.
+    /// </summary>
+    public int TimeZone { get; } = context.Web.RegionalSettings.TimeZone.Id;
+
+    /// <summary>
     /// Keeps a list loaded with <see cref="ListProperties"/> through the context, if its fields and content types came back: a list without
     /// them would yield an empty schema, which the metadata cache would keep. One without them is loaded again by id when first used.
     /// It takes the place of the one that was loaded before it, whose columns may have changed since.

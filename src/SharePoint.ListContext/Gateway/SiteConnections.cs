@@ -38,7 +38,7 @@ internal sealed class SiteConnections(ISharePointGateway gateway) : ISharePointG
     public Task<IReadOnlyList<int?>> EnsureUsersAsync(Uri site, IReadOnlyList<string> names, CancellationToken cancellationToken) =>
         RequestAsync(site, () => gateway.EnsureUsersAsync(site, names, cancellationToken), cancellationToken);
 
-    /// <summary>The time zone set for a Site. It waits for no turn, since it sends no request.</summary>
+    /// <summary>The time zone set for a Site. It waits for no turn: it was read when the Site was opened, and takes neither a request nor anything of the <c>PnPContext</c>.</summary>
     public async Task<SiteTimeZone> GetTimeZoneAsync(Uri site, CancellationToken cancellationToken)
     {
         await EnsureConnectedAsync(site, cancellationToken).ConfigureAwait(false);

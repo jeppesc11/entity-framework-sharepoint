@@ -164,9 +164,8 @@ internal sealed class PnPCoreSharePointGateway(Func<IPnPContextFactory> contextF
     public Task<IReadOnlyList<int?>> EnsureUsersAsync(Uri site, IReadOnlyList<string> names, CancellationToken cancellationToken) =>
         Connected(site).AskAsync(open => PnPCoreUsers.EnsureAsync(open.Context, names, cancellationToken), cancellationToken);
 
-    /// <remarks>PnP.Core reads a Web's regional settings when it opens a context, and copies them to its clones.</remarks>
     public Task<SiteTimeZone> GetTimeZoneAsync(Uri site, CancellationToken cancellationToken) =>
-        Task.FromResult(new SiteTimeZone(site, Connected(site).Site.Context.Web.RegionalSettings.TimeZone.Id));
+        Task.FromResult(new SiteTimeZone(site, Connected(site).Site.TimeZone));
 
     public Task<CamlQueryPage> ExecuteCamlQueryAsync(CamlQueryRequest request, CancellationToken cancellationToken) =>
         Connected(request.Site).AskAsync(open => ExecuteCamlQueryAsync(open, request, cancellationToken), cancellationToken);
