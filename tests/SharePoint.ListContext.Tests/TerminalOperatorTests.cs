@@ -165,6 +165,22 @@ public sealed class TerminalOperatorTests
         Assert.All(gateway.CamlRequests, r => Assert.Contains("<RowLimit Paged=\"TRUE\">1</RowLimit>", r.ViewXml));
     }
 
+    /// <summary>The answer does not depend on that, and it may be what cannot be read.</summary>
+    [Fact]
+    public async Task AnyAsync_does_without_what_the_query_includes_or_selects()
+    {
+        var (gateway, relations) = Relations.Fake();
+        relations.Row(1, ("Title", null), ("RelationCustomer", Relations.Lookup(3)));
+        await using var context = Relations.Context(gateway);
+
+        Assert.True(await context.Relations.Include(r => r.Customer).AnyAsync());
+        Assert.True(await context.Relations.Select(r => r.Title!.Length).AnyAsync());
+
+        Assert.Equal(
+            Enumerable.Repeat("""<View Scope="Recursive"><ViewFields><FieldRef Name="ID" /><FieldRef Name="owshiddenversion" /></ViewFields><RowLimit Paged="TRUE">1</RowLimit></View>""", 2),
+            gateway.CamlRequests.Select(r => r.ViewXml));
+    }
+
     [Fact]
     public async Task A_terminal_operator_keeps_a_smaller_Take()
     {

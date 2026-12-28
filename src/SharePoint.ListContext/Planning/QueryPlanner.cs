@@ -396,7 +396,7 @@ internal sealed partial class QueryPlanner
 
             var (join, field) = Projecting(joins[index], column, names);
             joins[index] = join;
-            resolved[column] = new FilterColumn(field, ValueKind.Lookup, IsNullable: true);
+            resolved[column] = new FilterColumn(field, ValueKind.Lookup);
         }
 
         return filter.MapLeaves(leaf => resolved.TryGetValue(leaf.Column, out var field) ? Resolved(leaf, field) : leaf);
@@ -411,7 +411,7 @@ internal sealed partial class QueryPlanner
     {
         var resolved = condition with { Column = field };
         return condition is NullFilter { IsNull: false, Column: { Via: SingleLookupRelationship lookup, RelatedColumn: null } }
-            ? new AndFilter(new NullFilter(FilterColumn.LookupIdOf(lookup, isNullable: true), IsNull: false), resolved)
+            ? new AndFilter(new NullFilter(FilterColumn.LookupIdOf(lookup), IsNull: false), resolved)
             : resolved;
     }
 

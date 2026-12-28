@@ -109,6 +109,9 @@ skip in memory. On [a large List](#large-lists), only the order of the id works.
   `ae`, or `ß` from `ss`. In memory they differ, so group by a text with `StringComparer.OrdinalIgnoreCase`. An empty search text finds nothing: leave the `Where` out then.
 - Any column can be compared with `null`, to find the items where it is empty, whatever its type. Otherwise an empty one counts as `null` does in C#: `o.Stage != "Closed"` finds
   the orders without a stage too, and `o.Customer!.City != "Aarhus"` those without a customer, while `o.DueDate < limit` leaves out those without a date.
+- **In a class that you write yourself, make every property but the id nullable.** [Any column can be empty](scaffolding.md#what-you-get), and a filter goes by the column,
+  whatever the property says. So with `bool Done`, `!o.Done` finds the orders where `Done` is empty too, and the query throws at the first of them, since it cannot be
+  read. With `bool? Done`, `o.Done != true` finds them, and `o.Done == false` leaves them out.
 - A column with several values is asked [whether it holds one, one of some, or any](#lookups-with-several-values).
 - For "none of these", add a `Where` for each. SharePoint takes about 150 conditions in one query, and answers more with "Cannot complete this action":
 

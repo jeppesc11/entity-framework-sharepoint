@@ -139,7 +139,7 @@ public sealed class ChoiceColumnTests
     {
         {
             "!=", t => t.Priority != Priority.Low,
-            """<Neq><FieldRef Name="Priority" /><Value Type="Choice">Low</Value></Neq>"""
+            """<Or><Neq><FieldRef Name="Priority" /><Value Type="Choice">Low</Value></Neq><IsNull><FieldRef Name="Priority" /></IsNull></Or>"""
         },
         {
             "member on the left", t => Priority.Normal == t.Priority,
@@ -147,7 +147,7 @@ public sealed class ChoiceColumnTests
         },
         {
             "negated ==", t => !(t.Priority == Priority.High),
-            """<Neq><FieldRef Name="Priority" /><Value Type="Choice">High</Value></Neq>"""
+            """<Or><Neq><FieldRef Name="Priority" /><Value Type="Choice">High</Value></Neq><IsNull><FieldRef Name="Priority" /></IsNull></Or>"""
         },
         {
             "nullable ==", t => t.Escalation == Escalation.Management,

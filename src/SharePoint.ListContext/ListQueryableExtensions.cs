@@ -19,6 +19,11 @@ public static class ListQueryableExtensions
     /// item is deleted or in the recycle bin. <c>r => r.Customer == null</c> goes by the item: it finds what <c>Include</c> gives no
     /// customer for.
     /// <para>
+    /// A condition that says what a value is not, such as <c>r => r.Budget != 1000</c>, also finds the items where the column is empty, as <c>null</c> is
+    /// not 1000 in C#. It does so too where the property cannot be <c>null</c>, as a <c>bool</c> in <c>r => !r.Approved</c>, since SharePoint may have
+    /// nothing there all the same. To read such an item throws, and says to make the property nullable.
+    /// </para>
+    /// <para>
     /// A column that holds several values is asked whether it holds any, with <c>p => p.TopicIds.Any()</c>, one, with
     /// <c>p.TopicIds.Contains(id)</c>, or one of some, with <c>p.TopicIds.Any(id => ids.Contains(id))</c>. Through the navigation of a
     /// multi-value lookup, <c>p => p.Topics.Any(t => t.Title == "AI")</c> asks for an item that meets a condition.
@@ -172,21 +177,24 @@ public static class ListQueryableExtensions
         };
     }
 
-    /// <summary>Runs the query with a row limit of 1 and tells whether it returns any item.</summary>
+    /// <summary>
+    /// Runs the query with a row limit of 1 and tells whether it finds any item. It reads nothing of that but the id, whatever the query includes or
+    /// selects.
+    /// </summary>
     public static Task<bool> AnyAsync<TEntity>(
         this IListQueryable<TEntity> source,
         CancellationToken cancellationToken = default) =>
         AnyAsync(source, predicate: null, cancellationToken);
 
-    /// <summary>Runs the query, filtered by <paramref name="predicate"/>, with a row limit of 1 and tells whether it returns any item.</summary>
-    public static async Task<bool> AnyAsync<TEntity>(
+    /// <summary>
+    /// Runs the query, filtered by <paramref name="predicate"/>, with a row limit of 1 and tells whether it finds any item. It reads nothing of that but
+    /// the id, whatever the query includes or selects.
+    /// </summary>
+    public static Task<bool> AnyAsync<TEntity>(
         this IListQueryable<TEntity> source,
         Expression<Func<TEntity, bool>>? predicate,
-        CancellationToken cancellationToken = default)
-    {
-        var result = await RunAsync(source, predicate, rowLimit: 1, cancellationToken).ConfigureAwait(false);
-        return result.Entities.Count > 0;
-    }
+        CancellationToken cancellationToken = default) =>
+        ProviderOf(source).AnyAsync(Narrowed(source, predicate, rowLimit: 1), cancellationToken);
 
     /// <summary>
     /// Runs the query and streams its Entities page by page. The next page is requested only after the previous page's
@@ -321,10 +329,7 @@ public static class ListQueryableExtensions
     public static Task<QueryPlan> ToQueryPlanAsync<TEntity>(this IListQueryable<TEntity> source, CancellationToken cancellationToken = default) =>
         ProviderOf(source).PlanAsync(source.Expression, cancellationToken);
 
-    /// <summary>
-    /// Runs the query narrowed by an optional predicate, composed as <c>Where</c> so it is translated exactly like one,
-    /// and by a row limit, composed as <c>Take</c> so a smaller earlier <c>Take</c> still wins.
-    /// </summary>
+    /// <summary>Runs the query as <see cref="Narrowed"/>, and tells how it was planned too.</summary>
     private static async Task<(List<TEntity> Entities, QueryPlan Plan)> RunAsync<TEntity>(
         IListQueryable<TEntity> source,
         Expression<Func<TEntity, bool>>? predicate,
@@ -332,11 +337,17 @@ public static class ListQueryableExtensions
         CancellationToken cancellationToken)
     {
         var provider = ProviderOf(source);
-        var query = predicate is null ? source : source.Where(predicate);
-        var plan = await provider.PlanAsync(query.Take(rowLimit).Expression, cancellationToken).ConfigureAwait(false);
+        var plan = await provider.PlanAsync(Narrowed(source, predicate, rowLimit), cancellationToken).ConfigureAwait(false);
         var entities = await provider.ToListAsync<TEntity>(plan, cancellationToken).ConfigureAwait(false);
         return (entities, plan);
     }
+
+    /// <summary>
+    /// The query narrowed by an optional predicate, composed as <c>Where</c> so it is translated exactly like one,
+    /// and by a row limit, composed as <c>Take</c> so a smaller earlier <c>Take</c> still wins.
+    /// </summary>
+    private static Expression Narrowed<TEntity>(IListQueryable<TEntity> source, Expression<Func<TEntity, bool>>? predicate, int rowLimit) =>
+        (predicate is null ? source : source.Where(predicate)).Take(rowLimit).Expression;
 
     private static InvalidOperationException NoItems(QueryPlan plan) =>
         new($"The query on {Describe(plan)} returned no items.");

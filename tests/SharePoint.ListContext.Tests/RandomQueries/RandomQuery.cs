@@ -219,6 +219,12 @@ internal sealed class RandomQuery(ListModel model, RandomItems items, Random ran
             return WithNull(value);
         }
 
+        // A bool is a condition by itself.
+        if (value.Type == typeof(bool) && random.Next(2) == 0)
+        {
+            return value;
+        }
+
         var held = Enumerable.Range(0, random.Next(1, 5)).Select(_ => property.GetValue(random.Pick(items.Of(entity)))).ToArray();
         if (random.Next(4) == 0)
         {

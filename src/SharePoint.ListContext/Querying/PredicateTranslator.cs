@@ -85,7 +85,7 @@ internal sealed class PredicateTranslator
                 when hasValue.Expression is { } nullable && Nullable.GetUnderlyingType(nullable.Type) is not null
                 && ColumnOf(nullable) is { } column =>
                 new NullFilter(column, IsNull: negate),
-            _ when ColumnOf(expression) is { Kind: ValueKind.Boolean } column => new ComparisonFilter(ComparisonOperator.Eq, column, !negate),
+            _ when ColumnOf(expression) is { Kind: ValueKind.Boolean } column => Compare(ComparisonOperator.Eq, column, !negate, expression, negated: false),
             MethodCallExpression call => Method(call, negate),
             _ => throw Untranslatable(expression, "CAML has no equivalent"),
         };
@@ -381,7 +381,12 @@ internal sealed class PredicateTranslator
         }
 
         var @in = new InFilter(column, present);
-        return hasNull ? new OrFilter(new NullFilter(column, IsNull: true), @in) : @in;
+        if (hasNull)
+        {
+            return new OrFilter(new NullFilter(column, IsNull: true), @in);
+        }
+
+        return present.Contains(false) ? OrEmpty(@in, column) : @in;
     }
 
     private Filter Logical(BinaryExpression logical, bool negate)
@@ -506,12 +511,34 @@ internal sealed class PredicateTranslator
         }
 
         var comparison = new ComparisonFilter(op, column, ChoiceOrValue(column, value, expression));
+        if (op is ComparisonOperator.Eq)
+        {
+            return value is false ? OrEmpty(comparison, column) : comparison;
+        }
 
         // In C# 'x != v' and a negated '<', '>' etc. are true for null, but few CAML comparisons match an empty column.
-        var leavesOutEmpty = op == ComparisonOperator.Neq ? !column.NeqFindsEmpty : negated && op is not ComparisonOperator.Eq;
-        return column.IsNullable && leavesOutEmpty
+        var leavesOutEmpty = op is ComparisonOperator.Neq ? !column.NeqFindsEmpty : negated;
+        return column.CanBeEmpty && leavesOutEmpty
             ? new OrFilter(comparison, new NullFilter(column, IsNull: true))
             : comparison;
+    }
+
+    /// <summary>
+    /// The condition that a column holds <c>false</c>, or one of some values with <c>false</c> among them, which also finds the items where the column is empty
+    /// if it is read as a <c>bool</c> (<see cref="FilterColumn.IsBool"/>). A related item has to be there: as in Entity Framework, <c>!o.Customer.Active</c>
+    /// does not find the orders without a customer, though <c>!=</c> does.
+    /// </summary>
+    private static Filter OrEmpty(Filter isFalse, FilterColumn column)
+    {
+        if (!column.IsBool)
+        {
+            return isFalse;
+        }
+
+        var orEmpty = new OrFilter(isFalse, new NullFilter(column, IsNull: true));
+        return column.Via is { } relationship
+            ? new AndFilter(orEmpty, new NullFilter(FilterColumn.ItemOf(relationship), IsNull: false))
+            : orEmpty;
     }
 
     /// <summary>
@@ -614,8 +641,8 @@ internal sealed class PredicateTranslator
     /// <summary>
     /// A column of the Entity a navigation of the filtered Entity references. Over a Lookup Relationship its id is the one the
     /// lookup column holds. Any other column the planner either resolves to the field a Server Join projects it as, or
-    /// filters in a Reverse Walk on the Referenced List. Through a LEFT join the column is empty when nothing is
-    /// referenced, so it is always nullable.
+    /// filters in a Reverse Walk on the Referenced List. Through a LEFT join the column is empty also when nothing is
+    /// referenced.
     /// </summary>
     private FilterColumn RelatedColumn(Relationship relationship, PropertyInfo property)
     {
@@ -623,13 +650,13 @@ internal sealed class PredicateTranslator
         var name = $"{referenced.Name}.{property.Name}";
         if (property.Name == referenced.IdProperty.Name)
         {
-            return relationship is SingleLookupRelationship lookup ? FilterColumn.LookupIdOf(lookup, isNullable: true) : FilterColumn.ItemOf(relationship);
+            return relationship is SingleLookupRelationship lookup ? FilterColumn.LookupIdOf(lookup) : FilterColumn.ItemOf(relationship);
         }
 
         // The id of one of the Referenced Entity's own lookups: no Server Join projects it.
         if (referenced.FindLookupByIdProperty(property.Name) is { } relatedLookup)
         {
-            return FilterColumn.LookupIdOf(relatedLookup, isNullable: true) with { Via = relationship };
+            return FilterColumn.LookupIdOf(relatedLookup) with { Via = relationship };
         }
 
         if (referenced.FindMultiLookupByIdProperty(property.Name) is { } relatedLookups)
@@ -641,7 +668,7 @@ internal sealed class PredicateTranslator
             ?? throw new NotSupportedException(
                 $"The filter '{_predicate}' on Entity '{_entity.Name}' uses property '{name}', which is not mapped to a column of List {referenced.List}.");
 
-        return MappedColumn(mapping, name, isNullable: true) with { Via = relationship, RelatedColumn = mapping };
+        return MappedColumn(mapping, property, name) with { Via = relationship, RelatedColumn = mapping };
     }
 
     private FilterColumn Column(PropertyInfo property)
@@ -651,10 +678,9 @@ internal sealed class PredicateTranslator
             return FilterColumn.Id;
         }
 
-        if (_entity.FindLookupByIdProperty(property.Name) is { IdProperty: { } id } lookup)
+        if (_entity.FindLookupByIdProperty(property.Name) is { } lookup)
         {
-            // By the Entity's property, not the one read here: an interface may show its int? as an int.
-            return FilterColumn.LookupIdOf(lookup, isNullable: PropertyTypes.CanBeNull(id.PropertyType));
+            return FilterColumn.LookupIdOf(lookup);
         }
 
         if (_entity.FindMultiLookupByIdProperty(property.Name) is { } lookups)
@@ -666,40 +692,43 @@ internal sealed class PredicateTranslator
             ?? throw new NotSupportedException(
                 $"The filter '{_predicate}' on Entity '{_entity.Name}' uses property '{_entity.Name}.{property.Name}', which is not mapped to a column of List {_entity.List}.");
 
-        return MappedColumn(mapping, $"{_entity.Name}.{property.Name}", isNullable: PropertyTypes.CanBeNull(mapping.Property.PropertyType));
+        return MappedColumn(mapping, property, $"{_entity.Name}.{property.Name}");
     }
 
     /// <summary>A mapped column, typed for CAML by its property's type: an enum property's column is a Choice column.</summary>
-    private FilterColumn MappedColumn(ColumnMapping mapping, string name, bool isNullable)
+    /// <param name="mapping">The column, and the Entity's property.</param>
+    /// <param name="read">The property that the filter reads. It may be an interface's, which can show a <c>bool?</c> as a <c>bool</c>.</param>
+    /// <param name="name">What to call it in a message.</param>
+    private FilterColumn MappedColumn(ColumnMapping mapping, PropertyInfo read, string name)
     {
         var type = mapping.Property.PropertyType;
         var underlying = PropertyTypes.WithoutNull(type);
         if (underlying.IsEnum)
         {
-            return new FilterColumn(mapping.ColumnName, ValueKind.Choice, isNullable) { EnumType = underlying };
+            return new FilterColumn(mapping.ColumnName, ValueKind.Choice) { EnumType = underlying };
         }
 
         // People by user id, compared as lookups are, and choices, compared as text.
         if (PropertyTypes.IsIdList(type))
         {
-            return new FilterColumn(mapping.ColumnName, ValueKind.Lookup, isNullable) { LookupId = true, HoldsSeveral = true };
+            return new FilterColumn(mapping.ColumnName, ValueKind.Lookup) { LookupId = true, HoldsSeveral = true };
         }
 
         if (PropertyTypes.IsTextList(type))
         {
-            return new FilterColumn(mapping.ColumnName, ValueKind.Text, isNullable) { HoldsSeveral = true };
+            return new FilterColumn(mapping.ColumnName, ValueKind.Text) { HoldsSeveral = true };
         }
 
         if (PropertyTypes.IsFieldValue(type))
         {
-            return new FilterColumn(mapping.ColumnName, ValueKind.Presence, isNullable) { MayBeLookup = PropertyTypes.CanHoldLookupValue(type) };
+            return new FilterColumn(mapping.ColumnName, ValueKind.Presence) { MayBeLookup = PropertyTypes.CanHoldLookupValue(type) };
         }
 
         var kind = KindOf(underlying)
             ?? throw new NotSupportedException(
                 $"The filter '{_predicate}' on Entity '{_entity.Name}' filters on property '{name}' of type {type.Name}, " +
                 "which cannot be compared in CAML.");
-        return new FilterColumn(mapping.ColumnName, kind, isNullable) { MayBeUserId = underlying == typeof(int) };
+        return new FilterColumn(mapping.ColumnName, kind) { MayBeUserId = underlying == typeof(int), IsBool = read.PropertyType == typeof(bool) };
     }
 
     private static ValueKind? KindOf(Type type) =>

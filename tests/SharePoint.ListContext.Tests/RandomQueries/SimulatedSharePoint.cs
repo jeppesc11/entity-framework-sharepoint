@@ -25,14 +25,20 @@ internal sealed class SimulatedSharePoint : ISharePointGateway
     public object MetadataScope => _lists;
 
     /// <summary>Makes a List for each Entity of a model, on the Site of its Site Role, that holds its random items.</summary>
-    public void Hold(RandomItems items, ListModel model, Func<string, Uri> siteFor)
+    public void Hold(RandomItems items, ListModel model, Func<string, Uri> siteFor) =>
+        Hold(model, siteFor, entity => items.Of(entity).Select(instance => ItemOf(entity, instance, items)));
+
+    /// <summary>
+    /// Makes a List for each Entity of a model, on the Site of its Site Role, that holds these items. A column that an item has no value for is empty on it.
+    /// </summary>
+    public void Hold(ListModel model, Func<string, Uri> siteFor, Func<EntityModel, IEnumerable<SimulatedItem>> itemsOf)
     {
         var lists = model.Entities.ToDictionary(entity => entity, entity => new SimulatedList(siteFor(entity.SiteRole), entity.List));
         foreach (var (entity, list) in lists)
         {
             foreach (var column in RandomItems.OwnColumnsOf(entity))
             {
-                list.AddColumn(column.ColumnName, RandomItems.TypeOf(column));
+                list.AddColumn(column.ColumnName, RandomItems.TypeOf(column), dateOnly: PropertyTypes.IsDay(column.Property.PropertyType));
             }
 
             foreach (var lookup in entity.Lookups)
@@ -40,7 +46,7 @@ internal sealed class SimulatedSharePoint : ISharePointGateway
                 list.AddLookup(lookup, lists[lookup.Referenced]);
             }
 
-            list.Items.AddRange(items.Of(entity).Select(instance => ItemOf(entity, instance, items)));
+            list.Items.AddRange(itemsOf(entity).Select(list.Completed));
             _lists.Add(list);
         }
     }
@@ -89,7 +95,9 @@ internal sealed class SimulatedSharePoint : ISharePointGateway
 
     private static SimulatedItem ItemOf(EntityModel entity, object instance, RandomItems items)
     {
-        var values = RandomItems.OwnColumnsOf(entity).ToDictionary(column => column.ColumnName, column => Stored(column.Property.GetValue(instance), RandomItems.TypeOf(column)));
+        var values = RandomItems.OwnColumnsOf(entity).ToDictionary(
+            column => column.ColumnName,
+            column => items.IsEmpty(instance, column.Property.Name) ? null : Stored(column.Property.GetValue(instance), RandomItems.TypeOf(column)));
         foreach (var lookup in entity.Lookups)
         {
             values.Add(lookup.LookupColumn, lookup is SingleLookupRelationship single ? items.IdIn(instance, single) : items.IdsIn(instance, lookup).ToArray());
@@ -130,7 +138,8 @@ internal sealed class SimulatedList(Uri site, ListIdentity identity)
 
     public List<SimulatedItem> Items { get; } = [];
 
-    public void AddColumn(string name, FieldType type) => _columns.Add(new ColumnSchema(name, type) { ResultType = type is FieldType.Calculated ? FieldType.Text : null });
+    public void AddColumn(string name, FieldType type, bool dateOnly) =>
+        _columns.Add(new ColumnSchema(name, type) { ResultType = type is FieldType.Calculated ? FieldType.Text : null, IsDateOnly = dateOnly });
 
     public void AddLookup(LookupRelationship lookup, SimulatedList target)
     {
@@ -139,6 +148,14 @@ internal sealed class SimulatedList(Uri site, ListIdentity identity)
     }
 
     public ColumnSchema Column(string name) => _columns.Single(column => column.InternalName == name);
+
+    /// <summary>An item with every column of the List, those it has no value for empty.</summary>
+    public SimulatedItem Completed(SimulatedItem item) => item with
+    {
+        Values = _columns.ToDictionary(
+            column => column.InternalName,
+            column => item.Values.GetValueOrDefault(column.InternalName) ?? (column.AllowsMultipleValues ? Array.Empty<int>() : null)),
+    };
 
     /// <summary>Where the database keeps a column that holds an id: among those of its List, in the order they were made, so as another List's of the same number.</summary>
     public object PlaceOf(string name) => _columns.Where(column => column.IsLookedUp).ToList().FindIndex(column => column.InternalName == name);

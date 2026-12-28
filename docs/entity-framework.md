@@ -17,6 +17,7 @@ Most of it is as you know it. This is what is not:
 | `Skip` | `Take`, and [a filter that goes on](querying.md#instead-of-the-linq-methods-join-groupby-count-and-skip) from the last item you have |
 | `ToList`, `First` | Only the asynchronous ones: `ToListAsync`, `FirstAsync`, `SingleAsync`, `AnyAsync`, `AsAsyncEnumerable` |
 | `IQueryable<Order>` as a parameter or return type | `IListQueryable<Order>` |
+| A property that cannot be `null`, for a required column | [Every property but the id is nullable](scaffolding.md#what-you-get), as in `bool? Done`: a required column can be empty too |
 | Lazy loading | `Include`, or the columns you need in a `Select` |
 | `FromSql` | None. For CAML of your own, use [PnP.Core](files.md) next to the library |
 | Migrations | None: the library never creates or changes a List |
