@@ -68,11 +68,11 @@ public sealed class RefusalTests
             { o => o.Title!.Contains("a") == false, $"CAML cannot negate Contains or BeginsWith; {InMemory}", null },
 
             // Whether there is any text.
-            { o => string.IsNullOrEmpty(o.Title), "to ask whether the column is empty, write o.Title == null", o => o.Title == null },
-            { o => !string.IsNullOrEmpty(o.Customer!.City), "write o.Customer!.City != null", o => o.Customer!.City != null },
-            { o => string.IsNullOrWhiteSpace(o.Title), "write o.Title == null", o => o.Title == null },
-            { o => string.IsNullOrWhiteSpace(o.Title) == false, "write o.Title != null", o => o.Title != null },
-            { o => string.IsNullOrEmpty(o.Title!.ToLower()), $"{Case} ToLower out, and ask of o.Title", o => o.Title == null },
+            { o => string.IsNullOrWhiteSpace(o.Title), "write string.IsNullOrEmpty(o.Title)", o => string.IsNullOrEmpty(o.Title) },
+            { o => !string.IsNullOrWhiteSpace(o.Customer!.City), "write !string.IsNullOrEmpty(o.Customer!.City)", o => !string.IsNullOrEmpty(o.Customer!.City) },
+            { o => string.IsNullOrWhiteSpace(o.Title) == false, "write !string.IsNullOrEmpty(o.Title)", o => !string.IsNullOrEmpty(o.Title) },
+            { o => string.IsNullOrEmpty(o.Title) == false, "write !string.IsNullOrEmpty(o.Title)", o => !string.IsNullOrEmpty(o.Title) },
+            { o => string.IsNullOrEmpty(o.Title!.ToLower()), $"{Case} ToLower out, and ask of o.Title", o => string.IsNullOrEmpty(o.Title) },
             { o => string.IsNullOrEmpty(o.Title!.Trim()), $"CAML has no equivalent; {InMemory}", null },
 
             // A value for an empty column.

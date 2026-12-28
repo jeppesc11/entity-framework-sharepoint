@@ -64,7 +64,7 @@ internal sealed partial class PredicateTranslator
                 return negate ? CannotNegateText : InsteadOfValue(call.Object!);
 
             case nameof(string.IsNullOrEmpty) or nameof(string.IsNullOrWhiteSpace) when call.Method.DeclaringType == typeof(string):
-                return InsteadOfValue(call.Arguments[0]) ?? InsteadOfEmptyText(call.Arguments[0], negate);
+                return InsteadOfValue(call.Arguments[0]) ?? InsteadOfBlankText(call.Arguments[0], negate);
 
             // With a comparer, or it would be read as the condition that a column holds one of some values.
             case nameof(Enumerable.Contains) when call.Method.DeclaringType is { } type && (type == typeof(Enumerable) || type == typeof(MemoryExtensions))
@@ -78,12 +78,11 @@ internal sealed partial class PredicateTranslator
         }
     }
 
-    /// <summary>
-    /// What to write instead of <c>string.IsNullOrEmpty(o.Title)</c>. It is not taken for <c>o.Title == null</c>: whether SharePoint tells a text of no characters from
-    /// none has not been tried. <c>null</c> for a text that is no column.
-    /// </summary>
-    private string? InsteadOfEmptyText(Expression text, bool negate) =>
-        ColumnOf(text) is not null ? $"to ask whether the column is empty, write {Written(text)} {(negate ? "!=" : "==")} null" : null;
+    /// <summary>What to write instead of <c>string.IsNullOrWhiteSpace(o.Title)</c>; <c>null</c> for a text that is no column.</summary>
+    private string? InsteadOfBlankText(Expression text, bool negate) =>
+        ColumnOf(text) is not null
+            ? $"CAML has nothing for a text of spaces alone; to ask whether there is any text, write {(negate ? "!" : "")}string.IsNullOrEmpty({Written(text)})"
+            : null;
 
     /// <summary>The two sides of <c>a.Equals(b)</c> or <c>Equals(a, b)</c>, of texts also with a <see cref="StringComparison"/>; <c>null</c> for any other call.</summary>
     private static (Expression Left, Expression Right)? EqualsIn(MethodCallExpression call)
@@ -201,6 +200,7 @@ internal sealed partial class PredicateTranslator
         {
             MemberExpression { Expression: null or ConstantExpression } variable => variable.Member.Name,
             MemberExpression { Expression: { } of } member => $"{Written(of)}{Dot(of, member.Member.Name)}{member.Member.Name}",
+            MethodCallExpression { Object: null, Method.Name: nameof(string.IsNullOrEmpty), Arguments: [var text] } => $"string.IsNullOrEmpty({Written(text)})",
             MethodCallExpression { Object: { } of } call =>
                 $"{Written(of)}{Dot(of, call.Method.Name)}{call.Method.Name}({string.Join(", ", call.Arguments.Where(a => a.Type != typeof(StringComparison)).Select(Written))})",
             _ => ExpressionText.Of(expression),

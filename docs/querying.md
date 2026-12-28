@@ -159,7 +159,9 @@ Call `AsListQueryable()` on the query first, or declare it as an `IListQueryable
 - A value whose type has an `==` of its own is refused, such as the `StringValues` that `Request.Query["city"]` gives. Put it in a `string?` first, which is `null` where the
   parameter is missing.
 - Text is compared as SharePoint does it, without regard to upper and lower case or to spaces at the end: `o.Title == "chairs"` finds `Chairs` too. Nor does it tell `æ` from
-  `ae`, or `ß` from `ss`. In memory they differ, so group by a text with `StringComparer.OrdinalIgnoreCase`. An empty search text finds nothing: leave the `Where` out then.
+  `ae`, or `ß` from `ss`. In memory they differ, so group by a text with `StringComparer.OrdinalIgnoreCase`.
+- Every text contains the empty one, as in C#: `o.Title!.Contains("")` finds the orders that have a title.
+- `string.IsNullOrEmpty(o.Title)` works, and `!` before it. `string.IsNullOrWhiteSpace` is refused, since CAML has nothing for a text of spaces alone.
 - A text that was cut after 20 characters may end in half an emoji. The error names the property and the character, such as
   `U+000B`, and not the text.
 - `NaN` and infinity, which no column holds, are refused. Leave the condition out where there is no limit.
@@ -172,7 +174,8 @@ Call `AsListQueryable()` on the query first, or declare it as an `IListQueryable
 - A column with several values is asked [whether it holds one, one of some, or any](#lookups-with-several-values).
 - For each of several values that are known before the query runs, such as the words in a search box, ask with `Any` or `All`, as in the first sample below. The condition can be
   any that a filter can have, and use several properties of each value: `pairs.Any(p => o.Stage == p.Stage && o.Customer!.City == p.City)`. For no values, `Any` finds nothing
-  and `All` everything, as in C#. Each word [is a condition](#many-conditions). Leave empty words out: one finds nothing, and so `All` would not either.
+  and `All` everything, as in C#. Each word [is a condition](#many-conditions). An empty word [is in every text](#filters), so leave empty ones out before
+  you ask with `Any`.
 - For "none of these", write `!` before `Contains` on a list, as in the second. It finds the orders without a stage too, unless there is a `null` in the list. Each value
   [is a condition](#many-conditions) there:
 

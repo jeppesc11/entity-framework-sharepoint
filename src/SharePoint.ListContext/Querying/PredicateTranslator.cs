@@ -122,6 +122,7 @@ internal sealed partial class PredicateTranslator
     /// <summary>A method call, by the first of these that recognises it.</summary>
     private Filter Method(MethodCallExpression call, bool negate) =>
         TextMatch(call, negate)
+        ?? NoText(call, negate)
         ?? Contains(call, negate)
         ?? HoldsAny(call, negate)
         ?? LeadsToOne(call, negate)
@@ -130,7 +131,7 @@ internal sealed partial class PredicateTranslator
         ?? throw NoEquivalent(call, negate);
 
     /// <summary><c>t.Title.Contains("a")</c> or <c>t.Title.StartsWith("a")</c>; <c>null</c> for any other call.</summary>
-    private ComparisonFilter? TextMatch(MethodCallExpression call, bool negate)
+    private Filter? TextMatch(MethodCallExpression call, bool negate)
     {
         if (call.Method.DeclaringType != typeof(string)
             || call.Method.Name is not (nameof(string.Contains) or nameof(string.StartsWith))
@@ -168,14 +169,35 @@ internal sealed partial class PredicateTranslator
                 $"the text to look for is null; leave the condition out, as in text == null || {Written(target)}!.{call.Method.Name}(text)");
         }
 
-        if (call.Method.Name == nameof(string.StartsWith))
+        if (column.ColumnName == EntityModel.ContentTypeColumnName && call.Method.Name == nameof(string.Contains))
         {
-            return new ComparisonFilter(ComparisonOperator.BeginsWith, column, text);
+            throw Untranslatable(call, "SharePoint refuses Contains on a content type; use StartsWith, or == with the id it has on the List");
         }
 
-        return column.ColumnName == EntityModel.ContentTypeColumnName
-            ? throw Untranslatable(call, "SharePoint refuses Contains on a content type; use StartsWith, or == with the id it has on the List")
-            : new ComparisonFilter(ComparisonOperator.Contains, column, text);
+        // In C#, and in Entity Framework, every text has the empty one in it. SharePoint finds it in none (verified on a tenant).
+        if (text is "")
+        {
+            return new NullFilter(column, IsNull: false);
+        }
+
+        return new ComparisonFilter(call.Method.Name == nameof(string.StartsWith) ? ComparisonOperator.BeginsWith : ComparisonOperator.Contains, column, text);
+    }
+
+    /// <summary>
+    /// <c>string.IsNullOrEmpty(t.Title)</c>, which is <c>t.Title == null || t.Title == ""</c>: a calculated column whose formula gives <c>""</c> is read as that, and any other
+    /// text column without a text as <c>null</c> (verified on a tenant). <c>null</c> for any other call.
+    /// </summary>
+    private Filter? NoText(MethodCallExpression call, bool negate)
+    {
+        if (call.Method.DeclaringType != typeof(string)
+            || call is not { Method.Name: nameof(string.IsNullOrEmpty), Arguments: [var text] }
+            || ColumnOf(text) is null)
+        {
+            return null;
+        }
+
+        var isNull = Expression.Equal(text, Expression.Constant(null, typeof(string)));
+        return Translate(Expression.OrElse(isNull, Expression.Equal(text, Expression.Constant(""))), negate);
     }
 
     /// <summary>
