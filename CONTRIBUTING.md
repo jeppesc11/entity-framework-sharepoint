@@ -101,6 +101,15 @@ To release, merge `dev` into `main`, and make a release on GitHub with a new tag
 [A workflow](.github/workflows/release.yml) then builds and tests what the tag is on, and puts its packages on NuGet. A tag that is on `dev` already is released when it
 is merged, unless the merge squashes its commit. On NuGet, the release notes of a package are a link to the release on GitHub, which it finds by that tag.
 
+What the release says, in this order:
+
+- **What changed**, and first of all what a developer has to do about it.
+- **What is known to be wrong**: a link to [the open issues with the label `bug`](https://github.com/jeppesc11/sharepoint-listcontext/issues?q=is%3Aissue+is%3Aopen+label%3Abug).
+- **How [the tests on a tenant](tests/SharePoint.ListContext.IntegrationTests/README.md) went**: how many passed, when, on which commit, and with which version of PnP.Core. The
+  workflows skip them, so nobody can see it anywhere else. If they did not run, it says so.
+
+For that link to be right, an issue stays open until its fix is released. Write `Closes #12` in the message of the commit, and GitHub closes it once the commit is on `main`.
+
 Until 1.0, a release is a new minor version, such as 0.2.0 after 0.1.1, if it has any of these. Its notes name each. Without them, it can be 0.1.2.
 [What you can count on](docs/maintenance.md) promises that to those who use the library.
 
