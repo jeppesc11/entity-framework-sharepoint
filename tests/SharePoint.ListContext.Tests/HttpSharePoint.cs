@@ -19,6 +19,9 @@ internal sealed partial class HttpSharePoint : HttpMessageHandler, IAsyncDisposa
 {
     public static readonly Uri Site = new("https://contoso.sharepoint.com/sites/a");
 
+    /// <summary>The id that SharePoint gives every request: in a header, and in what CSOM answers with.</summary>
+    public const string RequestId = "5f3a81a1-40a5-9000-c5f2-2bd0a3a7f1c4";
+
     private readonly ServiceProvider _services;
 
     private HttpSharePoint(bool withListContext, Action<IServiceCollection>? register = null, bool isDevelopment = false)
@@ -72,6 +75,9 @@ internal sealed partial class HttpSharePoint : HttpMessageHandler, IAsyncDisposa
 
     /// <summary>What every query finds on the pages after the first, each as <see cref="Items"/>.</summary>
     public IReadOnlyList<string> NextPages { get; set; } = [];
+
+    /// <summary>When set, SharePoint refuses every query, in these words. CSOM answers with the status of a success all the same.</summary>
+    public string? RefusesQueriesWith { get; set; }
 
     /// <summary>When set, SharePoint refuses every batch as a whole with this status.</summary>
     public HttpStatusCode? RefusesBatches { get; set; }
@@ -163,6 +169,7 @@ internal sealed partial class HttpSharePoint : HttpMessageHandler, IAsyncDisposa
         {
             var refusal = new HttpResponseMessage(status);
             refusal.Headers.RetryAfter = retryAfter is { } wait ? new RetryConditionHeaderValue(wait) : null;
+            refusal.Headers.Add("SPRequestGuid", RequestId);
             return refusal;
         }
 
@@ -254,6 +261,11 @@ internal sealed partial class HttpSharePoint : HttpMessageHandler, IAsyncDisposa
     /// <summary>What a query finds on the page it asks for, after the number of the query, as CSOM has it.</summary>
     private string FoundBy(string query)
     {
+        if (RefusesQueriesWith is { } words)
+        {
+            return $$"""[{"ErrorInfo":{"ErrorMessage":"{{words}}","ErrorValue":null,"ErrorCode":-2146232832,"ErrorTypeName":"Microsoft.SharePoint.SPException"},"TraceCorrelationId":"{{RequestId}}"}]""";
+        }
+
         var number = QueryNumber().Match(query).Groups["number"].Value;
         var page = NextPage().Match(query) is { Success: true } next ? int.Parse(next.Groups["page"].ValueSpan, CultureInfo.InvariantCulture) : 0;
         var items = page == 0 ? Items : NextPages[page - 1];

@@ -86,6 +86,9 @@ internal sealed class FakeSharePointGateway : ISharePointGateway
     /// <summary>When set, a Site opens only once this has completed, as over a slow or throttled connection.</summary>
     public Task? OpensAfter { get; set; }
 
+    /// <summary>When set, a Site for which it gives an error does not open, and fails with that.</summary>
+    public Func<Uri, Exception?>? RefusesToOpen { get; set; }
+
     public async Task<IDisposable> ConnectAsync(Uri site, CancellationToken cancellationToken)
     {
         if (FailNextConnect)
@@ -101,7 +104,7 @@ internal sealed class FakeSharePointGateway : ISharePointGateway
         }
 
         await (OpensAfter ?? Task.CompletedTask);
-        return connection;
+        return RefusesToOpen?.Invoke(site) is { } refusal ? throw refusal : connection;
     }
 
     public async Task<IReadOnlyList<ResolvedList>> ResolveListsAsync(Uri site, IReadOnlyList<ListIdentity> lists, CancellationToken cancellationToken)
@@ -209,6 +212,11 @@ internal sealed class FakeSharePointGateway : ISharePointGateway
         OnCamlQuery?.Invoke(request);
         var list = Find(request.Site, request.ListId);
         list.RefuseNamesInUse(request.ViewXml);
+        if (list.RefusesQuery?.Invoke(request) is { } refusal)
+        {
+            return Task.FromException<CamlQueryPage>(refusal);
+        }
+
         if (list.FailsOverThreshold?.Invoke(request) == true)
         {
             return Task.FromException<CamlQueryPage>(new SharePointThresholdException(
@@ -721,6 +729,9 @@ internal sealed class FakeSharePointGateway : ISharePointGateway
 
         /// <summary>How many pages without an item come before the first with one, as when SharePoint answers in parts, and finds nothing in the first of them.</summary>
         public int EmptyPagesFirst { get; set; }
+
+        /// <summary>When it gives an error for a request, SharePoint refuses that request with it.</summary>
+        public Func<CamlQueryRequest, Exception?>? RefusesQuery { get; set; }
 
         /// <summary>When it returns true for a request, SharePoint refuses that request for exceeding the list view threshold.</summary>
         public Func<CamlQueryRequest, bool>? FailsOverThreshold { get; set; }

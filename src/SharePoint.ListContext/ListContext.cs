@@ -85,13 +85,19 @@ public abstract class ListContext : IDisposable, IAsyncDisposable
 
     /// <summary>The List ids and schemas the List Context reads, from the process-wide cache; created on first use, like <see cref="Gateway"/>.</summary>
     internal ListMetadataSource Metadata =>
-        _metadata ??= new ListMetadataSource(Gateway, Model, SiteFor, _options.SchemaLifetime, _options.Clock);
+        _metadata ??= new ListMetadataSource(Gateway, Model, SiteFor, _options.SchemaLifetime, Clock);
 
-    /// <summary>The logger that says what each query sent, once it has run (<see cref="Execution.QueryLog"/>).</summary>
+    /// <summary>Tells how old a List's schema is, and how long a query takes.</summary>
+    internal TimeProvider Clock => _options.Clock;
+
+    /// <summary>The logger that says what came of each query, once it has ended (<see cref="Execution.QueryLog"/>).</summary>
     internal ILogger QueryLogger { get; }
 
     /// <summary>The logger that says what each save sent, and what came of it, or that it had nothing to save (<see cref="SaveLog"/>).</summary>
     internal ILogger SaveLogger { get; }
+
+    /// <summary>The most requests that a query may take before the log warns of it.</summary>
+    internal int MostRequests => _options.MostRequests;
 
     /// <summary>Whether queries that don't say otherwise allow incremental results.</summary>
     internal bool AllowIncrementalResultsByDefault => _options.AllowIncrementalResults;

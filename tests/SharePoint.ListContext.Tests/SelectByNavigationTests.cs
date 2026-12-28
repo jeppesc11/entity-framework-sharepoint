@@ -40,8 +40,8 @@ public sealed class SelectByNavigationTests
             FieldsOf(plan.Steps[0].Caml));
         Assert.Equal([[1, 2]], KeysOf(gateway, "Lists/Buyers"));
         Assert.Equal(
-            $"Ran a query on List Lists/Deals. Requests sent: 2. Joined by SharePoint: Customer, EndCustomer. Fetched separately: Customer.Status ({OtherColumns}).",
-            Assert.Single(log.Entries).Message);
+            $"Ran a query on List Lists/Deals. Requests sent: 2. Items: 3. Joined by SharePoint: Customer, EndCustomer. Fetched separately: Customer.Status ({OtherColumns}).",
+            Assert.Single(log.Queries));
     }
 
     /// <summary>The query reads the choice of the buyers it asks for, which takes no request, and only the title of those they are part of.</summary>
@@ -54,7 +54,7 @@ public sealed class SelectByNavigationTests
         var result = await context.Buyers.Select(b => new { b.Status, Parent = b.Parent!.Title }).ToListAsync();
 
         Assert.Equal([("Active", "Group"), ("Closed", null), ("Active", "Group")], result.Select(r => (r.Status, r.Parent)));
-        Assert.Equal("Ran a query on List Lists/Buyers. Requests sent: 3. Joined by SharePoint: Parent.", Assert.Single(log.Entries).Message);
+        Assert.Equal("Ran a query on List Lists/Buyers. Requests sent: 3. Items: 3. Joined by SharePoint: Parent.", Assert.Single(log.Queries));
     }
 
     [Theory]
@@ -105,8 +105,8 @@ public sealed class SelectByNavigationTests
         Assert.Equal(["ID", "owshiddenversion", "Title"], FieldsOf(plan.Steps[1].Caml));
         Assert.Equal([[2, 3, 1]], KeysOf(gateway, "Lists/Buyers"));
         Assert.Equal(
-            $"Ran a query on List Lists/Deals. Requests sent: 2. Joined by SharePoint: EndCustomer. Fetched separately: Partners ({SeveralValues}).",
-            Assert.Single(log.Entries).Message);
+            $"Ran a query on List Lists/Deals. Requests sent: 2. Items: 3. Joined by SharePoint: EndCustomer. Fetched separately: Partners ({SeveralValues}).",
+            Assert.Single(log.Queries));
     }
 
     [Fact]

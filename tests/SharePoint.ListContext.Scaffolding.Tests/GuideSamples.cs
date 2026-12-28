@@ -62,9 +62,9 @@ internal sealed class GuideSamples
         return new GuideSamples(assembly, statements);
     }
 
-    /// <summary>Runs one of the statements, with a List Context and an application of its own, and gives what it prints.</summary>
+    /// <summary>Runs one of the statements, with a List Context and an application of its own unless it is given one, and gives what it prints.</summary>
     /// <remarks>The console is the process's: no two may run at the same time, and what other tests print meanwhile is among it.</remarks>
-    public async Task<string> RunAsync(string statements, IListContextFactory<ListContext> factory)
+    public async Task<string> RunAsync(string statements, IListContextFactory<ListContext> factory, HostApplicationBuilder? application = null)
     {
         var console = Console.Out;
         var printed = new StringWriter();
@@ -73,7 +73,7 @@ internal sealed class GuideSamples
         {
             await using var context = factory.Create();
             var sample = Assembly.Type($"Sample{Statements.ToList().IndexOf(statements)}");
-            await (Task)sample.GetMethod("RunAsync")!.Invoke(null, [context, factory, Host.CreateApplicationBuilder()])!;
+            await (Task)sample.GetMethod("RunAsync")!.Invoke(null, [context, factory, application ?? Host.CreateApplicationBuilder()])!;
         }
         finally
         {

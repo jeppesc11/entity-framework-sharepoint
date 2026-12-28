@@ -1,8 +1,12 @@
+using System.Net;
 using System.Reflection;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using PnP.Core;
 using PnP.Core.Model.SharePoint;
 using SharePoint.Lists.Gateway;
 using SharePoint.Lists.Tests;
@@ -127,8 +131,80 @@ public sealed partial class DocumentationTests : IDisposable
             await samples.RunAsync(statements, factory);
         }
 
-        var shown = Assert.Single(Guides.All.SelectMany(g => Guides.Samples(g, "text")), s => s.StartsWith("Ran a query", StringComparison.Ordinal)).Split('\n');
-        Assert.Empty(shown.Except(services.GetRequiredService<RecordingLoggerProvider>().Entries.Select(entry => entry.Message)));
+        Assert.Equal(2, Guides.LinesOfQueriesThatRan.Count);
+        Assert.Empty(Guides.LinesOfQueriesThatRan.Select(WithoutFigures).Except(Logged(services).Select(line => WithoutFigures(line.Message))));
+    }
+
+    /// <summary>One that ran is followed by one for which SharePoint answers in 21 parts, one that it refuses, one that its caller cancels, and one that its caller leaves.</summary>
+    [Fact]
+    public async Task The_levels_that_the_guide_gives_and_the_lines_it_shows_of_queries_that_went_otherwise_are_those_of_the_log()
+    {
+        const string All = "await context.Orders.ToListAsync();";
+        const string Cancels = "var leaves = new CancellationTokenSource(); await foreach (var _ in context.Orders.AsAsyncEnumerable().WithCancellation(leaves.Token)) leaves.Cancel();";
+        const string Leaves = "await foreach (var _ in context.Orders.AsAsyncEnumerable()) break;";
+        var samples = GuideSamples.Compile(Guides.Scaffolding, (await ScaffoldAsync(Guides.Commands(Guides.Scaffolding).First())).Files, [All, Cancels, Leaves]);
+        await using var services = Services(samples.Assembly, out var factory, out var orders);
+
+        await samples.RunAsync(All, factory);
+        orders.EmptyPagesFirst = 20;
+        await samples.RunAsync(All, factory);
+        orders.EmptyPagesFirst = 0;
+        orders.RefusesQuery = _ => new SharePointRestServiceException(ErrorType.SharePointRestServiceError, 500, "", new() { ["SPRequestGuid"] = HttpSharePoint.RequestId });
+        await Assert.ThrowsAsync<SharePointRestServiceException>(() => samples.RunAsync(All, factory));
+        orders.RefusesQuery = null;
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => samples.RunAsync(Cancels, factory));
+        await samples.RunAsync(Leaves, factory);
+
+        var logged = Logged(services).ToList();
+        Assert.Equal([.. LevelsInTable(), "Information"], logged.Select(line => $"{line.Level}"));
+        Assert.Equal(
+            Assert.Single(Guides.Samples(Guides.Querying, "text"), sample => sample.Contains(" failed after ", StringComparison.Ordinal)).Split('\n').Select(WithoutFigures),
+            logged.Skip(1).Select(line => WithoutFigures(line.Message)));
+
+        // Its last row is for two of the queries: one that was cancelled, and one that was left.
+        static IEnumerable<string> LevelsInTable() => Level().Matches(Guides.Prose(Guides.Querying)).Select(row => row.Groups[1].Value);
+    }
+
+    /// <summary>That line is all that is taken from the guide: the rest signs in with a certificate, which is not on every machine.</summary>
+    [Fact]
+    public async Task An_application_that_sets_its_log_as_the_guide_to_signing_in_does_has_the_line_of_a_query_and_none_for_each_request()
+    {
+        var sets = Assert.Single(
+            Guides.Samples(Guides.SigningIn, "csharp").SelectMany(sample => sample.Split('\n')), line => line.StartsWith("builder.Logging.", StringComparison.Ordinal));
+        var samples = GuideSamples.Compile(Guides.Scaffolding, (await ScaffoldAsync(Guides.Commands(Guides.Scaffolding).First())).Files, [$"using Microsoft.Extensions.Logging;\n{sets}"]);
+        await using var services = Services(samples.Assembly, out var factory, out _);
+        var application = Host.CreateApplicationBuilder();
+
+        Assert.Contains(await LoggedByQueryAsync(), category => category != "SharePoint.Lists.Query");
+        await samples.RunAsync(samples.Statements.Single(), factory, application);
+        Assert.Equal(["SharePoint.Lists.Query"], await LoggedByQueryAsync());
+
+        async Task<IReadOnlyList<string>> LoggedByQueryAsync()
+        {
+            var log = new RecordingLoggerProvider();
+            await using var configured = application.Services.BuildServiceProvider();
+            await using var sharePoint = HttpSharePoint.ForListContexts(services =>
+            {
+                services.AddLogging(logging => logging.AddProvider(log));
+                services.AddSingleton(configured.GetRequiredService<IOptionsMonitor<LoggerFilterOptions>>());
+            });
+            sharePoint.Answer = _ => (HttpStatusCode.OK, HttpSharePoint.ListOf(Guid.NewGuid(), new("Title", FieldType.Text), new("Amount", FieldType.Number)));
+            await using var context = sharePoint.CreateListContext();
+            await context.Notes.ToListAsync();
+            return log.Entries.Select(entry => entry.Category).ToList();
+        }
+    }
+
+    /// <summary>The guide's lines are held to the code by the tests above.</summary>
+    [Fact]
+    public void The_link_in_the_log_leads_to_a_part_of_a_guide()
+    {
+        const string repository = "https://github.com/jeppesc11/entity-framework-sharepoint/blob/main/";
+
+        var link = Assert.Single(Guides.Samples(Guides.Querying, "text").SelectMany(sample => sample.Split(' ', '\n')), word => word.StartsWith(repository, StringComparison.Ordinal));
+
+        var parts = link[repository.Length..].Split('#');
+        Assert.Contains(parts[1], Anchors(parts[0]));
     }
 
     [Fact]
@@ -225,6 +301,13 @@ public sealed partial class DocumentationTests : IDisposable
             printed.ToString().ReplaceLineEndings("\n"));
     }
 
+    /// <summary>What the log has of the queries that ran, without their Query Plans.</summary>
+    private static IEnumerable<(LogLevel Level, string Category, string Message, EventId EventId)> Logged(IServiceProvider services) =>
+        services.GetRequiredService<RecordingLoggerProvider>().Entries.Where(entry => entry.Level != LogLevel.Debug);
+
+    /// <summary>A line of the log without the time that the query took, and without the number of items, of which there are more on a tenant.</summary>
+    private static string WithoutFigures(string line) => Figures().Replace(line, "$1");
+
     /// <summary>The environment as the guides have it set up.</summary>
     private static string? ClientIdIn(string variable) => variable == Guides.ClientIdVariable ? ClientId : null;
 
@@ -306,6 +389,13 @@ public sealed partial class DocumentationTests : IDisposable
     /// <summary>The List Context's section of a settings file, without the comma after it.</summary>
     [GeneratedRegex(@"^  ""SalesContext"": \{$.*?^  \}", RegexOptions.Multiline | RegexOptions.Singleline)]
     private static partial Regex Section();
+
+    [GeneratedRegex(@"(in |after |Items: |Items until then: )\d+")]
+    private static partial Regex Figures();
+
+    /// <summary>The level in a row of a table about the log.</summary>
+    [GeneratedRegex(@"^\| [^|]+ \| `(Information|Warning|Error)` \|", RegexOptions.Multiline)]
+    private static partial Regex Level();
 
     [GeneratedRegex("--[a-z]+(-[a-z]+)*")]
     private static partial Regex Option();

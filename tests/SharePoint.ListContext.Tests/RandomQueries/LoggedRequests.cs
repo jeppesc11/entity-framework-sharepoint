@@ -6,7 +6,7 @@ using SharePoint.Lists.Modeling;
 namespace SharePoint.Lists.Tests.RandomQueries;
 
 /// <summary>
-/// Holds the line that each query logs against what the simulated SharePoint was asked, and against what the query returned: it counts every request, and
+/// Holds the line that each query logs against what the simulated SharePoint was asked, and against what the query returned: it counts every request and every item, and
 /// tells of every navigation that leads to an item whether SharePoint joined it or the library fetched it separately.
 /// </summary>
 internal sealed partial class LoggedRequests(SimulatedSharePoint sharePoint) : ILoggerFactory, ILogger
@@ -16,11 +16,13 @@ internal sealed partial class LoggedRequests(SimulatedSharePoint sharePoint) : I
 
     /// <summary>Checks the lines of the queries that ran since the last check.</summary>
     /// <param name="root">The Entity that the last of them started from.</param>
+    /// <param name="items">How many items it returned.</param>
     /// <param name="found">The Entities it returned; none, if the caller has changed them, or a <c>Select</c> made something else of them.</param>
     /// <param name="included">The paths it included.</param>
-    public void Check(EntityModel root, IReadOnlyList<object> found, IReadOnlyList<IReadOnlyList<Relationship>> included)
+    public void Check(EntityModel root, int items, IReadOnlyList<object> found, IReadOnlyList<IReadOnlyList<Relationship>> included)
     {
-        Assert.Equal(sharePoint.Requests - _counted, _lines.Sum(line => int.Parse(Sent().Match(line).Groups[1].Value, CultureInfo.InvariantCulture)));
+        Assert.Equal(sharePoint.Requests - _counted, _lines.Sum(line => Number(line, "requests")));
+        Assert.Equal(items, _lines.Count == 0 ? 0 : Number(_lines[^1], "items")); // One that asks for no items writes no line.
         if (found.Count > 0)
         {
             CheckNames(_lines[^1], root, found, included);
@@ -44,6 +46,8 @@ internal sealed partial class LoggedRequests(SimulatedSharePoint sharePoint) : I
     public void Dispose()
     {
     }
+
+    private static int Number(string line, string of) => int.Parse(Sent().Match(line).Groups[of].Value, CultureInfo.InvariantCulture);
 
     private static void CheckNames(string line, EntityModel root, IReadOnlyList<object> found, IReadOnlyList<IReadOnlyList<Relationship>> included)
     {
@@ -94,7 +98,7 @@ internal sealed partial class LoggedRequests(SimulatedSharePoint sharePoint) : I
     private static HashSet<string> NamesIn(Match part) =>
         [.. Reasons().Replace(part.Groups[1].Value, "").Split([", ", "; "], StringSplitOptions.RemoveEmptyEntries)];
 
-    [GeneratedRegex(@"^Ran a query on List Lists/\w+\. Requests sent: (\d+)\.")]
+    [GeneratedRegex(@"^Ran a query on List Lists/\w+ on Site \S+ in \d+ ms\. Requests sent: (?<requests>\d+)\. Items: (?<items>\d+)\.")]
     private static partial Regex Sent();
 
     [GeneratedRegex(@" Joined by SharePoint: ([\w., ]+)\.( |$)")]

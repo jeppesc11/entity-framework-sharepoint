@@ -172,10 +172,10 @@ public sealed class SplitStepTests
         await context.Visits.Include(v => v.Deal).ThenInclude(d => d!.Office).ToListAsync();
 
         Assert.Equal(
-            "Ran a query on List Lists/Visits. Requests sent: 4. Joined by SharePoint: Deal.Office. Fetched separately: Deal (SharePoint joins only across lookups); " +
+            "Ran a query on List Lists/Visits. Requests sent: 4. Items: 1. Joined by SharePoint: Deal.Office. Fetched separately: Deal (SharePoint joins only across lookups); " +
             "Deal.Office.Notes (a join brings only lines of text, numbers, amounts, dates and calculated text); " +
             "Deal.F12, Deal.F13, Deal.F14 (SharePoint looks up at most 12 columns for one query).",
-            Assert.Single(log.Entries).Message);
+            Assert.Single(log.Queries));
     }
 
     [Fact]

@@ -16,7 +16,11 @@ internal static partial class Guides
     /// <summary>The guide whose command gives the model that the samples of every guide use.</summary>
     public const string Scaffolding = "docs/scaffolding.md";
 
+    public const string Querying = "docs/querying.md";
+
     public const string Saving = "docs/saving.md";
+
+    public const string SigningIn = "docs/sign-in.md";
 
     public const string Playground = "samples/SharePoint.ListContext.Playground";
 
@@ -47,6 +51,10 @@ internal static partial class Guides
     /// model that has.
     /// </summary>
     public static string FieldValues => All.SelectMany(document => Samples(document, "csharp")).Single(TakesFieldValuesApart);
+
+    /// <summary>What the guides show of the log for two of their samples. The time that a query takes is another every time.</summary>
+    public static IReadOnlyList<string> LinesOfQueriesThatRan =>
+        Samples(Querying, "text").Single(sample => sample.StartsWith("Ran a query", StringComparison.Ordinal) && !sample.Contains(" failed ", StringComparison.Ordinal)).Split('\n');
 
     private static bool TakesFieldValuesApart(string sample) => sample.Contains("OfType<IField", StringComparison.Ordinal);
 

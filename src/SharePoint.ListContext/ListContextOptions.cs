@@ -12,10 +12,14 @@ public sealed class ListContextOptions
     /// <summary>How long a List's schema is kept unless <see cref="KeepListSchemasFor"/> says otherwise.</summary>
     internal static readonly TimeSpan DefaultSchemaLifetime = TimeSpan.FromMinutes(10);
 
+    /// <summary>How many requests a query may take without a warning unless <see cref="WarnOfMoreRequestsThan"/> says otherwise.</summary>
+    private const int DefaultMostRequests = 20;
+
     private readonly Dictionary<string, Uri> _siteBindings = new(StringComparer.Ordinal);
 
     private TimeSpan? _schemaLifetime;
     private bool? _allowIncrementalResults;
+    private int? _mostRequests;
 
     internal IReadOnlyDictionary<string, Uri> SiteBindings => _siteBindings;
 
@@ -38,6 +42,26 @@ public sealed class ListContextOptions
     public ListContextOptions AllowIncrementalResultsByDefault(bool allow = true)
     {
         _allowIncrementalResults = allow;
+        return this;
+    }
+
+    /// <summary>The most requests that a query may take before the log warns of it.</summary>
+    internal int MostRequests => _mostRequests ?? DefaultMostRequests;
+
+    /// <summary>
+    /// Sets how many requests a query may take before its line in the log, in the category <c>SharePoint.Lists.Query</c>, is a warning: 20 unless set. For so many,
+    /// SharePoint looks through 100,000 items. A query that takes more may need an index.
+    /// </summary>
+    /// <remarks>
+    /// Set it higher if the application reads that much on purpose, as an export does. <see cref="int.MaxValue"/> warns of no query. To have SharePoint refuse a query that no
+    /// index helps, rather than be warned of it, see <see cref="AllowIncrementalResultsByDefault"/>.
+    /// </remarks>
+    /// <param name="requests">The most that give no warning; 0 or more.</param>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="requests"/> is below 0.</exception>
+    public ListContextOptions WarnOfMoreRequestsThan(int requests)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(requests);
+        _mostRequests = requests;
         return this;
     }
 
@@ -122,6 +146,7 @@ public sealed class ListContextOptions
 
         _allowIncrementalResults ??= own._allowIncrementalResults;
         _schemaLifetime ??= own._schemaLifetime;
+        _mostRequests ??= own._mostRequests;
     }
 
     /// <summary>Uses one gateway instance for every List Context created with these options.</summary>
