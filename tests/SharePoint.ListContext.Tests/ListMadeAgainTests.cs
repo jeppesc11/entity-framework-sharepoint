@@ -276,6 +276,40 @@ public sealed class ListMadeAgainTests
         Assert.Single(_gateway.ResolveRequests);
     }
 
+    /// <summary>
+    /// Such as an import that leaves it to a unique column to refuse what is there already. A new item for a List that is gone is answered with 404 (verified on a tenant). What a change of an
+    /// item is answered with then is not known, so for that the List is looked up, unless the answer is one that only a List that is there can give.
+    /// </summary>
+    [Theory]
+    [InlineData(false, 400, "-2130575169, Microsoft.SharePoint.SPDuplicateValuesFoundException", false)]
+    [InlineData(false, 403, "-2147024891, System.UnauthorizedAccessException", false)]
+    [InlineData(false, 404, "-2130575322, Microsoft.SharePoint.SPException", true)]
+    [InlineData(true, 400, "-2130575169, Microsoft.SharePoint.SPDuplicateValuesFoundException", false)]
+    [InlineData(true, 400, "-2147467261, System.ArgumentNullException", true)]
+    [InlineData(true, 404, "-2130575338, System.ArgumentException", true)]
+    public async Task Only_after_a_change_that_may_have_failed_since_the_List_is_gone_is_it_looked_up_again(bool isUpdate, int status, string code, bool isLookedUp)
+    {
+        await using var sharePoint = ReusedConnectionTests.Serving(HttpSharePoint.ForListContexts());
+        sharePoint.Items = """{"_ObjectType_":"SP.ListItem","Id":1,"Title":"A","owshiddenversion":3}""";
+        await using var context = sharePoint.CreateListContext();
+        var note = Assert.Single(await context.Notes.ToListAsync());
+        if (isUpdate)
+        {
+            context.Notes.Update(note);
+        }
+        else
+        {
+            context.Notes.Add(new Note { Title = "a" });
+        }
+
+        sharePoint.Answer = _ => ((HttpStatusCode)status, HttpSharePoint.Error(code, "Refused."));
+        await Assert.ThrowsAsync<SaveChangesException>(() => context.SaveChangesAsync());
+        sharePoint.Sent.Clear();
+        await context.Notes.ToListAsync();
+
+        Assert.Equal(isLookedUp ? ["_api/web/getlist('/sites/a/Lists/Notes')", "_vti_bin/client.svc/ProcessQuery"] : ["_vti_bin/client.svc/ProcessQuery"], sharePoint.Sent);
+    }
+
     [Fact]
     public async Task A_query_or_a_save_after_a_validation_finds_the_Lists_that_this_found()
     {
@@ -310,6 +344,206 @@ public sealed class ListMadeAgainTests
         _clock.Advance(TimeSpan.FromSeconds(1));
 
         Assert.Equal("New", Assert.Single(await context.Tasks.ToListAsync()).Title);
+    }
+
+    private static readonly Dictionary<string, Action<ListSet<TitledTask>, TitledTask>> Changes = new()
+    {
+        ["Update"] = (tasks, task) => tasks.Update(task, t => t.Title),
+        ["Update of every column"] = (tasks, task) => tasks.Update(task),
+        ["Update that overwrites"] = (tasks, task) => tasks.Update(task, t => t.Title, overwrite: true),
+        ["Remove"] = (tasks, task) => tasks.Remove(task),
+        ["Permanent Remove"] = (tasks, task) => tasks.Remove(task, permanently: true),
+    };
+
+    /// <summary>Each way to change an item, whether its List was deleted and made again or another has its title now, and how the application came by the object.</summary>
+    public static TheoryData<string, bool, string> ChangesOfAnItemOfTheListBefore()
+    {
+        var changes = new TheoryData<string, bool, string>();
+        foreach (var (how, isMadeAgain, from) in Changes.Keys.SelectMany(how => new[] { true, false }.SelectMany(again => new[] { "a query", "an Add", "an Update" }.Select(from => (how, again, from)))))
+        {
+            changes.Add(how, isMadeAgain, from);
+        }
+
+        changes.Add("Update that overwrites", true, "a Select");
+        changes.Add("Remove", false, "a Select");
+        return changes;
+    }
+
+    /// <summary>Its id and its version are those of somebody else's item there, so SharePoint would carry the change out, and no error would tell.</summary>
+    [Theory]
+    [MemberData(nameof(ChangesOfAnItemOfTheListBefore))]
+    public async Task An_object_of_the_List_before_never_changes_an_item_of_the_one_that_has_its_name_now(string how, bool isMadeAgain, string from)
+    {
+        var gateway = new FakeSharePointGateway();
+        var before = AddTasks("Lists/Tasks", "Last year", version: from == "an Update" ? 1 : 2);
+        await using var context = new TitledContext(new ListContextOptions().BindSiteRole("CustomerSite", new Uri(Notes.CustomerSiteUrl)).UseGateway(gateway).UseClock(_clock));
+        var task = from switch
+        {
+            "a Select" => await context.Tasks.Select(t => new TitledTask { Id = t.Id, Title = t.Title }).SingleAsync(),
+            "an Add" => new TitledTask { Title = "Added" },
+            _ => await context.Tasks.SingleAsync(),
+        };
+        if (from == "an Add")
+        {
+            context.Tasks.Add(task);
+        }
+        else if (from == "an Update")
+        {
+            context.Tasks.Update(task);
+        }
+
+        await context.SaveChangesAsync();
+        if (isMadeAgain)
+        {
+            gateway.DeleteList(before);
+        }
+        else
+        {
+            before.Title = "Tasks of last year";
+        }
+
+        var now = AddTasks("Lists/Tasks2", "This year", version: from == "an Add" ? 1 : 2, id: task.Id);
+        _clock.Advance(ListContextOptions.DefaultSchemaLifetime);
+        var batches = gateway.WriteBatches.Count();
+        Changes[how](context.Tasks, task);
+
+        var error = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
+
+        Assert.Same(task, error.Entity);
+        Assert.Null(error.PropertyName);
+        Assert.Contains(
+            $"TitledTask item {task.Id} in List title 'Tasks' on Site {Notes.CustomerSiteUrl}: this List Context read or saved the object as an item of another List, which the List that is " +
+            "there now has replaced. The item with this id may be another there, so read the item again, and change that object. Nothing was sent. ",
+            error.Message);
+        Assert.EndsWith("call DiscardPendingChange(entity) first.", error.Message);
+        Assert.Equal(batches, gateway.WriteBatches.Count());
+        Assert.Equal("This year", Assert.Single(now.Rows).Values["Title"]);
+
+        // What the error says to do.
+        context.DiscardPendingChange(task);
+        Changes[how](context.Tasks, await context.Tasks.SingleAsync());
+        Assert.Equal(1, await context.SaveChangesAsync());
+
+        FakeSharePointGateway.FakeList AddTasks(string url, string title, int version, int id = 1) =>
+            gateway.AddList(Notes.CustomerSiteUrl, url, "Tasks").Column("Title", FieldType.Text).Row(id, ("Title", title), ("owshiddenversion", version));
+    }
+
+    /// <summary>A new object belongs to no List yet, and one that was an item of the List before is a new one of this List once it is added to it.</summary>
+    [Fact]
+    public async Task An_object_of_the_List_before_can_be_added_to_the_new_one_and_updated_there()
+    {
+        await using var context = Context();
+        var note = Assert.Single(await context.Notes.ToListAsync());
+        MakeNotesAgain();
+        await context.ValidateModelAsync();
+
+        note.Id = 0;
+        context.Notes.Add(note);
+        await context.SaveChangesAsync();
+        note.Title = "Old, but here";
+        context.Notes.Update(note);
+        await context.SaveChangesAsync();
+
+        Assert.Equal(["New", "Old, but here"], _notes.Rows.Select(row => row.Values["Title"]));
+    }
+
+    /// <summary>The first save finds out, since SharePoint has no such List any more. The next would go to the new one.</summary>
+    [Fact]
+    public async Task A_change_that_failed_since_its_List_is_gone_is_refused_by_the_next_save()
+    {
+        await using var context = Context();
+        var note = Assert.Single(await context.Notes.ToListAsync());
+        MakeNotesAgain();
+        context.Notes.Remove(note);
+        await Assert.ThrowsAsync<SaveChangesException>(() => context.SaveChangesAsync());
+
+        var error = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
+
+        Assert.Same(note, error.Entity);
+        Assert.Equal("New", Assert.Single(_notes.Rows).Values["Title"]);
+    }
+
+    /// <summary>Another List gets the title while the answer about the ids is on its way. That finds the old one, and the next to ask the new one.</summary>
+    [Fact]
+    public async Task An_answer_about_the_ids_that_comes_late_does_not_bring_the_old_List_back()
+    {
+        var gateway = new FakeSharePointGateway();
+        var renamed = gateway.AddList(Notes.CustomerSiteUrl, "Lists/Tasks", "Tasks").Column("Title", FieldType.Text).Row(1, ("Title", "Old"));
+        var late = new AnswersLate(gateway.ForAnotherListContext());
+        await using var first = Titled(late);
+        await using var second = Titled(gateway.ForAnotherListContext());
+        var validates = first.ValidateModelAsync();
+        renamed.Title = "Tasks of last year";
+        gateway.AddList(Notes.CustomerSiteUrl, "Lists/Tasks2", "Tasks").Column("Title", FieldType.Text).Row(1, ("Title", "New"));
+        _clock.Advance(TimeSpan.FromSeconds(1));
+        await second.ValidateModelAsync();
+        Assert.Equal("New", Assert.Single(await second.Tasks.ToListAsync()).Title);
+
+        late.Arrives.SetResult();
+        await validates;
+
+        Assert.Equal("New", Assert.Single(await second.Tasks.ToListAsync()).Title);
+        Assert.Equal("New", Assert.Single(await first.Tasks.ToListAsync()).Title);
+
+        TitledContext Titled(ISharePointGateway over) => new(new ListContextOptions().BindSiteRole("CustomerSite", new Uri(Notes.CustomerSiteUrl)).UseGateway(over).UseClock(_clock));
+    }
+
+    /// <summary>One Entity names it by its address and one by its title. SharePoint has refused it by its id, which both have.</summary>
+    [Fact]
+    public async Task After_a_change_has_failed_the_next_save_goes_to_the_new_List_whichever_way_an_Entity_names_it()
+    {
+        await using var context = TwoNames();
+        await context.ByAddress.ToListAsync();
+        await context.ByTitle.ToListAsync();
+        MakeNotesAgain("Notes");
+        context.ByAddress.Add(new NoteByAddress { Title = "a" });
+        await Assert.ThrowsAsync<SaveChangesException>(() => context.SaveChangesAsync());
+
+        await context.SaveChangesAsync();
+        context.ByTitle.Add(new NoteByTitle { Title = "b" });
+        await context.SaveChangesAsync();
+
+        Assert.Equal(["New", "a", "b"], _notes.Rows.Select(row => row.Values["Title"]));
+    }
+
+    /// <summary>Only the one name is looked up, by a List Context with a model that has no other.</summary>
+    [Fact]
+    public async Task Once_a_List_is_found_to_be_another_by_one_name_a_save_by_the_other_goes_to_the_new_one_too()
+    {
+        await using var context = TwoNames();
+        await context.ByAddress.ToListAsync();
+        await context.ByTitle.ToListAsync();
+        MakeNotesAgain("Notes");
+        await using var byAddress = Context();
+        await byAddress.ValidateModelAsync();
+
+        context.ByTitle.Add(new NoteByTitle { Title = "b" });
+        await context.SaveChangesAsync();
+
+        Assert.Equal(["New", "b"], _notes.Rows.Select(row => row.Values["Title"]));
+    }
+
+    /// <summary>As when a Site is set up again while the first page of the application is on its way. Of two queries at once, one finds the ids for both.</summary>
+    [Fact]
+    public async Task A_List_that_is_made_again_before_a_first_query_has_read_its_columns_is_found()
+    {
+        var idsCome = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var columnsCome = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        FakeSharePointGateway[] gateways = [_gateway.ForAnotherListContext(), _gateway.ForAnotherListContext()];
+        foreach (var gateway in gateways)
+        {
+            (gateway.ResolvesListsAfter, gateway.LoadsSchemaAfter) = (idsCome.Task, columnsCome.Task);
+        }
+
+        await using var first = Context(gateways[0]);
+        await using var second = Context(gateways[1]);
+        var queries = new[] { first.Notes.ToListAsync(), second.Notes.ToListAsync() };
+        idsCome.SetResult();
+        await UntilAsync(() => _gateway.ResolveRequests.Any());
+        MakeNotesAgain();
+        columnsCome.SetResult();
+
+        Assert.All(await Task.WhenAll(queries), found => Assert.Equal("New", Assert.Single(found).Title));
     }
 
     /// <summary>
@@ -380,10 +614,13 @@ public sealed class ListMadeAgainTests
 
     /// <summary>
     /// Two connections are left from a minute ago, with the List as it was then. When the ids are too old, the List Context that gets the one finds the Lists again, and reads another List. The
-    /// next gets the other connection, and must not take what that has for new.
+    /// next gets the other connection, and must not take what that has for new. Nor may it if somebody has looked for the ids before that in vain.
     /// </summary>
-    [Fact]
-    public async Task A_connection_handed_on_from_before_the_ids_were_looked_up_again_does_not_bring_a_choice_back_that_was_taken_away()
+    [Theory]
+    [InlineData(null)]
+    [InlineData(HttpStatusCode.InternalServerError)]
+    [InlineData(HttpStatusCode.Forbidden)]
+    public async Task A_connection_handed_on_from_before_the_ids_were_looked_up_again_does_not_bring_a_choice_back_that_was_taken_away(HttpStatusCode? firstAnswer)
     {
         await using var sharePoint = ReusedConnectionTests.Serving(HttpSharePoint.ForListContexts(services => services.AddSingleton(new PnPCoreMetadataScope(_clock))));
         GiveChoices("Idea", "Draft");
@@ -395,6 +632,15 @@ public sealed class ListMadeAgainTests
         _clock.Advance(TimeSpan.FromMinutes(1));
         await using var elsewhere = On("https://contoso.sharepoint.com/sites/b");
         await elsewhere.Comments.ToListAsync();
+        if (firstAnswer is { } refusal)
+        {
+            var answer = sharePoint.Answer;
+            sharePoint.Answer = request => (refusal, HttpSharePoint.Error("-1, System.Exception", "Refused."));
+            await using var unlucky = On(HttpSharePoint.Site.ToString());
+            await Assert.ThrowsAsync<InvalidOperationException>(() => unlucky.Comments.ToListAsync());
+            sharePoint.Answer = answer;
+        }
+
         await using var first = On(HttpSharePoint.Site.ToString());
         await first.Comments.ToListAsync();
         await using var next = On(HttpSharePoint.Site.ToString());
@@ -446,10 +692,10 @@ public sealed class ListMadeAgainTests
         Assert.Equal([_notes.Id, _notes.Id], _gateway.SchemaRequests.Select(request => request.List.Id).Where(id => id == _notes.Id));
     }
 
-    private void MakeNotesAgain()
+    private void MakeNotesAgain(string? title = null)
     {
         _gateway.DeleteList(_notes);
-        _notes = _gateway.AddList(Notes.CustomerSiteUrl, "Lists/Notes")
+        _notes = _gateway.AddList(Notes.CustomerSiteUrl, "Lists/Notes", title)
             .Column("Title", FieldType.Text)
             .Column("Amount", FieldType.Number)
             .Row(1, ("Title", "New"), ("Amount", 2.0));
@@ -478,8 +724,24 @@ public sealed class ListMadeAgainTests
         };
     }
 
-    private NotesContext Context() =>
-        new(new ListContextOptions().BindSiteRole("CustomerSite", new Uri(Notes.CustomerSiteUrl)).UseGateway(_gateway.ForAnotherListContext()).UseClock(_clock));
+    private NotesContext Context(FakeSharePointGateway? gateway = null) =>
+        new(new ListContextOptions().BindSiteRole("CustomerSite", new Uri(Notes.CustomerSiteUrl)).UseGateway(gateway ?? _gateway.ForAnotherListContext()).UseClock(_clock));
+
+    /// <summary>With a List of notes that has a title too.</summary>
+    private TwoNamesContext TwoNames()
+    {
+        MakeNotesAgain("Notes");
+        return new(new ListContextOptions().BindSiteRole("CustomerSite", new Uri(Notes.CustomerSiteUrl)).UseGateway(_gateway.ForAnotherListContext()).UseClock(_clock));
+    }
+
+    private static async Task UntilAsync(Func<bool> isSo)
+    {
+        using var patience = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        while (!isSo())
+        {
+            await Task.Delay(1, patience.Token);
+        }
+    }
 
     private static async Task<List<Note>> StreamAsync(ListSet<Note> notes)
     {
@@ -490,6 +752,60 @@ public sealed class ListMadeAgainTests
         }
 
         return found;
+    }
+
+    /// <summary>A gateway over which SharePoint's answer about the ids of Lists is long on its way.</summary>
+    private sealed class AnswersLate(ISharePointGateway inner) : ISharePointGateway
+    {
+        public TaskCompletionSource Arrives { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public object MetadataScope => inner.MetadataScope;
+
+        public Task<IDisposable> ConnectAsync(Uri site, CancellationToken cancellationToken) => inner.ConnectAsync(site, cancellationToken);
+
+        public async Task<IReadOnlyList<ResolvedList>> ResolveListsAsync(Uri site, IReadOnlyList<ListIdentity> lists, CancellationToken cancellationToken)
+        {
+            var answer = await inner.ResolveListsAsync(site, lists, cancellationToken);
+            await Arrives.Task;
+            return answer;
+        }
+
+        public Task<ListSchema?> LoadSchemaAsync(Uri site, ResolvedList list, bool again, ListSchema? kept, CancellationToken cancellationToken) =>
+            inner.LoadSchemaAsync(site, list, again, kept, cancellationToken);
+
+        public Task<IReadOnlyList<int?>> EnsureUsersAsync(Uri site, IReadOnlyList<string> names, CancellationToken cancellationToken) =>
+            inner.EnsureUsersAsync(site, names, cancellationToken);
+
+        public Task<SiteTimeZone> GetTimeZoneAsync(Uri site, CancellationToken cancellationToken) => inner.GetTimeZoneAsync(site, cancellationToken);
+
+        public Task<CamlQueryPage> ExecuteCamlQueryAsync(CamlQueryRequest request, CancellationToken cancellationToken) => inner.ExecuteCamlQueryAsync(request, cancellationToken);
+
+        public Task<IReadOnlyList<WriteResponse>> SendWriteBatchAsync(Uri site, IReadOnlyList<WriteRequest> requests, CancellationToken cancellationToken) =>
+            inner.SendWriteBatchAsync(site, requests, cancellationToken);
+    }
+
+    public sealed class NoteByAddress
+    {
+        public int Id { get; set; }
+        public string? Title { get; set; }
+    }
+
+    public sealed class NoteByTitle
+    {
+        public int Id { get; set; }
+        public string? Title { get; set; }
+    }
+
+    public sealed class TwoNamesContext(ListContextOptions options) : ListContext(options)
+    {
+        public ListSet<NoteByAddress> ByAddress { get; set; } = null!;
+        public ListSet<NoteByTitle> ByTitle { get; set; } = null!;
+
+        protected override void OnModelCreating(ListModelBuilder model)
+        {
+            model.Entity<NoteByAddress>().ToList("Lists/Notes").InSiteRole("CustomerSite");
+            model.Entity<NoteByTitle>().ToListWithTitle("Notes").InSiteRole("CustomerSite");
+        }
     }
 
     public sealed class TitledTask

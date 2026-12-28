@@ -53,6 +53,7 @@ public sealed class TermCollectionTests
     {
         await using var pipeline = Pipeline.Create(Response(Collection(Cloud)));
 
+        using var own = OwnRequestScope.Begin((_, _) => Task.FromResult(true), CancellationToken.None);
         using var scope = QueryAnswerScope.Begin(hasTermCollections: true, new HashSet<string>());
         var response = await pipeline.SendAsync();
 
@@ -68,6 +69,7 @@ public sealed class TermCollectionTests
     {
         await using var pipeline = Pipeline.Create("""{"Title":"a"}""");
 
+        using var own = OwnRequestScope.Begin((_, _) => Task.FromResult(true), CancellationToken.None);
         using var scope = QueryAnswerScope.Begin(hasTermCollections: true, new HashSet<string>());
         var response = await pipeline.SendAsync();
 

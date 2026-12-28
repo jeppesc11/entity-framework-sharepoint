@@ -13,7 +13,7 @@ public sealed class ChangesOfOneObjectTests
 
     /// <summary>How the error ends that refuses an Update.</summary>
     private const string HowToReplaceIt =
-        "Nothing was sent. The Update stays registered, and another Update of the object adds to it. To register one in its place, call DiscardPendingChange(entity) first.";
+        "Nothing was sent. The Update stays registered, and another Update of the object adds to it. To register another change in its place, call DiscardPendingChange(entity) first.";
 
     [Fact]
     public async Task Two_Updates_are_sent_as_one_change_that_writes_the_columns_of_both()
@@ -155,6 +155,62 @@ public sealed class ChangesOfOneObjectTests
         context.Orders.Update(order, o => o.Stage);
         Assert.Equal(1, await context.SaveChangesAsync());
         Assert.Equal(new WriteRequest.Update(list.Id, 8, new ItemVersion(1), """{"Stage":"Planned"}"""), Sent(gateway).Last());
+    }
+
+    /// <summary>
+    /// What the error advises is another change of the same object, which would be refused beside the one that is still registered. Each: the change that is refused, what the
+    /// error says to do instead, and that.
+    /// </summary>
+    private static readonly Dictionary<string, (Order Order, Action<ListSet<Order>, Order> Refused, string Advice, Action<ListSet<Order>, Order> Instead)> Replacements = new()
+    {
+        ["an Update without an id"] = (new() { Title = "Benches" }, (orders, order) => orders.Update(order), "Add it to create the item", (orders, order) => orders.Add(order)),
+        ["an Add with an id"] =
+            (new() { Id = 5, Title = "Benches" }, (orders, order) => orders.Add(order), "Update the Entity instead", (orders, order) => orders.Update(order, o => o.Title, overwrite: true)),
+        ["a permanent Remove without a version"] =
+            (new() { Id = 5 }, (orders, order) => orders.Remove(order, permanently: true), "recycle the item with Remove(entity)", (orders, order) => orders.Remove(order)),
+        ["an Update without a version"] =
+            (new() { Id = 5, Title = "Benches" }, (orders, order) => orders.Update(order, o => o.Title), "pass overwrite: true", (orders, order) => orders.Update(order, o => o.Title, overwrite: true)),
+    };
+
+    public static TheoryData<string> WhatIsReplaced => [.. Replacements.Keys];
+
+    [Theory]
+    [MemberData(nameof(WhatIsReplaced))]
+    public async Task What_an_error_advises_instead_is_saved_by_doing_all_that_it_says(string refused)
+    {
+        var (gateway, _, context) = Fake();
+        await using var _1 = context;
+        var (order, register, advice, instead) = Replacements[refused];
+        register(context.Orders, order);
+
+        var error = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
+
+        Assert.Contains(advice, error.Message);
+        Assert.Contains(" stays registered", error.Message);
+        Assert.EndsWith("To register another change in its place, call DiscardPendingChange(entity) first.", error.Message);
+        Assert.Empty(gateway.WriteBatches);
+        Assert.True(context.DiscardPendingChange(order));
+        instead(context.Orders, order);
+        Assert.Equal(1, await context.SaveChangesAsync());
+    }
+
+    /// <summary>An overwrite leaves the version unknown, though this List Context has read the object.</summary>
+    [Fact]
+    public async Task After_an_overwrite_the_error_says_to_read_the_item_again()
+    {
+        var (_, _, context) = Fake();
+        await using var _1 = context;
+        var order = (await context.Orders.ToListAsync())[0];
+        context.Orders.Update(order, o => o.Stage, overwrite: true);
+        await context.SaveChangesAsync();
+        context.Orders.Update(order, o => o.Stage);
+
+        var error = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
+
+        Assert.Contains("Read the item, again if this List Context has read it before, and update the object that this gives", error.Message);
+        context.DiscardPendingChange(order);
+        context.Orders.Update((await context.Orders.FindAsync(5))!, o => o.Stage);
+        Assert.Equal(1, await context.SaveChangesAsync());
     }
 
     [Theory]
@@ -348,6 +404,37 @@ public sealed class ChangesOfOneObjectTests
         Assert.Equal(requests, gateway.Requests.Count);
     }
 
+    /// <summary>What is dropped, by Discard or a Remove that takes back an Add, leaves the others where they were registered, and what is registered later finds its first Update there.</summary>
+    [Fact]
+    public async Task What_is_dropped_leaves_the_other_changes_in_their_order_and_to_be_joined()
+    {
+        var (gateway, _, context) = Fake();
+        await using var _1 = context;
+        var orders = await context.Orders.ToListAsync();
+        var benches = new Order { Title = "Benches" };
+        context.Orders.Update(orders[0], o => o.Title);
+        context.Orders.Add(benches);
+        context.Orders.Update(orders[1], o => o.Title);
+        context.Orders.Update(orders[2], o => o.Title);
+
+        Assert.True(context.DiscardPendingChange(orders[0]));
+        Assert.False(context.DiscardPendingChange(orders[0]));
+        context.Orders.Remove(benches);
+        context.Orders.Update(orders[2], o => o.Stage);
+        context.Orders.Update(orders[0], o => o.Stage);
+        context.Orders.Update(orders[1], o => o.Stage);
+        context.Orders.Update(orders[0], o => o.DueDate);
+
+        Assert.Equal(3, await context.SaveChangesAsync());
+        Assert.Equal(
+            ["""{"Title":"Chairs","Stage":"Planned"}""", """{"Title":"Lamps","Stage":"Planned"}""", """{"Stage":"Planned","DueDate":null}"""],
+            Sent(gateway).Select(r => r.Body));
+
+        context.Orders.Update(orders[0], o => o.Title);
+        Assert.True(context.DiscardPendingChange(orders[0]));
+        Assert.Equal(0, await context.SaveChangesAsync());
+    }
+
     [Fact]
     public async Task An_object_whose_Add_was_taken_back_can_be_added_again()
     {
@@ -428,6 +515,185 @@ public sealed class ChangesOfOneObjectTests
         gateway.AddList(SiteUrl, "Lists/RushedOrders").Column("Title", FieldType.Text).Column("Stage", FieldType.Text)
             .Row(5, ("Title", "Rushed"), ("Stage", "Planned"), ("owshiddenversion", 1));
         return (gateway, list, new OrdersContext(new ListContextOptions().BindSiteRole("CustomerSite", new Uri(SiteUrl)).UseGateway(gateway)));
+    }
+
+    /// <summary>
+    /// The first Update was made of what the object was read as. Once that is outdated, and the object has got the new version to save one column of it, the others would overwrite
+    /// what somebody else has saved, and the version would let them pass. So it is after every save that did not save the Update, whatever stopped it.
+    /// </summary>
+    [Theory]
+    [InlineData("a Version Conflict", true)]
+    [InlineData("a Version Conflict", false)]
+    [InlineData("a refusal of SharePoint's", true)]
+    [InlineData("a refusal of the library's", true)]
+    [InlineData("a batch that never left", true)]
+    public async Task An_Update_that_was_not_saved_is_not_one_with_another_once_the_object_is_outdated(string why, bool hasNewVersion)
+    {
+        var (gateway, list, _) = Fake();
+        await using var context = new VersionedOrdersContext(new ListContextOptions().BindSiteRole("CustomerSite", new Uri(SiteUrl)).UseGateway(gateway));
+        var order = (await context.Orders.FindAsync(5))!;
+        var wrong = new VersionedOrder { Id = 6 };
+        order.Stage = "Closed";
+        context.Orders.Update(order);
+        if (why == "a batch that never left")
+        {
+            gateway.OnWriteBatch = _ => throw new WriteBatchNotSentException(new HttpRequestException("No connection."));
+        }
+        else if (why == "a refusal of SharePoint's")
+        {
+            list.RefusesChange = _ => new SharePointError(400, null, "Refused.");
+        }
+        else if (why == "a refusal of the library's")
+        {
+            context.Orders.Update(wrong);
+        }
+        else
+        {
+            list.ChangeElsewhere(5, ("Title", "Tables"));
+        }
+
+        await Assert.ThrowsAnyAsync<Exception>(() => context.SaveChangesAsync());
+        (list.RefusesChange, gateway.OnWriteBatch) = (null, null);
+        context.DiscardPendingChange(wrong);
+        if (why != "a Version Conflict")
+        {
+            list.ChangeElsewhere(5, ("Title", "Tables"));
+        }
+
+        if (hasNewVersion)
+        {
+            order.Version = 2;
+        }
+
+        context.Orders.Update(order, o => o.Stage);
+        var batches = gateway.WriteBatches.Count();
+        var error = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
+
+        Assert.Contains(
+            (why == "a Version Conflict" ? "The first was refused as a Version Conflict" : "A save has tried the first, and the object has got another Item Version since") +
+            ", so what the first writes may be outdated. ",
+            error.Message);
+        Assert.Contains("DiscardPendingChange(entity) drops all that is registered for the object: call it, ", error.Message);
+        await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync()); // The refusal leaves them two.
+        Assert.Equal(batches, gateway.WriteBatches.Count());
+
+        context.DiscardPendingChange(order);
+        order.Version = 2;
+        context.Orders.Update(order, o => o.Stage);
+        await context.SaveChangesAsync();
+        Assert.Equal(("Tables", "Closed"), (list.Rows[0].Values["Title"], list.Rows[0].Values["Stage"]));
+    }
+
+    /// <summary>It goes by no version, and is to be written whatever the item holds by now.</summary>
+    [Fact]
+    public async Task An_overwrite_that_was_not_saved_is_one_with_another_whatever_version_the_object_has()
+    {
+        var (gateway, list, _) = Fake();
+        await using var context = new VersionedOrdersContext(new ListContextOptions().BindSiteRole("CustomerSite", new Uri(SiteUrl)).UseGateway(gateway));
+        var order = (await context.Orders.FindAsync(5))!;
+        (order.Title, order.Stage) = ("Benches", "Closed");
+        context.Orders.Update(order, o => o.Title, overwrite: true);
+        list.RefusesChange = _ => new SharePointError(400, null, "Refused.");
+        await Assert.ThrowsAsync<SaveChangesException>(() => context.SaveChangesAsync());
+        list.RefusesChange = null;
+
+        order.Version = 2;
+        context.Orders.Update(order, o => o.Stage, overwrite: true);
+
+        Assert.Equal(1, await context.SaveChangesAsync());
+        Assert.Equal("""{"Title":"Benches","Stage":"Closed"}""", Sent(gateway).Last().Body);
+    }
+
+    /// <summary>The id is read when the save runs, like all that an object holds, so one change would be left, for the last of the items, and nobody told of the others.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task One_object_registered_as_several_items_is_refused_and_a_new_object_for_each_is_saved(bool overwrite)
+    {
+        var (gateway, list, context) = Fake();
+        await using var _1 = context;
+        var one = new Order { Stage = "Closed" };
+        foreach (var id in new[] { 5, 6, 7 })
+        {
+            one.Id = id;
+            context.Orders.Update(one, o => o.Stage, overwrite);
+        }
+
+        var error = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
+
+        Assert.Contains(
+            "registered for one object. It had the id 5 at the first and the id 6 at the second, and one object is one item, so make a new object for each item. " +
+            "One save makes one change per item. DiscardPendingChange(entity) drops all that is registered for the object: call it, ",
+            error.Message);
+        Assert.Empty(gateway.WriteBatches);
+
+        context.DiscardPendingChange(one);
+        context.Orders.UpdateRange(new[] { 5, 6, 7 }.Select(id => new Order { Id = id, Stage = "Closed" }), o => o.Stage, overwrite: true);
+        Assert.Equal(3, await context.SaveChangesAsync());
+        Assert.All(list.Rows, row => Assert.Equal("Closed", row.Values["Stage"]));
+    }
+
+    /// <summary>The Remove is of an item that is there, and not of the one that the Add would have made.</summary>
+    [Fact]
+    public async Task Remove_takes_back_no_Add_of_an_object_that_has_been_given_an_id_since()
+    {
+        var (gateway, _, context) = Fake();
+        await using var _1 = context;
+        var order = new Order { Title = "Benches" };
+        context.Orders.Add(order);
+        order.Id = 5;
+        context.Orders.Remove(order);
+
+        var error = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
+
+        Assert.Contains("It had no id at the first and the id 5 at the second", error.Message);
+        Assert.Empty(gateway.WriteBatches);
+    }
+
+    /// <summary>An Update without an id is for no item yet, so nothing is in doubt once it has one. The save under way gives the object of an Add its id.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Two_Updates_are_one_also_if_the_object_got_its_id_between_them(bool fromASave)
+    {
+        var (gateway, list, context) = Fake();
+        await using var _1 = context;
+        var order = new Order { Title = "Benches", Stage = "Closed" };
+        if (fromASave)
+        {
+            context.Orders.Add(order, o => o.Title);
+            gateway.OnWriteBatch = _ => context.Orders.Update(order, o => o.Title);
+            await context.SaveChangesAsync();
+            gateway.OnWriteBatch = null;
+        }
+        else
+        {
+            context.Orders.Update(order, o => o.Title, overwrite: true);
+            order.Id = 5;
+        }
+
+        context.Orders.Update(order, o => o.Stage, overwrite: !fromASave);
+
+        Assert.Equal(1, await context.SaveChangesAsync());
+        Assert.Equal("""{"Title":"Benches","Stage":"Closed"}""", Sent(gateway).Last().Body);
+        Assert.Equal(("Benches", "Closed"), (list.Rows[fromASave ? 3 : 0].Values["Title"], list.Rows[fromASave ? 3 : 0].Values["Stage"]));
+    }
+
+    /// <summary>An order that carries its version.</summary>
+    public sealed class VersionedOrder
+    {
+        public int Id { get; set; }
+        public string? Title { get; set; }
+        public string? Stage { get; set; }
+        public int? Version { get; set; }
+    }
+
+    private sealed class VersionedOrdersContext(ListContextOptions options) : ListContext(options)
+    {
+        public ListSet<VersionedOrder> Orders { get; set; } = null!;
+
+        protected override void OnModelCreating(ListModelBuilder model) =>
+            model.Entity<VersionedOrder>().ToList("Lists/Orders").InSiteRole("CustomerSite").HasVersion(o => o.Version);
     }
 
     /// <summary>Two orders that hold the same are equal, as two of a record are.</summary>

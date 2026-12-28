@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
+using PnP.Core.Model.SharePoint;
 using PnP.Core.Services;
 
 namespace SharePoint.Lists.Tests;
@@ -126,7 +127,7 @@ public sealed class SignInForEachScopeTests : IAsyncDisposable
 
     /// <summary>PnP.Core reads the items by the columns that a List had when it was loaded, over whosever connection that was.</summary>
     [Fact]
-    public async Task A_List_whose_schema_one_user_has_read_again_is_loaded_again_for_the_others_too()
+    public async Task A_List_whose_schema_is_another_when_one_user_reads_it_again_is_loaded_again_for_the_others_too()
     {
         var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
         var (ann, bo) = (new SignedInAs("Ann"), new SignedInAs("Bo"));
@@ -136,6 +137,7 @@ public sealed class SignInForEachScopeTests : IAsyncDisposable
         await ReadAsync("Ann");
         await ReadAsync("Bo");
 
+        ReusedConnectionTests.GiveNotes(sharePoint, new("Title", FieldType.Text) { Required = true }, new("Amount", FieldType.Number));
         clock.Advance(ListContextOptions.DefaultSchemaLifetime);
         await ReadAsync("Ann");
         sharePoint.Sent.Clear();

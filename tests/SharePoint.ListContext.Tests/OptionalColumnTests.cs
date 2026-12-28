@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Microsoft.Extensions.Time.Testing;
 using PnP.Core.Model.SharePoint;
 
 namespace SharePoint.Lists.Tests;
@@ -184,6 +185,77 @@ public sealed class OptionalColumnTests
         Assert.All(bodies, body => Assert.Equal(["Title"], body.Select(p => p.Key)));
     }
 
+    /// <summary>
+    /// The contact came along with a room while the kept columns were from before the List got the column, so the query did not ask for it. The version is right, since the value was there
+    /// before the query. By the save the column is known, and an empty property would empty it.
+    /// </summary>
+    [Fact]
+    public async Task A_whole_Update_leaves_alone_an_Optional_Column_that_the_query_did_not_ask_for()
+    {
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        var gateway = new FakeSharePointGateway();
+        var people = gateway.AddList(New, "Lists/People").Column("Title", FieldType.Text).Row(7, ("Title", "Ann"), ("owshiddenversion", 1));
+        AddWholeRooms(gateway, New).Row(1, ("Title", "r"), ("Contact", new FieldLookupValue(7)), ("Contact_Title", new Projected(7, "Ann")),
+            ("Contact_owshiddenversion", new Projected(7, "2")), ("owshiddenversion", 1));
+        await using var context = new RoomsContext(new ListContextOptions().BindSiteRole("CustomerSite", new Uri(New)).UseGateway(gateway).UseClock(clock));
+        await context.Rooms.Include(r => r.Contact).ToListAsync();
+        people.Column("Phone", FieldType.Text).ChangeElsewhere(7, ("Phone", "555"));
+        var ann = (await context.Rooms.Include(r => r.Contact).SingleAsync()).Contact!;
+        clock.Advance(ListContextOptions.DefaultSchemaLifetime);
+
+        // Nor does the save make it known.
+        foreach (var title in new[] { "Ann B", "Ann C" })
+        {
+            ann.Title = title;
+            context.People.Update(ann);
+            await context.SaveChangesAsync();
+            Assert.Equal((title, "555"), Saved());
+        }
+
+        // What the application sets is saved, and it can be emptied from then on.
+        foreach (var phone in new[] { "556", null })
+        {
+            ann.Phone = phone;
+            context.People.Update(ann);
+            await context.SaveChangesAsync();
+            Assert.Equal(("Ann C", phone), Saved());
+        }
+
+        (object?, object?) Saved() => (people.Rows[0].Values["Title"], people.Rows[0].Values["Phone"]);
+    }
+
+    /// <summary>The application says that it is to be empty, or has read what it is.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task An_Optional_Column_is_emptied_if_the_Update_names_it_or_a_query_on_its_own_List_read_it(bool named)
+    {
+        var gateway = new FakeSharePointGateway();
+        var people = gateway.AddList(New, "Lists/People").Column("Title", FieldType.Text).Row(7, ("Title", "Ann"), ("owshiddenversion", 1));
+        AddWholeRooms(gateway, New).Row(1, ("Title", "r"), ("Contact", new FieldLookupValue(7)), ("Contact_Title", new Projected(7, "Ann")),
+            ("Contact_owshiddenversion", new Projected(7, "2")), ("owshiddenversion", 1));
+        await using var context = new RoomsContext(new ListContextOptions().BindSiteRole("CustomerSite", new Uri(New)).UseGateway(gateway));
+        await context.People.ToListAsync();
+        people.Column("Phone", FieldType.Text).ChangeElsewhere(7, ("Phone", "555"));
+        var ann = named ? (await context.Rooms.Include(r => r.Contact).SingleAsync()).Contact! : await context.People.SingleAsync();
+        Assert.Equal(named ? null : "555", ann.Phone);
+
+        ann.Phone = null;
+        if (named)
+        {
+            context.People.Update(ann, p => p.Phone);
+        }
+        else
+        {
+            await context.ValidateModelAsync(); // It reads the columns again.
+            context.People.Update(ann);
+        }
+
+        await context.SaveChangesAsync();
+
+        Assert.Null(people.Rows[0].Values["Phone"]);
+    }
+
     [Fact]
     public async Task A_value_for_a_column_the_Site_lacks_is_refused_not_lost_unless_the_column_was_just_added()
     {
@@ -333,7 +405,7 @@ public sealed class OptionalColumnTests
         Assert.All([direct, included, save], error =>
         {
             Assert.StartsWith("Property 'HubClient.ClientNumber' maps to column 'ClientNumber', but List Lists/Clients on Site ", error.Message);
-            Assert.EndsWith(
+            Assert.Contains(
                 "Map the property to the column's internal name with HasColumnName(e => e.ClientNumber, \"InternalName\"). Every Site has to have the column, " +
                 "since Logical Relationship 'Engagement.Client' finds its items by it.",
                 error.Message);

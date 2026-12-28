@@ -10,7 +10,7 @@ namespace SharePoint.Lists;
 /// <summary>
 /// The Item Version of every instance a List Context materialized or saved, kept per instance (by reference), and on the
 /// Entity's mapped version property if it has one: what an Update or permanent delete sends as <c>If-Match</c>. With it goes
-/// which item the instance is, since a version says nothing of another. It also remembers which instances hold only some of what
+/// which item of which List the instance is, since a version says nothing of another. It also remembers which instances hold only some of what
 /// their item does, which an Update must not send whole, and the ids that multi-value lookups were read with, which it
 /// must not send back, as they may lack a Hidden Reference. And it remembers which items are folders, which a permanent delete must
 /// not take for any other.
@@ -54,6 +54,20 @@ internal sealed class ItemVersions
     public int? KnownAs(object instance) => _items.TryGetValue(instance, out var known) ? known.Id : null;
 
     /// <summary>
+    /// Whether this List Context last read, added or updated an instance as an item of another List than this: that has been made again since, or another has its title by now. The instance's
+    /// id, and mostly its Item Version too, are those of some other item there.
+    /// </summary>
+    /// <param name="instance">The instance.</param>
+    /// <param name="list">The id of the List that a change of the instance would go to.</param>
+    public bool IsOfAnotherList(object instance, Guid list) => _items.TryGetValue(instance, out var known) && known.List is { } itsOwn && itsOwn != list;
+
+    /// <summary>
+    /// Whether an instance was read without an Optional Column that its List may have: the query went by the columns that the List had before, and did not ask for it. Then an empty property
+    /// says nothing of the item.
+    /// </summary>
+    public bool WasReadWithout(object instance, string columnName) => _items.TryGetValue(instance, out var known) && known.Unread.Contains(columnName);
+
+    /// <summary>
     /// Remembers that this List Context knows an instance only partly, as a <c>Select</c> made it, or it was added naming only some of its
     /// columns: the others hold defaults, not the item's values, so an Update of the whole instance would overwrite them.
     /// </summary>
@@ -70,12 +84,15 @@ internal sealed class ItemVersions
     /// Remembers an instance that a <c>Select</c> made itself: read only partly, and as the item whose id the selector gave it, if
     /// it gave it one. Its version is what the selector put into its mapped version property.
     /// </summary>
-    public void RecordMade(EntityModel entity, object instance)
+    /// <param name="entity">The Entity the instance is one of.</param>
+    /// <param name="instance">The instance.</param>
+    /// <param name="list">The id that the Entity's List is known by; <c>null</c> if the query has not looked for it.</param>
+    public void RecordMade(EntityModel entity, object instance, Guid? list)
     {
         RecordReadPartly(instance);
         if (entity.IdOf(instance) is > 0 and var id)
         {
-            _items.AddOrUpdate(instance, new KnownItem(id, Version: null));
+            _items.AddOrUpdate(instance, new KnownItem(list, id, Version: null, Unread: []));
         }
     }
 
@@ -100,13 +117,15 @@ internal sealed class ItemVersions
     /// </summary>
     /// <param name="entity">The Entity the instance is one of.</param>
     /// <param name="instance">The instance.</param>
+    /// <param name="list">The id of the item's List.</param>
     /// <param name="itemId">The item's id.</param>
     /// <param name="version">The Item Version; <c>null</c> if it is unknown.</param>
-    public void Record(EntityModel entity, object instance, int itemId, ItemVersion? version)
+    /// <param name="unread">The Optional Columns that it was read without, since the List lacked them as far as was known.</param>
+    public void Record(EntityModel entity, object instance, Guid list, int itemId, ItemVersion? version, IReadOnlyCollection<string> unread)
     {
         ArgumentNullException.ThrowIfNull(instance);
         SetVersion(entity, instance, version);
-        _items.AddOrUpdate(instance, new KnownItem(itemId, version));
+        _items.AddOrUpdate(instance, new KnownItem(list, itemId, version, unread));
     }
 
     /// <summary>
@@ -115,12 +134,14 @@ internal sealed class ItemVersions
     /// </summary>
     /// <param name="entity">The Entity the instance is one of.</param>
     /// <param name="instance">The instance.</param>
+    /// <param name="list">The id of the item's List.</param>
     /// <param name="itemId">The item's id.</param>
     /// <param name="version">The Item Version; <c>null</c> after an overwrite, whose answer does not tell.</param>
     /// <param name="written">The internal names of the columns the change wrote.</param>
-    public void RecordSaved(EntityModel entity, object instance, int itemId, ItemVersion? version, IReadOnlySet<string> written)
+    public void RecordSaved(EntityModel entity, object instance, Guid list, int itemId, ItemVersion? version, IReadOnlySet<string> written)
     {
-        Record(entity, instance, itemId, version);
+        IReadOnlyCollection<string> unread = _items.TryGetValue(instance, out var known) && known.Unread.Count > 0 ? known.Unread.Where(column => !written.Contains(column)).ToList() : [];
+        Record(entity, instance, list, itemId, version, unread);
         if (version is { } saved && ReadOf(entity, instance) is { } read && read.Version.Next == saved)
         {
             _readLookups.AddOrUpdate(instance, read with
@@ -211,8 +232,12 @@ internal sealed class ItemVersions
         };
     }
 
-    /// <summary>The item an instance was last read, added or updated as, and its Item Version then, unless that is unknown.</summary>
-    private sealed record KnownItem(int Id, ItemVersion? Version);
+    /// <summary>The item an instance was last read, added or updated as, by the ids of its List and itself, and its Item Version then. The List and the version may be unknown.</summary>
+    /// <param name="List">The id of its List.</param>
+    /// <param name="Id">Its own.</param>
+    /// <param name="Version">The Item Version.</param>
+    /// <param name="Unread">The Optional Columns of which nobody knows what the item holds: the instance was read without them, and no change has written them since.</param>
+    private sealed record KnownItem(Guid? List, int Id, ItemVersion? Version, IReadOnlyCollection<string> Unread);
 
     /// <summary>
     /// The ids an item's multi-value lookups were read with at one of its Item Versions. That is true of the item at that version

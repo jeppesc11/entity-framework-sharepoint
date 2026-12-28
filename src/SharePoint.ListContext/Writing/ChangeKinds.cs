@@ -23,5 +23,13 @@ internal static class ChangeKinds
             _ => throw Unknown(kind),
         };
 
+    /// <summary>A change in a list of several, e.g. <c>Update of Note item 3 to List Lists/Notes</c>. What comes after it is its reader's to say.</summary>
+    /// <param name="kind">What the change does.</param>
+    /// <param name="entity">What the Entity is called.</param>
+    /// <param name="itemId">The id of the item; <c>null</c> for one that has none yet.</param>
+    /// <param name="list">The List.</param>
+    public static string Line(this ChangeKind kind, string entity, int? itemId, string list) =>
+        $"{kind} of {entity}{(itemId is { } id ? $" item {id}" : "")} to List {list}";
+
     private static InvalidOperationException Unknown(ChangeKind kind) => new($"Unknown kind of change: {kind}.");
 }

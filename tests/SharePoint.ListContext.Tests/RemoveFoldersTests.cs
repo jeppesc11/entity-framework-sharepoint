@@ -83,8 +83,8 @@ public sealed class RemoveFoldersTests
         var error = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
 
         Assert.EndsWith(
-            "call DiscardPendingChange(entity) first. Then Remove(entity, permanently: true, recursive: true) deletes it with all that is in it, " +
-            "and Remove(entity) moves all of that to the recycle bin instead. Nothing was sent.",
+            "Remove(entity, permanently: true, recursive: true) deletes it with all that is in it, and Remove(entity) moves all of that to the recycle bin instead. Nothing was sent. " +
+            "The permanent Delete stays registered. To register another change in its place, call DiscardPendingChange(entity) first.",
             error.Message);
         Assert.True(context.DiscardPendingChange(set));
         if (permanently)

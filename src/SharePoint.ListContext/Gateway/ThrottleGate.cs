@@ -13,7 +13,8 @@ namespace SharePoint.Lists.Gateway;
 /// PnP.Core's retry handler waits out <c>Retry-After</c> only for the request it was given, so concurrent queries kept
 /// calling a throttled host until every one of them had used up its retries (Dev Proxy, 2026-12-21: 243 early calls,
 /// every query failed). A host is held until the latest <c>Retry-After</c> it was given; a shorter one, from a request
-/// that was already in flight, never cuts the hold short. Since every request to the host waits at the gate, no
+/// that was already in flight, never cuts the hold short. SharePoint has a limit for each user too, by Microsoft's documentation, and does not say which one a request has met. So all users
+/// of an application that signs in as each of them wait then. Since every request to the host waits at the gate, no
 /// <c>Retry-After</c> holds it longer than <see cref="LongestHold"/>.
 /// </remarks>
 internal sealed class ThrottleGate(TimeProvider clock)

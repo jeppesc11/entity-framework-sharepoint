@@ -64,7 +64,7 @@ internal sealed class SimulatedSharePoint : ISharePointGateway
         Task.FromResult<IReadOnlyList<ResolvedList>>(
             _lists.Where(list => list.Site == site && lists.Contains(list.Identity)).Select(list => new ResolvedList(list.Id, list.Identity)).ToList());
 
-    public Task<ListSchema?> LoadSchemaAsync(Uri site, ResolvedList list, bool again, CancellationToken cancellationToken) =>
+    public Task<ListSchema?> LoadSchemaAsync(Uri site, ResolvedList list, bool again, ListSchema? kept, CancellationToken cancellationToken) =>
         Task.FromResult<ListSchema?>(new ListSchema(ListWith(list.Id).Columns));
 
     public Task<SiteTimeZone> GetTimeZoneAsync(Uri site, CancellationToken cancellationToken) =>

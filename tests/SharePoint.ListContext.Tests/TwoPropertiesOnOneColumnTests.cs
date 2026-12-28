@@ -56,6 +56,22 @@ public sealed class TwoPropertiesOnOneColumnTests
         public IFieldLookupValue? ProjectShown { get; set; }
     }
 
+    public sealed class Document
+    {
+        public int Id { get; set; }
+        public string? Title { get; set; }
+        public string? ContentTypeId { get; set; }
+        public string? Kind { get; set; }
+    }
+
+    public sealed class DocumentsContext(ListContextOptions options) : ListContext(options)
+    {
+        public ListSet<Document> Documents { get; set; } = null!;
+
+        protected override void OnModelCreating(ListModelBuilder model) =>
+            model.Entity<Document>().ToList("Lists/Documents").InSiteRole("CustomerSite").HasColumnName(d => d.Kind, "ContentTypeId");
+    }
+
     public sealed class Ticket
     {
         public int Id { get; set; }
@@ -291,6 +307,25 @@ public sealed class TwoPropertiesOnOneColumnTests
             Assert.Empty(_gateway.WriteBatches);
             context.DiscardPendingChange(shipment);
         }
+    }
+
+    /// <summary>An item always has a content type, so none is no value for the column. That says nothing of which property the library writes it from.</summary>
+    [Fact]
+    public async Task Of_the_content_type_the_error_says_to_name_one_of_them_and_that_saves_it()
+    {
+        var gateway = new FakeSharePointGateway();
+        gateway.AddList(SiteUrl, "Lists/Documents").Column("Title", FieldType.Text).WithContentTypes(("0x0101", "Document"));
+        await using var context = new DocumentsContext(new ListContextOptions().BindSiteRole("CustomerSite", new Uri(SiteUrl)).UseGateway(gateway));
+        var document = new Document { Title = "A", Kind = "0x0101" };
+        context.Documents.Add(document);
+
+        var error = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
+
+        Assert.Contains("Name the columns to save, with only one of these, or leave one of them out of the model", error.Message);
+        context.DiscardPendingChange(document);
+        context.Documents.Add(document, d => new { d.Title, d.Kind });
+        await context.SaveChangesAsync();
+        Assert.Equal("""{"Title":"A","ContentTypeId":"0x0101"}""", Assert.Single(Assert.Single(gateway.WriteBatches).Requests).Body);
     }
 
     [Fact]

@@ -8,7 +8,7 @@ namespace SharePoint.Lists.Execution;
 /// Fills a Logical Relationship's navigation on the referencing items a page reached: the query's items, an
 /// In-Memory Join's, or the navigation Entities of a Server Join from either. The referencing keys no earlier page
 /// looked up are fetched from the Referenced List in chunks, and each item gets the referenced item holding its key,
-/// or <c>null</c> if none does or no request can carry the key. Keys are compared as values of the key property, so a Number column's double matches
+/// or <c>null</c> if none does or no query can carry the key. Keys are compared as values of the key property, so a Number column's double matches
 /// an int key. Of text, it is SharePoint that says which item a key finds. Two items holding one key fail the query
 /// rather than letting an arbitrary one win, and so does one holding none of the keys asked for, rather than be lost.
 /// </summary>

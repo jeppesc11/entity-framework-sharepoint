@@ -193,7 +193,7 @@ internal sealed partial class QueryPlanner
             return null;
         }
 
-        var selector = new EntitiesMade(_context.Model, _context.ItemVersions).Visit(projection);
+        var selector = new EntitiesMade(_context).Visit(projection);
         var item = Expression.Parameter(typeof(object), "item");
         var (lookupIds, unfilled) = (Expression.Parameter(typeof(IReadOnlyList<int?>), "lookupIds"), Expression.Parameter(typeof(UnfilledNavigations), "unfilled"));
         Func<EntityModel, Uri> sites = entity => _context.SiteFor(entity.SiteRole);

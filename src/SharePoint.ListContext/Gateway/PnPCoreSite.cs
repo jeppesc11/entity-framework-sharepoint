@@ -41,22 +41,24 @@ internal sealed class PnPCoreSite(PnPContext context, TimeProvider clock) : IDis
     /// them would yield an empty schema, which the metadata cache would keep. One without them is loaded again by id when first used.
     /// It takes the place of the one that was loaded before it, whose columns may have changed since.
     /// </summary>
-    public void Loaded(IList list)
+    /// <param name="list">The list.</param>
+    /// <param name="askedAt">When it was asked for.</param>
+    public void Loaded(IList list, DateTimeOffset askedAt)
     {
         if (list.IsPropertyAvailable(l => l.Fields) && list.Fields.Requested &&
             list.IsPropertyAvailable(l => l.ContentTypes) && list.ContentTypes.Requested)
         {
-            _lists[list.Id] = new LoadedList(list, clock.GetUtcNow());
+            _lists[list.Id] = new LoadedList(list, askedAt);
         }
     }
 
-    /// <summary>Whether the list is loaded. The context then returns it as it was at the time, also if it is asked for again.</summary>
-    public bool Has(Guid id) => _lists.ContainsKey(id);
+    /// <summary>When the list was asked for that is loaded, if one is. The context returns it as it was at the time, also if it is asked for again.</summary>
+    public DateTimeOffset? LoadedAt(Guid id) => _lists.TryGetValue(id, out var loaded) ? loaded.AskedAt : null;
 
     /// <summary>
     /// Whether the list was loaded so long ago that no other List Context would be handed it any more. One that stays open all day has it still, with the columns it had then.
     /// </summary>
-    public bool HasOutdated(Guid id) => _lists.TryGetValue(id, out var loaded) && clock.GetUtcNow() - loaded.At >= PnPContextTemplates.Lifetime;
+    public bool HasOutdated(Guid id) => LoadedAt(id) is { } at && clock.GetUtcNow() - at >= PnPContextTemplates.Lifetime;
 
     /// <summary>The list, which is loaded first if it is not yet; <c>null</c> if the Site gives none with this id.</summary>
     /// <exception cref="SharePointAnswerMissingException">The answer does not tell whether it does.</exception>
@@ -68,17 +70,19 @@ internal sealed class PnPCoreSite(PnPContext context, TimeProvider clock) : IDis
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        return await LoadAsync(id).ConfigureAwait(false) is { } list ? _lists.GetOrAdd(id, new LoadedList(list, clock.GetUtcNow())).List : null;
+        var askedAt = clock.GetUtcNow();
+        return await LoadAsync(id, cancellationToken).ConfigureAwait(false) is { } list ? _lists.GetOrAdd(id, new LoadedList(list, askedAt)).List : null;
     }
 
     /// <summary>Loads a list; <c>null</c> if the Site has none with this id.</summary>
-    private async Task<IList?> LoadAsync(Guid id)
+    private async Task<IList?> LoadAsync(Guid id, CancellationToken cancellationToken)
     {
+        using var own = OwnRequestScope.Begin(OwnRequests.ToLoad(id), cancellationToken);
         using var answer = ListAnswerScope.Begin();
         try
         {
             var list = await Context.Web.Lists.GetByIdAsync(id, ListProperties).ConfigureAwait(false);
-            return list is null && answer.LacksResult ? throw new SharePointAnswerMissingException() : list;
+            return list is null && answer.HasResult is not true ? throw new SharePointAnswerMissingException() : list;
         }
         catch (Exception error)
         {
@@ -103,6 +107,6 @@ internal sealed class PnPCoreSite(PnPContext context, TimeProvider clock) : IDis
 
     public void Dispose() => Context.Dispose();
 
-    /// <summary>A list, and when it was loaded.</summary>
-    private sealed record LoadedList(IList List, DateTimeOffset At);
+    /// <summary>A list, and when it was asked for: it has no change that was made before that.</summary>
+    private sealed record LoadedList(IList List, DateTimeOffset AskedAt);
 }

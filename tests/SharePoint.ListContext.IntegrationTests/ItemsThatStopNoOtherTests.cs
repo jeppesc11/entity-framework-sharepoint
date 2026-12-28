@@ -37,7 +37,7 @@ public sealed class ItMessagesContext(ListContextOptions options) : ListContext(
     }
 }
 
-/// <summary>Items with a text that PnP.Core takes for a date or a GUID, and with a key that no request can carry, beside others. On Lists of their own on customer Site 1.</summary>
+/// <summary>Items with a text that PnP.Core takes for a date or a GUID, and with a key that no query can carry, beside others. On Lists of their own on customer Site 1.</summary>
 [Collection(CrossSitesCollection.Name)]
 public sealed class ItemsThatStopNoOtherTests(CrossSites sites, ITestOutputHelper output) : IAsyncLifetime
 {
