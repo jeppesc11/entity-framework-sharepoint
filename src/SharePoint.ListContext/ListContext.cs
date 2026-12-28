@@ -467,5 +467,6 @@ public abstract class ListContext : IDisposable, IAsyncDisposable
 
     private static IEnumerable<PropertyInfo> SetProperties(Type contextType) =>
         contextType.GetProperties(BindingFlags.Public | BindingFlags.Instance)
-            .Where(p => p.PropertyType.IsGenericType && p.PropertyType.GetGenericTypeDefinition() == typeof(ListSet<>));
+            .Where(p => p.PropertyType.IsGenericType && p.PropertyType.GetGenericTypeDefinition() == typeof(ListSet<>) && p.GetIndexParameters().Length == 0)
+            .Select(p => p.WithItsAccessors());
 }

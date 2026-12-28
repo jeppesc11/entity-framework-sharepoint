@@ -4,8 +4,8 @@ using SharePoint.Lists.Gateway;
 namespace SharePoint.Lists.Tests;
 
 /// <summary>
-/// A property counts the same whether an Entity's class or a base class declares it, also when only that class can set it. Reflection hides such a setter
-/// from whoever reads the property through the class that inherits it.
+/// A property of an Entity or of a List Context counts the same whether the class itself or a base class declares it, also when only that class can set it. Reflection
+/// hides such a setter from whoever reads the property through the class that inherits it.
 /// </summary>
 public sealed class InheritedSetterTests
 {
@@ -140,6 +140,17 @@ public sealed class InheritedSetterTests
         Assert.Contains("'Keyless' (List Lists/Orders) needs a public 'int Id' property with a setter, which may be private, for the SharePoint item id", error.Message);
     }
 
+    [Fact]
+    public async Task A_List_Context_fills_the_ListSets_that_a_base_class_declares_with_a_private_setter()
+    {
+        var (gateway, list) = Fake();
+        list.Row(3, ("Subject", "Desks"));
+        await using var context = Context<DerivedContext>(gateway);
+
+        Assert.Equal("Desks", Assert.Single(await context.Orders.ToListAsync()).Title);
+        Assert.Same(context.Set<Order>(), context.Orders);
+    }
+
     /// <summary>The Orders, whose title is in the column Subject, with Customers and Tags for their lookups.</summary>
     private static (FakeSharePointGateway Gateway, FakeSharePointGateway.FakeList Orders) Fake()
     {
@@ -268,6 +279,16 @@ public sealed class InheritedSetterTests
         protected override void OnModelCreating(ListModelBuilder model) =>
             model.Entity<Order>().ToList("Lists/Orders").InSiteRole("CustomerSite").HasColumnName(o => o.Title, "Subject").Ignore(o => o.IsDirty);
     }
+
+    public abstract class BaseContext(ListContextOptions options) : ListContext(options)
+    {
+        public ListSet<Order> Orders { get; private set; } = null!;
+
+        protected override void OnModelCreating(ListModelBuilder model) =>
+            model.Entity<Order>().ToList("Lists/Orders").InSiteRole("CustomerSite").HasColumnName(o => o.Title, "Subject").Ignore(o => o.IsDirty);
+    }
+
+    public sealed class DerivedContext(ListContextOptions options) : BaseContext(options);
 
     public sealed class UnignoredContext(ListContextOptions options) : ListContext(options)
     {
