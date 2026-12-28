@@ -120,7 +120,7 @@ public sealed class RefusedListTests
 
         var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.Notes.ToListAsync());
 
-        Assert.Equal($"Resolving the Lists of Site {HttpSharePoint.Site} failed with HTTP 500: Access denied.", error.Message);
+        Assert.Equal($"Resolving the Lists of Site {HttpSharePoint.Site} failed with HTTP 500 -2147024891, System.UnauthorizedAccessException, request id {HttpSharePoint.RequestId}.", error.Message);
     }
 
     [Fact]

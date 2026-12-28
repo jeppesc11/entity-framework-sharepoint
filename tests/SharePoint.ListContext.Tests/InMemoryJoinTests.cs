@@ -123,7 +123,7 @@ public sealed class InMemoryJoinTests
     }
 
     [Fact]
-    public async Task A_key_held_by_two_items_of_the_Referenced_List_fails_naming_the_List_and_the_key()
+    public async Task A_key_held_by_two_items_of_the_Referenced_List_fails_naming_the_List_and_the_items()
     {
         var (gateway, engagements, clients, _) = Fake();
         engagements.Row(1, ("Title", "E1"), ("ClientNumber", "C-100"), ("LedgerNumber", null));
@@ -135,7 +135,6 @@ public sealed class InMemoryJoinTests
         var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.Engagements.Include(e => e.Client).ToListAsync());
 
         Assert.Contains("Lists/Clients", error.Message);
-        Assert.Contains("'C-100'", error.Message);
         Assert.Contains("items 70 and 71", error.Message);
         Assert.Contains("Engagement.Client", error.Message);
     }

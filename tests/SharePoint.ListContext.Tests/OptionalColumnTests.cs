@@ -316,6 +316,29 @@ public sealed class OptionalColumnTests
         Assert.Empty(gateway.WriteBatches);
     }
 
+    /// <summary>The model refuses an Optional Column as the key that a Relationship finds its items by, and has none to find them by if the property is ignored.</summary>
+    [Fact]
+    public async Task A_Site_lacking_the_key_that_a_Relationship_finds_its_items_by_is_not_told_to_mark_it_as_optional_or_to_ignore_it()
+    {
+        var (gateway, _, clients, _) = Engagements.Fake();
+        clients.Columns.RemoveAll(c => c.InternalName == "ClientNumber");
+        await using var context = Engagements.Context(gateway);
+
+        var direct = await Assert.ThrowsAsync<InvalidOperationException>(() => context.Clients.Select(c => c.ClientNumber).ToListAsync());
+        var included = await Assert.ThrowsAsync<InvalidOperationException>(() => context.Engagements.Where(e => e.Client!.ClientNumber == "C-1").ToListAsync());
+        context.Clients.Add(new HubClient { Title = "New", ClientNumber = "C-1" }, c => c.ClientNumber);
+        var save = await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+
+        Assert.All([direct, included, save], error =>
+        {
+            Assert.StartsWith("Property 'HubClient.ClientNumber' maps to column 'ClientNumber', but List Lists/Clients on Site ", error.Message);
+            Assert.EndsWith(
+                "Map the property to the column's internal name with HasColumnName(e => e.ClientNumber, \"InternalName\"). Every Site has to have the column, " +
+                "since Logical Relationship 'Engagement.Client' finds its items by it.",
+                error.Message);
+        });
+    }
+
     public sealed class Bad
     {
         public int Id { get; set; }
