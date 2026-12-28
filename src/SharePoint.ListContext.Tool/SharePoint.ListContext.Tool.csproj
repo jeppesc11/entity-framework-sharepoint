@@ -8,6 +8,9 @@
     <PublishDocumentationFile>false</PublishDocumentationFile>
     <EnablePackageValidation>false</EnablePackageValidation>
 
+    <!-- Starts on a newer major version of .NET where neither of these is installed, as dotnet ef does. Somebody who installs .NET today may have only that. -->
+    <RollForward>Major</RollForward>
+
     <PackAsTool>true</PackAsTool>
     <ToolCommandName>dotnet-listcontext</ToolCommandName>
     <PackageId>SharePoint.ListContext.Tool</PackageId>
