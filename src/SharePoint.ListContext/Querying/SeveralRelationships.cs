@@ -11,7 +11,10 @@ internal static class SeveralRelationships
     /// <summary>How far the library goes. Of other columns SharePoint gives wrong answers through a join, and it joins across nothing but lookups of one item.</summary>
     public const string Limit = "the library filters across more than one Relationship only by lookups of one item, and only on a line of text, or the whole of a calculated one";
 
-    /// <summary>What to do instead: filter the List that the first of the Relationships leads to in a query of its own.</summary>
+    /// <summary>
+    /// What to do instead: filter the List that the first of the Relationships leads to in a query of its own. It is also what to do where a Reverse Walk
+    /// across one Relationship finds too much for a query that is ordered.
+    /// </summary>
     public static string Instead(Relationship first)
     {
         var (navigation, id) = (first.Navigation.Name, first.Referenced.IdProperty.Name);
@@ -23,7 +26,7 @@ internal static class SeveralRelationships
             MultiLookupRelationship =>
                 $"query {first.Referenced.Name} with that condition first, select the {id} of what it finds, and use i.{navigation}!.Any(one => ids.Contains(one.{id}))",
             LogicalRelationship logical =>
-                $"query {first.Referenced.Name} with that condition first, select the {logical.ReferencedKey.Property.Name} of what it finds, and use " +
+                $"query {first.Referenced.Name} with that condition first, select the {logical.ReferencedKey.Property.Name} of what it finds, without any null, and use " +
                 $"keys.Contains(i.{logical.ReferencingKey.Property.Name})",
             _ => throw new InvalidOperationException($"Unknown Relationship {first}."),
         };
