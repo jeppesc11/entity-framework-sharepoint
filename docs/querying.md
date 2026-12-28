@@ -544,7 +544,9 @@ warns of it:
 builder.Services.AddListContext<SalesContext>(options => options.WarnOfMoreRequestsThan(100));
 ```
 
-`ToQueryPlanAsync` shows all that a query sends to SharePoint, without fetching any items:
+`ToQueryPlanAsync` shows all that a query sends to SharePoint, without fetching any items. It needs a connection where the CAML goes by the columns
+that a List has: if SharePoint joins another List, or for a filter on an enum or a `DateOnly`, for example. For many other queries,
+[it needs none](testing.md#what-a-query-sends-without-a-connection).
 
 ```csharp
 var limit = new DateTime(2026, 12, 31, 0, 0, 0, DateTimeKind.Utc);

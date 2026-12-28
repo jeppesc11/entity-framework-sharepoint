@@ -36,6 +36,7 @@ internal static class SharePointSignIn
             .AddPnPCore(options =>
             {
                 options.DefaultAuthenticationProvider = authentication;
+                options.HttpRequests.UserAgent = $"NONISV|SharePoint.ListContext|Tool/{ScaffoldCommand.Version}";
                 options.DisableTelemetry = true;
             })
             .Services;

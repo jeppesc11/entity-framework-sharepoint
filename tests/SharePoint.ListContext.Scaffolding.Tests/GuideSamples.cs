@@ -10,6 +10,9 @@ internal sealed class GuideSamples
 
     private const string Context = "global::Contoso.Sales.SalesContext context";
 
+    /// <summary>The line of a sample that is a file of a test project, which <c>dotnet new xunit</c> gives the packages of xUnit.</summary>
+    private const string UsesXunit = "using Xunit;";
+
     private GuideSamples(GeneratedAssembly assembly, IReadOnlyList<string> statements)
     {
         Assembly = assembly;
@@ -22,7 +25,7 @@ internal sealed class GuideSamples
     public IReadOnlyList<string> Statements { get; }
 
     /// <summary>
-    /// Compiles the samples that use the model of a document's command, with only what the text says: the packages of the README, and the <c>using</c> lines that a
+    /// Compiles the samples that use the model of a document's command, with only what the text says: the packages of the README, those of xUnit if a sample is a test, and the <c>using</c> lines that a
     /// sample shows or that are named for all of them. A program is an application of its own, so only what it does with its List Context is compiled here.
     /// </summary>
     /// <param name="model">The document.</param>
@@ -38,7 +41,7 @@ internal sealed class GuideSamples
             .Concat(programs.Select(p => p[(p.IndexOf(CreatesContext, StringComparison.Ordinal) + CreatesContext.Length)..]))
             .ToList();
         var assembly = GeneratedAssembly.Compile(
-            NewApplication.Web(Guides.PackagesIn(Guides.Text(Guides.Readme))),
+            NewApplication.Web([.. Guides.PackagesIn(Guides.Text(Guides.Readme)), .. own.Any(s => Guides.Parts(s).Usings.Contains(UsesXunit)) ? ["xunit.core", "xunit.assert"] : Array.Empty<string>()]),
             files,
             [
                 NewApplication.ForEveryFile(NewApplication.ConsoleUsings),
