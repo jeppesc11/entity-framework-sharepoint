@@ -380,17 +380,13 @@ public sealed class CancelledQueryTests
         }
     }
 
-    /// <summary>Nobody would know otherwise what has become of its changes. So it is with a batch that waits since SharePoint throttles, too.</summary>
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task A_save_that_is_cancelled_while_a_batch_is_under_way_waits_for_the_answer_and_tells_what_came_of_each_change(bool isRefusedAtFirst)
+    /// <summary>Nobody would know otherwise what has become of its changes.</summary>
+    [Fact]
+    public async Task A_save_that_is_cancelled_while_a_batch_is_under_way_waits_for_the_answer_and_tells_what_came_of_each_change()
     {
         await using var sharePoint = ReusedConnectionTests.Serving(HttpSharePoint.ForListContexts());
         await using var context = await TimeLimitTests.OpenAsync(sharePoint);
         var answer = new FirstAnswer(sharePoint);
-        var tries = 0;
-        sharePoint.Refuses = _ => isRefusedAtFirst && ++tries == 1 ? (HttpStatusCode.TooManyRequests, TimeSpan.FromSeconds(1)) : null;
         context.Notes.AddRange(Enumerable.Range(1, 101).Select(i => new Note { Title = $"Note {i}" }));
         using var cancellation = new CancellationTokenSource();
 
@@ -404,7 +400,31 @@ public sealed class CancelledQueryTests
         var error = await Assert.ThrowsAsync<SaveChangesException>(() => save.WaitAsync(Patience));
         Assert.Equal([.. Enumerable.Repeat(ChangeOutcome.Succeeded, 100), ChangeOutcome.NotSent], error.Changes.Select(change => change.Outcome));
         Assert.Equal(cancellation.Token, Assert.IsAssignableFrom<OperationCanceledException>(error.InnerException).CancellationToken);
-        Assert.Equal(isRefusedAtFirst ? [Batch, Batch] : [Batch], sharePoint.Sent);
+        Assert.Equal([Batch], sharePoint.Sent);
+    }
+
+    /// <summary>The answer tells that SharePoint has done nothing. A batch that is refused is sent again only for somebody who still wants it.</summary>
+    [Fact]
+    public async Task A_save_that_is_cancelled_while_a_batch_is_under_way_that_SharePoint_then_refuses_does_not_send_it_again()
+    {
+        await using var sharePoint = ReusedConnectionTests.Serving(HttpSharePoint.ForListContexts());
+        await using var context = await TimeLimitTests.OpenAsync(sharePoint);
+        var answer = new FirstAnswer(sharePoint);
+        sharePoint.Refuses = _ => (HttpStatusCode.TooManyRequests, TimeSpan.FromSeconds(1));
+        context.Notes.Add(new Note { Title = "B" });
+        using var cancellation = new CancellationTokenSource();
+
+        var save = context.SaveChangesAsync(cancellation.Token);
+        await answer.IsAskedForAsync();
+        await cancellation.CancelAsync();
+        await Task.Delay(TimeSpan.FromMilliseconds(100));
+        Assert.False(save.IsCompleted);
+        answer.Comes();
+
+        await AssertCancelledAsync(save, cancellation.Token);
+        Assert.Equal([Batch], sharePoint.Sent);
+        sharePoint.Refuses = _ => null;
+        Assert.Equal(1, await context.SaveChangesAsync().WaitAsync(Patience));
     }
 
     [Fact]

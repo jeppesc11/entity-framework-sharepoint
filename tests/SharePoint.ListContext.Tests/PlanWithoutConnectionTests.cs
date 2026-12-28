@@ -79,7 +79,7 @@ public sealed class PlanWithoutConnectionTests
     private static async Task AssertNeedsConnectionAsync(Func<ListSet<Visit>, Task<QueryPlan>> planAsync)
     {
         await using var context = Create();
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => planAsync(context.Visits));
+        InvalidOperationException error = await Assert.ThrowsAsync<NotSetUpException>(() => planAsync(context.Visits));
         Assert.StartsWith("No SharePoint gateway is configured", error.Message);
     }
 
