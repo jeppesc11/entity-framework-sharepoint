@@ -110,15 +110,15 @@ public sealed class ResilienceHandlerTests
     {
         var error = await ErrorOfASaveThatIsGivenUpAsync(services => services
             .ConfigureHttpClientDefaults(http => http.AddStandardResilienceHandler())
-            .PostConfigure<PnPCoreOptions>(options => options.HttpRequests.Timeout = 1));
+            .PostConfigure<PnPCoreOptions>(options => options.HttpRequests.Timeout = TimeLimitTests.Seconds(1)));
 
-        Assert.Matches(@"a time limit ended the request after [1-9] seconds\. PnP\.Core's own limit is 1 seconds, set with options\.HttpRequests\.Timeout", error);
+        Assert.Matches($@"a time limit ended the request after [1-9] seconds\. PnP\.Core's own limit is {TimeLimitTests.Seconds(1)} seconds, set with options\.HttpRequests\.Timeout", error);
     }
 
     [Fact]
     public async Task When_another_handler_has_a_shorter_limit_the_error_says_after_how_many_seconds_it_ended_the_save_and_that_PnP_Core_allows_more()
     {
-        var error = await ErrorOfASaveThatIsGivenUpAsync(services => services.ConfigureHttpClientDefaults(http => http.AddHttpMessageHandler(() => new GivesUpAfterASecond())));
+        var error = await ErrorOfASaveThatIsGivenUpAsync(services => services.ConfigureHttpClientDefaults(http => http.AddHttpMessageHandler(() => new GivesUpSoon())));
 
         Assert.Matches(@"a time limit ended the request after [1-9] seconds\. PnP\.Core's own limit is 100 seconds, set with options\.HttpRequests\.Timeout", error);
     }
@@ -130,7 +130,7 @@ public sealed class ResilienceHandlerTests
     public async Task A_query_that_another_handler_gives_up_throws_a_TimeoutException_that_says_what_limit_PnP_Core_has(int limit, string said)
     {
         await using var sharePoint = ReusedConnectionTests.Serving(HttpSharePoint.ForListContexts(services => services
-            .ConfigureHttpClientDefaults(http => http.AddHttpMessageHandler(() => new GivesUpAfterASecond()))
+            .ConfigureHttpClientDefaults(http => http.AddHttpMessageHandler(() => new GivesUpSoon()))
             .PostConfigure<PnPCoreOptions>(options => options.HttpRequests.Timeout = limit)));
         await using var context = await TimeLimitTests.OpenAsync(sharePoint);
         sharePoint.Takes = _ => TimeSpan.FromMinutes(1);
@@ -214,12 +214,12 @@ public sealed class ResilienceHandlerTests
         }));
 
     /// <summary>As an application may write one: it leaves the error as it comes.</summary>
-    private sealed class GivesUpAfterASecond : DelegatingHandler
+    private sealed class GivesUpSoon : DelegatingHandler
     {
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            limit.CancelAfter(TimeSpan.FromSeconds(1));
+            limit.CancelAfter(TimeSpan.FromSeconds(TimeLimitTests.Seconds(1)));
             return await base.SendAsync(request, limit.Token);
         }
     }

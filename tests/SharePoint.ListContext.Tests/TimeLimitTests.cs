@@ -16,20 +16,26 @@ public sealed class TimeLimitTests
 {
     private const string Query = "_vti_bin/client.svc/ProcessQuery";
 
+    /// <summary>
+    /// How many times as long as here everything takes in the tests that go by the clock. A machine of GitHub's runs them beside all the others on a few cores, and can stand still for seconds,
+    /// in which no request gets any nearer to being sent.
+    /// </summary>
+    internal static readonly int Slower = Environment.GetEnvironmentVariable("GITHUB_ACTIONS") is null ? 1 : 3;
+
     /// <summary>Far more than any limit in these tests.</summary>
     internal static readonly TimeSpan ForEver = TimeSpan.FromSeconds(60);
 
     [Fact]
     public async Task A_query_that_SharePoint_takes_longer_to_answer_than_the_limit_throws_a_TimeoutException_with_the_limit()
     {
-        await using var sharePoint = WithALimitOf(seconds: 1);
+        await using var sharePoint = WithALimitOf(Seconds(1));
         await using var context = await OpenAsync(sharePoint);
         sharePoint.Takes = _ => ForEver;
 
         var error = await Assert.ThrowsAsync<TimeoutException>(() => context.Notes.ToListAsync());
 
         Assert.Contains($"{HttpSharePoint.Site}/{Query}", error.Message);
-        Assert.Contains("PnP.Core's own limit is 1 seconds, set with options.HttpRequests.Timeout in AddPnPCore.", error.Message);
+        Assert.Contains($"PnP.Core's own limit is {Seconds(1)} seconds, set with options.HttpRequests.Timeout in AddPnPCore.", error.Message);
         AssertSaysOfNoCancellation(error);
         Assert.Equal([Query], sharePoint.Sent);
     }
@@ -38,16 +44,16 @@ public sealed class TimeLimitTests
     [Fact]
     public async Task The_limit_is_that_of_each_request_so_a_query_of_several_can_take_longer()
     {
-        await using var sharePoint = WithALimitOf(seconds: 3);
+        await using var sharePoint = WithALimitOf(Seconds(3));
         await using var context = await OpenAsync(sharePoint);
         sharePoint.NextPages = [sharePoint.Items, sharePoint.Items];
-        sharePoint.Takes = _ => TimeSpan.FromSeconds(1.2);
+        sharePoint.Takes = _ => TimeSpan.FromSeconds(1.2 * Slower);
         var clock = Stopwatch.StartNew();
 
         await context.Notes.ToListAsync();
 
         Assert.Equal([Query, Query, Query], sharePoint.Sent);
-        Assert.True(clock.Elapsed > TimeSpan.FromSeconds(3), $"The query took {clock.Elapsed}, so the limit had no say.");
+        Assert.True(clock.Elapsed > TimeSpan.FromSeconds(Seconds(3)), $"The query took {clock.Elapsed}, so the limit had no say.");
     }
 
     /// <summary>The limit closes the connection, and .NET may then say that it broke. Its <see cref="HttpClient"/> makes a cancellation of that too.</summary>
@@ -55,7 +61,7 @@ public sealed class TimeLimitTests
     public async Task A_query_whose_connection_breaks_at_the_limit_throws_a_TimeoutException_too()
     {
         await using var sharePoint = WithALimitOf(
-            seconds: 1, services => services.AddHttpClient(nameof(SharePointRestClient)).AddHttpMessageHandler(() => new BreaksWhenItIsClosed()));
+            Seconds(1), services => services.AddHttpClient(nameof(SharePointRestClient)).AddHttpMessageHandler(() => new BreaksWhenItIsClosed()));
         await using var context = await OpenAsync(sharePoint);
         sharePoint.Takes = _ => ForEver;
 
@@ -71,7 +77,7 @@ public sealed class TimeLimitTests
     [InlineData(100, 1, false)]
     public async Task A_query_that_its_caller_cancels_while_it_waits_throws_the_callers_cancellation(int limit, int wait, bool isRefusedAgain)
     {
-        await using var sharePoint = WithALimitOf(limit);
+        await using var sharePoint = WithALimitOf(limit == 1 ? Seconds(limit) : limit);
         await using var context = await OpenAsync(sharePoint);
         using var cancellation = new CancellationTokenSource();
         sharePoint.Items = "";
@@ -118,6 +124,10 @@ public sealed class TimeLimitTests
             Assert.IsNotAssignableFrom<OperationCanceledException>(current);
         }
     }
+
+    /// <summary>A time limit, or a wait beside one, as long as this machine needs it.</summary>
+    /// <param name="here">The seconds that do on a developer's.</param>
+    internal static int Seconds(int here) => here * Slower;
 
     /// <summary>SharePoint with the Lists of <see cref="NotesContext"/>, and a time limit for each request.</summary>
     /// <param name="seconds">PnP.Core's time limit.</param>

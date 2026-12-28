@@ -231,11 +231,11 @@ public sealed class UnfinishedAnswerTests
     public void A_request_is_tried_at_most_10_times_more_unless_the_application_sets_another_number() =>
         Assert.Equal(10, new PnPCoreOptions().HttpRequests.SharePointRest.MaxRetries);
 
-    private static HttpSharePoint WithAShortLimit() => TimeLimitTests.WithALimitOf(seconds: 2);
+    private static HttpSharePoint WithAShortLimit() => TimeLimitTests.WithALimitOf(TimeLimitTests.Seconds(2));
 
     private static async Task FailsAtTheLimitAsync(Task request)
     {
         var error = await Assert.ThrowsAsync<TimeoutException>(() => request.WaitAsync(ForEver));
-        Assert.Contains("PnP.Core's own limit is 2 seconds", error.Message);
+        Assert.Contains($"PnP.Core's own limit is {TimeLimitTests.Seconds(2)} seconds", error.Message);
     }
 }

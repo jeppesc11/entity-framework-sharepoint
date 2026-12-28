@@ -5,6 +5,7 @@ using PnP.Core;
 using PnP.Core.Services;
 using PnP.Core.Services.Builder.Configuration;
 using SharePoint.Lists.Gateway;
+using static SharePoint.Lists.Tests.TimeLimitTests;
 
 namespace SharePoint.Lists.Tests;
 
@@ -23,7 +24,7 @@ public sealed class ThrottledTests
     [InlineData(3600)]
     public async Task When_SharePoint_asks_for_a_longer_wait_than_the_limit_the_refused_query_and_another_at_the_gate_throw_with_what_is_left_of_it(int seconds)
     {
-        await using var sharePoint = TimeLimitTests.WithALimitOf(seconds: 1);
+        await using var sharePoint = WithALimitOf(Seconds(1));
         await using var first = await TimeLimitTests.OpenAsync(sharePoint);
         await using var second = await TimeLimitTests.OpenAsync(sharePoint);
         sharePoint.Refuses = _ => (HttpStatusCode.TooManyRequests, TimeSpan.FromSeconds(seconds));
@@ -38,7 +39,7 @@ public sealed class ThrottledTests
             var error = await Assert.ThrowsAsync<ThrottledException>(() => query);
             AssertIsWhatIsLeftOf(TimeSpan.FromSeconds(seconds), begun, error.RetryAfter);
             Assert.StartsWith("SharePoint throttles the application. A request to contoso.sharepoint.com had to wait, and was given up", error.Message);
-            Assert.Contains("PnP.Core's own limit is 1 seconds, set with options.HttpRequests.Timeout in AddPnPCore.", error.Message);
+            Assert.Contains($"PnP.Core's own limit is {Seconds(1)} seconds, set with options.HttpRequests.Timeout in AddPnPCore.", error.Message);
             TimeLimitTests.AssertSaysOfNoCancellation(error);
         }
 
@@ -49,7 +50,7 @@ public sealed class ThrottledTests
     [Fact]
     public async Task Another_application_does_not_know_of_the_wait_and_sends_its_query()
     {
-        await using var throttled = TimeLimitTests.WithALimitOf(seconds: 1);
+        await using var throttled = WithALimitOf(Seconds(1));
         await using var other = TimeLimitTests.WithALimitOf(seconds: 20);
         await using var first = await TimeLimitTests.OpenAsync(throttled);
         await using var second = await TimeLimitTests.OpenAsync(other);
@@ -64,7 +65,7 @@ public sealed class ThrottledTests
     [Fact]
     public async Task A_query_that_is_refused_again_after_each_wait_throws_with_what_is_left_of_the_last_one()
     {
-        await using var sharePoint = TimeLimitTests.WithALimitOf(seconds: 5);
+        await using var sharePoint = WithALimitOf(Seconds(5));
         await using var context = await TimeLimitTests.OpenAsync(sharePoint);
         var asked = 0;
         sharePoint.Refuses = _ => (HttpStatusCode.TooManyRequests, TimeSpan.FromSeconds(++asked == 1 ? 1 : 30));
@@ -83,7 +84,7 @@ public sealed class ThrottledTests
     [Fact]
     public async Task Queries_that_have_waited_and_get_no_answer_in_the_time_that_is_left_throw_that_SharePoint_throttles_too()
     {
-        await using var sharePoint = TimeLimitTests.WithALimitOf(seconds: 5);
+        await using var sharePoint = WithALimitOf(Seconds(5));
         await using var first = await TimeLimitTests.OpenAsync(sharePoint);
         await using var second = await TimeLimitTests.OpenAsync(sharePoint);
         var asked = 0;
@@ -107,7 +108,7 @@ public sealed class ThrottledTests
     [Fact]
     public async Task A_query_that_is_refused_each_time_without_being_told_how_long_to_wait_throws_and_does_not_say_either()
     {
-        await using var sharePoint = TimeLimitTests.WithALimitOf(seconds: 5, services => services.PostConfigure<PnPCoreOptions>(options =>
+        await using var sharePoint = WithALimitOf(Seconds(5), services => services.PostConfigure<PnPCoreOptions>(options =>
         {
             options.HttpRequests.SharePointRest.DelayInSeconds = 1;
             options.HttpRequests.SharePointRest.MaxRetries = 100;
@@ -119,7 +120,7 @@ public sealed class ThrottledTests
 
         Assert.Null(error.RetryAfter);
         Assert.Contains("contoso.sharepoint.com", error.Message);
-        Assert.Contains("PnP.Core's own limit is 5 seconds, set with options.HttpRequests.Timeout in AddPnPCore.", error.Message);
+        Assert.Contains($"PnP.Core's own limit is {Seconds(5)} seconds, set with options.HttpRequests.Timeout in AddPnPCore.", error.Message);
         Assert.True(sharePoint.Sent.Count > 1);
         Assert.All(sharePoint.Sent, url => Assert.Equal(Query, url));
     }
@@ -131,8 +132,8 @@ public sealed class ThrottledTests
     [Fact]
     public async Task A_query_that_PnP_Core_holds_back_since_the_application_has_used_nearly_all_it_may_throws_that_SharePoint_throttles_too()
     {
-        await using var sharePoint = TimeLimitTests.WithALimitOf(
-            seconds: 1, services => services.AddHttpClient(nameof(SharePointRestClient)).AddHttpMessageHandler(() => new TellsThatLittleIsLeft()));
+        await using var sharePoint = WithALimitOf(
+            Seconds(1), services => services.AddHttpClient(nameof(SharePointRestClient)).AddHttpMessageHandler(() => new TellsThatLittleIsLeft()));
         await using var context = await TimeLimitTests.OpenAsync(sharePoint);
 
         var error = await Assert.ThrowsAsync<ThrottledException>(() => context.Notes.ToListAsync());
@@ -145,7 +146,7 @@ public sealed class ThrottledTests
     [Fact]
     public async Task When_SharePoint_throttles_one_user_the_queries_of_another_wait_too()
     {
-        await using var sharePoint = TimeLimitTests.WithALimitOf(seconds: 1);
+        await using var sharePoint = WithALimitOf(Seconds(1));
         var user = "Ann";
         sharePoint.User = () => user;
         await using var ann = await TimeLimitTests.OpenAsync(sharePoint);
@@ -170,7 +171,7 @@ public sealed class ThrottledTests
     public async Task A_query_that_a_handler_of_the_applications_own_holds_back_throws_a_TimeoutException_that_says_so(bool isAround)
     {
         var waits = false;
-        await using var sharePoint = TimeLimitTests.WithALimitOf(seconds: 1, services =>
+        await using var sharePoint = WithALimitOf(Seconds(1), services =>
         {
             if (isAround)
             {
@@ -227,7 +228,7 @@ public sealed class ThrottledTests
     [Fact]
     public async Task With_a_limit_longer_than_the_wait_the_refused_query_and_another_at_the_gate_give_their_items()
     {
-        await using var sharePoint = TimeLimitTests.WithALimitOf(seconds: 10);
+        await using var sharePoint = WithALimitOf(Seconds(10));
         await using var first = await TimeLimitTests.OpenAsync(sharePoint);
         await using var second = await TimeLimitTests.OpenAsync(sharePoint);
         var asked = 0;
@@ -302,7 +303,7 @@ public sealed class ThrottledTests
     [InlineData(null, typeof(ServiceException))]
     public async Task What_the_application_sends_itself_through_PnP_Core_ends_with_PnP_Cores_own_exception(int? seconds, Type exception)
     {
-        await using var sharePoint = TimeLimitTests.WithALimitOf(seconds: 1);
+        await using var sharePoint = WithALimitOf(Seconds(1));
         using var context = await sharePoint.CreatePnPContextAsync();
         sharePoint.Refuses = _ => (HttpStatusCode.TooManyRequests, seconds is { } wait ? TimeSpan.FromSeconds(wait) : null);
 
