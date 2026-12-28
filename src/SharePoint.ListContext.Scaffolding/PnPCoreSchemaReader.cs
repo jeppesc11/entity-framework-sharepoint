@@ -206,6 +206,9 @@ internal sealed class PnPCoreSchemaReader(IPnPContextFactory contexts) : ISchema
         }
         catch (Exception error) when (IsFailedRequest(error))
         {
+            // PnP.Core (1.18 and 1.19) keeps a request that has failed in the context's current batch. It would send it again along with that for the next List,
+            // and then find neither.
+            context.CurrentBatch.Requests.Clear();
             throw NotRead(named, error);
         }
 

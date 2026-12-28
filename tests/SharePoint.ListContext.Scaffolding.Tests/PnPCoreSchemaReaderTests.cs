@@ -231,6 +231,25 @@ public sealed partial class PnPCoreSchemaReaderTests
             error.Problems);
     }
 
+    /// <summary>PnP.Core keeps a request that has failed in the batch of its context, and would send it again along with that for the next List.</summary>
+    [Fact]
+    public async Task A_List_that_cannot_be_read_does_not_keep_the_next_from_being_read()
+    {
+        await using var sharePoint = ServingLists((Orders, []), (Customers, [new("Title", FieldType.Text)]));
+        var (alone, names, loaded) = (sharePoint.AnswerAlone, sharePoint.Answer, 0);
+        var refusal = (HttpStatusCode.InternalServerError, HttpSharePoint.Error("-1, Microsoft.SharePoint.SPException", "Der opstod en fejl."));
+        sharePoint.AnswerAlone = asked => asked.EndsWith("/_api/web/lists", StringComparison.Ordinal) && ++loaded == 1 ? refusal : alone(asked);
+        sharePoint.Answer = asked =>
+            asked.Url.Contains("/fields(", StringComparison.Ordinal) ? names(asked)
+            : asked.Url.Contains($"{Orders.Id}", StringComparison.Ordinal) ? refusal
+            : (HttpStatusCode.OK, $$"""{"value":[{{sharePoint.Lists[Customers.Id]}}]}""");
+
+        var error = await Assert.ThrowsAsync<ScaffoldingException>(() => ReaderOf(sharePoint).ReadListsAsync(Site, [Orders, Customers], CancellationToken.None));
+
+        Assert.Equal([$"List Lists/Orders on Site {Site} could not be read: SharePoint answered 500."], error.Problems);
+        Assert.DoesNotContain(sharePoint.Batched, asked => asked.Url.Contains("$filter=", StringComparison.Ordinal));
+    }
+
     /// <summary>What the reader makes of the columns of <see cref="Orders"/>.</summary>
     private static async Task<IReadOnlyList<ColumnSchema>> ReadAsync(HttpSharePoint sharePoint)
     {
