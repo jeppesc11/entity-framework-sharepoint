@@ -9,6 +9,37 @@ namespace SharePoint.Lists.Tool;
 /// </summary>
 internal static class OutputFolder
 {
+    /// <summary>The C# files in the folder, whoever wrote them; none if there is no such folder.</summary>
+    /// <param name="folder">The folder.</param>
+    /// <exception cref="ScaffoldingException">One cannot be read, so it is not known which names it has.</exception>
+    public static IReadOnlyList<ScaffoldedFile> Read(string folder)
+    {
+        if (!Directory.Exists(folder))
+        {
+            return [];
+        }
+
+        var files = new List<ScaffoldedFile>();
+        foreach (var path in Directory.GetFiles(folder, "*.cs").Order(StringComparer.Ordinal))
+        {
+            try
+            {
+                using var reader = new StreamReader(OpenToRead(path));
+                files.Add(new ScaffoldedFile(Path.GetFileName(path), reader.ReadToEnd()));
+            }
+            catch (FileNotFoundException)
+            {
+                // A link to nowhere: Emacs puts one beside a file that is being edited.
+            }
+            catch (Exception failure) when (failure is IOException or UnauthorizedAccessException)
+            {
+                throw new ScaffoldingException($"Nothing was written, since {Path.GetFullPath(path)} cannot be read: {failure.Message}", failure);
+            }
+        }
+
+        return files;
+    }
+
     /// <summary>Writes the files, or none if one of them exists that may not be replaced.</summary>
     /// <param name="folder">The folder, created if needed.</param>
     /// <param name="files">The files to write.</param>
@@ -163,7 +194,7 @@ internal static class OutputFolder
     {
         try
         {
-            using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var file = OpenToRead(path);
             return IsGenerated(file);
         }
         catch (Exception failure) when (failure is IOException or UnauthorizedAccessException)
@@ -171,6 +202,9 @@ internal static class OutputFolder
             return false; // Only reported on, and everything is written by now.
         }
     }
+
+    /// <summary>Opens a file so that nobody is kept from saving or moving it meanwhile.</summary>
+    private static FileStream OpenToRead(string path) => new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
 
     private static bool IsGenerated(FileStream file)
     {

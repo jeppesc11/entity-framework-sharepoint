@@ -7,7 +7,7 @@ namespace SharePoint.Lists.Tests.RandomQueries;
 /// <summary>
 /// Turns what a query says into what it means, to be run on Entities in memory. That is what C# does with it, but for three things: what
 /// is read through a navigation that leads nowhere is <c>null</c>, as through a LEFT join, or no items where there may be several, except
-/// the id that a lookup keeps of an item that is gone, and text is compared regardless of case.
+/// the id that a lookup keeps of an item that is gone, and text is compared as SharePoint does.
 /// </summary>
 /// <remarks>
 /// C# knows of no column that is empty where its property cannot be <c>null</c> (<see cref="RandomItems.IsEmpty"/>). Such an item meets what says not:
@@ -73,8 +73,11 @@ internal sealed class InMemory(ListModel model, RandomItems items) : ExpressionV
             return met;
         }
 
-        var saysNot = node.NodeType == ExpressionType.NotEqual || node.Right is ConstantExpression { Value: false };
-        return Expression.Condition(isEmpty, Expression.Constant(saysNot), met);
+        // What it compares with is known only when it runs, as it may be what a form holds.
+        Expression saysNot = node.NodeType == ExpressionType.NotEqual
+            ? Expression.Constant(true)
+            : Call(nameof(IsFalse), Expression.Convert(Visit(node.Right), typeof(object)));
+        return Expression.Condition(isEmpty, saysNot, met);
     }
 
     protected override Expression VisitMethodCall(MethodCallExpression node)
@@ -128,13 +131,15 @@ internal sealed class InMemory(ListModel model, RandomItems items) : ExpressionV
 
     private static MethodCallExpression Call(string method, params Expression[] arguments) => Expression.Call(typeof(InMemory), method, null, arguments);
 
-    private static bool Same(string? one, string? other) => string.Equals(one, other, StringComparison.OrdinalIgnoreCase);
+    private static bool Same(string? one, string? other) => SharePointText.Comparer.Equals(one, other);
 
     private static bool StartsWith(string? text, string start) => text?.StartsWith(start, StringComparison.OrdinalIgnoreCase) == true;
 
     private static bool Contains(string? text, string part) => text?.Contains(part, StringComparison.OrdinalIgnoreCase) == true;
 
-    private static bool OneOf(IEnumerable<string?> several, string? text) => several.Contains(text, StringComparer.OrdinalIgnoreCase);
+    private static bool OneOf(IEnumerable<string?> several, string? text) => several.Contains(text, SharePointText.Comparer);
 
-    private static bool HasFalse(IEnumerable several) => several.OfType<bool>().Contains(false);
+    private static bool IsFalse(object? value) => value is false;
+
+    private static bool HasFalse(IEnumerable several) => several.Cast<object?>().Any(IsFalse);
 }

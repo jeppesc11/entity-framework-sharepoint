@@ -25,6 +25,10 @@ await using var swedish = factory.Create(sites => sites.BindSiteRole("Sales", sw
 
 A context is one unit of work, and keeps its Sites. For another Site, create another context.
 
+**Do not save an order that you read on one Site through a context for another.** There, its id is another order's, and `Remove` would take that one. An update is refused,
+since the context did not read the order, but not if the class has [a property for the version](saving.md#an-edit-form): if both orders have the same version, as new ones
+do, the other one is overwritten.
+
 ### Reading many at once
 
 Give each Site a context of its own, and start them together:
@@ -88,9 +92,13 @@ await using var swedish = factory.Create(sites => sites.BindSiteRole("Sales", ne
 await swedish.ValidateModelAsync(); // Throws, and names every List and column that is not there, or has another type.
 ```
 
-**Nothing else does that for you.** The library reads which columns a List has once for each Site Role, from the first Site it meets, not for every Site. If that Site has a column that
-another lacks, the column reads as `null` there, without a word, and a filter on it fails with an error that does not say why. If the first Site is the one that lacks it, the query
-is refused. So check each Site when you set it up, or in the tests of your deployment.
+Do this for each Site when you set it up, or in the tests of your deployment. Otherwise your users find out how it differs, since each Site goes by the columns of its own
+Lists, whichever Site your application read before:
+
+- **Where a List lacks a column, a query on it is refused**, and so is a save that would write the column. The error names the column and the Site.
+- **Where a List lacks a choice or a content type, or requires a column that the others do not, a save that goes against it is refused.** `ValidateModelAsync` does not tell you
+  of these.
+- Where SharePoint calculates a column, or fills it in itself, `Add(order)` and `Update(order)` leave it out. On the other Sites they write it.
 
 Mark a column that only some Sites have in [`OnModelCreatingPartial`](scaffolding.md#your-own-code). If only some have a `Segment` on their customers, that is
 `model.Entity<Customer>().HasOptionalColumn(c => c.Segment)`. On a Site without it, a query then gives `null` for it, and a customer can still be added. Filtering on it, or saving a

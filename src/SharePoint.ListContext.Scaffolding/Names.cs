@@ -40,14 +40,15 @@ internal static partial class Names
     ];
 
     /// <summary>
-    /// The class name of every List's Entity, in the order of the Lists: the one asked for, or the last part of the List's
+    /// The class name of every List's Entity, in the order of the Lists: the one asked for, the one it has already, or the last part of the List's
     /// URL in PascalCase, with a number if that is taken. Lists of several Site Roles may have the same URL.
     /// </summary>
     /// <param name="lists">The Lists.</param>
     /// <param name="options">What else the generated code is called.</param>
-    /// <param name="warnings">Where a warning is added about every name that got a number.</param>
+    /// <param name="earlier">What the names stand for in the files that were generated earlier.</param>
+    /// <param name="warnings">Where a warning is added about every name that got a number, or stood for something else.</param>
     /// <exception cref="ScaffoldingException">A name asked for cannot be used, or was asked for twice.</exception>
-    public static IReadOnlyList<string> Entities(IReadOnlyList<SelectedList> lists, ScaffoldOptions options, List<string> warnings)
+    public static IReadOnlyList<string> Entities(IReadOnlyList<SelectedList> lists, ScaffoldOptions options, EarlierNames earlier, List<string> warnings)
     {
         var asked = lists.Where(l => l.EntityName is not null).ToLookup(l => l.EntityName!, StringComparer.OrdinalIgnoreCase);
         if (asked.FirstOrDefault(g => g.Count() > 1) is { } twice)
@@ -69,43 +70,57 @@ internal static partial class Names
                     $"'{list.EntityName}' cannot name the Entity of List {list.Schema.Url} in Site Role {list.SiteRole}: it is not a C# class name " +
                     $"with a capital letter, or is taken. Give the Entity another name with {list.SiteRole}:{list.Schema.Url}=Name.");
             }
-
-            taken.Add(new TakenName(list.EntityName!, EntityOf(list)));
         }
 
-        var unnamed = lists.Where(l => l.EntityName is null)
-            .Select(l => new WantedName(FirstName(LastPartOfUrl(l), "UnnamedList"), $"{l.SiteRole}/{l.Schema.Url}", EntityOf(l)))
-            .ToList();
-        if (unnamed.Exists(n => n.Wanted == Key))
+        var wanted = lists.Select(WantedBy).ToList();
+        var reserved = earlier.Elsewhere.Select(e => new TakenName(e.Name, $"the Entity of {Of(e)} in {e.ContextName}")).ToList();
+        if (wanted.Exists(n => n.Wanted == Key))
         {
-            taken.Add(new TakenName(Key, "a property every Entity has"));
+            reserved.Add(new TakenName(Key, "a property every Entity has"));
         }
 
-        var given = UniqueNames.Of(unnamed, taken);
-        warnings.AddRange(NumberedOf(unnamed, given, ""));
-        var names = new Queue<string>(given.Select(n => n.Name));
-        return lists.Select(l => l.EntityName ?? names.Dequeue()).ToList();
+        var given = UniqueNames.Of(wanted, taken, reserved, earlier.Entities.Select(e => new TakenName(e.Name, Of(e))));
+        warnings.AddRange(WarningsOf(wanted, given, ""));
+        return given.Select(n => n.Name).ToList();
 
-        static string EntityOf(SelectedList list) => $"the Entity of {Of(list)}";
+        WantedName WantedBy(SelectedList list) =>
+            new(
+                list.EntityName ?? FirstName(LastPartOfUrl(list), "UnnamedList"),
+                $"{list.SiteRole}/{list.Schema.Url}",
+                $"the Entity of {Of(list)}",
+                earlier.Entities.Where(e => e.IsOf(list)).Select(e => e.Name).ToList())
+            {
+                IsAsked = list.EntityName is not null,
+            };
     }
 
     /// <summary>
-    /// The name of every List's <c>ListSet</c> on the List Context, in the order of the Lists: the last part of the List's
-    /// URL in PascalCase, so <c>context.Orders</c> holds each <c>Order</c>. An Entity called that has the first right to it.
+    /// The name of every List's <c>ListSet</c> on the List Context, in the order of the Lists: the one it has already, or the last part of the List's
+    /// URL in PascalCase, so <c>context.Orders</c> holds each <c>Order</c>. Of new ones, an Entity called that has the first right to it.
     /// </summary>
     /// <param name="lists">The Lists.</param>
     /// <param name="entityNames">The name of each List's Entity.</param>
     /// <param name="options">What else the generated code is called.</param>
-    /// <param name="warnings">Where a warning is added about every name that got a number.</param>
+    /// <param name="earlier">What the names stand for in the files that were generated earlier.</param>
+    /// <param name="warnings">Where a warning is added about every name that got a number, or stood for something else.</param>
     public static IReadOnlyList<string> Sets(
-        IReadOnlyList<SelectedList> lists, IReadOnlyList<string> entityNames, ScaffoldOptions options, List<string> warnings)
+        IReadOnlyList<SelectedList> lists, IReadOnlyList<string> entityNames, ScaffoldOptions options, EarlierNames earlier, List<string> warnings)
     {
-        var wanted = lists.Zip(entityNames, (l, entity) => new WantedName(FirstName(LastPartOfUrl(l), entity), entity, $"the ListSet of {Of(l)}")).ToList();
+        var wanted = lists.Zip(entityNames, WantedBy).ToList();
         var given = UniqueNames.Of(
             wanted,
-            [TakenBy(options), .. InEveryClass, .. ListContextMembers.Select(n => new TakenName(n, "a member every List Context has"))]);
-        warnings.AddRange(NumberedOf(wanted, given, $"{options.ContextName}."));
+            [TakenBy(options), .. InEveryClass, .. ListContextMembers.Select(n => new TakenName(n, "a member every List Context has"))],
+            reserved: [],
+            earlier.ListSets.Select(e => new TakenName(e.SetName, Of(e))));
+        warnings.AddRange(WarningsOf(wanted, given, $"{options.ContextName}."));
         return given.Select(n => n.Name).ToList();
+
+        WantedName WantedBy(SelectedList list, string entityName) =>
+            new(
+                FirstName(LastPartOfUrl(list), entityName),
+                entityName,
+                $"the ListSet of {Of(list)}",
+                earlier.ListSets.Where(e => e.IsOf(list)).Select(e => e.SetName).ToList());
     }
 
     /// <summary>
@@ -115,23 +130,31 @@ internal static partial class Names
     /// <param name="list">The Entity's List.</param>
     /// <param name="entityName">The Entity's name.</param>
     /// <param name="wanted">What each property should be called.</param>
-    /// <param name="warnings">Where a warning is added about every name that got a number.</param>
-    public static IReadOnlyList<string> Properties(SelectedList list, string entityName, IReadOnlyList<WantedName> wanted, List<string> warnings)
+    /// <param name="earlier">What its properties stand for in the files that were generated earlier.</param>
+    /// <param name="warnings">Where a warning is added about every name that got a number, or stood for something else.</param>
+    public static IReadOnlyList<string> Properties(
+        SelectedList list, string entityName, IReadOnlyList<WantedName> wanted, IReadOnlyList<EarlierProperty> earlier, List<string> warnings)
     {
-        var given = UniqueNames.Of(wanted, [.. InEveryClass, new TakenName(Key, "the item's id"), new TakenName(entityName, "the Entity itself")]);
-        warnings.AddRange(NumberedOf(wanted, given, $"{entityName}.", $" of {Of(list)}"));
+        var given = UniqueNames.Of(
+            wanted,
+            [.. InEveryClass, new TakenName(Key, "the item's id"), new TakenName(entityName, "the Entity itself")],
+            reserved: [],
+            earlier.Select(p => new TakenName(p.Name, $"column '{p.Column}'")));
+        warnings.AddRange(WarningsOf(wanted, given, $"{entityName}.", $" of {Of(list)}"));
         return given.Select(n => n.Name).ToList();
     }
 
-    /// <summary>A warning for every name that got a number: what it is the name of, and what has the name without it.</summary>
-    private static IEnumerable<string> NumberedOf(IReadOnlyList<WantedName> wanted, IReadOnlyList<GivenName> given, string scope, string of = "") =>
-        wanted.Zip(given).Where(n => n.Second.WhyNumbered is not null).Select(n => $"{scope}{n.Second.Name} is {n.First.What}{of}. {n.Second.WhyNumbered}");
+    /// <summary>A warning for every name of which there is something to say: what it is the name of, and that.</summary>
+    private static IEnumerable<string> WarningsOf(IReadOnlyList<WantedName> wanted, IReadOnlyList<GivenName> given, string scope, string of = "") =>
+        wanted.Zip(given).Where(n => n.Second.Remarks.Count > 0).Select(n => $"{scope}{n.Second.Name} is {n.First.What}{of}. {string.Join(' ', n.Second.Remarks)}");
 
     private static IEnumerable<TakenName> InEveryClass => ObjectMembers.Select(n => new TakenName(n, "a member every class has"));
 
     private static TakenName TakenBy(ScaffoldOptions options) => new(options.ContextName, "the List Context");
 
     private static string Of(SelectedList list) => $"List {list.Schema.Url} in Site Role {list.SiteRole}";
+
+    private static string Of(EarlierEntity entity) => $"List {entity.ListUrl} in Site Role {entity.SiteRole}";
 
     /// <summary>
     /// What a column's property should be called, not yet unique: its internal name, decoded, in PascalCase. An internal name

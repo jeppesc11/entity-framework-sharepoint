@@ -117,6 +117,27 @@ public sealed class RemoveEntitiesTests
         Assert.Equal(5, Assert.Single(list.Recycled).Id);
     }
 
+    /// <summary>A lookup with Cascade delete has SharePoint remove the items that point at the removed one too, and its answer does not tell of them.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Items_that_SharePoint_removes_along_with_another_are_not_counted(bool permanently)
+    {
+        var gateway = new FakeSharePointGateway();
+        gateway.AddList(Notes.CustomerSiteUrl, "Lists/Notes").Column("Title", FieldType.Text).Column("Amount", FieldType.Number)
+            .Row(7, ("Title", "Removed"), ("owshiddenversion", 1));
+        var comments = gateway.AddList(Notes.CustomerSiteUrl, "Lists/NoteComments").Column("Title", FieldType.Text).Column("CommentNote", FieldType.Lookup)
+            .Row(1, ("Title", "First"), ("CommentNote", new FieldLookupValue(7)))
+            .Row(2, ("Title", "Second"), ("CommentNote", new FieldLookupValue(7)));
+        gateway.OnWriteBatch = _ => comments.Rows.Clear();
+        await using var context = Notes.Context(gateway);
+
+        context.Notes.Remove(await context.Notes.SingleAsync(), permanently);
+
+        Assert.Equal(1, await context.SaveChangesAsync());
+        Assert.Empty(await context.Comments.ToListAsync());
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

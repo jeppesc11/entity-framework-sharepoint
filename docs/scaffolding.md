@@ -126,8 +126,7 @@ public partial class Order
 - A property is called what its column's internal name says: `Due_x0020_Date` is `DueDate`. If two would get the same name, one gets a number, and a warning says
   which column has the name without it.
 - An internal name that says nothing, such as the `field_7` an Excel import gives, leaves it to the display name: a column shown as "Order no." is `OrderNo`. It is
-  still mapped to `field_7`, since everything sent to SharePoint goes by internal names. If such a column gets another display name, its property gets another name the
-  next time you scaffold.
+  still mapped to `field_7`, since everything sent to SharePoint goes by internal names.
 
 ### Column types
 
@@ -161,6 +160,39 @@ public partial class Order
 - **The terms** of a managed metadata column have a `Label` and a `TermId`. A column with several has them in `Values`:
   `product.Topics?.Values.OfType<IFieldTaxonomyValue>().Select(t => t.Label)`.
 
+### As JSON
+
+**A web API cannot return an Entity with one of the types that start with `IField`, nor receive one.** That goes for `IFieldUrlValue?`, `IFieldTaxonomyValue?`,
+`IFieldLookupValue?`, `IFieldValueCollection?`, and the `IFieldUserValue?` that you add for a person.
+
+- **Returning one fails**, also where the column is empty, with an error such as `Property AutoIndexed was not yet loaded`. The value refers to its column, and through that to
+  the List and the whole of PnP.Core's context, and the JSON serializer goes there too. Only a column with several values can be returned while it is empty: it fails once an
+  item has one.
+- **Receiving one fails** if the JSON has a value for it, since the serializer does not know how to make such a value.
+
+To return one, take the parts that you need in a `Select`. The example's products have no such columns. With a hyperlink `Link`, managed metadata `Category` and `Topics`, and
+lookups `Supplier` and `Suppliers` to a List that is not scaffolded, it would be:
+
+```csharp
+var products = await context.Products
+    .Select(p => new
+    {
+        p.Title,
+        p.Link!.Url,
+        p.Link.Description,
+        Category = p.Category!.Label,
+        Topics = p.Topics!.Values.OfType<IFieldTaxonomyValue>().Select(t => t.Label).ToList(),
+        Supplier = p.Supplier!.LookupId > 0 ? p.Supplier.LookupValue : null, // The LookupValue of an empty one throws, and ends the query.
+        Suppliers = p.Suppliers!.Values.OfType<IFieldLookupValue>().Select(s => s.LookupValue).ToList(),
+    })
+    .ToListAsync();
+```
+
+Where a column is empty, this gives `null`, or an empty list for one with several values. A person goes as `Supplier` does, and has an `Email` too.
+
+To receive one, take a record of your own, as [the edit form](saving.md#an-edit-form) does. [Make the value](#column-types) of a hyperlink, a term or a person from what it holds,
+or `null` where it holds nothing. The library [does not write](#what-is-left-out) the others.
+
 ## Your own code
 
 Never edit the generated files. Every class is `partial`, so put your code in files of your own, which the tool never touches. Call them something else than the generated
@@ -188,6 +220,10 @@ public partial class SalesContext
 `.Include(o => o.Product)` now works like any other. The product numbers must be unique on the hub: a number that two products have fails the query. An order whose number no
 product has is still returned, with `Product` as `null`.
 
+The two numbers need not be written alike. Upper and lower case make no difference to SharePoint, nor do spaces at the end, nor `æ` for `ae` or `ß` for `ss`. So an order whose
+number is `c-100` with a space after it gets the product `C-100`, and two products with the numbers `Straße 1` and `STRASSE 1` fail the query. If SharePoint finds a product by a
+number that differs from its own in any other way, the query fails too, and says which product it is.
+
 - `OnModelCreatingPartial` runs last, so what it says wins. A class can have only one, so everything you add to the model goes in there, one statement after the other. The
   other guides add [a version](saving.md#an-edit-form) to it, and [a document library](files.md#the-columns-of-files).
 - A property with a setter is a column, by its internal name. That is how you read a single system column, such as `public DateTime? Created { get; set; }`, if you
@@ -200,13 +236,16 @@ When the Lists have changed, run the same command with `--force`.
 
 - Without `--force`, nothing is written if any of the files exists.
 - With it, files the tool generated are replaced. If a file of the same name does not start with the tool's header, it may be yours: the tool stops, and writes nothing.
+- **Names stay.** A List or a column that is in the files keeps the names it has there, and so your code goes on using the same one. If a column called `DueDate` is added
+  next to `Due_x0020_Date`, the old one is still `DueDate`, and the new one is `DueDate2`, with a warning. The same goes for classes and sets, when somebody adds a List or
+  you add a Site to the command. A property that is called after a display name stays when that changes, and so does a class that you named, if you leave its name out.
+- When a List or a column is gone, a new one can get its name. **Read the warning that says so**: code using the name may still compile, but now reads something else.
+- To give a class another name, put it in the command: `--list Lists/Orders=Order`. To have all names given anew, delete the generated files first.
 - A generated file whose List is no longer scaffolded is reported, never deleted.
 - To learn at startup that a List no longer fits your classes, call `await context.ValidateModelAsync()`. It throws, and names every column that is gone or has another
   type.
-- The same Lists give the same files, so a diff shows only what changed in SharePoint. They do whoever signs in: columns are named in the Site's own language, whatever
-  yours is.
-- Read the warnings about names that got a number. If a column called `DueDate` is added next to `Due_x0020_Date`, it takes the name `DueDate`, and the old column
-  becomes `DueDate2`: code using `DueDate` may still compile, but now reads the new column.
+- The same Lists give the same files again, so a diff shows only what changed in SharePoint. They do whoever signs in: columns are named in the Site's own language,
+  whatever yours is.
 
 ## What is left out
 
@@ -226,5 +265,5 @@ When the Lists have changed, run the same command with `--force`.
 
 ## From a program of your own
 
-The tool is built on the package `SharePoint.ListContext.Scaffolding`, whose `Scaffolder` takes Sites and Lists, and gives back files and warnings. Most need only the
-tool.
+The tool is built on the package `SharePoint.ListContext.Scaffolding`, whose `Scaffolder` takes Sites and Lists, and gives back files and warnings. If you give it the files
+that are there already, their names stay. Most need only the tool.

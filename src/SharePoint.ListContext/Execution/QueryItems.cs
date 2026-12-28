@@ -57,14 +57,8 @@ internal sealed class SelectedItems(Selection selection, ItemVersions versions)
         return item;
     }
 
-    /// <summary>Remembers the Item Version of the row an instance is filled from, if the row carries one.</summary>
-    public void Remember(QueryItem item, ItemVersion? version)
-    {
-        if (version is { } known)
-        {
-            versions.Record(_entity, item.Instance, known);
-        }
-    }
+    /// <summary>Remembers which item an instance is, and the Item Version of the row it is filled from, if the row carries one.</summary>
+    public void Remember(QueryItem item, ItemVersion? version) => versions.Record(_entity, item.Instance, item.Id, version);
 
     /// <summary>Remembers the ids an instance's multi-value lookups were read with, unless it is read partly, and so never updated whole.</summary>
     public void RememberIds(QueryItem item, IReadOnlyList<MultiLookupRelationship> lookups)

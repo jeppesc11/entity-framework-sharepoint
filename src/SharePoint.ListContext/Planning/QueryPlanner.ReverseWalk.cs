@@ -159,7 +159,8 @@ internal sealed partial class QueryPlanner
             relationship is LookupRelationship ? CamlScope.ItemsAndFolders : CamlScope.Of(referenced),
             [new(EntityModel.KeyColumnName), new(relationship.ReferencedColumn)],
             asked.MapColumns(column => column == HeldId ? FilterColumn.Id : column));
-        var walkStep = new ReverseWalkStep(relationship, _context.SiteFor(referenced.SiteRole), walkCaml, _allowIncrementalResults);
+        var filteredOn = asked.Columns.Select(column => column.ColumnName).ToHashSet(StringComparer.Ordinal);
+        var walkStep = new ReverseWalkStep(relationship, _context.SiteFor(referenced.SiteRole), walkCaml, filteredOn, _allowIncrementalResults);
 
         // The column of the Referencing List that holds the keys the walk collects.
         var key = relationship switch

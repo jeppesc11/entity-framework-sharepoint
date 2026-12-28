@@ -210,6 +210,32 @@ public sealed class RefuseInvalidChangesTests
         Assert.Equal(requests, gateway.Requests.Count);
     }
 
+    /// <summary>The two agree on the id 0 then, which no item has.</summary>
+    [Theory]
+    [InlineData("lookup")]
+    [InlineData("multi-value lookup")]
+    public async Task A_lookup_navigation_to_an_Entity_not_yet_added_fails_the_save_before_any_request_also_if_the_id_property_was_given_its_id(string lookup)
+    {
+        var (gateway, _, _) = Catalog.Fake();
+        await using var context = Catalog.Context(gateway);
+        var (supplier, category) = (new Supplier { Title = "New" }, new ProductCategory { Title = "New" });
+        context.Suppliers.Add(supplier);
+        context.Categories.Add(category);
+        context.Products.Add(lookup == "lookup"
+            ? new Product { Title = "Desk", SupplierId = supplier.Id, Supplier = supplier }
+            : new Product { Title = "Desk", CategoryIds = [1, category.Id], Categories = [new ProductCategory { Id = 1 }, category] });
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+
+        Assert.Contains(
+            lookup == "lookup"
+                ? "navigation 'Product.Supplier' points at a Supplier not yet added (its Id is 0)"
+                : "navigation 'Product.Categories' points at ProductCategory items, one of them not yet added (its Id is 0)",
+            error.Message);
+        Assert.Contains("must be saved first", error.Message);
+        Assert.Empty(gateway.Requests);
+    }
+
     public static TheoryData<string> LookupsWithoutAnIdProperty => ["lookup", "multi-value lookup"];
 
     [Theory]
@@ -338,6 +364,28 @@ public sealed class RefuseInvalidChangesTests
             ["""{"Title":"Audit","ClientNumber":"C-001","LedgerNumber":4000}""", """{"Title":"Setup","ClientNumber":"C-002","LedgerNumber":null}"""],
             Assert.Single(gateway.WriteBatches).Requests.Select(r => r.Body));
         Assert.Equal(2, engagements.Rows.Count);
+    }
+
+    [Theory]
+    [InlineData("C-001 ", "C-001")]
+    [InlineData("C-001", "C-001 ")]
+    [InlineData("Kærby", "KAERBY")]
+    [InlineData("Strasse 1", "Straße 1")]
+    public async Task An_Entity_and_the_item_that_Include_found_by_its_key_agree_though_the_two_write_it_otherwise(string referencing, string referenced)
+    {
+        var (gateway, engagements, clients, _) = Engagements.Fake();
+        engagements.Row(5, ("Title", "Audit"), ("ClientNumber", referencing), ("LedgerNumber", null), ("owshiddenversion", 1));
+        clients.Row(1, ("Title", "Contoso"), ("ClientNumber", referenced), ("Revenue", null));
+        await using var context = Engagements.Context(gateway);
+        var engagement = Assert.Single(await context.Engagements.Include(e => e.Client).ToListAsync());
+        Assert.NotNull(engagement.Client);
+
+        engagement.Title = "Audit 2027";
+        context.Engagements.Update(engagement);
+
+        Assert.Equal(1, await context.SaveChangesAsync());
+        var written = Assert.Single(engagements.Rows).Values;
+        Assert.Equal(("Audit 2027", referencing), (written["Title"], written["ClientNumber"]));
     }
 
     [Fact]

@@ -46,7 +46,12 @@ public sealed class RandomQueryTests
             .UseGateway(sharePoint)
             .UseLoggerFactory(log));
         var items = new RandomItems(
-            context.Model, random, versionOf: (_, entity, original) => 10 * entity.IdOf(original), someAreGone: random.Next(2) == 0, someAreEmpty: someAreEmpty);
+            context.Model,
+            random,
+            versionOf: (_, entity, original) => 10 * entity.IdOf(original),
+            someAreGone: random.Next(2) == 0,
+            someKeysEndInSpaces: random.Next(2) == 0,
+            someAreEmpty: someAreEmpty);
         sharePoint.Hold(items, context.Model, context.SiteFor);
         return new RandomTrial(seed, context, items) { CheckLog = log.Check };
     }

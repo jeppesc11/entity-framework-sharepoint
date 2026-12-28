@@ -28,6 +28,11 @@ public static class ListQueryableExtensions
     /// <c>p.TopicIds.Contains(id)</c>, or one of some, with <c>p.TopicIds.Any(id => ids.Contains(id))</c>. Through the navigation of a
     /// multi-value lookup, <c>p => p.Topics.Any(t => t.Title == "AI")</c> asks for an item that meets a condition.
     /// </para>
+    /// <para>
+    /// A part that does not depend on the item, such as <c>form != null</c>, is decided before the query is sent. The condition is read from left to right,
+    /// as in C#, and what comes after a part that decides is never evaluated. So in <c>r => form != null &amp;&amp; r.Title == form.Title &amp;&amp; r.Budget > form.Budget</c>,
+    /// the first part protects both of the others.
+    /// </para>
     /// </remarks>
     /// <param name="source">The query.</param>
     /// <param name="predicate">The condition, e.g. <c>r => r.Budget > 1000</c>.</param>
