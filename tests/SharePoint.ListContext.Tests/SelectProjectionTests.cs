@@ -282,6 +282,57 @@ public sealed class SelectProjectionTests
         Assert.Empty(gateway.CamlRequests);
     }
 
+    [Theory]
+    [InlineData("FirstAsync")]
+    [InlineData("FirstOrDefaultAsync")]
+    [InlineData("SingleAsync")]
+    [InlineData("SingleOrDefaultAsync")]
+    [InlineData("AnyAsync")]
+    public async Task A_condition_after_Select_is_refused_by_the_name_of_the_method_that_it_was_given_to(string method)
+    {
+        var (gateway, _) = Relations.Fake();
+        await using var context = Relations.Context(gateway);
+        var titles = context.Relations.Select(r => r.Title).Take(5);
+        Func<Task> run = method switch
+        {
+            "FirstAsync" => () => titles.FirstAsync(t => t == "R1"),
+            "FirstOrDefaultAsync" => () => titles.FirstOrDefaultAsync(t => t == "R1"),
+            "SingleAsync" => () => titles.SingleAsync(t => t == "R1"),
+            "SingleOrDefaultAsync" => () => titles.SingleOrDefaultAsync(t => t == "R1"),
+            _ => () => titles.AnyAsync(t => t == "R1"),
+        };
+
+        var error = await Assert.ThrowsAsync<NotSupportedException>(run);
+
+        Assert.StartsWith($"'{method}' with a condition after 'Select' on Entity 'UserCustomerRelation' cannot be translated", error.Message, StringComparison.Ordinal);
+        Assert.EndsWith("Give the condition to a 'Where' before 'Select'.", error.Message, StringComparison.Ordinal);
+        Assert.Empty(gateway.Requests);
+    }
+
+    /// <summary>C# makes a Select of it, which the developer has not written.</summary>
+    [Theory]
+    [InlineData("select", "'let n = r.Customer'", "Write 'r.Customer' where 'n' is used")]
+    [InlineData("where", "'let n = r.Customer'", "Write 'r.Customer' where 'n' is used")]
+    [InlineData("orderby", "'let n = r.Title'", "Write 'r.Title' where 'n' is used")]
+    [InlineData("two", "'let n = r.Customer'", "Write 'r.Customer' where 'n' is used")]
+    public async Task A_let_is_refused_as_what_it_is(string then, string let, string instead)
+    {
+        var (gateway, _) = Relations.Fake();
+        await using var context = Relations.Context(gateway);
+        Func<Task> run = then switch
+        {
+            "select" => () => (from r in context.Relations let n = r.Customer select new { r.Title, Customer = n!.Title }).ToListAsync(),
+            "where" => () => (from r in context.Relations let n = r.Customer where n!.Title == "Contoso" select r.Title).ToListAsync(),
+            "orderby" => () => (from r in context.Relations let n = r.Title orderby n select n).ToListAsync(),
+            _ => () => (from r in context.Relations let n = r.Customer let t = n!.Title select t).ToListAsync(),
+        };
+
+        var error = await Assert.ThrowsAsync<NotSupportedException>(run);
+
+        Assert.Equal($"{let} in a query on Entity 'UserCustomerRelation' cannot be translated to a SharePoint query. {instead}.", error.Message);
+        Assert.Empty(gateway.Requests);
+    }
+
     [Fact]
     public async Task A_second_Select_throws()
     {

@@ -1,5 +1,6 @@
 using System.Linq.Expressions;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using SharePoint.Lists.Querying;
 
 namespace SharePoint.Lists;
@@ -312,11 +313,11 @@ public static class ListQueryableExtensions
     /// Runs the query, filtered by <paramref name="predicate"/>, with a row limit of 1 and tells whether it finds any item. It reads nothing of that but
     /// the id, and asks for no order, whatever the query includes, selects or orders by.
     /// </summary>
-    public static Task<bool> AnyAsync<TEntity>(
+    public static async Task<bool> AnyAsync<TEntity>(
         this IListQueryable<TEntity> source,
         Expression<Func<TEntity, bool>>? predicate,
         CancellationToken cancellationToken = default) =>
-        ProviderOf(source).AnyAsync(Narrowed(source, predicate, rowLimit: 1), cancellationToken);
+        await ProviderOf(source).AnyAsync(Narrowed(source, predicate, rowLimit: 1, nameof(AnyAsync)), cancellationToken).ConfigureAwait(false);
 
     /// <summary>
     /// Runs the query and streams its Entities page by page. The next page is requested only after the previous page's
@@ -458,15 +459,27 @@ public static class ListQueryableExtensions
         IListQueryable<TEntity> source,
         Expression<Func<TEntity, bool>>? predicate,
         int rowLimit,
-        CancellationToken cancellationToken) =>
-        ProviderOf(source).RunAsync<TEntity>(Narrowed(source, predicate, rowLimit), cancellationToken);
+        CancellationToken cancellationToken,
+        [CallerMemberName] string method = "") =>
+        ProviderOf(source).RunAsync<TEntity>(Narrowed(source, predicate, rowLimit, method), cancellationToken);
 
     /// <summary>
     /// The query narrowed by an optional predicate, composed as <c>Where</c> so it is translated exactly like one,
     /// and by a row limit, composed as <c>Take</c> so a smaller earlier <c>Take</c> still wins.
     /// </summary>
-    private static Expression Narrowed<TEntity>(IListQueryable<TEntity> source, Expression<Func<TEntity, bool>>? predicate, int rowLimit) =>
-        (predicate is null ? source : source.Where(predicate)).Take(rowLimit).Expression;
+    /// <param name="source">The query.</param>
+    /// <param name="predicate">The predicate; <c>null</c> for none.</param>
+    /// <param name="rowLimit">The row limit.</param>
+    /// <param name="method">The method that the developer has written, for a message: there is no <c>Where</c> to be found.</param>
+    private static Expression Narrowed<TEntity>(IListQueryable<TEntity> source, Expression<Func<TEntity, bool>>? predicate, int rowLimit, string method)
+    {
+        if (predicate is not null && QueryTranslator.ConditionAfterSelect(source.Expression, method) is { } refusal)
+        {
+            throw refusal;
+        }
+
+        return (predicate is null ? source : source.Where(predicate)).Take(rowLimit).Expression;
+    }
 
     private static InvalidOperationException NoItems(QueryPlan plan) =>
         new($"The query on {Describe(plan)} returned no items.");

@@ -31,6 +31,7 @@ internal sealed class Materializer
     /// <summary>Those that any path of the query leads to.</summary>
     private readonly QueryItems _all;
     private readonly SiteTimeZone? _zone;
+    private readonly FailedFormulas _failed;
     private readonly ColumnReader _reader;
     private readonly List<(ServerJoin Join, IncludeNode Include, Materializer Related)> _joins = [];
 
@@ -49,8 +50,9 @@ internal sealed class Materializer
     /// <param name="list">Its List, with its schema.</param>
     /// <param name="items">The items the run has met, shared by all its materializers.</param>
     /// <param name="zone">The Site's time zone, needed if the Entity, or one joined to it, has a property holding a day.</param>
-    public Materializer(QueryPlanStep step, Selection selection, ListMetadata list, QueryItems items, SiteTimeZone? zone)
-        : this(selection, list, step.Navigation ?? string.Empty, items, zone)
+    /// <param name="failed">Leaves out what formulas that fail give, for all materializers of the run.</param>
+    public Materializer(QueryPlanStep step, Selection selection, ListMetadata list, QueryItems items, SiteTimeZone? zone, FailedFormulas failed)
+        : this(selection, list, step.Navigation ?? string.Empty, items, zone, failed)
     {
         foreach (var lookup in step.Entity.Lookups.Where(l => l.IdProperty is not null).Concat(selection.NavigationIds).Concat(selection.Followed))
         {
@@ -59,7 +61,7 @@ internal sealed class Materializer
     }
 
     /// <summary>Creates a materializer for an Entity a Server Join projects, whose own lookup columns do not travel through the join.</summary>
-    private Materializer(Selection selection, ListMetadata list, string navigation, QueryItems items, SiteTimeZone? zone)
+    private Materializer(Selection selection, ListMetadata list, string navigation, QueryItems items, SiteTimeZone? zone, FailedFormulas failed)
     {
         var entity = selection.Entity;
         var (site, (id, _), schema) = list;
@@ -72,7 +74,8 @@ internal sealed class Materializer
         _items = items.Of(selection);
         _all = items;
         _zone = zone;
-        _reader = new ColumnReader(entity, site, zone);
+        _failed = failed;
+        _reader = new ColumnReader(entity, site, zone, failed);
         _lacking = entity.OptionalColumns.Where(column => entity.Lacks(column, schema)).ToHashSet(StringComparer.Ordinal);
         _notJoined = entity.Columns.Select(column => column.ColumnName).Where(_lacking.Contains).ToArray();
         if (entity.Columns.FirstOrDefault(c => schema.FindColumn(c.ColumnName) is null && !_lacking.Contains(c.ColumnName)) is { } missing)
@@ -97,7 +100,7 @@ internal sealed class Materializer
     public Materializer AddJoin(ServerJoin join, ListMetadata referenced)
     {
         CheckLookupColumn(join.Relationship);
-        var related = new Materializer(join.Include?.Selection ?? Selection.Whole(join.Relationship.Referenced), referenced, join.Navigation, _all, _zone);
+        var related = new Materializer(join.Include?.Selection ?? Selection.Whole(join.Relationship.Referenced), referenced, join.Navigation, _all, _zone, _failed);
 
         // A join made only to filter leaves the navigation null.
         if (join.Include is { } include)
