@@ -64,11 +64,14 @@ internal sealed class SentRequest : IDisposable
     /// <summary>How long ago it was begun.</summary>
     public TimeSpan Elapsed => Stopwatch.GetElapsedTime(_begun);
 
+    /// <summary>Whether throttling has taken any of its time.</summary>
+    public bool WasThrottled => _hadToWait || WasHeldBack;
+
     /// <summary>
-    /// Whether throttling has taken any of its time: SharePoint had it wait, or it has never left. PnP.Core holds a request back by itself once SharePoint has said that little is
-    /// left of what it allows the application.
+    /// Whether it has never left, and has not come to the Throttle Gate either. PnP.Core holds a request back by itself once SharePoint has said that little is left of what it allows the
+    /// application, and goes by the last answer from any host.
     /// </summary>
-    public bool WasThrottled => _hadToWait || !_hasLeft;
+    public bool WasHeldBack => !_hadToWait && !_hasLeft;
 
     /// <summary>Marks the rest of the calling async flow as sending the request.</summary>
     /// <param name="caller">The token of the only one who wants the answer.</param>
@@ -154,8 +157,13 @@ internal sealed class GivingUpHandler(ThrottleGate gate, TimeLimit limit) : Dele
         {
             // Some applications look for a cancellation among the inner exceptions too, and would ignore this error for one that nobody has asked for.
             var replaced = error is OperationCanceledException ? null : error;
+            if (sent.WasHeldBack)
+            {
+                throw ThrottledException.HeldBack(address.Authority, reason, replaced);
+            }
+
             throw sent.WasThrottled
-                ? new ThrottledException(address.Authority, reason, gate.StillAsked(address.Authority), replaced)
+                ? ThrottledException.Refused(address.Authority, reason, gate.StillAsked(address.Authority), replaced)
                 : new TimeoutException($"SharePoint did not answer a request to {address.GetLeftPart(UriPartial.Path)} in time: {reason}", replaced);
         }
     }

@@ -276,8 +276,9 @@ Then [bind each context](sites.md#one-model-many-sites) to the Site of its custo
 - **This is for SharePoint, not for Microsoft Graph.** Graph has one address for all tenants, so there the host does not tell which tenant is meant, and `SignInByHost` refuses. The library
   asks nothing of Graph. If your application does through PnP.Core, open that context with the provider for its tenant: `IPnPContextFactory.CreateAsync` takes one.
 - **When SharePoint throttles your application in one tenant**, only the requests to that host [wait](querying.md#when-sharepoint-is-busy), and the others go on. PnP.Core also waits by itself, for
-  up to a minute, when SharePoint says that less than 10 % is left of what it allows, and that wait is for all tenants. `options.HttpRequests.RateLimiterMinimumCapacityLeft = 0`
-  turns it off: SharePoint then refuses requests sooner, but one tenant does not hold up the others.
+  up to a minute, when SharePoint says that less than 10 % is left of what it allows, and that wait is for all tenants. An error that comes of it names the tenant that the request was for, and
+  says that another one may have caused the wait. `options.HttpRequests.RateLimiterMinimumCapacityLeft = 0` turns it off: SharePoint then refuses requests sooner, but one tenant does
+  not hold up the others.
 
 **A real sign-in to two tenants has not been tried.** That each request has the token for its own host is tested with a simulated SharePoint, with many contexts on two hosts at the same time.
 
