@@ -4,7 +4,8 @@ using PnP.Core.Model.SharePoint;
 namespace SharePoint.Lists.IntegrationTests;
 
 /// <summary>
-/// What the Query Plan says that SharePoint refuses past 5,000 items, held against what it does refuse, on a List of 10,000. Their title and their customer have an index, and nothing else has.
+/// What the Query Plan says that SharePoint refuses past 5,000 items, held against what it does refuse, on a List of 10,000. The orders' title and customer have an index, and so has
+/// <c>Modified</c>, which SharePoint has indexed by itself. When they were made has none.
 /// </summary>
 [Trait(TenantTests.Category, TenantTests.ExistingLists)]
 public sealed class OrderPastThresholdTests(ITestOutputHelper output) : IAsyncLifetime
@@ -25,17 +26,17 @@ public sealed class OrderPastThresholdTests(ITestOutputHelper output) : IAsyncLi
 
         await AssertAnsweredAsync(orders.OrderByDescending(o => o.Id));
         await AssertAnsweredAsync(orders.OrderBy(o => o.Title));
-        await AssertAnsweredAsync(orders.Where(o => o.Modified > DateTime.UnixEpoch).OrderBy(o => o.Title));
-        await AssertAnsweredAsync(orders.Where(o => o.Title == "Order 00077").OrderBy(o => o.Modified));
+        await AssertAnsweredAsync(orders.Where(o => o.Created > DateTime.UnixEpoch).OrderBy(o => o.Title));
+        await AssertAnsweredAsync(orders.Where(o => o.Title == "Order 00077").OrderBy(o => o.Created));
         await AssertAnsweredAsync(orders.Where(o => o.Title == "Order 00077").OrderBy(o => o.Customer).ThenBy(o => o.Id));
-        await AssertAnsweredAsync(orders.Where(o => o.Title == "Order 00077" || o.Title == "Order 00078").OrderBy(o => o.Modified));
+        await AssertAnsweredAsync(orders.Where(o => o.Title == "Order 00077" || o.Title == "Order 00078").OrderBy(o => o.Created));
         await AssertAnsweredAsync(charlie.Orders.Where(o => o.CustomerId == customer).OrderBy(o => o.Title).ThenBy(o => o.Id));
 
-        await AssertRefusedAsync(orders.OrderBy(o => o.Modified));
+        await AssertRefusedAsync(orders.OrderBy(o => o.Created));
         await AssertRefusedAsync(orders.OrderBy(o => o.Title).ThenBy(o => o.Id));
         await AssertRefusedAsync(orders.OrderBy(o => o.Customer));
         await AssertRefusedAsync(orders.OrderBy(o => o.Author));
-        await AssertRefusedAsync(orders.Where(o => o.Title == "Order 00077" || o.Id == 1).OrderBy(o => o.Modified));
+        await AssertRefusedAsync(orders.Where(o => o.Title == "Order 00077" || o.Id == 1).OrderBy(o => o.Created));
         await AssertRefusedAsync(charlie.Orders.Where(o => o.Customer!.CustomerNo == "C-BROAD").OrderBy(o => o.Title).ThenBy(o => o.Id));
     }
 
@@ -56,7 +57,7 @@ public sealed class OrderPastThresholdTests(ITestOutputHelper output) : IAsyncLi
     {
         public int Id { get; set; }
         public string? Title { get; set; }
-        public DateTime? Modified { get; set; }
+        public DateTime? Created { get; set; }
         public LookupItemValue? Customer { get; set; }
         public IFieldUserValue? Author { get; set; }
     }
