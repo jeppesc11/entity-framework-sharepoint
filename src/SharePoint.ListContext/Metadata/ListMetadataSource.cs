@@ -18,6 +18,9 @@ internal sealed class ListMetadataSource(
 {
     private readonly ListMetadataCache _cache = ListMetadataCache.For(gateway);
 
+    /// <summary>What the application's List Contexts share all they know of its Lists by.</summary>
+    public object Scope => gateway.MetadataScope;
+
     /// <summary>
     /// Returns the id of an Entity's List on its Site, and the List's schema there. The schema may be from before a column that the
     /// Entity maps was added, so one without it is read again before the Site is said to lack it.

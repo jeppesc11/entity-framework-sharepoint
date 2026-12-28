@@ -17,17 +17,18 @@ namespace SharePoint.Lists.Gateway;
 internal sealed class PnPCoreSite(PnPContext context, TimeProvider clock) : IDisposable
 {
     /// <summary>
-    /// What every List is loaded with: its id, its content types, and the field properties PnP.Core needs to read CAML results,
+    /// What every List is loaded with: its id, how many items it has, its content types, and the field properties PnP.Core needs to read CAML results,
     /// which are also the List's schema. With the fields loaded up front, reading the first page costs no extra Fields request.
     /// </summary>
     public static readonly Expression<Func<IList, object>>[] ListProperties =
     [
         l => l.Id,
+        l => l.ItemCount,
         l => l.ContentTypes.QueryProperties(c => c.StringId, c => c.Name),
         l => l.Fields.QueryProperties(
             f => f.InternalName, f => f.FieldTypeKind, f => f.TypeAsString, f => f.Title,
             f => f.Required, f => f.ReadOnlyField, f => f.Hidden, f => f.DefaultValue, f => f.Choices, f => f.FillInChoice,
-            f => f.DisplayFormat, f => f.IsDependentLookup, f => f.OutputType),
+            f => f.DisplayFormat, f => f.IsDependentLookup, f => f.OutputType, f => f.Indexed),
     ];
 
     private readonly ConcurrentDictionary<Guid, LoadedList> _lists = new();

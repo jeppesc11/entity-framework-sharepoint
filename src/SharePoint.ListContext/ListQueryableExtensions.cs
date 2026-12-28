@@ -422,7 +422,8 @@ public static class ListQueryableExtensions
     /// Returns the Query Plan for the query without running it. Planning reads what it needs to choose the strategy from
     /// SharePoint: it may connect to the query's Sites and load List ids and schemas, through the same process-wide cache
     /// queries use, but it never fetches items. Steps whose size depends on the data, such as a follow-up fetch, report
-    /// their chunk count, and the plan its expected request count, as determined at run time.
+    /// their chunk count, and the plan its expected request count, as determined at run time. Its text says whether SharePoint
+    /// will refuse the query's order once the List has more than 5,000 items, unless the List Context has no connection to tell by.
     /// </summary>
     /// <param name="source">The query.</param>
     /// <param name="cancellationToken">Cancels the metadata requests planning may send.</param>

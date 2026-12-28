@@ -122,9 +122,11 @@ internal sealed class PnPCoreSharePointGateway(Func<IPnPContextFactory> contextF
                 IsDateOnly = f.FieldTypeKind == FieldType.DateTime && f.DisplayFormat == (int)DateTimeFieldFormatType.DateOnly,
                 IsDependentLookup = f.FieldTypeKind == FieldType.Lookup && f.IsDependentLookup, // PnP.Core throws on reading it of another column.
                 ResultType = f.FieldTypeKind == FieldType.Calculated ? f.OutputType : null,
+                Indexed = f.Indexed,
             })
             .ToList())
         {
+            ItemCount = list.ItemCount,
             ContentTypes = list.ContentTypes.AsRequested().Select(c => new ContentTypeSchema(c.StringId, c.Name)).ToList(),
         };
 

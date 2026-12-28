@@ -73,7 +73,7 @@ public sealed class QueryPlan
 
     /// <summary>
     /// The text properties the query is ordered by. Which of them hold multiple lines, by which SharePoint does not sort, only the List's schema
-    /// tells. The run looks, since it has read the schema: planning a query on one List sends no request.
+    /// tells. The run looks, since it always has the schema: a query can be planned without a connection.
     /// </summary>
     internal IReadOnlyList<ColumnMapping> OrderedByText { get; init; } = [];
 
@@ -241,6 +241,9 @@ public abstract class QueryPlanStep
     /// <summary>What the step does, to which List, as the first line of its text.</summary>
     private protected abstract string Description { get; }
 
+    /// <summary>What there is to put right about the step, as a line of its text; <c>null</c> for nothing.</summary>
+    private protected virtual string? Remark => null;
+
     /// <summary>The Server Joins the step makes, as its description names them.</summary>
     private protected string WithServerJoins => Joins.Count > 0 ? $" with Server Join over {string.Join(", ", ServerJoins)}" : string.Empty;
 
@@ -281,6 +284,7 @@ public abstract class QueryPlanStep
             ? $"{Environment.NewLine}   Filter on empty lookups: the step reads {string.Join(", ", ShownApart)} by id, so what " +
               $"{(ShownApart.Count == 1 ? "it shows" : "they show")} is fetched by ID once its items are known, per chunk of at most {Planning.KeyedFetch.ChunkSize} items"
             : string.Empty) +
+        (Remark is { } remark ? $"{Environment.NewLine}   {remark}" : string.Empty) +
         $"{Environment.NewLine}   Incremental results: {(AllowIncrementalResults ? "allowed" : "not allowed")}" +
         $"{Environment.NewLine}   {Caml}";
 

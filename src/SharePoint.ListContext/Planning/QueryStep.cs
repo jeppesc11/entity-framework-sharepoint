@@ -18,9 +18,15 @@ internal sealed class QueryStep(EntityModel entity, Uri site, QueryRequests requ
     /// <summary>The most rows it returns, from <c>Take</c>; a run stops paging once it has them. <c>null</c> for every one.</summary>
     public int? RowLimit { get; init; }
 
+    /// <summary>Its order, if SharePoint refuses that once the List has more than 5,000 items; <c>null</c> if it does not, or if the List's columns are not known.</summary>
+    public RefusedOrder? RefusedOrder { get; init; }
+
     internal override KeyedFetch? KeyedFetch => (Requests as QueryRequests.PerWalkedKeys)?.Fetch;
 
     internal override bool MayRepeatItems => Requests.AskedInParts is { HoldsSeveral: true } or { Kind: ValueKind.Text };
+
+    private protected override string? Remark =>
+        RefusedOrder is { } order ? $"Order: SharePoint refuses it once the List has more than 5,000 items, since {order.Why}. {order.Instead}" : null;
 
     private protected override string Description =>
         $"Query List {List} ({Entity.Name}) on Site {Site} ({SiteRole}){WithServerJoins}" + Requests switch

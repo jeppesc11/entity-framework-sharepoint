@@ -31,15 +31,20 @@ public sealed class SiteConnectionTests
     }
 
     [Fact]
-    public async Task Building_or_inspecting_a_query_on_one_List_does_not_connect()
+    public async Task Building_a_query_does_not_connect_nor_does_inspecting_one_on_one_List_unless_its_order_takes_the_columns_of_the_List()
     {
         var gateway = Portal.Fake(1);
         await using var context = Portal.Context(gateway);
 
-        await context.ProjectRequests.OrderBy(r => r.Title).ToQueryPlanAsync();
-        context.Customers.AsAsyncEnumerable();
+        await context.ProjectRequests.Where(r => r.Title == "A").OrderBy(r => r.Id).ToQueryPlanAsync();
+        context.Customers.OrderBy(c => c.Title).AsAsyncEnumerable();
 
         Assert.Empty(gateway.Connections);
+
+        await context.ProjectRequests.OrderBy(r => r.Title).ToQueryPlanAsync(); // Whether SharePoint refuses it on a large List goes by the index of the column.
+
+        Assert.Single(gateway.Connections);
+        Assert.Empty(gateway.CamlRequests);
     }
 
     [Fact]

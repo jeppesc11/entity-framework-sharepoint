@@ -175,7 +175,7 @@ internal sealed class FakeSharePointGateway : ISharePointGateway
                     return Task.FromResult<ListSchema?>(null);
                 }
 
-                schema = new ListSchema([.. found.Columns]) { ContentTypes = [.. found.ContentTypes] };
+                schema = new ListSchema([.. found.Columns]) { ItemCount = found.ItemCount, ContentTypes = [.. found.ContentTypes] };
                 _keptSchemas.TryAdd(list.Id, schema);
             }
 
@@ -430,6 +430,9 @@ internal sealed class FakeSharePointGateway : ISharePointGateway
         public Guid Id { get; } = id;
         public List<ColumnSchema> Columns { get; } = [];
         public List<SharePointRow> Rows { get; } = [];
+
+        /// <summary>How many items SharePoint says it has, whatever <see cref="Rows"/> it serves.</summary>
+        public int ItemCount { get; set; }
 
         /// <summary>The List's content types, the default one first.</summary>
         public List<ContentTypeSchema> ContentTypes { get; } = [];
@@ -850,6 +853,8 @@ internal sealed class FakeSharePointGateway : ISharePointGateway
         /// <param name="defaultValue">The value SharePoint gives the column when an Add does not send it; <c>null</c> for none.</param>
         /// <param name="dateOnly">Whether a DateTime column holds days.</param>
         /// <param name="dependentLookup">Whether a lookup only shows more of the item that another one leads to.</param>
+        /// <param name="resultType">What a Calculated column gives.</param>
+        /// <param name="indexed">Whether SharePoint has an index of it.</param>
         public FakeList Column(
             string internalName,
             FieldType type,
@@ -863,7 +868,8 @@ internal sealed class FakeSharePointGateway : ISharePointGateway
             string? defaultValue = null,
             bool dateOnly = false,
             bool dependentLookup = false,
-            FieldType? resultType = null)
+            FieldType? resultType = null,
+            bool indexed = false)
         {
             Columns.Add(new ColumnSchema(internalName, type, allowsMultipleValues, typeAsString)
             {
@@ -876,6 +882,7 @@ internal sealed class FakeSharePointGateway : ISharePointGateway
                 IsDateOnly = dateOnly,
                 IsDependentLookup = dependentLookup,
                 ResultType = resultType,
+                Indexed = indexed,
             });
             return this;
         }

@@ -8,7 +8,7 @@ namespace SharePoint.Lists.Execution;
 /// <summary>
 /// What a query writes to the log once it has run, however its run ended. At Information level that is a line with the requests it took, what
 /// SharePoint joined in them, and what the library fetched or filtered separately, with why (ADR 0008). At Debug level it is the Query Plan, which
-/// alone has the values that the query filters on.
+/// alone has the values that the query filters on. A query whose order SharePoint will refuse once its List has grown is warned of once (<see cref="OrderWarnings"/>).
 /// </summary>
 /// <param name="context">The List Context that the query runs in.</param>
 /// <param name="root">The Entity that it starts from, whose List and Site the line names.</param>
@@ -16,6 +16,12 @@ internal sealed class QueryLog(ListContext context, EntityModel root)
 {
     /// <summary>The part of the guide to querying that says what helps a query on a large List.</summary>
     internal const string LargeLists = "https://github.com/jeppesc11/entity-framework-sharepoint/blob/main/docs/querying.md#large-lists";
+
+    /// <summary>
+    /// How many items a List may have before the log warns of an order that SharePoint refuses past 5,000: half of those. Most Lists never have so many, and a warning
+    /// that nobody needs is soon read by nobody.
+    /// </summary>
+    private const int ManyItems = 2_500;
 
     private static readonly Action<ILogger, string, string, Exception?> RanQuery = LoggerMessage.Define<string, string>(
         LogLevel.Debug,
@@ -47,6 +53,12 @@ internal sealed class QueryLog(ListContext context, EntityModel root)
         new EventId(13, "LeftQuery"),
         "A query on List {List} on Site {Site} was left half-way after {ElapsedMilliseconds} ms. Requests sent: {Requests}. Items until then: {Items}.");
 
+    private static readonly Action<ILogger, string, Uri, string, string, int, string, Exception?> OrderNotForLong = LoggerMessage.Define<string, Uri, string, string, int, string>(
+        LogLevel.Warning,
+        new EventId(21, "OrderNotForLong"),
+        "A query on List {List} on Site {Site} is ordered by {Properties}. SharePoint refuses that once the List has more than 5,000 items, since {Why}. The List has {Items}. {Instead} See " +
+        LargeLists);
+
     private readonly ILogger _logger = context.QueryLogger;
 
     /// <summary>Writes what a query came to. The text of a message is only built when it is written.</summary>
@@ -65,6 +77,11 @@ internal sealed class QueryLog(ListContext context, EntityModel root)
         if (plan is not { Query: null })
         {
             Tell(end, waited, requests, plan);
+        }
+
+        if (plan?.Query?.RefusedOrder is { ItemCount: > ManyItems } order)
+        {
+            WarnOf(order);
         }
 
         if (plan is not null && _logger.IsEnabled(LogLevel.Debug))
@@ -98,6 +115,16 @@ internal sealed class QueryLog(ListContext context, EntityModel root)
                 var ran = requests > context.MostRequests ? SentManyRequests : SentRequests;
                 ran(_logger, list, site, milliseconds, requests, items, How(plan!), null);
                 break;
+        }
+    }
+
+    /// <summary>Warns of an order once. One that no log takes is not counted: another List Context may have a log that does.</summary>
+    private void WarnOf(RefusedOrder order)
+    {
+        var site = context.SiteFor(root.SiteRole);
+        if (_logger.IsEnabled(LogLevel.Warning) && OrderWarnings.For(context.Metadata.Scope).IsFirst(site, root.List, order.By))
+        {
+            OrderNotForLong(_logger, root.List.ToString(), site, order.By, order.Why, order.ItemCount, order.Instead, null);
         }
     }
 
