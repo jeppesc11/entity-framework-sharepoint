@@ -89,7 +89,8 @@ run an application with the result. Everything NuGet and the .NET CLI write goes
 nothing is installed for the user, and the user's package cache is not used. They need nuget.org, for the packages' dependencies.
 
 `GuideTests` make the Lists of the Playground's templates on the three Sites, scaffold them with the command of the guides, and run every sample of the guides
-on them, in the order they come in. Each that finds or saves something has to give what the test says.
+on them, in the order they come in. Each that finds or saves something has to give what the test says. The sample for JSON takes columns that those Lists do not have, so
+it has a List of its own.
 
 `TimeZoneTests` hold the rules that the library has for SharePoint's time zones against what SharePoint answers, and only read. When they fail,
 SharePoint has changed a time zone or got another, and `TimeZones.txt` has to follow ([ADR 0012](../../docs/adr/0012-the-library-has-sharepoints-time-zones.md)).

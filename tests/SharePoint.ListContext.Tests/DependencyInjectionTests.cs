@@ -78,17 +78,34 @@ public sealed class DependencyInjectionTests
         Assert.Contains("'Intranet'", error.Message);
     }
 
-    [Fact]
-    public async Task A_Site_URL_in_configuration_that_is_not_an_absolute_URL_fails_naming_the_Site_Role()
+    [Theory]
+    [InlineData("http://contoso.sharepoint.com/sites/hub")]
+    [InlineData("sites/hub")]
+    [InlineData("/sites/hub")] // On Linux and macOS that is a file, and absolute.
+    public async Task A_Site_URL_in_configuration_that_is_not_an_absolute_https_URL_fails_naming_the_Site_Role_and_the_setting(string url)
     {
-        await using var services = Services(Portal.Fake(), ("SharePoint:Portal:SiteRoles:Hub", "sites/hub"));
+        await using var services = Services(Portal.Fake(), ("SharePoint:Portal:SiteRoles:Hub", url));
 
-        var error = Assert.ThrowsAny<Exception>(
+        var error = Assert.Throws<InvalidOperationException>(
             () => services.GetRequiredService<IListContextFactory<PortalContext>>()
                 .Create(sites => sites.BindSiteRole("CustomerSite", new Uri(Portal.CustomerSiteUrl(1)))));
 
         Assert.Contains("'Hub'", error.Message);
-        Assert.Contains("sites/hub", error.Message);
+        Assert.Contains("'SharePoint:Portal:SiteRoles:Hub'", error.Message);
+        Assert.Contains("an absolute https URL", error.Message);
+        Assert.Contains($"'{url}'", error.Message);
+    }
+
+    [Fact]
+    public async Task A_Site_URL_may_begin_with_HTTPS_in_capitals_in_configuration_and_in_code()
+    {
+        await using var services = Services(Portal.Fake(1), ("SharePoint:Portal:SiteRoles:Hub", "HTTPS://contoso.sharepoint.com/sites/hub"));
+
+        await using var context = services.GetRequiredService<IListContextFactory<PortalContext>>()
+            .Create(sites => sites.BindSiteRole("CustomerSite", new Uri("HTTPS://contoso.sharepoint.com/sites/customer-1")));
+
+        Assert.Equal("Contoso", Assert.Single(await context.Customers.ToListAsync()).Title);
+        Assert.Equal(1, Assert.Single(await context.ProjectRequests.ToListAsync()).Id);
     }
 
     [Fact]

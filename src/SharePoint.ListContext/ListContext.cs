@@ -181,7 +181,8 @@ public abstract class ListContext : IDisposable, IAsyncDisposable
     /// is read again from the change's own Site, so a choice just added, or a column just made optional, is never refused;
     /// a choice just removed, or a column just made required, is enforced once the kept schema is read again. SharePoint does
     /// not check lookup or person ids either, and the library does not look them up: an unknown lookup or user id is
-    /// stored as it is, and a multi-value lookup silently drops an unknown id. Passing valid ids is the developer's
+    /// stored as it is, and a multi-value lookup silently drops an unknown id. Only a lookup column set to enforce its
+    /// relationship has SharePoint refuse an unknown id, by Microsoft's documentation. Passing valid ids is the developer's
     /// responsibility (a user id is the user's on the item's Site, e.g. from <see cref="EnsureUsersAsync"/>).
     /// </para>
     /// </summary>
@@ -189,13 +190,15 @@ public abstract class ListContext : IDisposable, IAsyncDisposable
     /// Cancels the save between batches. If some changes were already sent, a <see cref="SaveChangesException"/> says what
     /// happened to each, the rest being <see cref="ChangeOutcome.NotSent"/>.
     /// </param>
-    /// <returns>The number of changes saved.</returns>
+    /// <returns>
+    /// The number of changes saved. Items that SharePoint removes along with a removed one, since a lookup column has Cascade delete, are not counted.
+    /// </returns>
     /// <exception cref="SaveChangesException">
     /// Not every change succeeded. <see cref="SaveChangesException.Changes"/> gives every change of the save with its outcome.
     /// </exception>
     /// <exception cref="InvalidOperationException">
     /// A save of this List Context is already running; or a change cannot be written, e.g. its Entity maps a column type the
-    /// library does not write, an Update's or permanent delete's Item Version is unknown, or a queued change has an Unknown
+    /// library does not write, an Update's or permanent delete's Item Version is unknown, its Entity's <c>Id</c> was changed after it was read or saved, or a queued change has an Unknown
     /// Outcome not yet resolved; or the model alone tells it is wrong: an Add of an Entity whose <c>Id</c> is set, two
     /// changes for one item (or one instance) in one save, a navigation that points at another item than the id or key
     /// property the change writes (navigations are never saved; one that agrees, or is null, is ignored), an Add whose

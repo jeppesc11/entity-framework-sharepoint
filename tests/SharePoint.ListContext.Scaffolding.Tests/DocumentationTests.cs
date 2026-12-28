@@ -133,6 +133,11 @@ public sealed partial class DocumentationTests : IDisposable
         Assert.False(await (Task<bool>)editor.SaveAsync(form));
         Assert.Equal("Closed", (await editor.LoadAsync(5)).Stage);
 
+        dynamic withoutVersion = Activator.CreateInstance(assembly.Type("Contoso.Sales.OrderForm"), 5, null, "Planned", null)!;
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => (Task<bool>)editor.SaveAsync(withoutVersion));
+        Assert.Contains("'Order.Version' is null", refused.Message);
+        Assert.Equal("Closed", (await editor.LoadAsync(5)).Stage);
+
         form = await editor.LoadAsync(5);
         orders.Rows.Clear();
         await Assert.ThrowsAsync<SaveChangesException>(() => (Task<bool>)editor.SaveAsync(form));

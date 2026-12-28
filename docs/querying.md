@@ -263,12 +263,15 @@ var many = await context.Orders.Where(o => ids.Contains(o.Id)).ToListAsync();
 For many items, use `Contains`, not one `FindAsync` for each, nor a batch of requests by id. It is a filter, but on the id, which is always indexed. On a List of 10,000
 items:
 
-| Items read by id | `Contains` | REST batches of 100, through PnP.Core | CSOM, 100 `GetItemById` per `ExecuteQuery` |
+| Items read by id | One query, with `Contains` | A request for each item, in REST batches of 100 | A `GetItemById` for each item, 100 in a request through CSOM |
 |---|---|---|---|
 | 10 | 0.1 s | 0.2 s | 0.2 s |
 | 100 | 0.1 s | 1 s | 1.4 s |
 | 500 | 0.2 s | 5 s | 7 s |
 | 1,000 | 0.4 s | 11 s | 15 s |
+
+The gain is that of one query, whoever sends it. The library sends `Contains` as an `In` in CAML, through PnP.Core's `LoadItemsByCamlQueryViaCsomAsync`. With PnP.Core alone, you
+can send the same `In`, written by hand with at most 500 ids in each.
 
 With more than 500 ids, the library sends a query per 500, one after another, unless the query is ordered: SharePoint takes no more in one condition, and can order only
 within one query, so an ordered one is slower (1.2 s for 1,000). Up to 6,000 ids were tested. The items do not come in the order of the ids, and an id that no item has is
