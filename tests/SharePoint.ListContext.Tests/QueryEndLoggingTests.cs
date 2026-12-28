@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Time.Testing;
 using PnP.Core;
@@ -303,14 +304,15 @@ public sealed class QueryEndLoggingTests
 
     /// <summary>
     /// The model alone tells that the first cannot be. The second is refused when it is planned, and the third once it runs, by what the columns of the List are. None of them
-    /// has asked SharePoint for an item, and the exception says what to write instead.
+    /// has asked SharePoint for an item, and the exception says what to write instead. A trace has those that had begun, since an activity that began has to end.
     /// </summary>
     [Theory]
-    [InlineData("a method that CAML does not have")]
-    [InlineData("an Or that takes a Reverse Walk")]
-    [InlineData("an order by lines of text")]
-    public async Task A_query_that_cannot_be_translated_logs_nothing_at_any_level_since_it_never_ran(string what)
+    [InlineData("a method that CAML does not have", false)]
+    [InlineData("an Or that takes a Reverse Walk", true)]
+    [InlineData("an order by lines of text", true)]
+    public async Task A_query_that_cannot_be_translated_logs_nothing_at_any_level_since_it_never_ran(string what, bool isTraced)
     {
+        using var trace = new RecordedTrace();
         _list.Columns[0] = new("Title", FieldType.Note);
         await using var notes = Context(least: LogLevel.Debug);
         await using var engagements = Engagements.Context(Engagements.Fake().Gateway, Options(LogLevel.Debug));
@@ -324,6 +326,29 @@ public sealed class QueryEndLoggingTests
         await Assert.ThrowsAsync<NotSupportedException>(run);
 
         Assert.Empty(_log.Entries);
+        Assert.Equal(isTraced ? [ActivityStatusCode.Error] : [], trace.Ended.Select(query => query.Status));
+    }
+
+    /// <summary>It works until the day that it finds more than SharePoint orders in one request. So whoever looks for what went wrong that night finds it.</summary>
+    [Fact]
+    public async Task A_query_that_is_refused_for_what_it_has_found_is_an_error_since_a_request_was_sent()
+    {
+        using var trace = new RecordedTrace();
+        var (gateway, _, clients, _) = Engagements.Fake();
+        for (var id = 1; id <= 1501; id++)
+        {
+            clients.Row(id, ("Title", "Contoso"), ("ClientNumber", $"C-{id}"), ("Revenue", null));
+        }
+
+        await using var context = Engagements.Context(gateway, Options());
+
+        await Assert.ThrowsAsync<NotSupportedException>(() => context.Engagements.Where(e => e.Client!.Title == "Contoso").OrderBy(e => e.Title).ToListAsync());
+
+        var (level, _, line, _) = Assert.Single(_log.Entries);
+        Assert.Equal(LogLevel.Error, level);
+        Assert.Contains(" on List Lists/Engagements ", line, StringComparison.Ordinal);
+        Assert.EndsWith(": NotSupportedException. Requests sent: 1.", line, StringComparison.Ordinal);
+        Assert.Equal(ActivityStatusCode.Error, Assert.Single(trace.Ended).Status);
     }
 
     /// <summary>.NET throws it for a proxy with an address that is neither http nor socks, and what signs in may throw it too.</summary>

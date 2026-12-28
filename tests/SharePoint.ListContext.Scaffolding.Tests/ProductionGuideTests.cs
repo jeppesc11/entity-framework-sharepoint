@@ -1,11 +1,15 @@
 using System.Net;
+using System.Security.Cryptography.X509Certificates;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Identity.Client;
+using PnP.Core.Auth;
 using PnP.Core.Model.SharePoint;
 using PnP.Core.Services.Builder.Configuration;
 using SharePoint.Lists.Gateway;
 using SharePoint.Lists.Tests;
+using LogLevel = Microsoft.Extensions.Logging.LogLevel;
 
 namespace SharePoint.Lists.Scaffolding.Tests;
 
@@ -17,6 +21,16 @@ public sealed partial class ProductionGuideTests
     /// <summary>An error for each of the texts of the table, by the text. A row without one goes by the type of its exception.</summary>
     private static readonly IReadOnlyDictionary<string, Func<Task>> Failures = new Dictionary<string, Func<Task>>
     {
+        ["(Parameter 'certificate')"] = () =>
+        {
+            _ = new X509CertificateAuthenticationProvider("00000000-0000-0000-0000-000000000000", "contoso.onmicrosoft.com", StoreName.My, StoreLocation.CurrentUser, new string('0', 40));
+            return Task.CompletedTask;
+        },
+
+        // Microsoft's documentation has this code for a certificate that has expired. What the library does is hand on what the sign-in throws.
+        ["AADSTS"] = () => QueryAsync(sharePoint => sharePoint.User = () => throw new MsalServiceException("invalid_client", "AADSTS700027: The certificate has expired.")),
+        ["HttpRequestException"] = () => QueryAsync(
+            sharePoint => sharePoint.AnswersAfter = _ => throw new HttpRequestException(HttpRequestError.NameResolutionError, "No such host is known. (contoso.sharepoint.com:443)")),
         ["SharePoint Rest service exception"] = () => QueryAsync(sharePoint => sharePoint.Refuses = _ => (HttpStatusCode.Forbidden, null)),
         ["CsomServiceException"] = () => QueryAsync(sharePoint => sharePoint.RefusesQueriesWith = "Refused."),
         ["SharePoint throttles the application"] = () => QueryAsync(sharePoint => sharePoint.Refuses = _ => (HttpStatusCode.TooManyRequests, TimeSpan.FromMinutes(5)), seconds: 1),
