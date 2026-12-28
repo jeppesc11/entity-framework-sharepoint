@@ -4,10 +4,11 @@ namespace SharePoint.Lists.Writing;
 
 /// <summary>What saving one Site's changes came to.</summary>
 /// <param name="Outcomes">The outcome of each change sent.</param>
+/// <param name="Requests">How many batches were sent.</param>
 /// <param name="Cancelled">Whether it stopped early because the save was cancelled.</param>
 /// <param name="Stopped">Why it stopped early, if for another reason: a batch never left, came to an Unknown Outcome, or could not be applied.</param>
 /// <param name="Throttled">Why the last batch that SharePoint refused each time was given up, if there was one. That does not stop a save.</param>
-internal sealed record SiteSave(IReadOnlyDictionary<PlannedChange, ChangeResult> Outcomes, bool Cancelled, Exception? Stopped, Exception? Throttled);
+internal sealed record SiteSave(IReadOnlyDictionary<PlannedChange, ChangeResult> Outcomes, int Requests, bool Cancelled, Exception? Stopped, Exception? Throttled);
 
 /// <summary>
 /// Saves one Site's changes, a batch at a time, and maps each response back to its change: one that succeeded updates its Entity
@@ -23,6 +24,7 @@ internal sealed class SiteSaver(ListContext context, Uri site, IReadOnlyList<IRe
     private readonly SaveLog _log = new(context.SaveLogger, site, batches);
     private readonly Dictionary<PlannedChange, ChangeResult> _outcomes = [];
     private Exception? _throttled;
+    private int _sent;
 
     /// <summary>
     /// Sends the batches until they are all sent, the save is cancelled, or a batch never left, came to an Unknown Outcome, or its
@@ -52,17 +54,17 @@ internal sealed class SiteSaver(ListContext context, Uri site, IReadOnlyList<IRe
             if (stopped is not null)
             {
                 _log.StoppedAt(index, stopped);
-                return new SiteSave(_outcomes, Cancelled: false, stopped, _throttled);
+                return new SiteSave(_outcomes, _sent, Cancelled: false, stopped, _throttled);
             }
         }
 
-        return new SiteSave(_outcomes, Cancelled: false, Stopped: null, _throttled);
+        return new SiteSave(_outcomes, _sent, Cancelled: false, Stopped: null, _throttled);
     }
 
     private SiteSave CancelledBefore(int index)
     {
         _log.CancelledBefore(index);
-        return new SiteSave(_outcomes, Cancelled: true, Stopped: null, _throttled);
+        return new SiteSave(_outcomes, _sent, Cancelled: true, Stopped: null, _throttled);
     }
 
     /// <summary>
@@ -88,11 +90,13 @@ internal sealed class SiteSaver(ListContext context, Uri site, IReadOnlyList<IRe
         catch (Exception lost) when (!cancellationToken.Caused(lost))
         {
             // Any other error means the batch may have been carried out (ISharePointGateway.SendWriteBatchAsync).
+            _sent++;
             InDoubt(batch);
             _log.Lost(index, lost);
             return lost;
         }
 
+        _sent++;
         var stopped = Answered(batch, responses);
         _log.Sent(index, responses);
         return stopped;

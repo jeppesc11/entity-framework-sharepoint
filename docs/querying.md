@@ -579,10 +579,53 @@ then have the values that a query filters on, but never those that you save. Tur
 Queries go to SharePoint through CSOM, and saves through its REST API. The first query on a Site also opens it, and reads which columns its Lists have. A context that is disposed
 hands that on to the next one on the Site, for up to two minutes. Neither the plan nor the log counts those requests, but the time has them.
 
+### In a trace
+
+.NET traces each HTTP request, but all queries on a Site go to one address, so a trace does not say which List was slow. The library has an activity around the requests of each query and of each
+save, which does. OpenTelemetry collects them once you name their source:
+
+```sh
+dotnet add package OpenTelemetry.Extensions.Hosting
+dotnet add package OpenTelemetry.Instrumentation.Http
+```
+
+```csharp
+using OpenTelemetry.Trace;
+
+builder.Services.AddOpenTelemetry().WithTracing(tracing => tracing
+    .AddSource("SharePoint.ListContext")
+    .AddHttpClientInstrumentation());
+```
+
+Add the exporter of what you read your traces in. If your application has OpenTelemetry already, it only lacks the `AddSource`.
+
+An activity is called `query` and the List, or `save` and your context, and has these tags:
+
+| Tag | What it has |
+|---|---|
+| `db.collection.name` and `db.namespace` | The List that a query starts from, and its Site |
+| `db.response.returned_rows` | How many items the query gave you |
+| `sharepoint.sites` | The Sites of a save |
+| `sharepoint.changes.add`, `sharepoint.changes.update`, `sharepoint.changes.recycle` and `sharepoint.changes.delete` | How many changes of each kind a save has |
+| `sharepoint.changes.succeeded`, `sharepoint.changes.failed`, `sharepoint.changes.not_sent` and `sharepoint.changes.unknown` | How many of them had [which outcome](saving.md#what-is-refused) |
+| `sharepoint.changes.version_conflicts` | How many of those that failed did so because [somebody else was faster](saving.md#when-somebody-else-was-faster) |
+| `sharepoint.requests` | How many requests the query took, as the log counts them, or in how many batches the changes were sent |
+| `sharepoint.throttled_ms` | For how many milliseconds requests waited, because [SharePoint throttles your application](#when-sharepoint-is-busy) |
+| `sharepoint.outcome` | `Ran` for a query, `Ended` for a save, and otherwise `Failed`, `Cancelled`, or `Left` for a query that was left half-way |
+| `error.type`, `db.response.status_code` and `sharepoint.request_id` | The type of the exception, and SharePoint's status and the id of the request, if it gave any |
+| `db.system.name` and `db.operation.name` | `sharepoint`, and `query` or `save` |
+
+- **All HTTP requests of a query belong to it**, also those that open the Site. If several queries need the Site at the same time, it is opened once, and those requests belong to the first.
+- One that failed has the status `Error`. One that you cancelled or left has not, unless a change that a save sent before that failed.
+- With `AsAsyncEnumerable`, the activity lasts until your code has had the last item, with what your code does in between. The time in the log leaves that out. What your code sends in
+  between does not belong to the query.
+- No tag has a value that you filter on or save, and none has the message of an exception.
+- A query with an operator or a filter that [SharePoint cannot run](#what-a-query-can-do) has no activity, since it never ran.
+
 ## When SharePoint is busy
 
 If SharePoint throttles your application, it answers 429 or 503, and says how long to wait. All requests of the application then wait that long, not only the one that got the
-answer, and are sent again. So a query that takes long need not hang: each wait is logged as a warning in the category `SharePoint.Lists.Throttling`.
+answer, and are sent again. So a query that takes long need not hang: each wait is logged as a warning in the category `SharePoint.Lists.Throttling`, and [a trace](#in-a-trace) says how long each query waited.
 
 **A request gets 100 seconds, for all its tries and the waits between them**, and is tried at most 10 times more. A query can take several requests. When one is given up, the error
 says why:
