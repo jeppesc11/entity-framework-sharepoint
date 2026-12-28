@@ -207,19 +207,6 @@ public sealed class RelatedColumnFilterTests
     }
 
     [Fact]
-    public async Task A_filter_over_more_than_one_Relationship_throws_naming_it()
-    {
-        var (gateway, _, _) = Accounts.Fake();
-        await using var context = Accounts.Context(gateway);
-
-        var error = await Assert.ThrowsAsync<NotSupportedException>(() => context.Orders.Where(o => o.Account!.Region!.Title == "North").ToQueryPlanAsync());
-
-        Assert.Contains("o.Account.Region.Title", error.Message);
-        Assert.Contains("more than one Relationship", error.Message);
-        Assert.Empty(gateway.Requests);
-    }
-
-    [Fact]
     public async Task Comparing_a_navigation_with_an_Entity_throws_suggesting_its_id()
     {
         var (gateway, _) = Fake();

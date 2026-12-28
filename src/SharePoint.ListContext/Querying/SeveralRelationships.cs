@@ -1,0 +1,31 @@
+using SharePoint.Lists.Modeling;
+
+namespace SharePoint.Lists.Querying;
+
+/// <summary>
+/// What to say of a filter that follows more than one Relationship where no Server Join can. Which that is, the types of the properties tell
+/// <see cref="PredicateTranslator"/> of some, and only the schema of the last List tells the planner of the others.
+/// </summary>
+internal static class SeveralRelationships
+{
+    /// <summary>How far the library goes. Of other columns SharePoint gives wrong answers through a join, and it joins across nothing but lookups of one item.</summary>
+    public const string Limit = "the library filters across more than one Relationship only by lookups of one item, and only on a line of text, or the whole of a calculated one";
+
+    /// <summary>What to do instead: filter the List that the first of the Relationships leads to in a query of its own.</summary>
+    public static string Instead(Relationship first)
+    {
+        var (navigation, id) = (first.Navigation.Name, first.Referenced.IdProperty.Name);
+        return first switch
+        {
+            SingleLookupRelationship =>
+                $"query {first.Referenced.Name} with that condition first, select the {id} of what it finds, and use ids.Contains(i.{navigation}!.{id}), " +
+                $"with || i.{navigation} == null where the condition is also met without one",
+            MultiLookupRelationship =>
+                $"query {first.Referenced.Name} with that condition first, select the {id} of what it finds, and use i.{navigation}!.Any(one => ids.Contains(one.{id}))",
+            LogicalRelationship logical =>
+                $"query {first.Referenced.Name} with that condition first, select the {logical.ReferencedKey.Property.Name} of what it finds, and use " +
+                $"keys.Contains(i.{logical.ReferencingKey.Property.Name})",
+            _ => throw new InvalidOperationException($"Unknown Relationship {first}."),
+        };
+    }
+}
