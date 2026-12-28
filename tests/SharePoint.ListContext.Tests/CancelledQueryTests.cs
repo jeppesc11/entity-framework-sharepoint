@@ -25,6 +25,8 @@ public sealed class CancelledQueryTests
     private static readonly IReadOnlyDictionary<string, Func<NotesContext, CancellationToken, Task>> Requests = new Dictionary<string, Func<NotesContext, CancellationToken, Task>>
     {
         ["ToListAsync"] = (context, token) => context.Notes.ToListAsync(token),
+        ["ToArrayAsync"] = (context, token) => context.Notes.ToArrayAsync(token),
+        ["ToDictionaryAsync"] = (context, token) => context.Notes.ToDictionaryAsync(n => n.Id, token),
         ["FirstOrDefaultAsync"] = (context, token) => context.Notes.FirstOrDefaultAsync(token),
         ["AnyAsync"] = (context, token) => context.Notes.AnyAsync(token),
         ["AsAsyncEnumerable"] = async (context, token) =>
