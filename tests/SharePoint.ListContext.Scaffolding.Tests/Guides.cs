@@ -42,6 +42,16 @@ internal static partial class Guides
     /// <summary>A document without its samples.</summary>
     public static string Prose(string document) => Sample().Replace(Text(document), "");
 
+    /// <summary>What a document says right before the one of its samples that has these words in it: after the sample before that, or from the top.</summary>
+    public static string Before(string document, string words)
+    {
+        var text = Text(document);
+        var samples = Sample().Matches(text).ToList();
+        var sample = samples.Single(m => m.Groups[2].Value.Contains(words, StringComparison.Ordinal));
+        var from = samples.TakeWhile(m => m != sample).Select(m => m.Index + m.Length).LastOrDefault();
+        return text[from..sample.Index];
+    }
+
     /// <summary>The C# samples that use the model of a document's command.</summary>
     public static List<string> SamplesUsing(string model) =>
         (model == Readme ? [Readme] : All).SelectMany(document => Samples(document, "csharp")).Where(sample => !TakesFieldValuesApart(sample)).ToList();

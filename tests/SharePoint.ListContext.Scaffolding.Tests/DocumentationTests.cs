@@ -8,6 +8,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using PnP.Core;
 using PnP.Core.Model.SharePoint;
+using PnP.Core.Services;
 using SharePoint.Lists.Gateway;
 using SharePoint.Lists.Tests;
 using SharePoint.Lists.Tool;
@@ -94,6 +95,16 @@ public sealed partial class DocumentationTests : IDisposable
         }
     }
 
+    /// <summary>It is for choosing the library, and for getting started with it. The guides have the rest.</summary>
+    [Fact]
+    public void The_README_has_at_most_90_lines_and_none_longer_than_180_characters()
+    {
+        var lines = Guides.Text(Guides.Readme).TrimEnd('\n').Split('\n');
+
+        Assert.True(lines.Length <= 90, $"{Guides.Readme} has {lines.Length} lines. What you add takes the place of something else, or goes in a guide.");
+        Assert.All(lines, line => Assert.InRange(line.Length, 0, 180));
+    }
+
     /// <summary>
     /// Whoever knows Entity Framework leaves the <c>Update</c> out, and no error follows. So it is said before anybody has read, or copied, more than the first sample.
     /// </summary>
@@ -106,6 +117,39 @@ public sealed partial class DocumentationTests : IDisposable
 
         Assert.Contains("an item that you changed is saved only if you call `Update` for it", read);
         Assert.Contains("No error tells you if you forget", read);
+    }
+
+    /// <summary>
+    /// What somebody has to know before they use a sample of the README: whether the library is for them at all, what its command does not run without, and where its
+    /// sign-in works. It stands right before that sample, and stays there when the README has to be made shorter.
+    /// </summary>
+    [Theory]
+    [InlineData("var orders =", "people work with it there", "A database is better if")]
+    [InlineData("dotnet listcontext scaffold", $"`{Guides.ClientIdVariable}`", "an administrator may have to consent", "`Sales` is what the model calls the Site")]
+    [InlineData("AddPnPCore", "is for your own machine", "On a server", "(docs/sign-in.md#with-a-certificate)")]
+    public void The_README_says_right_before_a_sample_what_to_know_first(string sample, params string[] said)
+    {
+        var before = Guides.Before(Guides.Readme, sample);
+
+        Assert.All(said, words => Assert.Contains(words, before));
+    }
+
+    /// <summary>
+    /// Unless it is told otherwise, PnP.Core gives every application the same name towards SharePoint, and up to 1.19 it sends usage data with the tenant's id to its
+    /// makers.
+    /// </summary>
+    [Fact]
+    public async Task An_application_registered_as_the_README_says_sends_no_usage_data_and_has_a_name_of_its_own()
+    {
+        var samples = await CompiledAsync(Guides.Readme);
+        await using var sales = Services(samples.Assembly, out var factory, out _);
+        var application = Host.CreateApplicationBuilder();
+
+        await samples.RunAsync(samples.StatementsWith("AddPnPCore"), factory, application);
+
+        using var host = application.Build();
+        Assert.True(host.Services.GetRequiredService<IOptions<PnPGlobalSettingsOptions>>().Value.DisableTelemetry);
+        Assert.Equal("NONISV|Contoso|Sales/1.0", host.Services.GetRequiredService<SharePointRestClient>().Client.DefaultRequestHeaders.UserAgent.ToString());
     }
 
     [Fact]

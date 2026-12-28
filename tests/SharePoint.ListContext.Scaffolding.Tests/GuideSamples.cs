@@ -62,8 +62,11 @@ internal sealed class GuideSamples
         return new GuideSamples(assembly, statements);
     }
 
-    /// <summary>Runs one of the statements, with a List Context and an application of its own unless it is given one, and gives what it prints.</summary>
+    /// <summary>Runs one of the statements, with a List Context of its own, and gives what it prints.</summary>
     /// <remarks>The console is the process's: no two may run at the same time, and what other tests print meanwhile is among it.</remarks>
+    /// <param name="statements">The statements.</param>
+    /// <param name="factory">What creates the List Context.</param>
+    /// <param name="application">The application that they register services in; <c>null</c> for one of their own.</param>
     public async Task<string> RunAsync(string statements, IListContextFactory<ListContext> factory, HostApplicationBuilder? application = null)
     {
         var console = Console.Out;

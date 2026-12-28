@@ -110,6 +110,29 @@ public sealed class UnknownOutcomeTests
     }
 
     [Fact]
+    public async Task Changes_that_took_SharePoint_too_long_are_the_only_ones_with_an_Unknown_Outcome_and_the_error_says_with_which_statuses_it_answered_how_many()
+    {
+        var (gateway, _) = Notes.Fake();
+        gateway.AnswerWith = responses => [responses[0], TookTooLong(504), TookTooLong(408), TookTooLong(504), .. responses.Skip(4)];
+        await using var context = Notes.Context(gateway);
+        context.Notes.AddRange(Enumerable.Range(1, 101).Select(i => new Note { Title = $"Note {i}" }));
+
+        var error = await Assert.ThrowsAsync<SaveChangesException>(() => context.SaveChangesAsync());
+
+        Assert.Equal(
+            [ChangeOutcome.Succeeded, .. Enumerable.Repeat(ChangeOutcome.Unknown, 3), .. Enumerable.Repeat(ChangeOutcome.Succeeded, 96), ChangeOutcome.NotSent],
+            error.Changes.Select(c => c.Outcome));
+        Assert.Contains("3 have an Unknown Outcome: SharePoint's answer never arrived, or does not tell whether it carried them out", error.Message);
+        Assert.Contains($"SharePoint answered 3 of 100 changes to Site {Notes.CustomerSiteUrl} with 504 and 408", error.InnerException!.Message);
+
+        // It is no refusal, and SharePoint's message may quote what was sent.
+        Assert.All(error.Changes, c => Assert.Null(c.Error));
+        Assert.DoesNotContain("Secret", error.ToString());
+
+        static WriteResponse.TimedOut TookTooLong(int status) => new(new SharePointError(status, null, "Secret"));
+    }
+
+    [Fact]
     public async Task When_a_successful_response_cannot_be_applied_the_change_is_still_Succeeded_never_resent_and_the_rest_are_applied()
     {
         var (gateway, list) = Notes.Fake();
@@ -206,7 +229,7 @@ public sealed class UnknownOutcomeTests
         var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
 
         Assert.Single(gateway.WriteBatches);
-        Assert.Contains("Unknown Outcome", error.Message);
+        Assert.Contains("1 Pending Changes have an Unknown Outcome: they were sent, but SharePoint's answer never arrived, or does not tell whether it carried them out", error.Message);
         Assert.Contains("Add of Note to List Lists/Notes", error.Message);
         Assert.Contains(Notes.CustomerSiteUrl, error.Message);
         Assert.Contains("DiscardPendingChange", error.Message);

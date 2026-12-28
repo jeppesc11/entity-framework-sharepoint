@@ -76,6 +76,9 @@ internal sealed class FakeSharePointGateway : ISharePointGateway
     /// <summary>The List with this id.</summary>
     public FakeList ListWith(Guid id) => _lists.Single(l => l.Id == id);
 
+    /// <summary>The List with this URL, which only one Site has.</summary>
+    public FakeList ListAt(string webRelativeUrl) => _lists.Single(l => l.WebRelativeUrl == webRelativeUrl);
+
     public FakeList AddList(string siteUrl, string webRelativeUrl, string? title = null)
     {
         var list = new FakeList(new Uri(siteUrl), webRelativeUrl, title ?? webRelativeUrl.Split('/')[^1], Guid.NewGuid());

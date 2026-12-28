@@ -134,8 +134,8 @@ internal sealed class RandomTrial : IAsyncDisposable
     private async Task SelectAsync<T>() where T : class
     {
         var (asked, meant) = Filtered<T>();
-        var selector = _query.Selector<T>();
-        var query = Paths().Aggregate(asked, (query, path) => query.Include(path)).Select(selector);
+        var (selector, included) = (_query.Selector<T>(), Paths());
+        var query = included.Aggregate(asked, (query, path) => query.Include(path)).Select(selector);
         if (await RefusesAsync(query))
         {
             return;
@@ -148,6 +148,8 @@ internal sealed class RandomTrial : IAsyncDisposable
         }
 
         Assert.Equal(meant.Select(_inMemory.Run(selector)).Select(_returned.Describe), found.Select(_returned.Describe));
+        _returned.TakeSelected(found, meant.ToList(), NamedReads.Filled(_root, selector, included));
+        _returned.Check();
         CheckLog?.Invoke(_root, found.Count, [], []);
     }
 

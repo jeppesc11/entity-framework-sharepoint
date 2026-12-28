@@ -35,7 +35,7 @@ internal static class QueryExecutor
                 foreach (var item in page)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    yield return (TEntity)(plan.Projection is { } projection ? projection(item.Instance, item.LookupIds) : item.Instance)!;
+                    yield return (TEntity)(plan.Projection is { } projection ? projection(item.Instance, item.LookupIds, run.Unfilled) : item.Instance)!;
                 }
             }
         }
