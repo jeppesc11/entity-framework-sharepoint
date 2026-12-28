@@ -1072,7 +1072,8 @@ internal sealed partial class PredicateTranslator
     /// <summary>Evaluates a part of the predicate that does not depend on the Entity, or on an item it leads to, such as a captured variable.</summary>
     private bool TryEvaluate(Expression expression, out object? value)
     {
-        if (ReadsItem(expression))
+        // Nor has a span on its own a value, such as that of a text: it cannot be an object.
+        if (ReadsItem(expression) || expression.Type.IsByRefLike)
         {
             value = null;
             return false;

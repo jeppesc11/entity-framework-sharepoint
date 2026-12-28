@@ -66,6 +66,18 @@ public sealed class ValuesInFilterTests
             await WhereOfAsync(c => c.Products.Where(p => titles.Any(title => title == p.Title))));
     }
 
+    /// <summary>The ids may stand in the items that a query before this one has read, and be compared with a lookup that can be empty.</summary>
+    [Fact]
+    public async Task Any_of_items_in_memory_whose_id_a_lookup_holds_is_sent_as_Contains()
+    {
+        List<Supplier> suppliers = [new() { Id = 6 }, new() { Id = 7 }];
+        int[] ids = [6, 7];
+
+        var expected = await WhereOfAsync(c => c.Products.Where(p => ids.Contains(p.SupplierId!.Value)));
+        Assert.Equal(expected, await WhereOfAsync(c => c.Products.Where(p => suppliers.Any(s => s.Id == p.SupplierId))));
+        Assert.Equal(expected, await WhereOfAsync(c => c.Products.Where(p => suppliers.Any(s => p.Supplier!.Id == s.Id))));
+    }
+
     [Fact]
     public async Task All_ids_that_a_lookup_is_to_hold_are_asked_for_as_by_a_Where_for_each()
     {
@@ -143,6 +155,16 @@ public sealed class ValuesInFilterTests
             await RefusalOfAsync(c => c.Products.Where(p => words!.All(w => p.Title!.Contains(w)))));
         Assert.Contains("one of the texts to look for is null; leave it out of the list",
             await RefusalOfAsync(c => c.Products.Where(p => some.Any(w => p.Title!.Contains(w!)))));
+    }
+
+    /// <summary>C# makes a span of an array by itself. Of a text it does only if it is told to, and .NET cannot evaluate a span on its own.</summary>
+    [Fact]
+    public async Task A_text_that_is_cast_to_a_span_is_refused_as_any_other_that_is_asked_for_a_part_of_a_column()
+    {
+        var ids = new[] { 6, 7 };
+
+        Assert.Contains("cannot be translated", await RefusalOfAsync(c => c.Products.Where(p => ((ReadOnlySpan<char>)"abc").Contains(p.Title![0]))));
+        Assert.Equal(await WhereOfAsync(c => c.Products.Where(p => ids.Contains(p.Id))), await WhereOfAsync(c => c.Products.Where(p => ((ReadOnlySpan<int>)ids).Contains(p.Id))));
     }
 
     [Fact]
