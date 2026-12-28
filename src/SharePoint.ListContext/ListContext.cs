@@ -182,7 +182,9 @@ public abstract class ListContext : IDisposable, IAsyncDisposable
     /// <c>Title</c> optional. SharePoint does not check lookup or person ids either, and the library does not look them up: an
     /// unknown lookup or user id is stored as it is, and a multi-value lookup silently drops an unknown id. Only a lookup column set to
     /// enforce its relationship has SharePoint refuse an unknown id, by Microsoft's documentation. Passing valid ids is the
-    /// developer's responsibility (a user id is the user's on the item's Site, e.g. from <see cref="EnsureUsersAsync"/>).
+    /// developer's responsibility (a user id is the user's on the item's Site, e.g. from <see cref="EnsureUsersAsync"/>). The library
+    /// itself refuses an id of 0 or less, which no item and no person has: that of an Entity not saved yet, or of an <c>int</c> that
+    /// was never set.
     /// </para>
     /// <para>
     /// What is left out and what is refused goes by the List on the Site the change is saved to, whatever the same List is like on
@@ -210,9 +212,9 @@ public abstract class ListContext : IDisposable, IAsyncDisposable
     /// property the change writes (navigations are never saved; one that agrees, or is null, is ignored), an Add whose
     /// lookup navigation has no id property to be written from, or an Update naming a system column; or, once the List's
     /// schema is read, a column that the List lacks, an Update naming a read-only column, a value not among a Choice column's
-    /// choices, or a required column left empty. The message names the Entity, the item and the property, and the column where there is one;
-    /// nothing was sent. Rules SharePoint owns, such as unique columns, lengths and column validation, are left to it: a
-    /// change it refuses is reported on its own in a <see cref="SaveChangesException"/>.
+    /// choices, an id of 0 or less for a lookup or a person, or a required column left empty. The message names the Entity, the item
+    /// and the property, and the column where there is one; nothing was sent. Rules SharePoint owns, such as unique columns, lengths and
+    /// column validation, are left to it: a change it refuses is reported on its own in a <see cref="SaveChangesException"/>.
     /// </exception>
     public async Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
     {
