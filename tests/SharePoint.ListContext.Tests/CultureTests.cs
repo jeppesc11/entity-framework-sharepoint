@@ -45,7 +45,7 @@ public sealed class CultureTests
 
         Assert.Equal(1, await context.SaveChangesAsync());
 
-        Assert.Equal([Batch, Batch], sharePoint.Sent);
+        AssertSent(sharePoint, Batch, Batch);
     }
 
     [Theory]
@@ -76,7 +76,7 @@ public sealed class CultureTests
         context.Notes.Add(new Note { Title = "B" });
         await context.SaveChangesAsync();
 
-        Assert.Equal(["_api/Web", "_api/Site", Batch, Query, Batch], sharePoint.Sent);
+        AssertSent(sharePoint, "_api/Web", "_api/Site", Batch, Query, Batch);
     }
 
     /// <summary>The culture of numbers and dates is another there, since nothing else has PnP.Core write to the right address. The language of texts is not.</summary>
@@ -134,6 +134,9 @@ public sealed class CultureTests
         await Assert.ThrowsAsync<InvalidOperationException>(() => context.Notes.ToListAsync());
         Assert.Same(culture, CultureInfo.CurrentCulture);
     }
+
+    /// <summary>By the characters: xUnit compares the texts of a collection by the culture, and in Thai <c>_/_api</c> is the same as <c>_api</c>.</summary>
+    private static void AssertSent(HttpSharePoint sharePoint, params string[] urls) => Assert.Equal(urls, sharePoint.Sent, StringComparer.Ordinal);
 
     private static HttpSharePoint Serving(Action<IServiceCollection>? register = null)
     {
