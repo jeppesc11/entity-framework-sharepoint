@@ -4,7 +4,7 @@ An application that uses this library goes through it for all that it reads and 
 
 ## Who maintains it
 
-- **There is one maintainer**, who is also the only one who can release a new version. Later, that can be somebody else too, who has had a real change merged.
+- **There is one maintainer**, who is also the only one who can release a new version. Later, others may release too, once they have had a real change merged.
 - **The code was written by the maintainer together with Claude Code**, an AI tool, as the commits say.
 - **Nobody else has reviewed it.** If you know PnP.Core, please review how it saves, and how it translates LINQ to CAML, and say in public what you find:
   [open an issue](https://github.com/jeppesc11/entity-framework-sharepoint/issues).
@@ -14,10 +14,10 @@ An application that uses this library goes through it for all that it reads and 
 
 ## Versions of .NET
 
-The library is built for .NET 8 and .NET 10, and tested on both. It keeps a version for as long as Microsoft supports it:
+The library is built for .NET 8 and .NET 10, and tested on both. It keeps a version at least for as long as Microsoft supports it:
 
 - .NET 10 until November 2028.
-- .NET 8 until the next minor version, such as 0.2. Microsoft's support for it ended on 10 November 2026.
+- .NET 8 in 0.2 too, though Microsoft's support for it ended on 10 November 2026. A later minor version leaves it out, and its notes will say so.
 
 On a newer .NET, your application gets the build for the newest of these, as with any package. The tests run on a newer one too.
 

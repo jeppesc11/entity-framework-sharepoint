@@ -236,6 +236,16 @@ public sealed partial class DocumentationTests : IDisposable
         Assert.Equal(builtFor.Order(StringComparer.Ordinal), named.Order(StringComparer.Ordinal));
     }
 
+    /// <summary>Whoever takes a release reads there which versions of .NET it has. So the guide names the version that is released next, and the README none, or they are wrong on that day.</summary>
+    [Fact]
+    public void What_you_can_count_on_says_that_dotnet_8_is_in_the_next_release_and_the_README_names_no_version_of_the_library()
+    {
+        var next = Version.Parse(XDocument.Load(Path.Combine(Guides.Repository, "src", "Directory.Build.props")).Descendants("VersionPrefix").Single().Value);
+
+        Assert.Contains($".NET 8 in {next.ToString(2)} too", Guides.Prose(Guides.Maintenance), StringComparison.Ordinal);
+        Assert.DoesNotMatch(@"\b0\.\d", Guides.Prose(Guides.Readme));
+    }
+
     /// <summary>
     /// Whoever knows Entity Framework leaves the <c>Update</c> out, and no error follows. So it is said before anybody has read, or copied, more than the first sample.
     /// </summary>
