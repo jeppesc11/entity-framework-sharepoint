@@ -4,7 +4,7 @@ Work with SharePoint Online lists from C# the way you work with a database in En
 
 This library is for you if your data is in SharePoint Lists because people work with it there, and you know the columns when you write the code. It saves you from writing CAML as
 text and joining Lists by hand. A database is better if only your application uses the data, if changes have to be saved together or not at all, or for reports over many rows.
-[When something else is the better choice](docs/alternatives.md) compares it with PnP.Core alone, Microsoft Graph and others.
+[When something else is the better choice](docs/alternatives.md) compares it with PnP.Core alone, Microsoft Graph and others, and tells how to begin and how to leave.
 
 **Unlike in Entity Framework Core, changes are not tracked: an item that you changed is saved only if you call `Update` for it.**
 No error tells you if you forget, at most [a warning when you build](docs/saving.md#if-you-forget-an-update).
@@ -76,7 +76,7 @@ builder.Services.AddPnPCore(options =>
 builder.Services.AddListContext<SalesContext>();
 ```
 
-With the same `using` lines, inject `SalesContext` and use it as above. [The Playground](samples/SharePoint.ListContext.Playground/README.md) has examples and Lists to try them on.
+With the same `using` lines, inject `SalesContext` or [an interface](docs/testing.md). [The Playground](samples/SharePoint.ListContext.Playground/README.md) has examples to try.
 
 ## Documentation
 
@@ -84,7 +84,7 @@ With the same `using` lines, inject `SalesContext` and use it as above. [The Pla
 - [Scaffolding](docs/scaffolding.md): options, column types, and your own code
 - [Querying](docs/querying.md): filters, joins, large Lists, and seeing what is sent
 - [Saving](docs/saving.md): what is refused, conflicts, edit forms, and people
-- [Several Sites](docs/sites.md) with one model, and [files and everything else](docs/files.md) in SharePoint
+- [Several Sites](docs/sites.md) with one model, [testing](docs/testing.md) your own code, and [files and everything else](docs/files.md) in SharePoint
 - [If you know Entity Framework Core](docs/entity-framework.md): what is different
 
 It has the [MIT license](LICENSE), and is not affiliated with Microsoft. [Contributing](CONTRIBUTING.md) tells how to build and test it, and where to say what is wrong or missing.

@@ -54,6 +54,7 @@ It is no warning, since code that saves at the end of every request often has no
   set.
 - **SharePoint sets `Modified` and `Editor` itself with every change.** If the application signs in as itself, it is the application that changed the item last, whoever asked for it.
   PnP.Core can [leave them alone](files.md#what-the-library-does-not-do).
+- If [two properties are on one column](scaffolding.md#two-properties-on-one-column), `Add` and `Update` without columns are refused. Name the columns, with one of the two.
 - Nor is the status of an item in a [List that requires approval](querying.md#lists-that-require-approval): `Add` and `Update` leave it out, and neither approves anything.
   **What SharePoint makes of the status when you change an approved item has not been tried yet.** The item may have to be approved again, so try it on your List first.
 - A lookup with several values may have [items that SharePoint does not tell of](querying.md#lookups-with-several-values). So `Update(shipment)` leaves such a lookup out if its ids
