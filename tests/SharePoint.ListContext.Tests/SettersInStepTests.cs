@@ -61,6 +61,28 @@ public sealed class SettersInStepTests
         Assert.Contains("\"ItemNumber\":200", Assert.Single(Assert.Single(gateway.WriteBatches).Requests).Body);
     }
 
+    /// <summary>SharePoint takes texts that differ in case, or by a space at the end, for one key, but a save would write the product's into the order.</summary>
+    [Fact]
+    public async Task A_navigation_that_writes_the_key_leaves_it_as_the_order_has_it_where_the_product_spells_it_in_another_way()
+    {
+        var (gateway, _) = Setters.Fake();
+        gateway.AddList(Projects.CustomerSiteUrl, "Lists/Products").Column("Number", FieldType.Text).Row(1, ("Number", "C-100"));
+        gateway.AddList(Projects.CustomerSiteUrl, "Lists/ProductOrders").Column("Title", FieldType.Text).Column("ProductNumber", FieldType.Text)
+            .Row(5, ("Title", "Chairs"), ("ProductNumber", "c-100 "), ("owshiddenversion", 2));
+        await using var context = new ProductOrderContext(Setters.Options(gateway));
+
+        var order = await context.Orders.Include(o => o.Product).FirstAsync();
+        var strict = await context.StrictOrders.Include(o => o.Product).FirstAsync();
+
+        Assert.Equal(("c-100 ", "C-100"), (order.ProductNumber, order.Product?.Number));
+        Assert.Equal("C-100", strict.Product?.Number);
+
+        order.Title = "Two chairs";
+        context.Orders.Update(order);
+        await context.SaveChangesAsync();
+        Assert.Contains("\"ProductNumber\":\"c-100 \"", Assert.Single(Assert.Single(gateway.WriteBatches).Requests).Body);
+    }
+
     [Fact]
     public async Task A_Select_reads_the_id_and_the_key_beside_the_related_items_that_are_not_there()
     {

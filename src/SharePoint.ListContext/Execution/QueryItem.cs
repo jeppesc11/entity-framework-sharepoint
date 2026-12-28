@@ -88,6 +88,25 @@ internal sealed class QueryItem(int id, object instance, bool isReadPartly, Unfi
             return;
         }
 
+        if (relationship is LogicalRelationship logical)
+        {
+            SetWithKey(logical, referenced);
+            return;
+        }
+
+        relationship.Navigation.SetUnlessHeld(Instance, referenced);
+    }
+
+    /// <summary>
+    /// Fills a navigation that goes by a key. Its setter may write the key as the referenced item has it, which SharePoint takes for the same though it is written in another way,
+    /// so the key is given back what the item's own column holds. If that empties the navigation, the class does not take the two together, and the navigation counts.
+    /// </summary>
+    private void SetWithKey(LogicalRelationship relationship, object? referenced)
+    {
+        var key = relationship.ReferencingKey.Property;
+        var read = key.GetValue(Instance);
+        relationship.Navigation.SetUnlessHeld(Instance, referenced);
+        key.SetUnlessHeld(Instance, read);
         relationship.Navigation.SetUnlessHeld(Instance, referenced);
     }
 

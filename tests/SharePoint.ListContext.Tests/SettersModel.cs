@@ -228,6 +228,70 @@ public sealed class ThrowingContext(ListContextOptions options) : ListContext(op
     }
 }
 
+/// <summary>An order whose product writes the number that it goes by.</summary>
+public sealed class ProductOrder
+{
+    private OrderedProduct? _product;
+
+    public int Id { get; set; }
+    public int Version { get; set; }
+    public string? Title { get; set; }
+    public string? ProductNumber { get; set; }
+
+    public OrderedProduct? Product
+    {
+        get => _product;
+        set => (_product, ProductNumber) = (value, value?.Number);
+    }
+}
+
+/// <summary>The same order, whose number also empties the product, unless that has it.</summary>
+public sealed class StrictProductOrder
+{
+    private OrderedProduct? _product;
+    private string? _productNumber;
+
+    public int Id { get; set; }
+
+    public string? ProductNumber
+    {
+        get => _productNumber;
+        set => (_productNumber, _product) = (value, _product?.Number == value ? _product : null);
+    }
+
+    public OrderedProduct? Product
+    {
+        get => _product;
+        set => (_product, _productNumber) = (value, value?.Number);
+    }
+}
+
+public sealed class OrderedProduct
+{
+    public int Id { get; set; }
+    public string? Number { get; set; }
+}
+
+public sealed class ProductOrderContext(ListContextOptions options) : ListContext(options)
+{
+    public ListSet<ProductOrder> Orders { get; set; } = null!;
+    public ListSet<StrictProductOrder> StrictOrders { get; set; } = null!;
+
+    protected override void OnModelCreating(ListModelBuilder model)
+    {
+        model.Entity<OrderedProduct>().ToList("Lists/Products").InSiteRole("CustomerSite");
+        model.Entity<ProductOrder>()
+            .ToList("Lists/ProductOrders")
+            .InSiteRole("CustomerSite")
+            .HasVersion(o => o.Version)
+            .HasOne(o => o.Product).ViaKey(o => o.ProductNumber, p => p.Number);
+        model.Entity<StrictProductOrder>()
+            .ToList("Lists/ProductOrders")
+            .InSiteRole("CustomerSite")
+            .HasOne(o => o.Product).ViaKey(o => o.ProductNumber, p => p.Number);
+    }
+}
+
 internal static class Setters
 {
     /// <summary>The Lists of the orders.</summary>
