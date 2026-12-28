@@ -22,6 +22,23 @@ internal sealed partial record ScaffoldArguments(
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .Select(ScaffoldedFile.NameOf);
 
+    /// <summary>Whether the command names the List Context.</summary>
+    public bool NamesListContext { get; init; }
+
+    /// <summary>The same for a folder with these files: a List Context that the command does not name keeps the name that it has there.</summary>
+    /// <exception cref="ScaffoldingException">The files do not tell which one is replaced, or the command gives its name to a class.</exception>
+    public ScaffoldArguments InPlaceOf(IReadOnlyList<ScaffoldedFile> files)
+    {
+        if (NamesListContext)
+        {
+            return this;
+        }
+
+        var options = Options with { ContextName = Names.KeptListContext(files, Sites, Options.ContextName) };
+        CheckNames(options, Sites);
+        return this with { Options = options };
+    }
+
     public static readonly string Usage =
         $"""
         Scaffolds the Entities and the List Context of SharePoint.ListContext from existing SharePoint Lists.
@@ -35,7 +52,8 @@ internal sealed partial record ScaffoldArguments(
           --list "<[Role:]*>"                All of those, together with the Lists named by other --list options: hidden
                                              ones, or ones whose Entity gets a name.
           --context <name>                   The List Context's class name. If left out, it is called after the Site Role, e.g.
-                                             CustomerSiteContext, or ModelContext where there are several.
+                                             CustomerSiteContext, or ModelContext where there are several. With --force, it
+                                             keeps the name that it has in the folder.
           --namespace <name>                 The namespace of the generated classes.
           --output <folder>                  Where to write the files; the current folder if left out.
           --system-columns                   Also scaffolds the columns Created, Modified, Author and Editor.
@@ -97,14 +115,19 @@ internal sealed partial record ScaffoldArguments(
             SystemColumns = values.ContainsKey("--system-columns"),
             SuppressOnConfiguring = values.ContainsKey("--no-onconfiguring"),
         };
-        Names.Check(options, [.. requested.SelectMany(NamesAskedIn)]);
+        CheckNames(options, requested);
         return new ScaffoldArguments(
             requested,
             options,
             values.GetValueOrDefault("--output", "."),
             values.ContainsKey("--force"),
-            SignInOf(values, requested, environment));
+            SignInOf(values, requested, environment))
+        {
+            NamesListContext = values.ContainsKey("--context"),
+        };
     }
+
+    private static void CheckNames(ScaffoldOptions options, IReadOnlyList<RequestedSite> sites) => Names.Check(options, [.. sites.SelectMany(NamesAskedIn)]);
 
     /// <summary>Every option's value, given as <c>--name value</c> or <c>--name=value</c>; empty for a switch.</summary>
     /// <param name="arguments">The arguments.</param>

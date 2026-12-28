@@ -112,8 +112,9 @@ public sealed class KeptNamesTests : IDisposable
     [Theory]
     [InlineData("SalesContext", "--site", SalesSite, "--site", ArchiveSite, "--context", "SalesContext")]
     [InlineData("SalesContext", "--site", ArchiveSite, "--site", SalesSite, "--context", "SalesContext")]
-    [InlineData("ModelContext", "--site", SalesSite, "--site", ArchiveSite)]
-    [InlineData("ModelContext", "--site", ArchiveSite, "--site", SalesSite)]
+    [InlineData("SalesContext", "--site", ArchiveSite, "--site", SalesSite)]
+    [InlineData("ModelContext", "--site", SalesSite, "--site", ArchiveSite, "--context", "ModelContext")]
+    [InlineData("ModelContext", "--site", ArchiveSite, "--site", SalesSite, "--context", "ModelContext")]
     public async Task A_Site_that_is_added_takes_no_name_from_one_that_was_there(string context, params string[] options)
     {
         _sites.Add(Sales, "Lists/Orders");
@@ -285,7 +286,7 @@ public sealed class KeptNamesTests : IDisposable
 
         await ScaffoldAsync("--site", ArchiveSite, "--site", SalesSite);
 
-        var names = NamesIn("ModelContext");
+        var names = NamesIn("SalesContext");
         Assert.Equal(("Sales:Lists/SupportCases", "Sales:Lists/SupportCases"), (names["SupportCases"], names["context.SupportCases"]));
         Assert.Equal(
             [
@@ -337,7 +338,7 @@ public sealed class KeptNamesTests : IDisposable
     public async Task A_class_of_0_1_1_that_is_called_as_a_type_the_library_has_now_gets_a_number_and_a_warning()
     {
         await File.WriteAllTextAsync(Path.Combine(_folder, "SalesContext.cs"), Renamed(WrittenBy011.Context));
-        await File.WriteAllTextAsync(Path.Combine(_folder, "TermValue.cs"), Renamed(WrittenBy011.Entity));
+        await WriteAsync("TermValue.cs", Renamed(WrittenBy011.Entity));
         _sites.Add(Sales, "Lists/Term value", new("Due_x0020_Date", "Due Date", "DateTime"), new("field_7", "Case no", "Text"), new("Category", "Category", "TaxonomyFieldType"));
 
         await ScaffoldAsync("--site", SalesSite);
@@ -347,7 +348,11 @@ public sealed class KeptNamesTests : IDisposable
             warning => Assert.Equal(
                 "warning: TermValue2 is the Entity of List Lists/Term value in Site Role Sales. It is not called TermValue, since TermValue is a type the generated code uses.",
                 warning),
-            warning => Assert.Contains("TermValue.cs was generated before, but not this time", warning));
+            warning => Assert.Equal(
+                $"warning: {PathOf("TermValue.cs")} was generated before, but not this time. Delete it: its class TermValue hides the type of that name that the generated code uses, " +
+                "and a List Context with a property of that type throws when it is first used.",
+                warning));
+        Assert.IsType<InvalidOperationException>(Assert.ThrowsAny<Exception>(() => NamesIn("SalesContext").Count).GetBaseException());
         File.Delete(Path.Combine(_folder, "TermValue.cs")); // As the warning says, since it hides the library's type.
         Assert.Equal(["SalesContext.cs", "TermValue2.cs"], Files().Select(file => file.Name));
         var names = NamesIn("SalesContext");
@@ -682,7 +687,7 @@ public sealed class KeptNamesTests : IDisposable
         _sites.Add(Archive, "Lists/Events");
         _sites.Add(Sales, "Lists/Orders");
         await ScaffoldAsync("--site", ArchiveSite);
-        await ScaffoldAsync("--site", SalesSite);
+        await ScaffoldAsync("--site", SalesSite, "--context", "SalesContext");
         var events = Files().Single(file => file.Name == "Events.cs");
 
         _sites.Add(Sales, "Lists/Events", new ColumnSchema("Place", "Place", "Text"));
@@ -718,7 +723,7 @@ public sealed class KeptNamesTests : IDisposable
         _sites.Add(Archive, "Lists/Orders");
         _sites.Add(Sales, "Lists/Orders");
         await ScaffoldAsync("--site", ArchiveSite, "--list", "Lists/Orders=ArchivedOrder");
-        await ScaffoldAsync("--site", SalesSite, "--list", "Lists/Orders=Order");
+        await ScaffoldAsync("--site", SalesSite, "--list", "Lists/Orders=Order", "--context", "SalesContext");
 
         await ScaffoldAsync(
             "--site", ArchiveSite, "--site", SalesSite, "--context", "SalesContext", "--list", "Archive:Lists/Orders=ArchivedOrder", "--list", "Sales:Lists/Orders=Order");
@@ -757,7 +762,7 @@ public sealed class KeptNamesTests : IDisposable
         _sites.Remove(Sales, "Lists/SupportCases");
         _sites.Add(Sales, "Lists/Support Cases");
         _sites.Add(Archive, "Lists/Orders");
-        await ScaffoldAsync("--site", SalesSite, "--site", ArchiveSite);
+        await ScaffoldAsync("--site", SalesSite, "--site", ArchiveSite, "--context", "ModelContext");
 
         Assert.Equal("Sales:Lists/SupportCases", NamesIn("SalesContext")["SupportCases"]);
         Assert.Equal(
@@ -768,6 +773,126 @@ public sealed class KeptNamesTests : IDisposable
                 "Before, it stood for List Lists/SupportCases in Site Role Sales: check the code that uses it, which may still compile.",
             ],
             _warnings.Where(warning => warning.Contains(" is the ")));
+    }
+
+    /// <summary>The application names the class, and may have a part of it. One of another name beside it would leave that as it was, while the classes it uses change.</summary>
+    [Fact]
+    public async Task The_List_Context_that_the_application_uses_goes_on_working_when_a_Site_is_added_to_the_command()
+    {
+        var orders = _sites.Add(Sales, "Lists/Orders");
+        await ScaffoldAsync("--site", SalesSite);
+        Assert.DoesNotContain("keeps the name", _output.ToString());
+        orders.Add(new ColumnSchema("Pay_x0020_Date", "Pay Date", "DateTime"));
+        _sites.Add(Archive, "Lists/Orders");
+
+        await ScaffoldAsync("--site", SalesSite, "--site", ArchiveSite);
+
+        Assert.Equal(["Orders.cs", "Orders2.cs", "SalesContext.cs"], Files().Select(file => file.Name));
+        Assert.Contains("The List Context keeps the name that it has in the folder, SalesContext. To give it another, pass --context.", Lines(_output));
+        var gateway = new FakeSharePointGateway();
+        gateway.AddList(Sales, _sites.Schema(Sales, "Lists/Orders"));
+        var assembly = GeneratedAssembly.Compile(Files(), """
+            using System.Threading.Tasks;
+            using Contoso.Sales;
+            using SharePoint.Lists;
+
+            internal static class Program
+            {
+                public static async Task<object> RunAsync(SalesContext context) => await context.Orders.ToListAsync();
+            }
+            """);
+        await using var context = assembly.CreateContext("Contoso.Sales.SalesContext", new ListContextOptions().UseGateway(gateway));
+        await assembly.RunAsync(context);
+    }
+
+    /// <summary>The first is another Site Role on the same Site, the second another Site in the same Site Role, and the third the name in another casing.</summary>
+    [Theory]
+    [InlineData($"Denmark={Sales}")]
+    [InlineData($"Sales={Archive}", "--site", $"Denmark={Sales}")]
+    [InlineData($"SALES={Sales}")]
+    public async Task A_List_Context_keeps_its_name_as_long_as_the_command_has_one_of_its_Sites(string site, params string[] more)
+    {
+        _sites.Add(Sales, "Lists/Orders");
+        _sites.Add(Archive, "Lists/Orders");
+        await ScaffoldAsync("--site", SalesSite);
+
+        await ScaffoldAsync(["--site", site, .. more]);
+
+        Assert.Equal("SalesContext.cs", Assert.Single(Files(), file => file.Name.Contains("Context")).Name);
+        Assert.Contains("class SalesContext(", Files().Single(file => file.Name == "SalesContext.cs").Content);
+    }
+
+    /// <summary>What it is to do is not known then, and the wrong guess would replace a List Context by another, or leave the one that the application uses behind.</summary>
+    [Fact]
+    public async Task Which_List_Context_is_replaced_is_asked_before_anybody_signs_in_if_the_folder_does_not_tell()
+    {
+        _sites.Add(Sales, "Lists/Orders");
+        _sites.Add(Archive, "Lists/Events");
+        await ScaffoldAsync("--site", SalesSite);
+        var before = Files();
+
+        Assert.Equal(
+            "error: The command does not say which List Context it is for, and has no Site of the one in the folder, SalesContext. To replace that one, pass --context SalesContext. " +
+            "For a new one beside it, pass another name, e.g. --context ArchiveContext.",
+            await RefusedAsync("--site", ArchiveSite));
+
+        Assert.Equal(before, Files());
+        await ScaffoldAsync("--site", ArchiveSite, "--context", "ArchiveContext");
+
+        Assert.Equal(
+            "error: The command does not say which List Context it is for, and the folder has several: ArchiveContext, SalesContext. To replace one of them, pass its name, " +
+            "e.g. --context ArchiveContext. For a new one beside them, pass another name, e.g. --context ModelContext.",
+            await RefusedAsync("--site", SalesSite, "--site", ArchiveSite));
+
+        // One that is called as the command would call it is the one.
+        await ScaffoldAsync("--site", SalesSite);
+
+        async Task<string> RefusedAsync(params string[] options)
+        {
+            var error = new StringWriter();
+            Assert.Equal(1, await RunAsync(options, force: true, error, _ => throw new InvalidOperationException("Somebody had to sign in.")));
+            return Assert.Single(Lines(error));
+        }
+    }
+
+    [Fact]
+    public async Task A_class_cannot_get_the_name_that_the_List_Context_keeps()
+    {
+        _sites.Add(Sales, "Lists/Orders");
+        await ScaffoldAsync("--site", SalesSite);
+        var error = new StringWriter();
+
+        Assert.Equal(1, await RunAsync(["--site", $"Denmark={Sales}", "--list", "Lists/Orders=SalesContext"], force: true, error));
+
+        Assert.StartsWith("error: 'SalesContext' cannot name the Entity of List Lists/Orders in Site Role Denmark: ", Assert.Single(Lines(error)));
+    }
+
+    /// <summary>What to do with a file that is left over depends on what it is. Those of a List Context that goes on being used are not to be deleted one by one.</summary>
+    [Fact]
+    public async Task A_warning_says_of_a_List_Context_that_is_left_over_which_of_its_classes_changed_and_of_a_class_who_uses_it()
+    {
+        _sites.Add(Sales, "Lists/Orders");
+        _sites.Add(Sales, "Lists/Customers");
+        _sites.Add(Sales, "Lists/Events");
+        await ScaffoldAsync("--site", SalesSite);
+        await ScaffoldAsync("--site", SalesSite, "--context", "EventContext", "--list", "Lists/Events=Appointment");
+
+        Assert.Equal(
+            [
+                $"warning: {PathOf("Customers.cs")} was generated before, but not this time. SalesContext uses it. Delete it with that, if you do not need them.",
+                $"warning: {PathOf("Events.cs")} was generated before, but not this time. SalesContext uses it. Delete it with that, if you do not need them.",
+                $"warning: {PathOf("Orders.cs")} was generated before, but not this time. SalesContext uses it. Delete it with that, if you do not need them.",
+                $"warning: {PathOf("SalesContext.cs")} was generated before, but not this time. It is a List Context of its own, and uses none of the classes that were. " +
+                "Delete it, if you do not need it.",
+            ],
+            _warnings);
+
+        await ScaffoldAsync("--site", SalesSite, "--context", "ReportContext", "--list", "Lists/Orders=Orders", "--list", "Lists/Customers=Customers");
+
+        Assert.Equal(
+            $"warning: {PathOf("SalesContext.cs")} was generated before, but not this time. It is a List Context of its own, and uses Customers and Orders, which were. " +
+            "If they got a new property, its queries can fail: scaffold it again with the command that made it. Delete it, if you do not need it.",
+            Assert.Single(_warnings, warning => warning.Contains("SalesContext.cs")));
     }
 
     /// <summary>A second List Context beside the first replaces nothing, so what that calls a List is not kept.</summary>
@@ -1138,7 +1263,9 @@ public sealed class KeptNamesTests : IDisposable
         _warnings = Lines(error);
     }
 
-    private Task WriteAsync(string file, string content) => File.WriteAllTextAsync(Path.Combine(_folder, file), content);
+    private string PathOf(string file) => Path.Combine(_folder, file);
+
+    private Task WriteAsync(string file, string content) => File.WriteAllTextAsync(PathOf(file), content);
 
     private Task<int> RunAsync(string[] options, bool force, StringWriter error, Func<SignIn, Scaffolder>? signIn = null)
     {

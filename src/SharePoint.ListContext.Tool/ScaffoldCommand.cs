@@ -67,10 +67,12 @@ internal static class ScaffoldCommand
     }
 
     /// <summary>Scaffolds as the command line says, and reports what was written.</summary>
-    private static async Task ScaffoldAsync(ScaffoldArguments scaffold, TextWriter output, TextWriter error, Func<SignIn, Scaffolder> signIn)
+    private static async Task ScaffoldAsync(ScaffoldArguments command, TextWriter output, TextWriter error, Func<SignIn, Scaffolder> signIn)
     {
         // Read again after the sign-in, in which they may change: whatever is wrong with them is told before it.
-        ScaffoldedFile.RefuseConflicts(FilesBeside(scaffold));
+        var beside = FilesBeside(command);
+        ScaffoldedFile.RefuseConflicts(beside);
+        var scaffold = command.InPlaceOf(beside);
         OutputFolder.Check(scaffold.Output, scaffold.KnownFiles, scaffold.Force);
         if (scaffold.SignIn is BrowserSignIn browser)
         {
@@ -90,6 +92,11 @@ internal static class ScaffoldCommand
         }
 
         var context = scaffold.Options.ContextName;
+        if (context != command.Options.ContextName)
+        {
+            await output.WriteLineAsync($"The List Context keeps the name that it has in the folder, {context}. To give it another, pass --context.");
+        }
+
         await output.WriteLineAsync(scaffold.Options.SuppressOnConfiguring
             ? ConfigurationSection.Instructions(context, scaffold.Sites)
             : $"{context} uses the Sites it was scaffolded from, unless you bind others. Register it with services.AddListContext<{context}>().");
@@ -99,11 +106,9 @@ internal static class ScaffoldCommand
             await error.WriteLineAsync(SafeText.OnOneLine($"warning: {warning}"));
         }
 
-        foreach (var file in written.LeftOver)
+        foreach (var warning in LeftOverFile.WarningsOf(written.LeftOver, code.Files))
         {
-            await error.WriteLineAsync(SafeText.OnOneLine(
-                $"warning: {file} was generated before, but not this time: its List is no longer scaffolded, or it has another name. " +
-                "It was not deleted; delete it yourself if you do not need it."));
+            await error.WriteLineAsync(SafeText.OnOneLine($"warning: {warning}"));
         }
     }
 

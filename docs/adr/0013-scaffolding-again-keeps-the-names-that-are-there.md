@@ -10,6 +10,8 @@ So the names in the files that are replaced come first. A List or a column that 
   every List Context that has it, the one that is replaced first.
 - A Site Role that is gone from the command, while its Site is there under another one, was renamed. The List Context says which Site it was, in `OnConfiguring`. A class whose List is
   gone from the command, and whose name goes to another List, keeps its properties on their columns, since that may be the same List at another address.
+- The List Context that is in the folder keeps its name, if the command gives it none, also where an empty folder would give it another. When the command has none of its Sites, or the folder
+  has several, the tool asks: it could replace the wrong one, or leave the one that the application uses behind.
 - What the developer's own part of a class has is not free. The tool reads that much of files that it did not write, without a compiler: where it finds a name too many, a property gets a
   number that it did not need.
 

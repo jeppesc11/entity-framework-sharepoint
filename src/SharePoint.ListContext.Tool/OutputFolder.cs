@@ -206,7 +206,7 @@ internal static class OutputFolder
     }
 
     /// <summary>The files in the folder that the tool generated before, and not now.</summary>
-    private static List<string> LeftOver(string folder, IReadOnlyList<ScaffoldedFile> files)
+    private static List<LeftOverFile> LeftOver(string folder, IReadOnlyList<ScaffoldedFile> files)
     {
         var present = Directory.GetFiles(folder, "*.cs").ToDictionary(p => Path.GetFileName(p), StringComparer.Ordinal);
 
@@ -215,22 +215,25 @@ internal static class OutputFolder
             .Select(f => present.ContainsKey(f.Name) ? f.Name : present.Keys.FirstOrDefault(p => p.Equals(f.Name, StringComparison.OrdinalIgnoreCase)))
             .ToHashSet(StringComparer.Ordinal);
         return present
-            .Where(p => !now.Contains(p.Key) && IsGenerated(p.Value))
+            .Where(p => !now.Contains(p.Key))
             .Select(p => Path.GetFullPath(p.Value))
             .Order(StringComparer.Ordinal)
+            .Select(GeneratedAt)
+            .OfType<LeftOverFile>()
             .ToList();
     }
 
-    private static bool IsGenerated(string path)
+    private static LeftOverFile? GeneratedAt(string path)
     {
         try
         {
-            using var file = OpenToRead(path);
-            return IsGenerated(file);
+            using var reader = new StreamReader(OpenToRead(path));
+            var content = reader.ReadToEnd();
+            return ScaffoldedFile.IsGenerated(new StringReader(content)) ? new LeftOverFile(path, content) : null;
         }
         catch (Exception failure) when (failure is IOException or UnauthorizedAccessException)
         {
-            return false; // Only reported on, and everything is written by now.
+            return null; // Only reported on, and everything is written by now.
         }
     }
 
@@ -256,4 +259,4 @@ internal static class OutputFolder
 /// <summary>What <see cref="OutputFolder"/> did, in full paths.</summary>
 /// <param name="Files">Every file written.</param>
 /// <param name="LeftOver">Files in the folder that the tool generated before, and not this time. They are left as they are.</param>
-internal sealed record WrittenFiles(IReadOnlyList<string> Files, IReadOnlyList<string> LeftOver);
+internal sealed record WrittenFiles(IReadOnlyList<string> Files, IReadOnlyList<LeftOverFile> LeftOver);

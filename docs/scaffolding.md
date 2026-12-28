@@ -46,7 +46,7 @@ Run it in the folder of your project.
 | `--list <[Role:]url[=Name]>` | [A List to scaffold](#which-lists). Once for each List. |
 | `--namespace <name>` | Required. The namespace of the classes. |
 | `--output <folder>` | Where to write the files. If you leave it out, that is the current folder. |
-| `--context <name>` | The name of the context. If you leave it out, it is called after the Site Role, such as `SalesContext`, or `ModelContext` if there are several. |
+| `--context <name>` | The name of the context. If you leave it out, it is called after the Site Role, such as `SalesContext`, or `ModelContext` if there are several. With `--force`, it keeps the name that it has in the folder. |
 | `--system-columns` | Includes the columns `Created`, `Modified`, `Author` and `Editor`. |
 | `--no-onconfiguring` | Leaves [the Sites out of the code](sites.md#without-sites-in-the-code). |
 | `--force` | Replaces the files it wrote before, when you [scaffold again](#scaffolding-again). |
@@ -309,6 +309,12 @@ folder of the manifest.
   that have a conflict in them.
 - When a List or a column is gone, a new one can get its name. **Read the warning that says so**: code using the name may still compile, but now reads something else.
 - To give a class another name, put it in the command: `--list Lists/Orders=Order`. To have all names given anew, delete the generated files first.
+- The context keeps its name too, unless you give another with `--context`. If the folder does not tell which one the command is for, the tool asks for `--context` before you sign in:
+  when there are several contexts, or the one there has none of the Sites in the command.
+- **Two contexts in one folder share the classes of the Lists that both have.** Scaffold both again when such a List has changed, each with its own command. A context that does not
+  know a new property can fail its queries, and the tool warns about that.
+- **One kind of class does lose its name**: one that 0.1.1 called `TermValue`, `HyperlinkValue` or `LookupItemValue`, which are types of the library's now. It gets a number, and a
+  warning has you delete the old file. Do that: the old class hides the library's type, and the context throws when it is first used.
 - A generated file whose List is no longer scaffolded is reported, never deleted.
 - To learn at startup that a List no longer fits your classes, call `await context.ValidateModelAsync()`. It throws, and names every column that is gone or has another
   type. `GetModelDeviationsAsync` returns the same as a list, for [an overview of many Sites](sites.md#an-overview-of-many-sites).

@@ -26,7 +26,8 @@ internal sealed record EarlierEntity(
     public bool IsOfTheListOf(EarlierEntity other) =>
         SiteRole.Equals(other.SiteRole, StringComparison.OrdinalIgnoreCase) && ListUrl.Equals(other.ListUrl, StringComparison.OrdinalIgnoreCase);
 
-    private bool IsOn(Uri site) => Site is not null && Site.TrimEnd('/').Equals(site.AbsoluteUri.TrimEnd('/'), StringComparison.OrdinalIgnoreCase);
+    /// <summary>Whether the List Context binds its Site Role to this Site.</summary>
+    public bool IsOn(Uri site) => Site is not null && Site.TrimEnd('/').Equals(site.AbsoluteUri.TrimEnd('/'), StringComparison.OrdinalIgnoreCase);
 }
 
 /// <summary>A property of an <see cref="EarlierEntity"/>.</summary>

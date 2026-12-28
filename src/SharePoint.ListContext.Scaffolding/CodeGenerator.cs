@@ -172,7 +172,8 @@ internal static class CodeGenerator
     /// <summary>The List a lookup column points at, if it is on the column's own Site: SharePoint also takes one that is not.</summary>
     private static SiteList? ListOf(SelectedList list, ColumnSchema lookup) => list.SiteLists.FirstOrDefault(l => l.Id == lookup.LookupList);
 
-    private static string Joined(IEnumerable<string> items)
+    /// <summary>The items as a sentence lists them.</summary>
+    public static string Joined(IEnumerable<string> items)
     {
         var all = items.ToList();
         return all.Count == 1 ? all[0] : $"{string.Join(", ", all[..^1])} and {all[^1]}";

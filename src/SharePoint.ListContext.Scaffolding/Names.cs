@@ -165,6 +165,45 @@ internal static partial class Names
         return names is [{ Length: > 0 } only] && IsListContextName($"{only}Context") ? $"{only}Context" : "ModelContext";
     }
 
+    /// <summary>
+    /// The name of the List Context that a command replaces which names none: the one that is in the folder, since the application uses that name, and the command may be another than
+    /// the one it got it by, such as with one more Site.
+    /// </summary>
+    /// <param name="files">The C# files in the folder.</param>
+    /// <param name="sites">The Sites of the command.</param>
+    /// <param name="name">What it is called in an empty folder.</param>
+    /// <exception cref="ScaffoldingException">The files do not tell which one it is.</exception>
+    public static string KeptListContext(IEnumerable<ScaffoldedFile> files, IReadOnlyList<RequestedSite> sites, string name)
+    {
+        var contexts = files.Where(f => f.WasGenerated).SelectMany(f => ListContextFile.Read(f.Content)).ToLookup(e => e.ContextName);
+        var names = contexts.Select(c => c.Key).Order(StringComparer.Ordinal).ToList();
+        if (names.Count == 0)
+        {
+            return name;
+        }
+
+        if (names.Find(n => n.Equals(name, StringComparison.OrdinalIgnoreCase)) is { } same)
+        {
+            return same;
+        }
+
+        if (names is not [var only])
+        {
+            throw new ScaffoldingException(
+                $"The command does not say which List Context it is for, and the folder has several: {string.Join(", ", names)}. To replace one of them, pass its name, " +
+                $"e.g. --context {names[0]}. For a new one beside them, pass another name, e.g. --context {name}.");
+        }
+
+        return contexts[only].Any(e => sites.Any(s => e.IsOn(s.Url) || e.SiteRole.Equals(s.SiteRole, StringComparison.OrdinalIgnoreCase)))
+            ? only
+            : throw new ScaffoldingException(
+                $"The command does not say which List Context it is for, and has no Site of the one in the folder, {only}. To replace that one, pass --context {only}. " +
+                $"For a new one beside it, pass another name, e.g. --context {name}.");
+    }
+
+    /// <summary>Whether a class of this name hides a type that the generated code uses.</summary>
+    public static bool IsTypeInUse(string name) => TypesInUse.Contains(name);
+
     private static bool IsListContextName(string name) =>
         IsClassName(name) && !TypesInUse.Concat(DeviceNames).Contains(name, StringComparer.OrdinalIgnoreCase);
 
