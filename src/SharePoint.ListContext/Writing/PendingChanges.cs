@@ -15,14 +15,14 @@ internal sealed class PendingChanges
 {
     private readonly object _sync = new();
 
-    /// <summary>What is registered for the next save.</summary>
-    private readonly List<PendingChange> _changes = [];
+    /// <summary>What is registered for the next save, with <c>null</c> in the place of what was dropped, so that no other change moves.</summary>
+    private readonly List<PendingChange?> _changes = [];
 
     /// <summary>
-    /// The objects that <see cref="_changes"/> has or had a change for. Only for those is another looked for, since that takes a look at every change: to
-    /// register 50,000 Updates took 2 seconds without this.
+    /// The place in <see cref="_changes"/> of the first change for each object. To look through the changes for it would take time that grows with the square of their number: a second Update
+    /// for each of 50,000 objects took 16 seconds.
     /// </summary>
-    private readonly HashSet<object> _objects = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<object, int> _firsts = new(ReferenceEqualityComparer.Instance);
 
     /// <summary>What the running save began with and SharePoint has not carried out; empty while none runs.</summary>
     private readonly List<PendingChange> _begun = [];
@@ -43,7 +43,8 @@ internal sealed class PendingChanges
     {
         lock (_sync)
         {
-            return _changes.RemoveAll(c => c.IsFor(entity)) + _begun.RemoveAll(c => c.IsFor(entity)) > 0;
+            var wasBegun = _begun.RemoveAll(c => c.IsFor(entity)) > 0;
+            return Drop(entity) || wasBegun;
         }
     }
 
@@ -70,7 +71,7 @@ internal sealed class PendingChanges
             }
 
             _saving = true;
-            _begun.AddRange(_changes);
+            _begun.AddRange(_changes.OfType<PendingChange>());
             _begun.ForEach(change => change.Try());
             Clear();
             return [.. _begun];
@@ -82,7 +83,7 @@ internal sealed class PendingChanges
     {
         lock (_sync)
         {
-            List<PendingChange> queued = [.. _begun, .. _changes];
+            List<PendingChange> queued = [.. _begun, .. _changes.OfType<PendingChange>()];
             _saving = false;
             _begun.Clear();
             Clear();
@@ -93,24 +94,48 @@ internal sealed class PendingChanges
     private void Clear()
     {
         _changes.Clear();
-        _objects.Clear();
+        _firsts.Clear();
+    }
+
+    /// <summary>Drops what is registered for an object; returns whether there was anything.</summary>
+    private bool Drop(object entity)
+    {
+        if (!_firsts.Remove(entity, out var first))
+        {
+            return false;
+        }
+
+        if (_firsts.Count == 0)
+        {
+            _changes.Clear(); // Or a List Context that never saves would keep a place for each change that it ever dropped.
+            return true;
+        }
+
+        for (var i = first; i < _changes.Count; i++)
+        {
+            if (_changes[i]?.IsFor(entity) == true)
+            {
+                _changes[i] = null;
+            }
+        }
+
+        return true;
     }
 
     /// <summary>Puts a change behind the others, unless it is one with what was registered first for its object.</summary>
     private void Queue(PendingChange change)
     {
-        var isItsFirst = _objects.Add(change.Entity);
-        var first = isItsFirst ? null : _changes.Find(c => c.IsFor(change.Entity));
+        var first = _firsts.TryGetValue(change.Entity, out var place) ? _changes[place] : null;
         if (first?.And(change) is { } both)
         {
-            _changes[_changes.IndexOf(first)] = both;
+            _changes[place] = both;
             return;
         }
 
         if (first is not null && change.TakesBack(first))
         {
             // With what was registered since the Add, as nothing is left that it could change.
-            _changes.RemoveAll(c => c.IsFor(change.Entity));
+            Drop(change.Entity);
 
             // If the running save began with a change of the object, that may be an item once the save is done: then the Remove is for the next one.
             if (!_begun.Exists(c => c.IsFor(change.Entity)))
@@ -119,6 +144,7 @@ internal sealed class PendingChanges
             }
         }
 
+        _firsts.TryAdd(change.Entity, _changes.Count);
         _changes.Add(change);
     }
 }

@@ -404,6 +404,37 @@ public sealed class ChangesOfOneObjectTests
         Assert.Equal(requests, gateway.Requests.Count);
     }
 
+    /// <summary>What is dropped, by Discard or a Remove that takes back an Add, leaves the others where they were registered, and what is registered later finds its first Update there.</summary>
+    [Fact]
+    public async Task What_is_dropped_leaves_the_other_changes_in_their_order_and_to_be_joined()
+    {
+        var (gateway, _, context) = Fake();
+        await using var _1 = context;
+        var orders = await context.Orders.ToListAsync();
+        var benches = new Order { Title = "Benches" };
+        context.Orders.Update(orders[0], o => o.Title);
+        context.Orders.Add(benches);
+        context.Orders.Update(orders[1], o => o.Title);
+        context.Orders.Update(orders[2], o => o.Title);
+
+        Assert.True(context.DiscardPendingChange(orders[0]));
+        Assert.False(context.DiscardPendingChange(orders[0]));
+        context.Orders.Remove(benches);
+        context.Orders.Update(orders[2], o => o.Stage);
+        context.Orders.Update(orders[0], o => o.Stage);
+        context.Orders.Update(orders[1], o => o.Stage);
+        context.Orders.Update(orders[0], o => o.DueDate);
+
+        Assert.Equal(3, await context.SaveChangesAsync());
+        Assert.Equal(
+            ["""{"Title":"Chairs","Stage":"Planned"}""", """{"Title":"Lamps","Stage":"Planned"}""", """{"Stage":"Planned","DueDate":null}"""],
+            Sent(gateway).Select(r => r.Body));
+
+        context.Orders.Update(orders[0], o => o.Title);
+        Assert.True(context.DiscardPendingChange(orders[0]));
+        Assert.Equal(0, await context.SaveChangesAsync());
+    }
+
     [Fact]
     public async Task An_object_whose_Add_was_taken_back_can_be_added_again()
     {
