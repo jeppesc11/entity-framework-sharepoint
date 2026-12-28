@@ -40,7 +40,7 @@ internal sealed class EntityModelFactory
         }
 
         var idProperty = _properties.SingleOrDefault(p => p.Name == KeyPropertyName && p.PropertyType == typeof(int))
-            ?? throw ModelError($"(List {_list}) needs a public settable 'int {KeyPropertyName}' property for the SharePoint item id");
+            ?? throw ModelError($"(List {_list}) needs a public 'int {KeyPropertyName}' property with a setter, which may be private, for the SharePoint item id");
         var relationshipProperties = RelationshipProperties();
         var versionProperty = VersionProperty();
         var columns = _properties
@@ -126,7 +126,7 @@ internal sealed class EntityModelFactory
         return columns.FirstOrDefault(c => c.Property.Name == name);
     }
 
-    /// <summary>The property mapped with <c>HasVersion</c>, if any: a public settable <c>int</c> or <c>int?</c> other than the key.</summary>
+    /// <summary>The property mapped with <c>HasVersion</c>, if any: a public <c>int</c> or <c>int?</c> with a setter, other than the key.</summary>
     private PropertyInfo? VersionProperty()
     {
         if (_declaration.VersionProperty is not { } name)
@@ -139,7 +139,7 @@ internal sealed class EntityModelFactory
             ? property
             : throw new InvalidOperationException(
                 $"Property '{_type.Name}.{name}' {Place} is mapped with HasVersion to the item's Item Version, " +
-                $"but only a public settable int or int? property other than '{KeyPropertyName}' can hold it.");
+                $"but only a public int or int? property with a setter, other than '{KeyPropertyName}', can hold it.");
     }
 
     /// <summary>
@@ -167,7 +167,7 @@ internal sealed class EntityModelFactory
         var name = $"{_type.Name}.{navigation.Property.Name}";
         if (!_properties.Contains(navigation.Property))
         {
-            throw new InvalidOperationException($"Navigation '{name}' {Place} needs a public setter, so it can be filled.");
+            throw new InvalidOperationException($"Navigation '{name}' {Place} needs a setter, so it can be filled.");
         }
 
         if (navigation.Route is null)
@@ -215,10 +215,10 @@ internal sealed class EntityModelFactory
             ? named
             : throw new InvalidOperationException(
                 $"Lookup {(navigation.IsCollection ? "ids" : "id")} property '{_type.Name}.{named.Name}' of Navigation '{_type.Name}.{navigation.Property.Name}' " +
-                $"{Place} must be a public settable " +
+                $"{Place} must be a public " +
                 (navigation.IsCollection
-                    ? "property that can hold a List<int>, e.g. List<int> or IReadOnlyList<int>."
-                    : "int or int? property."));
+                    ? "property with a setter that can hold a List<int>, e.g. List<int> or IReadOnlyList<int>."
+                    : "int or int? property with a setter."));
     }
 
     /// <summary>
@@ -335,7 +335,7 @@ internal sealed class EntityModelFactory
             : throw new InvalidOperationException(
                 $"Logical Relationship '{relationship}' names '{entity.Name}.{propertyName}' as its {side} key, but Entity '{entity.Name}' " +
                 $"(List {entity.List}, Site Role {entity.SiteRole}) has no property '{propertyName}' mapped to a column. " +
-                $"A key must be '{entity.IdProperty.Name}' or a public settable property mapped to a column: not ignored, and not a navigation or lookup id property.");
+                $"A key must be '{entity.IdProperty.Name}' or a public property with a setter, mapped to a column: not ignored, and not a navigation or lookup id property.");
     }
 
     /// <summary>Strings and numbers: the key types CAML compares by value in an <c>In</c>.</summary>
