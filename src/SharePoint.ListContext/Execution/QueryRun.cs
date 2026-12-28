@@ -137,9 +137,9 @@ internal sealed class QueryRun(
     /// one request, however many there are, but for those that a multi-value lookup holds (<see cref="IdChunks"/>).
     /// </summary>
     private static NotSupportedException OrderedAcrossChunks(ReverseWalkStep walk, QueryStep query, int keys) =>
-        new($"The query on List {query.List} on Site {query.Site} is ordered, but its Reverse Walk across '{walk.Relationship}' " +
-            $"found {keys} keys in List {walk.List} on Site {walk.Site}, more than the {KeyedFetch.ChunkSize} one request carries after a Reverse Walk. " +
-            "SharePoint orders the items of each request on its own, so the items of several chunks cannot be returned in one order. " +
+        new($"The query on List {query.List} on Site {query.Site} is ordered, but its filter across '{walk.Relationship}' has the library find the related items first, " +
+            $"and it found {keys} keys in List {walk.List} on Site {walk.Site}, more than the {KeyedFetch.ChunkSize} one request carries then. " +
+            "SharePoint orders the items of each request on its own, so the items of several cannot be returned in one order. " +
             (walk.Relationship is MultiLookupRelationship
                 ? "Narrow the filter so it matches fewer related items, or remove OrderBy and order the items in memory."
                 : $"Instead, {SeveralRelationships.Instead(walk.Relationship)}: what a filter names itself goes in one request, in order, however much it is. " +

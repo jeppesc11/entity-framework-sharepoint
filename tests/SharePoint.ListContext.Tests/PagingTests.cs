@@ -195,8 +195,29 @@ public sealed class PagingTests
         Assert.Empty(gateway.Requests);
     }
 
-    /// <summary>Streams the first 25 items of a query in pages of ten, and checks that nothing keeps those of the first page.</summary>
-    private static async Task KeepsNoPageAsync<T>(IListQueryable<T> query)
+    /// <summary>A related item is one object in all that a query returns, so it is kept until the query ends, and with it all items if they are related items too.</summary>
+    [Fact]
+    public async Task AsAsyncEnumerable_keeps_the_pages_before_only_if_an_Include_leads_to_the_same_List()
+    {
+        var (gateway, lists) = Chains.Fake();
+        lists.Staff.PageSize = 10;
+        for (var id = 1; id <= 40; id++)
+        {
+            lists.Staff.Row(id, ("Title", $"S{id}"), ("StaffOffice", Relations.Lookup(20)), ("StaffManager", Relations.NoLookup()), ("Office_Title", new Projected(20, "Aarhus")));
+        }
+
+        lists.Offices.Row(20, ("Title", "Aarhus"));
+        await using var context = Chains.Context(gateway);
+
+        await KeepsNoPageAsync(context.Staff.Include(s => s.Office));
+        Assert.All(await FirstPageIsKeptAsync(context.Staff.Include(s => s.Manager)), Assert.True);
+    }
+
+    private static async Task KeepsNoPageAsync<T>(IListQueryable<T> query) =>
+        Assert.All(await FirstPageIsKeptAsync(query), Assert.False);
+
+    /// <summary>Streams the first 25 items of a query in pages of ten, and tells of each item of the first page whether something still keeps it.</summary>
+    private static async Task<IReadOnlyList<bool>> FirstPageIsKeptAsync<T>(IListQueryable<T> query)
     {
         await using var items = query.AsAsyncEnumerable().GetAsyncEnumerator();
         var firstPage = new List<WeakReference>();
@@ -212,7 +233,7 @@ public sealed class PagingTests
 
         GC.Collect();
 
-        Assert.DoesNotContain(firstPage, item => item.IsAlive);
+        return firstPage.Select(item => item.IsAlive).ToList();
     }
 
     /// <summary>The next item, without keeping it: a method of its own, since a caller's locals live until it returns.</summary>

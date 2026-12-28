@@ -293,8 +293,12 @@ public static class ListQueryableExtensions
 
     /// <summary>
     /// Runs the query and streams its Entities page by page. The next page is requested only after the previous page's
-    /// Entities have been consumed, so memory does not grow with the size of the List. Pass a cancellation token with
-    /// <c>WithCancellation</c>.
+    /// Entities have been consumed. Pass a cancellation token with <c>WithCancellation</c>.
+    /// <para>
+    /// A page of up to 5,000 items is held in memory at a time, so memory does not grow with the size of the List, unless the query reads related
+    /// items. Those are kept until it ends, since each is one instance however often it is reached. With an <c>Include</c> that leads to the same
+    /// List, all items that the query returns are kept too.
+    /// </para>
     /// <para>
     /// Entities may be changed and saved while the query streams. An item that a later page reaches again, through a navigation, is
     /// the same instance, and keeps what it holds.
