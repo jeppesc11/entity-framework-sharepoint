@@ -1021,6 +1021,14 @@ public sealed class KeptNamesTests : IDisposable
     [InlineData("/* public int Other; */ int Stage;")]
     [InlineData("public T? Stage<T>() where T : class => null; // { ")]
     [InlineData("public sealed class Stage : global::System.Collections.Generic.List<int> { public int Other { get; set; } }")]
+    [InlineData("public const string A = \"x, y\", Stage = \"z\";")]
+    [InlineData("public event Action? Stage, B;")]
+    [InlineData("public event Action? A, Stage;")]
+    [InlineData("public System.Collections.Generic.Dictionary<string, int> A = new() { [\"a\"] = 1 }, B = new(), Stage = new();")]
+    [InlineData("public string First => $\"{(Title == \"{\" ? \"a\" : \"b\")}\"; public int Stage => 1;")]
+    [InlineData("public string First => $\"{{ {$\"{(Title == \"{\" ? 'a' : '\\'')}\"} {DateTime.Now:hh'h'}\"; public int Stage => 1;")]
+    [InlineData("public string First => $@\"\\{(Title == @\"\"\"{\" ? 1 : 2)}\"\"\"; public int Stage => 1;")]
+    [InlineData("public string First => $$\"\"\"\" } {{Title}} \"\"\"; \"\"\"\"; public int Stage => 1;")]
     [InlineData("public string First { get; } = \"\"\"\n        { \"quoted\"\n        \"\"\"; private const char Brace = '{'; public string Stage { get; } = @\"\\\";")]
     public async Task No_new_property_gets_the_name_of_any_member_that_the_developer_s_part_of_the_class_has(string member)
     {
@@ -1028,7 +1036,7 @@ public sealed class KeptNamesTests : IDisposable
         await ScaffoldAsync("--site", SalesSite);
         await WriteAsync("Own.cs", $$"""
             #nullable enable
-            #pragma warning disable CS0169, CS0414
+            #pragma warning disable CS0067, CS0169, CS0414
             using System;
 
             namespace Contoso.Sales
@@ -1052,6 +1060,49 @@ public sealed class KeptNamesTests : IDisposable
         var order = GeneratedAssembly.Compile(Files()).Type("Contoso.Sales.Orders");
         Assert.Equal(["Id", "Title", "Stage2", "Other"], order.GetProperties().Select(p => p.Name));
         Assert.Contains("since Stage is a member of yours, in Own.cs.", Assert.Single(_warnings));
+    }
+
+    /// <summary>Two types of one name in one namespace do not build.</summary>
+    [Theory]
+    [InlineData("namespace Contoso.Sales; public enum Regions { North }")]
+    [InlineData("namespace Contoso.Sales; public class Regions { }")]
+    [InlineData("namespace Contoso.Sales { public static class Regions { } }")]
+    [InlineData("namespace Contoso { namespace Sales { public interface Regions { } } }")]
+    [InlineData("using System; namespace Contoso.Sales; public sealed record Regions(int North, int South);")]
+    [InlineData("namespace Contoso.Sales; public partial record struct Regions { }")]
+    [InlineData("namespace Contoso.Sales; public enum Other { Regions } [System.Serializable] public struct Regions { }")]
+    [InlineData("namespace Contoso.Sales; public delegate (int From, int To) Regions(int north);")]
+    public async Task No_new_class_gets_the_name_of_a_type_that_the_developer_has(string file)
+    {
+        _sites.Add(Sales, "Lists/Orders");
+        await ScaffoldAsync("--site", SalesSite);
+        await WriteAsync("Own.cs", $"#pragma warning disable CS1591\n{file}");
+        _sites.Add(Sales, "Lists/Regions");
+
+        await ScaffoldAsync("--site", SalesSite);
+
+        Assert.NotNull(GeneratedAssembly.Compile(Files()).Type("Contoso.Sales.Regions2"));
+        Assert.Equal(
+            "warning: Regions2 is the Entity of List Lists/Regions in Site Role Sales. It is not called Regions, since Regions is a type of yours, in Own.cs.",
+            Assert.Single(_warnings));
+    }
+
+    /// <summary>A partial class may be the developer's own part of the one that is generated, also if that was deleted to have all names given anew.</summary>
+    [Theory]
+    [InlineData("namespace Contoso.Sales; public partial class Regions { public class Nested { } }")]
+    [InlineData("namespace Contoso.Sales; public class Other { public enum Regions { North } }")]
+    [InlineData("namespace Contoso.Sales.Shown { public class Regions { } }")]
+    [InlineData("public class Regions { }")]
+    [InlineData("namespace Contoso.Sales; // public class Regions { }")]
+    public async Task A_new_class_gets_its_name_if_no_type_of_the_developer_is_in_its_way(string file)
+    {
+        await WriteAsync("Own.cs", $"#pragma warning disable CS1591\n{file}");
+        _sites.Add(Sales, "Lists/Regions");
+
+        await ScaffoldAsync("--site", SalesSite);
+
+        Assert.NotNull(GeneratedAssembly.Compile(Files()).Type("Contoso.Sales.Regions"));
+        Assert.Empty(_warnings);
     }
 
     /// <summary>A field that the developer calls the same in lower case is in nobody's way.</summary>
