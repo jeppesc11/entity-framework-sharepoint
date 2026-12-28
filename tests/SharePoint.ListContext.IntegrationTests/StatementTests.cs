@@ -152,16 +152,93 @@ public sealed class StatementTests(CrossSites sites, ITestOutputHelper output) :
     }
 
     [TenantFact]
-    public async Task A_query_takes_some_150_conditions()
+    public async Task A_query_takes_150_texts_that_a_title_is_not_and_the_library_says_what_to_write_instead_of_more()
     {
         await using var context = Context();
         await AddAsync(context, [new ItStatement { Title = "with conditions" }]);
 
         Assert.NotEmpty(await WithoutAsync(150));
-        Assert.Contains("Cannot complete this action", (await Assert.ThrowsAnyAsync<PnPException>(() => WithoutAsync(300))).ToString());
+
+        // Each is two conditions, since an item without a title is found too. 500 are sent, whatever SharePoint says to them.
+        if (await Record.ExceptionAsync(() => WithoutAsync(250)) is { } error)
+        {
+            Assert.IsType<NotSupportedException>(error);
+            Assert.Contains("has 500 conditions", error.Message);
+            Assert.IsAssignableFrom<PnPException>(error.InnerException);
+        }
+
+        Assert.Contains("has 502 conditions", (await Assert.ThrowsAsync<NotSupportedException>(() => WithoutAsync(251))).Message);
 
         Task<List<ItStatement>> WithoutAsync(int count) =>
             Enumerable.Range(1, count).Select(number => $"No {number}").Aggregate((IListQueryable<ItStatement>)context.Statements, (query, title) => query.Where(s => s.Title != title)).ToListAsync();
+    }
+
+    /// <summary>
+    /// How many conditions SharePoint takes, nested as the library does it, each <c>Where</c> one deeper than the last, and in halves. If it takes more in halves, the
+    /// library is to nest them so. The numbers are in the output.
+    /// </summary>
+    [TenantFact]
+    public async Task SharePoint_takes_at_least_100_conditions_however_they_are_nested()
+    {
+        using var site = await _tenant.PnPContextAsync(sites.Customer1);
+        var list = await site.Web.Lists.GetByTitleAsync("ItStatements");
+        var conditions = new (string Name, int Each, string Join, Func<int, string> Of)[]
+        {
+            ("!= on a text", 2, "And", n => $"""<Or><Neq><FieldRef Name="Title" /><Value Type="Text">No {n}</Value></Neq><IsNull><FieldRef Name="Title" /></IsNull></Or>"""),
+            ("== on a text", 1, "Or", n => $"""<Eq><FieldRef Name="Title" /><Value Type="Text">No {n}</Value></Eq>"""),
+            ("!= on the id", 1, "And", n => $"""<Neq><FieldRef Name="ID" /><Value Type="Counter">{NoItem + n}</Value></Neq>"""),
+            ("== on the id", 1, "Or", n => $"""<Eq><FieldRef Name="ID" /><Value Type="Counter">{NoItem + n}</Value></Eq>"""),
+        };
+
+        var most = new Dictionary<(string, bool), int>();
+        foreach (var (name, each, join, of) in conditions)
+        {
+            foreach (var inHalves in new[] { false, true })
+            {
+                var parts = await MostAsync(count => Nested([.. Enumerable.Range(1, count).Select(of)], join, inHalves));
+                most[(name, inHalves)] = parts * each;
+                output.WriteLine($"{name}, {(inHalves ? "in halves" : "each one deeper")}: {parts * each} conditions");
+            }
+        }
+
+        Assert.All(most, taken => Assert.InRange(taken.Value, 100, int.MaxValue));
+        Assert.InRange(most[("!= on a text", false)], 300, 598); // As the guide has it: 150 are answered, and 300 are refused.
+
+        // The most parts that are answered, of up to 1,000.
+        async Task<int> MostAsync(Func<int, string> where)
+        {
+            var (taken, refused) = (0, 1001);
+            while (refused - taken > 1)
+            {
+                var count = (taken + refused) / 2;
+                (taken, refused) = await IsAnsweredAsync(where(count)) ? (count, refused) : (taken, count);
+            }
+
+            return taken;
+        }
+
+        async Task<bool> IsAnsweredAsync(string where)
+        {
+            try
+            {
+                list.Items.Clear();
+                await list.LoadItemsByCamlQueryViaCsomAsync(new CamlQueryOptions
+                {
+                    ViewXml = $"""<View><Query><Where>{where}</Where></Query><ViewFields><FieldRef Name="ID" /></ViewFields><RowLimit>1</RowLimit></View>""",
+                });
+                return true;
+            }
+            catch (CsomServiceException refusal)
+            {
+                output.WriteLine(refusal.ToString().ReplaceLineEndings(" "));
+                return false;
+            }
+        }
+
+        static string Nested(string[] parts, string join, bool inHalves) =>
+            !inHalves ? parts.Aggregate((all, part) => $"<{join}>{all}{part}</{join}>")
+            : parts.Length == 1 ? parts[0]
+            : $"<{join}>{Nested(parts[..(parts.Length / 2)], join, true)}{Nested(parts[(parts.Length / 2)..], join, true)}</{join}>";
     }
 
     [TenantFact]
@@ -210,13 +287,16 @@ public sealed class StatementTests(CrossSites sites, ITestOutputHelper output) :
     }
 
     [TenantFact]
-    public async Task An_address_that_is_no_Sites_gives_PnP_Cores_exception_with_404()
+    public async Task An_address_that_is_no_Sites_gives_PnP_Cores_exception_with_404_which_the_log_has_with_the_id_of_the_request()
     {
         await using var context = Context(new Uri($"{sites.Customer1}-nosuchsite"));
 
         var error = await Assert.ThrowsAsync<SharePointRestServiceException>(() => context.Statements.ToListAsync());
 
         Assert.Equal(404, ((SharePointRestError)error.Error).HttpResponseCode);
+        Assert.Matches(
+            @"failed after \d+ ms: SharePointRestServiceException\. Requests sent: 0\. SharePoint answered with status 404, request id [0-9a-f-]{36}\.",
+            ((Xunit.Sdk.TestOutputHelper)output).Output);
     }
 
     private ItStatementsContext Context(Uri? site = null) => _tenant.Context<ItStatementsContext>(bind => bind.BindSiteRole("CustomerSite", site ?? sites.Customer1));

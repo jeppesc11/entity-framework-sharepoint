@@ -66,13 +66,19 @@ internal sealed partial class QueryPlanner
         }
 
         var query = await WithinThresholdAsync(await QueryStepAsync(segment).ConfigureAwait(false)).ConfigureAwait(false);
-        return new QueryPlan(_query.Root, query, await WithinThresholdAsync(_keyed).ConfigureAwait(false))
+        var plan = new QueryPlan(_query.Root, query, await WithinThresholdAsync(_keyed).ConfigureAwait(false))
         {
             Projection = Compile(_query),
             OrderedByText = _query.Root.Columns
                 .Where(column => column.Property.PropertyType == typeof(string) && _query.Orderings.Any(ordering => ordering.ColumnName == column.ColumnName))
                 .ToList(),
         };
+        foreach (var step in plan.Steps)
+        {
+            ConditionLimit.ThrowIfPassed(step);
+        }
+
+        return plan;
     }
 
     /// <summary>The step that queries the List the query starts from, once its includes are planned.</summary>

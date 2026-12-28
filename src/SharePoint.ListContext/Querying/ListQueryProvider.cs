@@ -12,8 +12,6 @@ namespace SharePoint.Lists.Querying;
 /// </summary>
 internal sealed class ListQueryProvider(ListContext context) : IQueryProvider
 {
-    private readonly QueryLog _log = new(context.QueryLogger, context.GetType().Name);
-
     public IQueryable CreateQuery(Expression expression)
     {
         var elementType = expression.Type.GetGenericArguments()[0];
@@ -36,29 +34,40 @@ internal sealed class ListQueryProvider(ListContext context) : IQueryProvider
         await QueryPlanner.PlanAsync(Translate(expression), context, cancellationToken).ConfigureAwait(false);
 
     public async Task<List<TEntity>> ToListAsync<TEntity>(Expression expression, CancellationToken cancellationToken) =>
-        await ToListAsync<TEntity>(await PlanAsync(expression, cancellationToken).ConfigureAwait(false), cancellationToken).ConfigureAwait(false);
+        (await RunAsync<TEntity>(expression, cancellationToken).ConfigureAwait(false)).Entities;
 
-    public Task<List<TEntity>> ToListAsync<TEntity>(QueryPlan plan, CancellationToken cancellationToken) =>
-        QueryExecutor.ToListAsync<TEntity>(plan, context.Metadata, context.Gateway, context.ItemVersions, _log.Ran, cancellationToken);
+    /// <summary>Runs a query, and tells how it was planned too.</summary>
+    public async Task<(List<TEntity> Entities, QueryPlan Plan)> RunAsync<TEntity>(Expression expression, CancellationToken cancellationToken) =>
+        await RunAsync<TEntity>(Translate(expression), cancellationToken).ConfigureAwait(false);
 
     /// <summary>Whether a query finds an item. It reads nothing of one, so one that its Entity cannot hold is found too.</summary>
-    public async Task<bool> AnyAsync(Expression expression, CancellationToken cancellationToken)
-    {
-        var plan = await QueryPlanner.PlanAsync(Translate(expression).ReadingNothing(), context, cancellationToken).ConfigureAwait(false);
-        return (await ToListAsync<object>(plan, cancellationToken).ConfigureAwait(false)).Count > 0;
-    }
+    public async Task<bool> AnyAsync(Expression expression, CancellationToken cancellationToken) =>
+        (await RunAsync<object>(Translate(expression).ReadingNothing(), cancellationToken).ConfigureAwait(false)).Entities.Count > 0;
 
     /// <summary>Plans and runs the query when enumeration starts, like <see cref="ToListAsync{TEntity}(Expression, CancellationToken)"/> does when awaited.</summary>
     public async IAsyncEnumerable<TEntity> AsAsyncEnumerable<TEntity>(
         Expression expression,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
-        var plan = await PlanAsync(expression, cancellationToken).ConfigureAwait(false);
-        await foreach (var entity in QueryExecutor.StreamAsync<TEntity>(plan, context.Metadata, context.Gateway, context.ItemVersions, _log.Ran, cancellationToken)
-                           .ConfigureAwait(false))
+        var running = new LoggedQuery<TEntity>(Translate(expression), context, cancellationToken);
+        await using var _ = running.ConfigureAwait(false);
+        while (await running.MoveNextAsync().ConfigureAwait(false))
         {
-            yield return entity;
+            yield return running.Current;
         }
+    }
+
+    private async Task<(List<TEntity> Entities, QueryPlan Plan)> RunAsync<TEntity>(LogicalQuery query, CancellationToken cancellationToken)
+    {
+        var entities = new List<TEntity>();
+        var running = new LoggedQuery<TEntity>(query, context, cancellationToken);
+        await using var _ = running.ConfigureAwait(false);
+        while (await running.MoveNextAsync().ConfigureAwait(false))
+        {
+            entities.Add(running.Current);
+        }
+
+        return (entities, running.Plan!);
     }
 
     public static NotSupportedException SynchronousExecutionNotSupported() =>

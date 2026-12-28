@@ -39,7 +39,8 @@ internal sealed class SiteTemplates<T>(TimeSpan lifetime, TimeProvider clock)
         Func<T, Task<TCopy>> copy,
         CancellationToken cancellationToken)
     {
-        var (template, gate) = await SharedTask.WaitAsync(() => FindOrKeep(site, provider, open), cancellationToken).ConfigureAwait(false);
+        var (template, gate) = await SharedTask.WaitAsync(
+            () => FindOrKeep(site, provider, open), () => OpenAloneAsync(site, provider, open), cancellationToken).ConfigureAwait(false);
         await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
@@ -63,12 +64,49 @@ internal sealed class SiteTemplates<T>(TimeSpan lifetime, TimeProvider clock)
             }
 
             DropOld(now);
-            var opening = new SharedTask<Gated>(
-                async _ => new Gated(await open().ConfigureAwait(false), new SemaphoreSlim(1, 1)), failed => Forget(templates, site, failed));
+            var opening = new SharedTask<Gated>(_ => OpenAsync(open), failed => Forget(templates, site, failed));
             templates[site] = new Entry(opening, now + lifetime);
             return (opening, IsOwn: true);
         }
     }
+
+    /// <summary>
+    /// Opens a template for one caller, unless one is open. It is kept, in place of one that another is still opening: the Site may refuse that one.
+    /// </summary>
+    private async Task<Gated> OpenAloneAsync(Uri site, IAuthenticationProvider provider, Func<Task<T>> open)
+    {
+        if (FindOpen(site, provider) is { } template)
+        {
+            return template;
+        }
+
+        var expiresAt = clock.GetUtcNow() + lifetime;
+        var opened = await OpenAsync(open).ConfigureAwait(false);
+        lock (_sync)
+        {
+            if (FindOpen(site, provider) is null)
+            {
+                DropOld(clock.GetUtcNow());
+                _keptBy.GetOrCreateValue(provider)[site] = new Entry(new SharedTask<Gated>(opened), expiresAt);
+            }
+        }
+
+        return opened;
+    }
+
+    /// <summary>The template that is kept, if it is open and not too old.</summary>
+    private Gated? FindOpen(Uri site, IAuthenticationProvider provider)
+    {
+        lock (_sync)
+        {
+            return _keptBy.TryGetValue(provider, out var templates) && templates.TryGetValue(site, out var kept) && clock.GetUtcNow() < kept.ExpiresAt &&
+                   kept.Open.TryGetResult(out var open)
+                ? open
+                : null;
+        }
+    }
+
+    private static async Task<Gated> OpenAsync(Func<Task<T>> open) => new(await open().ConfigureAwait(false), new SemaphoreSlim(1, 1));
 
     private void DropOld(DateTimeOffset now)
     {

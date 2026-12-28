@@ -18,8 +18,8 @@ namespace SharePoint.Lists.Gateway;
 /// waits since SharePoint throttles would still be sent for a caller who has gone.
 /// </summary>
 /// <remarks>
-/// The unit tests replace this gateway with a fake. Its writes, its user lookups, which requests it saves and what comes of an answer that does not arrive
-/// whole are tested with PnP.Core over a stubbed connection; how it reads Lists and items is verified by the integration suite, against a tenant.
+/// Most unit tests replace this gateway with a fake. Its own have PnP.Core read and write over a stubbed connection. That SharePoint answers as the stub does is
+/// verified by the integration suite, against a tenant.
 /// </remarks>
 /// <param name="contextFactory">Returns PnP.Core's <see cref="IPnPContextFactory"/>; called only when a Site is connected.</param>
 /// <param name="metadataScope">The singleton of the service provider: the scope of the metadata cache, of the Site templates and of the idle Sites.</param>

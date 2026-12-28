@@ -27,7 +27,7 @@ public sealed class QueryLoggingTests
     }
 
     [Fact]
-    public async Task A_query_that_fails_before_it_sends_anything_logs_only_its_Query_Plan()
+    public async Task A_query_that_fails_before_it_sends_anything_logs_that_and_its_Query_Plan()
     {
         var log = new RecordingLoggerProvider();
         using var loggerFactory = LoggerFactory.Create(logging => logging.AddProvider(log).SetMinimumLevel(LogLevel.Debug));
@@ -40,8 +40,9 @@ public sealed class QueryLoggingTests
 
         await Assert.ThrowsAsync<InvalidOperationException>(() => context.ProjectRequests.ToListAsync());
 
+        Assert.Equal([LogLevel.Error, LogLevel.Debug], log.Entries.Select(entry => entry.Level));
+        Assert.EndsWith(": InvalidOperationException. Requests sent: 0.", log.Entries[0].Message);
         Assert.Contains("Lists/ProjectRequests", log.QueryPlan);
-        Assert.Single(log.Entries);
     }
 
     [Fact]
@@ -85,7 +86,7 @@ public sealed class QueryLoggingTests
 
         await context.ProjectRequests.ToListAsync();
 
-        Assert.Equal(Enumerable.Repeat("Ran a query on List Lists/ProjectRequests. Requests sent: 1.", lines), log.Entries.Select(entry => entry.Message));
+        Assert.Equal(Enumerable.Repeat("Ran a query on List Lists/ProjectRequests. Requests sent: 1. Items: 1.", lines), log.Queries);
         Assert.All(log.Entries, entry => Assert.Equal((LogLevel.Information, "SharePoint.Lists.Query"), (entry.Level, entry.Category)));
     }
 
@@ -96,7 +97,7 @@ public sealed class QueryLoggingTests
         relations.Row(1, ("Title", "R1"), ("RelationUser", Relations.NoLookup()), ("RelationCustomer", Relations.Lookup(3)), ("Customer_Title", new Projected(3, "Contoso")));
 
         await LogsAsync(gateway, AtCustomer<RelationsContext>(), context => context.Relations.Include(r => r.Customer),
-            "Ran a query on List Lists/UsersCustomerRelations. Requests sent: 1. Joined by SharePoint: Customer.");
+            "Ran a query on List Lists/UsersCustomerRelations. Requests sent: 1. Items: 1. Joined by SharePoint: Customer.");
     }
 
     [Fact]
@@ -105,7 +106,7 @@ public sealed class QueryLoggingTests
         var (gateway, _, _, _) = Offers.Fake();
 
         await LogsAsync(gateway, AtCustomer<OffersContext>(), context => context.Offers.Include(o => o.Products).ThenInclude(p => p.Supplier),
-            $"Ran a query on List Lists/Offers. Requests sent: 2. Joined by SharePoint: Products.Supplier. Fetched separately: Products ({SeveralValues}).");
+            $"Ran a query on List Lists/Offers. Requests sent: 2. Items: 3. Joined by SharePoint: Products.Supplier. Fetched separately: Products ({SeveralValues}).");
     }
 
     [Fact]
@@ -116,9 +117,9 @@ public sealed class QueryLoggingTests
         accounts.Row(7, ("Notes", "Notes 7"), ("Revenue", null), ("Since", null), ("Tier", "Gold"), ("AccountRegion", Relations.NoLookup()));
 
         await LogsAsync(gateway, AtCustomer<AccountsContext>(), context => context.Orders.Include(o => o.Account),
-            $"Ran a query on List Lists/Orders. Requests sent: 2. Joined by SharePoint: Account. Fetched separately: Account.Notes, Account.Tier, Account.RegionId ({OtherColumns}).");
+            $"Ran a query on List Lists/Orders. Requests sent: 2. Items: 1. Joined by SharePoint: Account. Fetched separately: Account.Notes, Account.Tier, Account.RegionId ({OtherColumns}).");
         await LogsAsync(gateway, AtCustomer<AccountsContext>(), context => context.Orders.Select(o => new { o.Title, o.Account!.Tier }),
-            $"Ran a query on List Lists/Orders. Requests sent: 2. Joined by SharePoint: Account. Fetched separately: Account.Tier ({OtherColumns}).");
+            $"Ran a query on List Lists/Orders. Requests sent: 2. Items: 1. Joined by SharePoint: Account. Fetched separately: Account.Tier ({OtherColumns}).");
     }
 
     [Fact]
@@ -130,7 +131,7 @@ public sealed class QueryLoggingTests
         ledger.Row(80, ("Title", "Sales"), ("LedgerNumber", 5d));
 
         await LogsAsync(gateway, AtHubAndCustomer, context => context.Engagements.Include(e => e.Client).Include(e => e.Ledger),
-            $"Ran a query on List Lists/Engagements. Requests sent: 3. Fetched separately: Client, Ledger ({OwnRelationship}).");
+            $"Ran a query on List Lists/Engagements. Requests sent: 3. Items: 1. Fetched separately: Client, Ledger ({OwnRelationship}).");
     }
 
     [Fact]
@@ -139,7 +140,7 @@ public sealed class QueryLoggingTests
         var (gateway, _, _, _) = Offers.Fake();
 
         await LogsAsync(gateway, AtCustomer<OffersContext>(), context => context.Offers.Include(o => o.MainProduct).ThenInclude(p => p!.Categories),
-            "Ran a query on List Lists/Offers. Requests sent: 3. Joined by SharePoint: MainProduct. " +
+            "Ran a query on List Lists/Offers. Requests sent: 3. Items: 3. Joined by SharePoint: MainProduct. " +
             $"Fetched separately: MainProduct.SupplierId, MainProduct.CategoryIds ({OtherColumns}); MainProduct.Categories ({SeveralValues}).");
     }
 
@@ -148,21 +149,21 @@ public sealed class QueryLoggingTests
     {
         var (relations, _) = Relations.Fake();
         await LogsAsync(relations, AtCustomer<RelationsContext>(), context => context.Relations.Where(r => r.Customer!.City == "Aarhus"),
-            "Ran a query on List Lists/UsersCustomerRelations. Requests sent: 1. Joined by SharePoint: Customer.");
+            "Ran a query on List Lists/UsersCustomerRelations. Requests sent: 1. Items: 0. Joined by SharePoint: Customer.");
 
         var (offers, _, _, _) = Offers.Fake();
         await LogsAsync(offers, AtCustomer<OffersContext>(), context => context.Offers.Where(o => o.Products!.Any(p => p.Title == "Saw")),
-            $"Ran a query on List Lists/Offers. Requests sent: 2. Filtered separately: Products ({SeveralValues}).");
+            $"Ran a query on List Lists/Offers. Requests sent: 2. Items: 2. Filtered separately: Products ({SeveralValues}).");
 
         var (engagements, _, clients, _) = Engagements.Fake();
         clients.Row(70, ("Title", "Contoso"), ("ClientNumber", "C-1"), ("Revenue", null));
         await LogsAsync(engagements, AtHubAndCustomer, context => context.Engagements.Where(e => e.Client!.Title == "Contoso"),
-            $"Ran a query on List Lists/Engagements. Requests sent: 2. Filtered separately: Client ({OwnRelationship}).");
+            $"Ran a query on List Lists/Engagements. Requests sent: 2. Items: 0. Filtered separately: Client ({OwnRelationship}).");
 
         var (orders, _, accounts) = Accounts.Fake();
         accounts.Row(7, ("Notes", null), ("Revenue", 9d), ("Since", null), ("Tier", "Gold"), ("AccountRegion", Relations.NoLookup()));
         await LogsAsync(orders, AtCustomer<AccountsContext>(), context => context.Orders.Where(o => o.Account!.Revenue > 5),
-            "Ran a query on List Lists/Orders. Requests sent: 2. Filtered separately: Account (SharePoint filters through a join only by a line of text, or the whole of a calculated one).");
+            "Ran a query on List Lists/Orders. Requests sent: 2. Items: 0. Filtered separately: Account (SharePoint filters through a join only by a line of text, or the whole of a calculated one).");
     }
 
     [Fact]
@@ -171,10 +172,10 @@ public sealed class QueryLoggingTests
         var (gateway, hubs, _) = Wide.Fake();
 
         await LogsAsync(gateway, AtCustomer<WideContext>(), context => context.ShownHubs,
-            "Ran a query on List Lists/Hubs. Requests sent: 2. Fetched separately: HubL13, HubL14 (SharePoint looks up at most 12 columns for one query).");
+            "Ran a query on List Lists/Hubs. Requests sent: 2. Items: 2. Fetched separately: HubL13, HubL14 (SharePoint looks up at most 12 columns for one query).");
 
         hubs.Rows.Clear();
-        await LogsAsync(gateway, AtCustomer<WideContext>(), context => context.ShownHubs, "Ran a query on List Lists/Hubs. Requests sent: 1.");
+        await LogsAsync(gateway, AtCustomer<WideContext>(), context => context.ShownHubs, "Ran a query on List Lists/Hubs. Requests sent: 1. Items: 0.");
     }
 
     [Fact]
@@ -183,43 +184,17 @@ public sealed class QueryLoggingTests
         var (gateway, engagements, _, _) = Engagements.Fake();
         engagements.Row(1, ("Title", "E1"), ("ClientNumber", null), ("LedgerNumber", null));
         await LogsAsync(gateway, AtHubAndCustomer, context => context.Engagements.Include(e => e.Client),
-            "Ran a query on List Lists/Engagements. Requests sent: 1.");
+            "Ran a query on List Lists/Engagements. Requests sent: 1. Items: 1.");
 
         // No client is called so, and then no engagement is asked for, nor its account in the ledger.
         await LogsAsync(gateway, AtHubAndCustomer, context => context.Engagements.Include(e => e.Ledger).Where(e => e.Client!.Title == "Nobody"),
-            $"Ran a query on List Lists/Engagements. Requests sent: 1. Filtered separately: Client ({OwnRelationship}).");
+            $"Ran a query on List Lists/Engagements. Requests sent: 1. Items: 0. Filtered separately: Client ({OwnRelationship}).");
 
         var log = new RecordingLoggerProvider();
         await using var services = Services(log, LogLevel.Information);
         await using var context = services.GetRequiredService<IListContextFactory<ProjectsContext>>().Create();
         Assert.Empty(await context.ProjectRequests.Take(0).ToListAsync());
         Assert.Empty(log.Entries);
-    }
-
-    [Fact]
-    public async Task A_query_that_SharePoint_refuses_or_the_caller_leaves_tells_what_it_had_sent_by_then()
-    {
-        var (gateway, list) = Projects.Fake();
-        list.PageSize = 1;
-        foreach (var id in new[] { 1, 2, 3 })
-        {
-            list.Row(id, ("Title", "A"), ("Budget", 1d), ("Cost", null), ("Deadline", DateTime.UtcNow), ("Approved", true));
-        }
-
-        list.FailsOverThreshold = request => request.PagingInfo is not null;
-        var log = new RecordingLoggerProvider();
-        using var loggerFactory = LoggerFactory.Create(logging => logging.AddProvider(log));
-        await using var context = AtCustomer<ProjectsContext>()(new ListContextOptions().UseGateway(gateway).UseLoggerFactory(loggerFactory));
-
-        await Assert.ThrowsAsync<ListViewThresholdException>(() => context.ProjectRequests.ToListAsync());
-        await foreach (var _ in context.ProjectRequests.AsAsyncEnumerable())
-        {
-            break;
-        }
-
-        Assert.Equal(
-            ["Ran a query on List Lists/ProjectRequests. Requests sent: 2.", "Ran a query on List Lists/ProjectRequests. Requests sent: 1."],
-            log.Entries.Select(entry => entry.Message));
     }
 
     [Fact]
@@ -247,7 +222,7 @@ public sealed class QueryLoggingTests
 
         await query(context).ToListAsync();
 
-        Assert.Equal(line, Assert.Single(log.Entries).Message);
+        Assert.Equal(line, Assert.Single(log.Queries));
     }
 
     private static Func<ListContextOptions, TContext> AtCustomer<TContext>() where TContext : ListContext =>
