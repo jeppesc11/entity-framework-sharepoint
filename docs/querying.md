@@ -517,6 +517,10 @@ The client is called `SharePointRestClient`. Do not put any other handler on it 
 [Name your application](sign-in.md#more-settings) to be served first. [The Playground](../samples/SharePoint.ListContext.Playground/README.md#when-sharepoint-is-busy-slow-or-fails)
 lets you see it happen, with Dev Proxy.
 
+**An answer without the result is an error, not an empty List.** If a proxy or a gateway on the way empties SharePoint's answer, or sends a page of its own with the status 200, a query
+throws an `InvalidOperationException` that says that SharePoint's answer is missing, also when that happens to one page of many. So `AnyAsync` returns `false` only when SharePoint has
+answered that there is nothing. Nobody has seen SharePoint itself answer like this.
+
 ## Cancelling a query
 
 A query ends as soon as its `CancellationToken` is cancelled, with an `OperationCanceledException`, as in Entity Framework. It does not wait for SharePoint to answer, nor for

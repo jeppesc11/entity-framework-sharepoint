@@ -100,6 +100,12 @@ internal sealed partial class HttpSharePoint : HttpMessageHandler, IAsyncDisposa
     /// <summary>When set, a batch is answered with this page instead of by SharePoint, as by a proxy that wants the user to sign in.</summary>
     public string? Page { get; set; }
 
+    /// <summary>
+    /// The whole body of a response with the status 200 that comes instead of SharePoint's, as from a proxy on the way, by the URL as in <see cref="Arrives"/>; <c>null</c> to let
+    /// SharePoint answer. It is asked for each request.
+    /// </summary>
+    public Func<string, string?> ComesInstead { get; set; } = _ => null;
+
     /// <summary>How much of an answer arrives, by the URL of its request, from the Site's. It is asked for each, once the request has come.</summary>
     public Func<string, Arrival> Arrives { get; set; } = _ => Arrival.Whole;
 
@@ -193,6 +199,11 @@ internal sealed partial class HttpSharePoint : HttpMessageHandler, IAsyncDisposa
         if (Refuses(url) is var (status, retryAfter))
         {
             return WithoutABody(status, retryAfter);
+        }
+
+        if (ComesInstead(url) is { } body)
+        {
+            return Json(body);
         }
 
         var response = await AnswerAsync(request, site, url, cancellationToken);
@@ -322,7 +333,7 @@ internal sealed partial class HttpSharePoint : HttpMessageHandler, IAsyncDisposa
     /// </summary>
     private static string Selected(HttpStatusCode status, string json, string url)
     {
-        if (status != HttpStatusCode.OK || Selection().Match(url) is not { Success: true } selection)
+        if (status != HttpStatusCode.OK || json.Length == 0 || Selection().Match(url) is not { Success: true } selection)
         {
             return json;
         }

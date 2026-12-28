@@ -99,7 +99,14 @@ internal sealed class PnPCoreSharePointGateway(Func<IPnPContextFactory> contextF
             await connection.ForgetAsync(list.Id).ConfigureAwait(false);
         }
 
-        return await connection.Site.FindListAsync(list.Id, cancellationToken).ConfigureAwait(false) is { } found ? SchemaOf(found) : null;
+        try
+        {
+            return await connection.Site.FindListAsync(list.Id, cancellationToken).ConfigureAwait(false) is { } found ? SchemaOf(found) : null;
+        }
+        catch (SharePointAnswerMissingException missing)
+        {
+            throw new InvalidOperationException($"Reading List {list.Identity} on Site {site} failed: SharePoint's answer is missing: {SharePointAnswerMissingException.Explanation}", missing);
+        }
     }
 
     private static ListSchema SchemaOf(IList list) =>
@@ -176,6 +183,16 @@ internal sealed class PnPCoreSharePointGateway(Func<IPnPContextFactory> contextF
         {
             list.Items.Clear();
             throw refusal;
+        }
+        catch (Exception error) when (answer.LacksResult && error is not PnPException)
+        {
+            // Such as a proxy's page. PnP.Core throws one of its own for what SharePoint refuses, which has no items either.
+            throw new SharePointAnswerMissingException(error);
+        }
+
+        if (answer.LacksResult)
+        {
+            throw new SharePointAnswerMissingException();
         }
 
         var rows = result.Items.Select(item => new SharePointRow(item.Id, Snapshot(item.Values, texts)) { IsFolder = IsFolder(item) }).ToList();

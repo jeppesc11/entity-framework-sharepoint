@@ -143,6 +143,11 @@ internal sealed class StepReader(ISharePointGateway gateway, QueryPlanStep step,
         {
             throw new InvalidOperationException(step.Entity.NoList(step.Site), missing);
         }
+        catch (SharePointAnswerMissingException missing)
+        {
+            throw new InvalidOperationException(
+                $"SharePoint's answer to a query on List {step.List} on Site {step.Site} (Entity '{step.Entity.Name}') is missing: {SharePointAnswerMissingException.Explanation}", missing);
+        }
         catch (SharePointLookupColumnThresholdException lookups)
         {
             throw new NotSupportedException(
