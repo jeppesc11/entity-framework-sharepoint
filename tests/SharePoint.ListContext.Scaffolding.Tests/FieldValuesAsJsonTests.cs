@@ -158,21 +158,7 @@ public sealed partial class FieldValuesAsJsonTests
     /// <summary>What statements return that have a List Context of the products.</summary>
     private static async Task<IReadOnlyList<T>> RunAsync<T>(string statements)
     {
-        var assembly = Compile($$"""
-            using System.Linq;
-            using System.Threading.Tasks;
-            using Contoso.Sales;
-            using PnP.Core.Model.SharePoint;
-            using SharePoint.Lists;
-
-            internal static class Program
-            {
-                public static async Task<object> RunAsync(SalesContext context)
-                {
-                    {{statements}}
-                }
-            }
-            """);
+        var assembly = Compile(GuideSamples.AsProgram(statements));
         var list = HttpSharePoint.ListOf(
             Guid.NewGuid(), [.. Columns.Select(FakeSharePoint.SchemaOf).Select(column => new HttpSharePoint.Field(column.InternalName, column.Type, column.TypeAsString))]);
         await using var sharePoint = HttpSharePoint.ForListContexts();
