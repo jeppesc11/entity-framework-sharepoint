@@ -389,7 +389,7 @@ public sealed class KeptNamesTests : IDisposable
     [Fact]
     public async Task The_same_command_twice_gives_the_same_files_and_the_same_warnings()
     {
-        string[] options = ["--site", SalesSite, "--site", $"\"Arkiv\" \\ {{0}}={Archive}"];
+        string[] options = ["--site", SalesSite, "--site", $"'Arkiv' \\ {{0}}={Archive}"];
         foreach (var site in new[] { Sales, Archive })
         {
             _sites.Add(site, "Lists/Customers");

@@ -47,9 +47,10 @@ internal static class OutputFolder
     /// <param name="folder">The folder, which need not exist.</param>
     /// <param name="names">The names of files that will be written.</param>
     /// <param name="force">Whether files the tool generated before are replaced.</param>
-    /// <exception cref="ScaffoldingException">A file may not be replaced.</exception>
+    /// <exception cref="ScaffoldingException">The folder cannot be made, or a file may not be replaced.</exception>
     public static void Check(string folder, IEnumerable<string> names, bool force)
     {
+        RefuseWhatIsNoFolder(Path.GetFullPath(folder));
         var targets = TargetsIn(folder, names);
         try
         {
@@ -58,6 +59,22 @@ internal static class OutputFolder
         finally
         {
             Release(targets);
+        }
+    }
+
+    private static void RefuseWhatIsNoFolder(string folder)
+    {
+        for (var part = folder; part is not null; part = Path.GetDirectoryName(part))
+        {
+            if (File.Exists(part))
+            {
+                throw new ScaffoldingException($"Nothing was written, since {part} is a file. Give a folder with --output.");
+            }
+        }
+
+        if (Path.GetPathRoot(folder) is { Length: > 0 } root && !Directory.Exists(root))
+        {
+            throw new ScaffoldingException($"Nothing was written, since there is no {root}. Give a folder with --output.");
         }
     }
 
