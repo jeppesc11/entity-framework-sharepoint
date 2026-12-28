@@ -288,6 +288,7 @@ internal sealed class RandomQuery(ListModel model, RandomItems items, Random ran
 
     private MethodCallExpression WithPart(Expression text, string held)
     {
+        held = held.TrimEnd(); // Or the part may be nothing but spaces, and then nothing at all.
         var at = random.Next(1, held.Length);
         return random.Next(2) == 0
             ? Expression.Call(text, nameof(string.StartsWith), null, Expression.Constant(held[..at].Trim()))
@@ -422,11 +423,11 @@ internal static class RandomQueryExtensions
     }
 }
 
-/// <summary>The order SharePoint sorts the values of a column in: empty ones first, and text regardless of case.</summary>
+/// <summary>The order SharePoint sorts the values of a column in: empty ones first, and text as <see cref="SharePointText"/> compares it.</summary>
 internal sealed class FieldOrder : IComparer<object?>
 {
     public static readonly FieldOrder Instance = new();
 
     public int Compare(object? x, object? y) =>
-        x is string left && y is string right ? StringComparer.OrdinalIgnoreCase.Compare(left, right) : Comparer<object>.Default.Compare(x, y);
+        x is string left && y is string right ? SharePointText.Comparer.Compare(left, right) : Comparer<object>.Default.Compare(x, y);
 }

@@ -76,7 +76,7 @@ internal sealed class QueryRun(
         query.Requests switch
         {
             QueryRequests.PerIds perIds => perIds.Camls,
-            QueryRequests.PerWalkedKeys walked => CamlsFor([.. (await WalkAsync(walked.Walk).ConfigureAwait(false)).Union(walked.Known, KeyComparer.Instance)], walked, query),
+            QueryRequests.PerWalkedKeys walked => CamlsFor([.. (await WalkAsync(walked.Walk).ConfigureAwait(false)).Union(walked.Known, KeyComparer.ButForCase)], walked, query),
             var one => [one.Caml],
         };
 
@@ -111,7 +111,7 @@ internal sealed class QueryRun(
         var (_, list, schema) = await metadata.GetAsync(walk.Entity, cancellationToken).ConfigureAwait(false);
         walk.CheckColumns(schema);
         var keys = new List<object>();
-        var seen = new HashSet<object>(KeyComparer.Instance);
+        var seen = new HashSet<object>(KeyComparer.ButForCase);
         await foreach (var page in new StepReader(gateway, walk, list.Id, _sent).PagesAsync(walk.Caml, cancellationToken).ConfigureAwait(false))
         {
             keys.AddRange(page.Rows.Select(walk.KeyIn).OfType<object>().Where(seen.Add));

@@ -41,7 +41,8 @@ public sealed class RandomQueryTests
             .BindSiteRole("Hub", new Uri($"https://contoso.sharepoint.com/sites/{(random.Next(4) == 0 ? "agency" : "hub")}"))
             .UseGateway(sharePoint)
             .UseLoggerFactory(log));
-        var items = new RandomItems(context.Model, random, versionOf: (_, entity, original) => 10 * entity.IdOf(original), someAreGone: random.Next(2) == 0);
+        var items = new RandomItems(
+            context.Model, random, versionOf: (_, entity, original) => 10 * entity.IdOf(original), someAreGone: random.Next(2) == 0, someKeysEndInSpaces: random.Next(2) == 0);
         sharePoint.Hold(items, context.Model, context.SiteFor);
         return new RandomTrial(seed, context, items) { CheckLog = log.Check };
     }

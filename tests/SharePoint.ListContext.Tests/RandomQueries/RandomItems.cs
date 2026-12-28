@@ -21,6 +21,7 @@ internal sealed class RandomItems
     private readonly Random _random;
     private readonly Func<RandomItems, EntityModel, object, int> _versionOf;
     private readonly bool _someAreGone;
+    private readonly bool _someKeysEndInSpaces;
     private readonly Dictionary<EntityModel, IReadOnlyList<object>> _entities;
 
     /// <summary>The ids that lookups keep of items that are gone.</summary>
@@ -30,11 +31,17 @@ internal sealed class RandomItems
     /// <param name="random">What they are made from.</param>
     /// <param name="versionOf">The Item Version the item made of an Entity will have.</param>
     /// <param name="someAreGone">Whether some lookups keep the id of an item that is gone.</param>
-    public RandomItems(ListModel model, Random random, Func<RandomItems, EntityModel, object, int> versionOf, bool someAreGone = false)
+    /// <param name="someKeysEndInSpaces">
+    /// Whether some text keys have spaces at the end that those of the items they lead to do not have. Not for a tenant: nobody has tried whether PnP.Core,
+    /// which adds the items there, keeps them.
+    /// </param>
+    public RandomItems(
+        ListModel model, Random random, Func<RandomItems, EntityModel, object, int> versionOf, bool someAreGone = false, bool someKeysEndInSpaces = false)
     {
         _random = random;
         _versionOf = versionOf;
         _someAreGone = someAreGone;
+        _someKeysEndInSpaces = someKeysEndInSpaces;
         _entities = model.Entities.ToDictionary(entity => entity, entity => (IReadOnlyList<object>)Enumerable.Range(1, Each).Select(entity.NewInstance).ToList());
         ForEach((entity, instance) =>
         {
@@ -184,8 +191,17 @@ internal sealed class RandomItems
     private static string? TitleOf(object? instance, EntityModel entity) =>
         instance is null ? null : (string?)entity.Columns.Single(column => column.ColumnName == "Title").Property.GetValue(instance);
 
-    /// <summary>A key as it may be written in another List: SharePoint compares text regardless of case.</summary>
-    private object Written(object key) => key is string text && _random.Next(3) == 0 ? text.ToUpperInvariant() : key;
+    /// <summary>A key as it may be written in another List: SharePoint compares text regardless of case, and of spaces at the end.</summary>
+    private object Written(object key)
+    {
+        if (key is not string text)
+        {
+            return key;
+        }
+
+        var written = _random.Next(3) == 0 ? text.ToUpperInvariant() : text;
+        return _someKeysEndInSpaces && _random.Next(3) == 0 ? $"{written}  " : written;
+    }
 
     /// <summary>A key that leads to no item: none, or one that no item has.</summary>
     private object? NoKey(KeyProperty key)

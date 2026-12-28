@@ -413,28 +413,50 @@ internal sealed record KeyProperty(PropertyInfo Property, string ColumnName)
     public object? ValueOf(object entity) => ValueOrNone(Property.GetValue(entity));
 
     /// <summary>
-    /// A key value, or <c>null</c> for none: an empty text key references nothing. A Person column's is the user id, which an
-    /// empty one has as -1.
+    /// A key value, or <c>null</c> for none: a text key that is empty, or of only spaces, references nothing. A Person column's is
+    /// the user id, which an empty one has as -1.
     /// </summary>
     public static object? ValueOrNone(object? value) =>
         value switch
         {
-            "" => null,
+            string text when KeyComparer.AsSharePoint.Equals(text, "") => null,
             IFieldUserValue person => person.LookupId > 0 ? person.LookupId : null,
             _ => value,
         };
 }
 
-/// <summary>Compares Logical Relationship keys: text regardless of case, as SharePoint compares it; anything else by value.</summary>
+/// <summary>Compares Logical Relationship keys: text regardless of case, and of what more each of the two says; anything else by value.</summary>
 internal sealed class KeyComparer : IEqualityComparer<object>
 {
-    public static readonly KeyComparer Instance = new();
+    /// <summary>
+    /// Tells which keys are one, as SharePoint does: spaces at the end of a text do not count, nor whether it is <c>æ</c> or <c>ae</c>, <c>ß</c> or
+    /// <c>ss</c> (verified on a tenant with <c>Eq</c>). It may take more texts for one than these: nobody knows them all.
+    /// </summary>
+    public static readonly KeyComparer AsSharePoint = new(text => text
+        .TrimEnd(' ')
+        .Replace("æ", "ae", StringComparison.OrdinalIgnoreCase)
+        .Replace("ß", "ss", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// Tells which keys SharePoint need not be asked for twice: those that differ in case alone. It is asked for each other way to write one, since
+    /// nobody has tried whether it takes them for one everywhere, as in an indexed column or on a Site in another language. Where it does not, the item
+    /// with one of them would be lost without a word.
+    /// </summary>
+    public static readonly KeyComparer ButForCase = new(text => text);
+
+    /// <summary>What <see cref="AsSharePoint"/> disregards in a text, as an error says it.</summary>
+    public const string Disregarded = "case, spaces at the end, æ for ae and ß for ss";
+
+    /// <summary>Gives a text without what is disregarded of it, except its case.</summary>
+    private readonly Func<string, string> _folded;
+
+    private KeyComparer(Func<string, string> folded) => _folded = folded;
 
     public new bool Equals(object? x, object? y) =>
-        x is string left && y is string right ? StringComparer.OrdinalIgnoreCase.Equals(left, right) : object.Equals(x, y);
+        x is string left && y is string right ? StringComparer.OrdinalIgnoreCase.Equals(_folded(left), _folded(right)) : object.Equals(x, y);
 
     public int GetHashCode(object value) =>
-        value is string text ? StringComparer.OrdinalIgnoreCase.GetHashCode(text) : value.GetHashCode();
+        value is string text ? StringComparer.OrdinalIgnoreCase.GetHashCode(_folded(text)) : value.GetHashCode();
 }
 
 /// <summary>A property mapped to a column, by the column's internal name.</summary>

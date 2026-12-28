@@ -69,8 +69,8 @@ public sealed class LookupColumnThresholdTests
         var result = await context.ShownHubs.ToListAsync();
 
         Assert.Equal([14, 114], result.Select(h => h.HubL14!.LookupId));
-        // One fetch by id per page, for that page's item alone (the fake pages it too, as it ignores the filter).
-        var byId = gateway.CamlRequests.Select(r => r.ViewXml).Where(v => v.Contains("<In>")).Distinct().ToList();
+        // One fetch by id per page, for that page's item alone.
+        var byId = gateway.CamlRequests.Select(r => r.ViewXml).Where(v => v.Contains("<In>")).ToList();
         Assert.Equal(2, byId.Count);
         Assert.Contains("""<In><FieldRef Name="ID" /><Values><Value Type="Counter">1</Value></Values></In>""", byId[0]);
         Assert.Contains("""<In><FieldRef Name="ID" /><Values><Value Type="Counter">2</Value></Values></In>""", byId[1]);
