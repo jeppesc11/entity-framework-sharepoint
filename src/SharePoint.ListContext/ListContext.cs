@@ -149,8 +149,9 @@ public abstract class ListContext : IDisposable, IAsyncDisposable
     /// only them. A batch whose response never arrives (a <c>504</c>, a timeout, a lost connection) is never resent: its
     /// changes have an <see cref="ChangeOutcome.Unknown"/> outcome, that Site's later batches are not sent, and no save
     /// sends anything until those changes are resolved with <see cref="DiscardPendingChange"/>. Only a batch SharePoint
-    /// refuses before doing anything (<c>429</c>, <c>503</c>) is retried, after waiting at the Throttle Gate. What is sent
-    /// and each change's outcome, whether sent or not, are logged at Debug level, under <c>SharePoint.Lists.Save</c>,
+    /// refuses before doing anything (<c>429</c>, <c>503</c>) is retried, after waiting at the Throttle Gate. If that takes too long,
+    /// its changes are <see cref="ChangeOutcome.Failed"/>, or <see cref="ChangeOutcome.NotSent"/> if it never left, and the reason is a
+    /// <see cref="ThrottledException"/>. What is sent and each change's outcome, whether sent or not, are logged at Debug level, under <c>SharePoint.Lists.Save</c>,
     /// without any column value. A save sends the changes registered when it starts; one registered while it runs is sent
     /// by the next save, and a second save while one runs is refused.
     /// <para>
@@ -310,6 +311,8 @@ public abstract class ListContext : IDisposable, IAsyncDisposable
     /// </remarks>
     /// <exception cref="ArgumentException">One of the names is neither an e-mail address nor a login name.</exception>
     /// <exception cref="InvalidOperationException">The Site Role is not bound, or SharePoint refused for another reason than not finding a user.</exception>
+    /// <exception cref="ThrottledException">SharePoint throttles the application for longer than a request may take.</exception>
+    /// <exception cref="TimeoutException">SharePoint was too slow to answer.</exception>
     public async Task<IReadOnlyDictionary<string, int>> EnsureUsersAsync(
         string siteRole, IEnumerable<string> emailsOrLoginNames, CancellationToken cancellationToken = default)
     {

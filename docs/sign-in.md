@@ -168,15 +168,17 @@ PnP.Core has more authentication providers, which your application can use in th
 With `ExternalAuthenticationProvider` or a provider of your own, look at the address that the token is for, which PnP.Core gives you each time. If its `Host` is not your
 tenant's, give none: throw an exception, and nothing is sent. The library sends a token to [whatever host a Site Role is bound to](sites.md#addresses-that-others-can-change).
 
-## Two more settings
+## More settings
 
-Both go in `AddPnPCore`, next to the default authentication provider:
+These go in `AddPnPCore`, next to the default authentication provider:
 
 - `options.HttpRequests.UserAgent = "NONISV|Contoso|Sales/1.0"` names your application to SharePoint, as
   [Microsoft asks for](https://learn.microsoft.com/sharepoint/dev/general-development/how-to-avoid-getting-throttled-or-blocked-in-sharepoint-online): when SharePoint is
   busy, traffic with a name goes before traffic without.
 - `options.DisableTelemetry = true` stops PnP.Core from sending usage data to its makers, which it does otherwise. This library sends nothing to anybody, and the tool has
   PnP.Core's turned off.
+- `options.HttpRequests.Timeout = 600` gives each request 600 seconds instead of 100, for a job that is to wait longer [when SharePoint is busy](querying.md#when-sharepoint-is-busy).
+  Do not set it to `-1`, which is no limit at all: a request that hangs would never end.
 
 ## Which permission
 

@@ -23,7 +23,8 @@ await context.SaveChangesAsync();
 - **SharePoint does the work.** LINQ becomes CAML, with joins. What SharePoint cannot join is fetched separately, and the log says so. A filter that SharePoint cannot run is
   refused, never quietly run in memory.
 - **No silent overwrites.** If somebody else changed an item since you read it, your update is refused.
-- **Throttling is handled.** When SharePoint asks your application to wait, it waits and tries again.
+- **Throttling is handled.** When SharePoint asks your application to wait, it waits and tries again, for up to 100 seconds. After that, the error says how much longer
+  SharePoint asks it to.
 - **One model, many Sites**, such as one for each customer or project.
 
 It is for SharePoint Online, runs on .NET 8 and .NET 10, on Windows, Linux and macOS, and is built on [PnP.Core](https://pnp.github.io/pnpcore/).

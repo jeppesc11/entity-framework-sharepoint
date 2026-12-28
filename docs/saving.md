@@ -126,12 +126,14 @@ catch (SaveChangesException failure)
 |---|---|
 | `Succeeded` | SharePoint made the change. |
 | `Failed` | SharePoint refused it. `Error` has its `StatusCode`, `Code` and `Message`, and `IsVersionConflict` tells whether it was because someone else changed the item. |
-| `NotSent` | It was never sent: a batch before it got no answer, or the save was cancelled. |
+| `NotSent` | It was never sent: a batch before it got no answer, SharePoint throttles your application, or the save was cancelled. |
 | `Unknown` | [SharePoint's answer never arrived](#when-no-answer-arrives), so nobody knows whether it made the change. |
 
 Either way, what was not saved stays registered, and the next save tries it again. Correct it, drop it with `context.DiscardPendingChange(entity)`, or go on with a new context.
 If you update the object again, that is one change with the update that is still registered. `DiscardPendingChange` drops all that is registered for the object: to keep one of
 two changes, register that one again.
+
+If the `InnerException` is a `ThrottledException`, [SharePoint throttles your application](querying.md#when-sharepoint-is-busy). Its `RetryAfter` says how long to wait before you save again.
 
 **Nobody checks** that a customer or a person with the id you set exists, unless the lookup [is set to do so](#when-a-customer-is-removed). Otherwise SharePoint saves the id as it
 is, or leaves it out of a column with several values, without an error. The library itself refuses only an id of 0 or less.

@@ -92,6 +92,24 @@ public sealed class SaveLoggingTests
         Assert.All(log.Entries, e => Assert.DoesNotContain("Secret", e.Message));
     }
 
+    [Fact]
+    public async Task Each_changes_outcome_is_logged_for_a_batch_that_SharePoint_refused_each_time_since_it_throttles()
+    {
+        var log = new RecordingLoggerProvider();
+        using var loggerFactory = LoggerFactory.Create(logging => logging.AddProvider(log).SetMinimumLevel(LogLevel.Debug));
+        var (gateway, _) = Notes.Fake();
+        gateway.AnswerWith = responses =>
+            [.. responses.Select(_ => new Gateway.WriteResponse.Throttled(new SharePointError(429, null, "Secret"), new InvalidOperationException("Secret")))];
+        await using var context = Notes.Context(gateway, loggerFactory);
+        context.Notes.Add(new Note { Title = "Secret" });
+
+        await Assert.ThrowsAsync<SaveChangesException>(() => context.SaveChangesAsync());
+
+        var entries = log.Entries.Where(e => e.Category == "SharePoint.Lists.Save").ToList();
+        Assert.Equal(["Add of Note to List Lists/Notes: Failed, 429"], Lines(entries[^1].Message).Skip(1));
+        Assert.All(log.Entries, e => Assert.DoesNotContain("Secret", e.Message));
+    }
+
     private static string[] Lines(string message) => message.Split(Environment.NewLine);
 
     [Fact]

@@ -21,7 +21,7 @@ internal sealed class ThrottleGate(TimeProvider clock)
     /// <summary>The longest a host is held, whatever <c>Retry-After</c> says: SharePoint asks for seconds, not hours.</summary>
     public static readonly TimeSpan LongestHold = TimeSpan.FromMinutes(5);
 
-    private readonly ConcurrentDictionary<string, DateTimeOffset> _heldUntil = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, Held> _held = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Holds <paramref name="host"/> for <paramref name="retryAfter"/> from now, unless it is already held longer.</summary>
     /// <returns>
@@ -31,24 +31,33 @@ internal sealed class ThrottleGate(TimeProvider clock)
     public TimeSpan? Hold(string host, TimeSpan retryAfter)
     {
         var now = clock.GetUtcNow();
-        return Hold(host, now + (retryAfter > LongestHold ? LongestHold : retryAfter), now);
+        return Hold(host, retryAfter < DateTimeOffset.MaxValue - now ? now + retryAfter : DateTimeOffset.MaxValue, now);
     }
 
     /// <summary>Holds <paramref name="host"/> until <paramref name="until"/>, unless it is already held longer.</summary>
     /// <returns>As <see cref="Hold(string, TimeSpan)"/>.</returns>
     public TimeSpan? Hold(string host, DateTimeOffset until) => Hold(host, until, clock.GetUtcNow());
 
-    private TimeSpan? Hold(string host, DateTimeOffset until, DateTimeOffset now)
+    private TimeSpan? Hold(string host, DateTimeOffset asked, DateTimeOffset now)
     {
         var latest = now + LongestHold;
-        until = until > latest ? latest : until;
+        var until = asked > latest ? latest : asked;
         var before = now;
-        _heldUntil.AddOrUpdate(host, until, (_, current) =>
+        _held.AddOrUpdate(host, new Held(until, asked), (_, current) =>
         {
-            before = current > now ? current : now;
-            return current > until ? current : until;
+            before = current.Until > now ? current.Until : now;
+            return current.Until > until ? current : new Held(until, asked);
         });
         return until - before >= TimeSpan.FromSeconds(1) ? until - now : null;
+    }
+
+    /// <summary>
+    /// How long SharePoint still asks the requests to <paramref name="host"/> to wait, which may be longer than the host is held; <c>null</c> when it is not held.
+    /// </summary>
+    public TimeSpan? StillAsked(string host)
+    {
+        var now = clock.GetUtcNow();
+        return _held.TryGetValue(host, out var held) && held.Until > now ? held.Asked - now : null;
     }
 
     /// <summary>Completes once <paramref name="host"/> is not held; at once when it is not.</summary>
@@ -65,7 +74,12 @@ internal sealed class ThrottleGate(TimeProvider clock)
     }
 
     private TimeSpan? Remaining(string host) =>
-        _heldUntil.TryGetValue(host, out var until) && until - clock.GetUtcNow() is { Ticks: > 0 } remaining ? remaining : null;
+        _held.TryGetValue(host, out var held) && held.Until - clock.GetUtcNow() is { Ticks: > 0 } remaining ? remaining : null;
+
+    /// <summary>What a <c>Retry-After</c> has come to.</summary>
+    /// <param name="Until">Until when the host is held.</param>
+    /// <param name="Asked">Until when SharePoint asked to wait.</param>
+    private readonly record struct Held(DateTimeOffset Until, DateTimeOffset Asked);
 }
 
 /// <summary>
@@ -88,12 +102,22 @@ internal sealed class ThrottleGateHandler(ThrottleGate gate, ILogger logger) : D
             return await base.SendAsync(request, cancellationToken).ConfigureAwait(false);
         }
 
-        await gate.WaitAsync(host, cancellationToken).ConfigureAwait(false);
+        var sent = SentRequest.Current;
+        var opens = gate.WaitAsync(host, cancellationToken);
+        if (!opens.IsCompleted)
+        {
+            sent?.Waits();
+        }
+
+        await opens.ConfigureAwait(false);
+        sent?.Leaves();
         var response = await base.SendAsync(request, cancellationToken).ConfigureAwait(false);
         if (response.StatusCode is not (HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable))
         {
             return response;
         }
+
+        sent?.Waits();
 
         // A Retry-After is a time to wait or a time to wait for, never both.
         TimeSpan? held = response.Headers.RetryAfter switch

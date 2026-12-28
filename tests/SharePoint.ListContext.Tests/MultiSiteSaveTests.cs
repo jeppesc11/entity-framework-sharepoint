@@ -1,4 +1,5 @@
 using PnP.Core.Model.SharePoint;
+using SharePoint.Lists.Gateway;
 
 namespace SharePoint.Lists.Tests;
 
@@ -119,6 +120,25 @@ public sealed class MultiSiteSaveTests
         gateway.OnWriteBatch = null;
         Assert.True(context.DiscardPendingChange(hubNote));
         Assert.Equal(0, await context.SaveChangesAsync());
+    }
+
+    /// <summary>What became of those changes has to be looked up. Those that were refused can just be sent again.</summary>
+    [Fact]
+    public async Task When_one_Sites_batch_is_refused_since_SharePoint_throttles_and_the_others_gets_no_response_the_reason_is_why_it_got_none()
+    {
+        var (gateway, _, _) = Fake();
+        var lost = new HttpRequestException("The connection was reset.");
+        var throttled = new WriteResponse.Throttled(new SharePointError(429, null, "Throttled."), new InvalidOperationException("Given up."));
+        gateway.AnswerWith = responses => responses.Count == 2 ? [throttled, throttled] : throw lost;
+        await using var context = Context(gateway);
+        context.Notes.AddRange([new Note { Title = "Refused" }, new Note { Title = "Refused too" }]);
+        context.HubNotes.Add(new HubNote { Title = "Lost" });
+
+        var error = await Assert.ThrowsAsync<SaveChangesException>(() => context.SaveChangesAsync());
+
+        Assert.Equal([ChangeOutcome.Failed, ChangeOutcome.Failed, ChangeOutcome.Unknown], error.Changes.Select(c => c.Outcome));
+        Assert.Equal([429, 429, null], error.Changes.Select(c => c.Error?.StatusCode));
+        Assert.Same(lost, error.InnerException);
     }
 
     [Fact]

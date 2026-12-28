@@ -38,6 +38,7 @@ public sealed class PackageTests
                 "SharePoint.Lists.ReferenceNavigationBuilder`2",
                 "SharePoint.Lists.SaveChangesException",
                 "SharePoint.Lists.SharePointError",
+                "SharePoint.Lists.ThrottledException",
             },
             exported);
     }

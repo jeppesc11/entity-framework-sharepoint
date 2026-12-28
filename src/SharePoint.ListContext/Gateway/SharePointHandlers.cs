@@ -8,9 +8,10 @@ namespace SharePoint.Lists.Gateway;
 
 /// <summary>
 /// Adds the library's handlers to PnP.Core's SharePoint HTTP client, the one the List Context sends through
-/// (named by <c>AddHttpClient&lt;SharePointRestClient&gt;()</c>), innermost: options post-configuration runs after
-/// every configuration, so they land inside PnP.Core's retry handler whether <c>AddPnPCore</c> was called before
+/// (named by <c>AddHttpClient&lt;SharePointRestClient&gt;()</c>). Options post-configuration runs after
+/// every configuration, so they land around PnP.Core's retry handler and inside it whether <c>AddPnPCore</c> was called before
 /// <c>AddListContext</c> or after it. Registered once, however many List Contexts are added. The
+/// <see cref="GivingUpHandler"/> goes around all others, since a refused request waits in PnP.Core's retry handler. The rest go innermost. The
 /// <see cref="WholeAnswerHandler"/> comes first, around the others, so that they know of a refusal as soon as its status has come:
 /// inside them, a write batch refused with a 429 whose text never comes would have an Unknown Outcome. Then comes the
 /// <see cref="ThrottleGateHandler"/>, and then the <see cref="WriteGuardHandler"/>, inside the gate, so it sees each
@@ -36,11 +37,14 @@ internal sealed class SharePointHandlers(ThrottleGate gate) : IPostConfigureOpti
                     builder.AdditionalHandlers.Remove(unwanted);
                 }
 
+                var limit = new TimeLimit(builder.Services.GetRequiredService<IOptions<PnPGlobalSettingsOptions>>().Value.HttpTimeout);
+                builder.AdditionalHandlers.Insert(0, new GivingUpHandler(gate, limit));
+
                 // Asked for only now: a logger that sends its log over HTTP may itself need the HTTP clients to be made.
                 var logger = builder.Services.GetRequiredService<ILoggerFactory>().CreateLogger(ListContext.ThrottlingLogCategory);
                 builder.AdditionalHandlers.Add(new WholeAnswerHandler());
                 builder.AdditionalHandlers.Add(new ThrottleGateHandler(gate, logger));
-                builder.AdditionalHandlers.Add(new WriteGuardHandler(builder.Services.GetRequiredService<IOptions<PnPGlobalSettingsOptions>>().Value.HttpTimeout));
+                builder.AdditionalHandlers.Add(new WriteGuardHandler(limit));
                 builder.AdditionalHandlers.Add(new TermCollectionHandler());
             });
         }

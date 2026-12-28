@@ -72,13 +72,13 @@ internal static class PnPCoreWriteBatch
         catch (Exception error) when (!write.MayHaveBeenCarriedOut && write.Refusal is { } refusal)
         {
             // Refused every time before SharePoint did anything (429, 503), until PnP.Core gave up retrying.
-            return EachFailed(requests, new SharePointError((int)refusal, null, error.Message));
+            return Each(requests, new WriteResponse.Throttled(new SharePointError((int)refusal, null, "SharePoint throttles the application."), error));
         }
         catch (SharePointRestServiceException error) when (error.Error is SharePointRestError refused && DidNothing(refused.HttpResponseCode, requests.Count))
         {
             // The batch as a whole was refused, and none of it was carried out. Any other error leaves it unknown whether
             // SharePoint carried it out, and propagates as such.
-            return EachFailed(requests, ErrorOf(refused, refused.HttpResponseCode));
+            return Each(requests, new WriteResponse.Failed(ErrorOf(refused, refused.HttpResponseCode)));
         }
 
         if (write.Attempts == 0)
@@ -198,8 +198,7 @@ internal static class PnPCoreWriteBatch
     /// <summary>An Item Version as an ETag, e.g. <c>"3"</c>, quotes included: without them SharePoint refuses even the right one.</summary>
     private static string ETagOf(ItemVersion version) => $"\"{version}\"";
 
-    private static List<WriteResponse> EachFailed(IReadOnlyList<WriteRequest> requests, SharePointError error) =>
-        requests.Select(WriteResponse (_) => new WriteResponse.Failed(error)).ToList();
+    private static List<WriteResponse> Each(IReadOnlyList<WriteRequest> requests, WriteResponse response) => Enumerable.Repeat(response, requests.Count).ToList();
 
     private static WriteResponse.Failed Failed(BatchResult refusal) =>
         new(refusal.Error is SharePointRestError error

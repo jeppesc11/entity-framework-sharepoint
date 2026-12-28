@@ -225,7 +225,8 @@ public sealed class PnPCoreGatewayTests
 
         var responses = await sharePoint.Gateway.SendWriteBatchAsync(HttpSharePoint.Site, OneOfEach, CancellationToken.None);
 
-        Assert.Equal(Enumerable.Repeat(503, OneOfEach.Length), responses.Cast<WriteResponse.Failed>().Select(r => r.Error.StatusCode));
+        Assert.Equal(Enumerable.Repeat(503, OneOfEach.Length), responses.Cast<WriteResponse.Throttled>().Select(r => r.Error.StatusCode));
+        Assert.All(responses.Cast<WriteResponse.Throttled>(), response => Assert.IsType<ThrottledException>(response.Reason));
         Assert.Equal(3 * OneOfEach.Length, sharePoint.Batched.Count);
     }
 

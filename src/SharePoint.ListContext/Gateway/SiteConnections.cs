@@ -97,11 +97,23 @@ internal sealed class SiteConnections(ISharePointGateway gateway) : ISharePointG
             },
             CancellationToken.None);
 
-    /// <summary>Sends a request over the connection to its Site, opened if need be, when its turn comes.</summary>
+    /// <summary>
+    /// Sends a request over the connection to its Site, opened if need be, when its turn comes. A caller that has cancelled by the time it ends is told that, whatever has
+    /// come of it: an error would say that something is wrong, and an answer that nobody has cancelled.
+    /// </summary>
     private async Task<T> RequestAsync<T>(Uri site, Func<Task<T>> request, CancellationToken cancellationToken)
     {
         await EnsureConnectedAsync(site, cancellationToken).ConfigureAwait(false);
-        return await InTurnAsync(site, request, cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var answer = await InTurnAsync(site, request, cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            return answer;
+        }
+        catch (Exception) when (cancellationToken.IsCancellationRequested)
+        {
+            throw new OperationCanceledException(cancellationToken);
+        }
     }
 
     /// <summary>

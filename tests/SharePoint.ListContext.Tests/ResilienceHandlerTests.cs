@@ -120,6 +120,25 @@ public sealed class ResilienceHandlerTests
         Assert.Matches(@"a time limit ended the request after [1-9] seconds\. PnP\.Core's own limit is 100 seconds, set with options\.HttpRequests\.Timeout", error);
     }
 
+    /// <summary>It has a token of its own for that. The caller of the query has cancelled nothing.</summary>
+    [Theory]
+    [InlineData(100, "PnP.Core's own limit is 100 seconds, set with options.HttpRequests.Timeout in AddPnPCore.")]
+    [InlineData(-1, "PnP.Core itself has no limit, since options.HttpRequests.Timeout in AddPnPCore is -1.")]
+    public async Task A_query_that_another_handler_gives_up_throws_a_TimeoutException_that_says_what_limit_PnP_Core_has(int limit, string said)
+    {
+        await using var sharePoint = ReusedConnectionTests.Serving(HttpSharePoint.ForListContexts(services => services
+            .ConfigureHttpClientDefaults(http => http.AddHttpMessageHandler(() => new GivesUpAfterASecond()))
+            .PostConfigure<PnPCoreOptions>(options => options.HttpRequests.Timeout = limit)));
+        await using var context = sharePoint.CreateListContext();
+        await context.Notes.ToListAsync();
+        sharePoint.Takes = _ => TimeSpan.FromMinutes(1);
+
+        var error = await Assert.ThrowsAsync<TimeoutException>(() => context.Notes.ToListAsync());
+
+        Assert.Matches("a time limit ended the request after [1-9] seconds", error.Message);
+        Assert.EndsWith(said, error.Message);
+    }
+
     /// <summary>Saves a change that SharePoint takes a minute for, which is sent once and has an Unknown Outcome.</summary>
     /// <param name="register">Registers what gives it up before that.</param>
     /// <returns>Why there was no answer.</returns>

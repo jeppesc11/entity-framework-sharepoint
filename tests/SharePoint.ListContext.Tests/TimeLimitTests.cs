@@ -1,0 +1,151 @@
+using System.Net;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using PnP.Core.Services;
+using PnP.Core.Services.Builder.Configuration;
+
+namespace SharePoint.Lists.Tests;
+
+/// <summary>
+/// Who has ended a query, with PnP.Core over a stubbed connection: PnP.Core's time limit for a request, or somebody who has cancelled. .NET throws the same for both, and
+/// applications ignore that, as they do when a user has left. So it only comes when the application has cancelled.
+/// </summary>
+public sealed class TimeLimitTests
+{
+    private const string Query = "_vti_bin/client.svc/ProcessQuery";
+
+    /// <summary>Far more than any limit in these tests.</summary>
+    internal static readonly TimeSpan ForEver = TimeSpan.FromSeconds(60);
+
+    [Fact]
+    public async Task A_query_that_SharePoint_takes_longer_to_answer_than_the_limit_throws_a_TimeoutException_with_the_limit()
+    {
+        await using var sharePoint = WithALimitOf(seconds: 1);
+        await using var context = await OpenAsync(sharePoint);
+        sharePoint.Takes = _ => ForEver;
+
+        var error = await Assert.ThrowsAsync<TimeoutException>(() => context.Notes.ToListAsync());
+
+        Assert.Contains($"{HttpSharePoint.Site}/{Query}", error.Message);
+        Assert.Contains("PnP.Core's own limit is 1 seconds, set with options.HttpRequests.Timeout in AddPnPCore.", error.Message);
+        AssertSaysOfNoCancellation(error);
+        Assert.Equal([Query], sharePoint.Sent);
+    }
+
+    /// <summary>The limit closes the connection, and .NET may then say that it broke. Its <see cref="HttpClient"/> makes a cancellation of that too.</summary>
+    [Fact]
+    public async Task A_query_whose_connection_breaks_at_the_limit_throws_a_TimeoutException_too()
+    {
+        await using var sharePoint = WithALimitOf(
+            seconds: 1, services => services.AddHttpClient(nameof(SharePointRestClient)).AddHttpMessageHandler(() => new BreaksWhenItIsClosed()));
+        await using var context = await OpenAsync(sharePoint);
+        sharePoint.Takes = _ => ForEver;
+
+        var error = await Assert.ThrowsAsync<TimeoutException>(() => context.Notes.ToListAsync());
+
+        AssertSaysOfNoCancellation(error);
+    }
+
+    /// <summary>Whatever comes of the wait: the limit ends it, PnP.Core's last try is refused too, or SharePoint answers in the end, and has found nothing.</summary>
+    [Theory]
+    [InlineData(1, 30, true)]
+    [InlineData(100, 0, true)]
+    [InlineData(100, 1, false)]
+    public async Task A_query_that_its_caller_cancels_while_it_waits_throws_the_callers_cancellation(int limit, int wait, bool isRefusedAgain)
+    {
+        await using var sharePoint = WithALimitOf(limit);
+        await using var context = await OpenAsync(sharePoint);
+        using var cancellation = new CancellationTokenSource();
+        sharePoint.Items = "";
+        sharePoint.Refuses = _ =>
+        {
+            var isFirst = !cancellation.IsCancellationRequested;
+            cancellation.Cancel();
+            return isFirst || isRefusedAgain ? (HttpStatusCode.TooManyRequests, TimeSpan.FromSeconds(wait)) : null;
+        };
+
+        var error = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => context.Notes.ToListAsync(cancellation.Token));
+
+        Assert.Equal(cancellation.Token, error.CancellationToken);
+    }
+
+    /// <summary>
+    /// A context factory of the application's own may give PnP.Core a token, such as that of the web request. If that has ended the request, the limit has not: its time is not up, or
+    /// with -1 there is none.
+    /// </summary>
+    [Theory]
+    [InlineData(100)]
+    [InlineData(-1)]
+    public async Task A_query_that_is_cancelled_by_the_applications_own_context_factory_throws_that_cancellation(int limit)
+    {
+        using var webRequest = new CancellationTokenSource();
+        await using var sharePoint = WithALimitOf(
+            limit, services => services.AddSingleton(webRequest).AddTransient<IPnPContextFactory, FactoryWithTheTokenOfTheWebRequest>());
+        await using var context = await OpenAsync(sharePoint);
+        sharePoint.Refuses = _ => (HttpStatusCode.TooManyRequests, TimeSpan.FromSeconds(30));
+
+        var query = context.Notes.ToListAsync();
+        await ThrottledTests.HeldAsync(sharePoint);
+        await webRequest.CancelAsync();
+
+        var error = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => query);
+        Assert.Equal(webRequest.Token, error.CancellationToken);
+    }
+
+    /// <summary>Some applications look for a cancellation among the inner exceptions too, before they ignore an error.</summary>
+    internal static void AssertSaysOfNoCancellation(Exception error)
+    {
+        for (var current = error; current is not null; current = current.InnerException)
+        {
+            Assert.IsNotAssignableFrom<OperationCanceledException>(current);
+        }
+    }
+
+    /// <summary>SharePoint with the Lists of <see cref="NotesContext"/>, and a time limit for each request.</summary>
+    /// <param name="seconds">PnP.Core's time limit.</param>
+    /// <param name="register">Registers what else the application has.</param>
+    internal static HttpSharePoint WithALimitOf(int seconds, Action<IServiceCollection>? register = null) =>
+        ReusedConnectionTests.Serving(HttpSharePoint.ForListContexts(services =>
+        {
+            services.PostConfigure<PnPCoreOptions>(options => options.HttpRequests.Timeout = seconds);
+            register?.Invoke(services);
+        }));
+
+    /// <summary>A List Context that has opened the Site and loaded the List, so that a query sends nothing but itself.</summary>
+    internal static async Task<NotesContext> OpenAsync(HttpSharePoint sharePoint)
+    {
+        var context = sharePoint.CreateListContext();
+        await context.Notes.ToListAsync();
+        sharePoint.Sent.Clear();
+        return context;
+    }
+
+    private sealed class BreaksWhenItIsClosed : DelegatingHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            try
+            {
+                return await base.SendAsync(request, cancellationToken);
+            }
+            catch (OperationCanceledException)
+            {
+                throw new HttpRequestException("The response ended prematurely.");
+            }
+        }
+    }
+
+    private sealed class FactoryWithTheTokenOfTheWebRequest(
+        ILogger<PnPContext> logger,
+        SharePointRestClient sharePointRestClient,
+        MicrosoftGraphClient microsoftGraphClient,
+        IOptions<PnPContextFactoryOptions> contextOptions,
+        IOptions<PnPGlobalSettingsOptions> globalOptions,
+        EventHub eventHub,
+        CancellationTokenSource webRequest)
+        : PnPContextFactory(logger, sharePointRestClient, microsoftGraphClient, contextOptions, globalOptions, eventHub)
+    {
+        public override Task<PnPContext> CreateAsync(Uri url, PnPContextOptions? options = null) => CreateAsync(url, webRequest.Token, options);
+    }
+}

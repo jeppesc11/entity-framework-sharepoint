@@ -97,8 +97,8 @@ internal sealed partial class WriteScope : IDisposable
 /// <see cref="TimeoutException"/>, neither of which the retry handler retries; a 429 or 503 passes through, so the retry handler
 /// resends it after the Throttle Gate. Outside a write scope, requests pass untouched: reads keep PnP.Core's retries.
 /// </summary>
-/// <param name="limit">PnP.Core's own time limit for a request, in seconds: another handler may have a shorter one, so the error names both.</param>
-internal sealed class WriteGuardHandler(int limit) : DelegatingHandler
+/// <param name="limit">PnP.Core's time limit, for what the error says of it.</param>
+internal sealed class WriteGuardHandler(TimeLimit limit) : DelegatingHandler
 {
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
@@ -147,20 +147,17 @@ internal sealed class WriteGuardHandler(int limit) : DelegatingHandler
     /// </summary>
     /// <remarks>
     /// A time limit ends in a <c>SocketException</c> too, which speaks of an aborted I/O operation, and not of a limit. What tells is that the request was cancelled
-    /// from outside. Nothing else does that: the library gives PnP.Core no token.
+    /// from outside. Nothing else does that, unless a context factory of the application's own gives PnP.Core a token: the library gives it none.
     /// </remarks>
-    private Exception NoResponse(HttpRequestMessage request, WriteScope scope, Exception lost, CancellationToken cancellationToken)
-    {
-        var seconds = $"after {scope.Elapsed.TotalSeconds:0} seconds";
-        return cancellationToken.IsCancellationRequested
+    private Exception NoResponse(HttpRequestMessage request, WriteScope scope, Exception lost, CancellationToken cancellationToken) =>
+        cancellationToken.IsCancellationRequested
             ? new TimeoutException(
-                $"The write batch to {request.RequestUri} got no response: a time limit ended the request {seconds}. PnP.Core's own limit is {limit} seconds, " +
-                "set with options.HttpRequests.Timeout in AddPnPCore. Whether SharePoint carried the batch out is unknown, and it is not resent.")
+                $"The write batch to {request.RequestUri} got no response: {limit.Ended(scope.Elapsed)} Whether SharePoint carried the batch out is unknown, " +
+                "and it is not resent.")
             : new WriteOutcomeUnknownException(
-                $"The write batch to {request.RequestUri} got no response, and failed {seconds} ({Describe(lost)}): whether SharePoint carried it out " +
-                "is unknown, and it is not resent.",
+                $"The write batch to {request.RequestUri} got no response, and failed after {scope.Elapsed.TotalSeconds:0} seconds ({Describe(lost)}): whether " +
+                "SharePoint carried it out is unknown, and it is not resent.",
                 lost);
-    }
 
     /// <summary>An error and its inner errors, e.g. <c>HttpRequestException: … ← IOException: … ← SocketException: …</c>.</summary>
     private static string Describe(Exception error)

@@ -6,7 +6,8 @@ namespace SharePoint.Lists.Writing;
 /// <param name="Outcomes">The outcome of each change sent.</param>
 /// <param name="Cancelled">Whether it stopped early because the save was cancelled.</param>
 /// <param name="Stopped">Why it stopped early, if for another reason: a batch never left, got no response, or could not be applied.</param>
-internal sealed record SiteSave(IReadOnlyDictionary<PlannedChange, ChangeResult> Outcomes, bool Cancelled, Exception? Stopped);
+/// <param name="Throttled">Why the last batch that SharePoint refused each time was given up, if there was one. That does not stop a save.</param>
+internal sealed record SiteSave(IReadOnlyDictionary<PlannedChange, ChangeResult> Outcomes, bool Cancelled, Exception? Stopped, Exception? Throttled);
 
 /// <summary>
 /// Saves one Site's changes, a batch at a time, and maps each response back to its change: one that succeeded updates its Entity
@@ -21,6 +22,7 @@ internal sealed class SiteSaver(ListContext context, Uri site, IReadOnlyList<IRe
     private readonly ISharePointGateway _gateway = context.Gateway;
     private readonly SaveLog _log = new(context.SaveLogger, site, batches);
     private readonly Dictionary<PlannedChange, ChangeResult> _outcomes = [];
+    private Exception? _throttled;
 
     /// <summary>
     /// Sends the batches until they are all sent, the save is cancelled, or a batch never left, got no response, or its
@@ -50,17 +52,17 @@ internal sealed class SiteSaver(ListContext context, Uri site, IReadOnlyList<IRe
             if (stopped is not null)
             {
                 _log.SkippedFrom(index + 1, $"batch {index + 1} stopped the Site's save ({stopped.GetType().Name})");
-                return new SiteSave(_outcomes, Cancelled: false, stopped);
+                return new SiteSave(_outcomes, Cancelled: false, stopped, _throttled);
             }
         }
 
-        return new SiteSave(_outcomes, Cancelled: false, Stopped: null);
+        return new SiteSave(_outcomes, Cancelled: false, Stopped: null, _throttled);
     }
 
     private SiteSave CancelledBefore(int index)
     {
         _log.SkippedFrom(index, "the save was cancelled");
-        return new SiteSave(_outcomes, Cancelled: true, Stopped: null);
+        return new SiteSave(_outcomes, Cancelled: true, Stopped: null, _throttled);
     }
 
     /// <summary>
@@ -102,7 +104,7 @@ internal sealed class SiteSaver(ListContext context, Uri site, IReadOnlyList<IRe
     /// </summary>
     private Exception? Answered(IReadOnlyList<PlannedChange> batch, IReadOnlyList<WriteResponse> responses)
     {
-        var answered = responses.Count(response => response is WriteResponse.Succeeded or WriteResponse.Failed);
+        var answered = responses.Count(response => response is not (WriteResponse.Unanswered or WriteResponse.Lost));
         Exception? stopped = answered == batch.Count
             ? null
             : responses.OfType<WriteResponse.Lost>().FirstOrDefault()?.Reason ?? new InvalidOperationException(
@@ -135,6 +137,11 @@ internal sealed class SiteSaver(ListContext context, Uri site, IReadOnlyList<IRe
 
             case WriteResponse.Failed { Error: var error }:
                 _outcomes[planned] = planned.Result(ChangeOutcome.Failed, error);
+                break;
+
+            case WriteResponse.Throttled { Error: var error, Reason: var reason }:
+                _outcomes[planned] = planned.Result(ChangeOutcome.Failed, error);
+                _throttled = reason;
                 break;
 
             default:
