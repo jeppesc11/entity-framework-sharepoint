@@ -73,7 +73,7 @@ internal sealed partial class HttpSharePoint : HttpMessageHandler, IAsyncDisposa
     /// <summary>What every query finds on the pages after the first, each as <see cref="Items"/>.</summary>
     public IReadOnlyList<string> NextPages { get; set; } = [];
 
-    /// <summary>When set, SharePoint refuses every batch as a whole with this status.</summary>
+    /// <summary>When set, SharePoint refuses every batch as a whole with this status, and asks for a wait if it is a 503, as its own always do.</summary>
     public HttpStatusCode? RefusesBatches { get; set; }
 
     /// <summary>When set, the response to a batch ends after this many answers, without the line that closes the last: it is cut short on its way.</summary>
@@ -95,6 +95,12 @@ internal sealed partial class HttpSharePoint : HttpMessageHandler, IAsyncDisposa
     /// The status of a refusal, and how long it asks to wait, if it does, by the URL as in <see cref="Arrives"/>; <c>null</c> to answer the request. It is asked for each.
     /// </summary>
     public Func<string, (HttpStatusCode Status, TimeSpan? RetryAfter)?> Refuses { get; set; } = _ => null;
+
+    /// <summary>
+    /// What a gateway on the way answers when it has lost SharePoint's response to a batch, which SharePoint has carried out by then: a status, and how long to wait if it says so;
+    /// <c>null</c> to hand SharePoint's response on. It is asked for each batch.
+    /// </summary>
+    public Func<(HttpStatusCode Status, TimeSpan? RetryAfter)?> LosesResponse { get; set; } = () => null;
 
     /// <summary>Whether signing in fails from now on, as when a certificate has expired.</summary>
     public bool RefusesSignIn { get; set; }
@@ -161,9 +167,7 @@ internal sealed partial class HttpSharePoint : HttpMessageHandler, IAsyncDisposa
         await WorkAsync(Takes(url), AnswersAfter(url), cancellationToken);
         if (Refuses(url) is var (status, retryAfter))
         {
-            var refusal = new HttpResponseMessage(status);
-            refusal.Headers.RetryAfter = retryAfter is { } wait ? new RetryConditionHeaderValue(wait) : null;
-            return refusal;
+            return WithoutABody(status, retryAfter);
         }
 
         var response = await AnswerAsync(request, site, cancellationToken);
@@ -245,6 +249,11 @@ internal sealed partial class HttpSharePoint : HttpMessageHandler, IAsyncDisposa
             answers.Append("--batchresponse_1--\r\n");
         }
 
+        if (LosesResponse() is var (instead, retryAfter))
+        {
+            return WithoutABody(instead, retryAfter);
+        }
+
         var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(answers.ToString()) };
         response.Content.Headers.Remove("Content-Type");
         response.Content.Headers.TryAddWithoutValidation("Content-Type", "multipart/mixed; boundary=batchresponse_1");
@@ -259,6 +268,13 @@ internal sealed partial class HttpSharePoint : HttpMessageHandler, IAsyncDisposa
         var items = page == 0 ? Items : NextPages[page - 1];
         var position = page < NextPages.Count ? $$"""{"_ObjectType_":"SP.ListItemCollectionPosition","PagingInfo":"Paged=TRUE&p_ID={{page + 1}}"}""" : "null";
         return $$"""[{"ErrorInfo":null},{{number}},{"_ObjectType_":"SP.ListItemCollection","ListItemCollectionPosition":{{position}},"_Child_Items_":[{{items}}]}]""";
+    }
+
+    private static HttpResponseMessage WithoutABody(HttpStatusCode status, TimeSpan? retryAfter)
+    {
+        var response = new HttpResponseMessage(status);
+        response.Headers.RetryAfter = retryAfter is { } wait ? new RetryConditionHeaderValue(wait) : null;
+        return response;
     }
 
     private static HttpResponseMessage Json(string json) =>

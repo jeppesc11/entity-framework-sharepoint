@@ -6,8 +6,8 @@ namespace SharePoint.Lists;
 /// Not every Pending Change of a <see cref="ListContext.SaveChangesAsync"/> succeeded. SharePoint has no transactions, so
 /// nothing was rolled back: <see cref="Changes"/> says for every change of the save what happened to it. Those that
 /// succeeded left the queue; the others are still pending, so fixing the cause and saving again sends only them, except
-/// those with an <see cref="ChangeOutcome.Unknown"/> outcome, which must be resolved first. When a batch never left, its
-/// response never arrived, or a response could not be applied to its Entity, <see cref="Exception.InnerException"/> is the
+/// those with an <see cref="ChangeOutcome.Unknown"/> outcome, which must be resolved first. When a batch never left, no answer
+/// tells whether SharePoint carried out a change, or a response could not be applied to its Entity, <see cref="Exception.InnerException"/> is the
 /// reason. If SharePoint throttled the application for too long, that is a <see cref="ThrottledException"/>.
 /// </summary>
 public sealed class SaveChangesException : Exception
@@ -29,8 +29,8 @@ public sealed class SaveChangesException : Exception
         if (changes.Count(c => c.Outcome == ChangeOutcome.Unknown) is var unknown and > 0)
         {
             message.Append(
-                $" {unknown} have an Unknown Outcome: SharePoint's response never arrived, so they may or may not have been " +
-                "carried out. They are not sent again until resolved: read their items again, then call " +
+                $" {unknown} have an Unknown Outcome: SharePoint's answer never arrived, or does not tell whether it carried them " +
+                "out. They are not sent again until resolved: read their items again, then call " +
                 "ListContext.DiscardPendingChange(entity) and register the change again if it should still be made.");
         }
 
@@ -123,19 +123,23 @@ public enum ChangeOutcome
     /// <summary>SharePoint carried it out. It left the queue.</summary>
     Succeeded,
 
-    /// <summary>SharePoint did not carry it out, and said why in <see cref="ChangeResult.Error"/>. It is still pending.</summary>
+    /// <summary>
+    /// SharePoint did not carry it out, and said why in <see cref="ChangeResult.Error"/>. It is still pending. An Update or a permanent
+    /// delete with the status <c>408</c> or <c>504</c> may have been carried out all the same, since those say only that something took too
+    /// long. It does no harm to save it again: SharePoint refuses it then, or an overwrite writes the same once more.
+    /// </summary>
     Failed,
 
     /// <summary>It was not sent to SharePoint. It is still pending.</summary>
     NotSent,
 
     /// <summary>
-    /// It was sent, but SharePoint's response never arrived (a <c>504</c>, a timeout, a lost connection), so whether
-    /// SharePoint carried it out is unknown. The <see cref="Exception.InnerException"/> of the <see cref="SaveChangesException"/> says why,
-    /// and after how many seconds if it was a timeout. The library never sends it again by itself: a resent Add could create a
-    /// duplicate. It stays pending, marked, and <see cref="ListContext.SaveChangesAsync"/> refuses to send it until it is
-    /// resolved: read the item again, then drop the change with <see cref="ListContext.DiscardPendingChange"/> and, if it
-    /// should still be made, register it again.
+    /// It was sent, but whether SharePoint carried it out is unknown: the response never arrived (a timeout, a lost connection), or it does
+    /// not tell (a <c>504</c>, for one; <see cref="ListContext.SaveChangesAsync"/> says which do not). The <see cref="Exception.InnerException"/> of the
+    /// <see cref="SaveChangesException"/> says why: it has the status that came, or after how many seconds a timeout did. The library never
+    /// sends it again by itself: a resent Add could create a duplicate. It stays pending, marked, and
+    /// <see cref="ListContext.SaveChangesAsync"/> refuses to send it until it is resolved: read the item again, then drop the change with
+    /// <see cref="ListContext.DiscardPendingChange"/> and, if it should still be made, register it again.
     /// </summary>
     Unknown,
 }

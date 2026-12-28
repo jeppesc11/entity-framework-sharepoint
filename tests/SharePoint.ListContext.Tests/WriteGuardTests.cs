@@ -139,6 +139,37 @@ public sealed class WriteGuardTests
         Assert.Equal(2, pipeline.SharePoint.Sent);
     }
 
+    /// <summary>Such as a log that writes to a List in the background. .NET has it go on in the flow that it was started in, here the one that signs in for the save.</summary>
+    [Fact]
+    public async Task What_the_application_starts_during_a_save_is_sent_when_that_is_over_and_keeps_PnP_Cores_retries()
+    {
+        await using var sharePoint = ReusedConnectionTests.Serving(HttpSharePoint.ForListContexts());
+        using var ownContext = await sharePoint.CreatePnPContextAsync();
+        await using var context = await TimeLimitTests.OpenAsync(sharePoint);
+        var isOver = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task? log = null;
+        sharePoint.User = () =>
+        {
+            log ??= LogAsync();
+            return "app";
+        };
+        context.Notes.Add(new Note { Title = "B" });
+        Assert.Equal(1, await context.SaveChangesAsync());
+
+        var asked = 0;
+        sharePoint.Refuses = _ => ++asked == 1 ? (HttpStatusCode.GatewayTimeout, null) : null;
+        isOver.SetResult();
+        await log!;
+
+        Assert.Equal(2, asked);
+
+        async Task LogAsync()
+        {
+            await isOver.Task;
+            await ownContext.Web.Lists.GetByTitleAsync("Notes");
+        }
+    }
+
     [Fact]
     public async Task The_guard_sits_inside_PnP_Cores_retry_handler_once()
     {

@@ -12,31 +12,32 @@ namespace SharePoint.Lists.Gateway;
 /// </summary>
 internal sealed partial class WriteScope : IDisposable
 {
-    private static readonly AsyncLocal<WriteScope?> Active = new();
+    private static readonly AsyncLocal<WriteScope?> Latest = new();
 
     private readonly long _begun = Stopwatch.GetTimestamp();
     private int _unrefused;
+    private volatile bool _ended;
 
     private WriteScope()
     {
     }
 
     /// <summary>The write being sent in this async flow, if any.</summary>
-    public static WriteScope? Current => Active.Value;
+    public static WriteScope? Current => Latest.Value is { _ended: false } write ? write : null;
 
     /// <summary>How long ago sending the batch began, with every attempt and the waits between them.</summary>
     public TimeSpan Elapsed => Stopwatch.GetElapsedTime(_begun);
 
-    /// <summary>How many times the batch was sent: more than once only after refusals (429, 503).</summary>
+    /// <summary>How many times the batch was sent: more than once only after refusals.</summary>
     public int Attempts { get; private set; }
 
     /// <summary>
-    /// Whether SharePoint may have carried out the batch: an attempt left and was not refused with a 429 or 503. When an
-    /// error follows, the batch's outcome is unknown.
+    /// Whether SharePoint may have carried out the batch: an attempt left and was not refused. When an error follows, the
+    /// batch's outcome is unknown.
     /// </summary>
     public bool MayHaveBeenCarriedOut => _unrefused > 0;
 
-    /// <summary>The status of the latest refusal (429 or 503), if the latest attempt was refused.</summary>
+    /// <summary>The status of the latest refusal, if the latest attempt was refused.</summary>
     public HttpStatusCode? Refusal { get; private set; }
 
     /// <summary>
@@ -46,7 +47,7 @@ internal sealed partial class WriteScope : IDisposable
     public IReadOnlyList<HttpStatusCode> Answers { get; private set; } = [];
 
     /// <summary>Marks the rest of the calling async flow as sending a write batch.</summary>
-    public static WriteScope Begin() => Active.Value = new WriteScope();
+    public static WriteScope Begin() => Latest.Value = new WriteScope();
 
     /// <summary>An attempt is about to leave.</summary>
     /// <exception cref="WriteOutcomeUnknownException">The batch was sent before and not refused: it must not be resent.</exception>
@@ -64,7 +65,7 @@ internal sealed partial class WriteScope : IDisposable
         _unrefused++;
     }
 
-    /// <summary>SharePoint refused the attempt before doing anything (429, 503): it may be resent.</summary>
+    /// <summary>SharePoint refused the attempt before doing anything: it may be resent.</summary>
     internal void Refused(HttpStatusCode status)
     {
         _unrefused--;
@@ -81,21 +82,19 @@ internal sealed partial class WriteScope : IDisposable
     [GeneratedRegex(@"^HTTP/1\.1 (?<status>\d{3})\b", RegexOptions.Multiline | RegexOptions.CultureInvariant)]
     private static partial Regex StatusLine();
 
-    public void Dispose()
-    {
-        if (Active.Value == this)
-        {
-            Active.Value = null;
-        }
-    }
+    /// <summary>
+    /// Ends it wherever it has flowed to, and not only here, as <see cref="OwnRequestScope.Dispose"/> does. Otherwise, what the application starts in the meantime would have its own requests
+    /// taken for the batch being sent again, and refused, for as long as it goes on.
+    /// </summary>
+    public void Dispose() => _ended = true;
 }
 
 /// <summary>
-/// Keeps PnP.Core's retry handler from resending a write batch whose response never arrived (ADR 0005): a resent Add can
-/// create a duplicate. It sits inside the retry handler, so it sees every attempt. Inside a <see cref="WriteScope"/>, a
-/// <c>504</c> or a failed send becomes a <see cref="WriteOutcomeUnknownException"/>, and one that a time limit ended a
-/// <see cref="TimeoutException"/>, neither of which the retry handler retries; a 429 or 503 passes through, so the retry handler
-/// resends it after the Throttle Gate. Outside a write scope, requests pass untouched: reads keep PnP.Core's retries.
+/// Keeps PnP.Core's retry handler from resending a write batch that SharePoint may have carried out (ADR 0005): a resent Add can
+/// create a duplicate. It sits inside the retry handler, so it sees every attempt. Inside a <see cref="WriteScope"/>, a failed send
+/// and an answer that does not tell what SharePoint did, such as a <c>504</c>, become a <see cref="WriteOutcomeUnknownException"/>, and a
+/// send that a time limit ended a <see cref="TimeoutException"/>, neither of which the retry handler retries; a refusal passes through, so
+/// the retry handler resends it after the Throttle Gate. Outside a write scope, requests pass untouched: reads keep PnP.Core's retries.
 /// </summary>
 /// <param name="limit">PnP.Core's time limit, for what the error says of it.</param>
 internal sealed class WriteGuardHandler(TimeLimit limit) : DelegatingHandler
@@ -124,22 +123,32 @@ internal sealed class WriteGuardHandler(TimeLimit limit) : DelegatingHandler
             throw NoResponse(request, scope, lost, cancellationToken);
         }
 
-        if (response.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable)
+        if (IsRefusal(response))
         {
             scope.Refused(response.StatusCode);
             return response;
         }
 
-        if (response.StatusCode == HttpStatusCode.GatewayTimeout)
+        // Any error but these passes: PnP.Core does not resend the batch for it, and its exception has SharePoint's reason.
+        if (response.StatusCode is HttpStatusCode.RequestTimeout or HttpStatusCode.ServiceUnavailable or HttpStatusCode.GatewayTimeout)
         {
+            var answer = $"{(int)response.StatusCode} {response.ReasonPhrase}".TrimEnd();
             response.Dispose();
             throw new WriteOutcomeUnknownException(
-                $"The write batch to {request.RequestUri} was answered with 504 Gateway Timeout: SharePoint's response never " +
-                "arrived, so whether it carried the batch out is unknown, and it is not resent.");
+                $"The write batch to {request.RequestUri} was answered with {answer}, which does not tell what SharePoint did: whether it carried the batch " +
+                "out is unknown, and it is not resent.");
         }
 
         return response;
     }
+
+    /// <summary>
+    /// Whether SharePoint refused the batch before it did anything, since it throttles the application. Its own 429 and 503 both have a <c>Retry-After</c>, by Microsoft's
+    /// documentation. A 503 without one may be that of a gateway on the way, which answers so too when it loses the connection after it has passed the batch on.
+    /// </summary>
+    private static bool IsRefusal(HttpResponseMessage response) =>
+        response.StatusCode == HttpStatusCode.TooManyRequests ||
+        (response.StatusCode == HttpStatusCode.ServiceUnavailable && response.Headers.RetryAfter is not null);
 
     /// <summary>
     /// What to throw for a batch that got no response. The error that lost it is not the inner exception: the retry handler resends when the innermost one is a
@@ -173,13 +182,13 @@ internal sealed class WriteGuardHandler(TimeLimit limit) : DelegatingHandler
 }
 
 /// <summary>
-/// A write batch's response never arrived, so whether SharePoint carried it out is unknown: an Unknown Outcome. Its
-/// <see cref="Exception.InnerException"/> is deliberately empty, so PnP.Core's retry handler does not resend the batch
-/// on a socket error; the error that lost the response is <see cref="Cause"/>.
+/// Whether SharePoint carried out a write batch, or some of its writes, is unknown: an Unknown Outcome. The response never
+/// arrived, or it does not tell. The <see cref="Exception.InnerException"/> is deliberately empty, so PnP.Core's retry handler does
+/// not resend the batch on a socket error; the error that lost the response is <see cref="Cause"/>.
 /// </summary>
 internal sealed class WriteOutcomeUnknownException(string message, Exception? cause = null) : Exception(message)
 {
-    /// <summary>The error that lost the response, if it was an error rather than a <c>504</c>.</summary>
+    /// <summary>The error that lost the response, if there was one and not an answer that does not tell.</summary>
     public Exception? Cause { get; } = cause;
 }
 
