@@ -77,7 +77,7 @@ internal static class PnPContextTemplates
         IPnPContextFactory factory, IAuthenticationProvider? provider, Uri site, PnPCoreMetadataScope scope, CancellationToken nobodyWaits)
     {
         return provider is null
-            ? OpenAsync(() => factory.CreateAsync(site), nobodyWaits)
+            ? OpenAsync(() => OpenAsItSignsInAsync(factory, site), nobodyWaits)
             : Templates.GetValue(scope, _ => new SiteTemplates<PnPContext>(Lifetime, scope.LongestWait, scope.Clock))
                 .CopyAsync(site, provider, gone => OpenAsync(() => factory.CreateAsync(site, provider), gone), template => template.CloneAsync(), nobodyWaits);
 
@@ -88,6 +88,20 @@ internal static class PnPContextTemplates
             // Without the token, or the second of its two requests would not be sent once nobody waits for the first.
             using var own = OwnRequestScope.Begin(CancellationToken.None);
             return await own.UnlessGivenUpAsync(open(), nobodyWaits).ConfigureAwait(false);
+        }
+    }
+
+    private static async Task<PnPContext> OpenAsItSignsInAsync(IPnPContextFactory factory, Uri site)
+    {
+        try
+        {
+            return await factory.CreateAsync(site).ConfigureAwait(false);
+        }
+        catch (ArgumentNullException missing) when (missing.ParamName == "authenticationProvider")
+        {
+            // PnP.Core's error, which it makes for a parameter that nobody has given it: the setting is missing.
+            throw new NotSetUpException(
+                $"Nobody can sign in to Site {site}, since PnP.Core has no authentication provider. Give it one, for example with options.DefaultAuthenticationProvider in AddPnPCore.", missing);
         }
     }
 }

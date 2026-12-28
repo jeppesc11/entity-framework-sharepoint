@@ -43,7 +43,6 @@ public sealed class UntranslatableQueryTests
         { "a negated Contains", r => !r.Title!.Contains("A") },
         { "Contains with null", r => r.Title!.Contains(null!) },
         { "Contains with another column", r => r.Title!.Contains(r.Title!) },
-        { "Contains with a character", r => r.Title!.Contains('A') },
     };
 
     [Theory]

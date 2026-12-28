@@ -72,8 +72,8 @@ internal sealed class SiteConnections(Func<ISharePointGateway> create) : IShareP
             throw new WriteBatchNotSentException(error);
         }
 
-        // Cancelled while it waits for its turn, the batch never left, and the save sees its own cancellation. After that the save is not let go: nobody else
-        // would tell what came of its changes.
+        // Cancelled while it waits for its turn, the batch never left, and the save sees its own cancellation. After that only the gateway lets it go, which knows whether the batch has left:
+        // nobody else would tell what came of its changes.
         return await InTurnAsync(site, () => _gateway.SendWriteBatchAsync(site, requests, cancellationToken), cancellationToken).ConfigureAwait(false);
     }
 

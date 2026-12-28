@@ -6,8 +6,8 @@ namespace SharePoint.Lists.Writing;
 /// <param name="Outcomes">The outcome of each change sent.</param>
 /// <param name="Requests">How many batches were sent.</param>
 /// <param name="Cancelled">Whether it stopped early because the save was cancelled.</param>
-/// <param name="Stopped">Why it stopped early, if for another reason: a batch never left, came to an Unknown Outcome, or could not be applied.</param>
-/// <param name="Throttled">Why the last batch that SharePoint refused each time was given up, if there was one. That does not stop a save.</param>
+/// <param name="Stopped">Why it stopped early, if for another reason: a batch never left, came to an Unknown Outcome, was refused until its time was up, or could not be applied.</param>
+/// <param name="Throttled">Why the last batch that SharePoint refused each time was given up, if there was one.</param>
 internal sealed record SiteSave(IReadOnlyDictionary<PlannedChange, ChangeResult> Outcomes, int Requests, bool Cancelled, Exception? Stopped, Exception? Throttled);
 
 /// <summary>
@@ -28,7 +28,8 @@ internal sealed class SiteSaver(ListContext context, Uri site, IReadOnlyList<IRe
 
     /// <summary>
     /// Sends the batches until they are all sent, the save is cancelled, or a batch never left, came to an Unknown Outcome, or its
-    /// responses could not be applied: then the later batches are not sent, rather than risk more Unknown Outcomes.
+    /// responses could not be applied: then the later batches are not sent, rather than risk more Unknown Outcomes. Nor are they after one that SharePoint refused until its time was up.
+    /// Each would take as long, and prolong the throttling. One that only used up its tries leaves time for the next.
     /// </summary>
     public async Task<SiteSave> SaveAsync(CancellationToken cancellationToken)
     {
@@ -46,8 +47,8 @@ internal sealed class SiteSaver(ListContext context, Uri site, IReadOnlyList<IRe
             }
             catch (OperationCanceledException cancelled) when (cancellationToken.Caused(cancelled))
             {
-                // The gateway saw the save's cancellation before sending: PnP.Core is never given the token, so nothing was
-                // sent. Any other cancellation, e.g. a timeout, may come after the batch was carried out: an Unknown Outcome.
+                // The gateway says so only if SharePoint has done nothing of the batch: it had not left, or was refused and waited to be sent again. Any other cancellation, e.g. a timeout,
+                // may come after the batch was carried out: an Unknown Outcome.
                 return CancelledBefore(index);
             }
 
@@ -69,7 +70,7 @@ internal sealed class SiteSaver(ListContext context, Uri site, IReadOnlyList<IRe
 
     /// <summary>
     /// Sends one batch and records its changes' outcomes. Returns why the Site's save stops, when the batch never left, one of its
-    /// changes has an Unknown Outcome, or its responses could not all be applied.
+    /// changes has an Unknown Outcome, its time was up, or its responses could not all be applied.
     /// </summary>
     private async Task<Exception?> SendAsync(int index, CancellationToken cancellationToken)
     {
@@ -108,7 +109,8 @@ internal sealed class SiteSaver(ListContext context, Uri site, IReadOnlyList<IRe
     /// </summary>
     private Exception? Answered(IReadOnlyList<PlannedChange> batch, IReadOnlyList<WriteResponse> responses)
     {
-        var stopped = WhyUnknown(batch.Count, responses);
+        var stopped = WhyUnknown(batch.Count, responses)
+            ?? responses.OfType<WriteResponse.Throttled>().Select(response => response.Reason).FirstOrDefault(reason => reason is ThrottledException { IsOutOfTime: true });
         foreach (var (planned, response) in batch.Zip(responses))
         {
             try
@@ -149,6 +151,7 @@ internal sealed class SiteSaver(ListContext context, Uri site, IReadOnlyList<IRe
                 "They are not sent again.");
         }
 
+        // The gateway answers for every change, also for those that a response broke off before. If it does not, it is at fault, and not SharePoint.
         var answered = responses.Count(response => response is not WriteResponse.Unanswered);
         return answered == sent
             ? null
@@ -166,8 +169,9 @@ internal sealed class SiteSaver(ListContext context, Uri site, IReadOnlyList<IRe
                 break;
 
             case WriteResponse.Failed { Error: var error }:
-                _outcomes[planned] = planned.Result(ChangeOutcome.Failed, error);
-                if (!error.IsVersionConflict)
+                var refused = planned.Result(ChangeOutcome.Failed, error);
+                _outcomes[planned] = refused;
+                if (!refused.IsVersionConflict)
                 {
                     // Whatever SharePoint says, the List may have been made again. The next save goes to the new one. This one does not start over: its changes name items by
                     // the ids that they had in the List before.

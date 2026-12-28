@@ -238,19 +238,18 @@ internal sealed class PnPCoreSharePointGateway(Func<IPnPContextFactory> contextF
     {
         cancellationToken.ThrowIfCancellationRequested();
 
-        // Without the token: a save that is cancelled waits for what comes of its batch all the same.
-        using var own = OwnRequestScope.Begin(CancellationToken.None);
+        using var own = OwnRequestScope.Begin(cancellationToken);
         PnPCoreSite open;
         try
         {
-            open = await Connected(site).ReadyAsync(CancellationToken.None).ConfigureAwait(false);
+            open = await Connected(site).ReadyAsync(cancellationToken).ConfigureAwait(false);
         }
-        catch (Exception error)
+        catch (Exception error) when (!cancellationToken.Caused(error))
         {
             throw new WriteBatchNotSentException(error);
         }
 
-        return await PnPCoreWriteBatch.SendAsync(() => open.Context, requests).ConfigureAwait(false);
+        return await PnPCoreWriteBatch.SendAsync(() => open.Context, requests, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Whether SharePoint's answer says that an item is a folder. PnP.Core throws on reading what an answer does not have.</summary>

@@ -357,10 +357,13 @@ internal abstract record WriteResponse
     /// <param name="Answer">The answer.</param>
     public sealed record Unidentified(SharePointAnswer Answer) : WriteResponse;
 
-    /// <summary>The batch's response has no answer to it, so whether SharePoint carried it out is unknown.</summary>
+    /// <summary>The gateway has said nothing of it, which is a fault of the gateway's, so whether SharePoint carried it out is unknown.</summary>
     public sealed record Unanswered : WriteResponse;
 
-    /// <summary>SharePoint said to try it again, and no response tells what came of the batch it was then sent in, so whether SharePoint carried it out is unknown.</summary>
-    /// <param name="Reason">Why none does.</param>
+    /// <summary>
+    /// The response broke off before the answer to it. Or SharePoint said to try it again, and no response tells what came of the batch it was then sent in. So whether SharePoint carried it
+    /// out is unknown.
+    /// </summary>
+    /// <param name="Reason">Why no answer tells.</param>
     public sealed record Lost(Exception Reason) : WriteResponse;
 }
