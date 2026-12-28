@@ -120,10 +120,9 @@ public sealed class ScaffoldCommandTests : IDisposable
     }
 
     [Theory]
-    [InlineData("https://contoso.sharepoint.us/sites/customer-1")]
     [InlineData("https://sharepoint.contoso.com/sites/customer-1")]
     [InlineData("https://contoso.sharepoint.com/sites/customer-1", "https://fabrikam.sharepoint.com/sites/hub")]
-    [InlineData("https://contoso.sharepoint.com/sites/customer-1", "https://contoso.sharepoint.us/sites/hub")]
+    [InlineData("https://contoso.sharepoint.com/sites/customer-1", "https://sharepoint.contoso.com/sites/hub")]
     public async Task A_tenant_the_addresses_do_not_tell_is_asked_for_instead_of_guessed(params string[] sites)
     {
         _reader.Sites["hub"] = _reader.Sites["customer-1"];
@@ -135,6 +134,63 @@ public sealed class ScaffoldCommandTests : IDisposable
 
         Assert.Equal(0, await RunAsync([.. arguments, "--tenant-id", "fabrikam.com"]));
         Assert.Equal("fabrikam.com", _signIn!.TenantId);
+    }
+
+    [Theory]
+    [InlineData("https://contoso.sharepoint.us/sites/customer-1")]
+    [InlineData("https://CONTOSO-my.sharepoint.us/personal/customer-1")]
+    [InlineData("https://contoso.sharepoint-mil.us/sites/customer-1")]
+    [InlineData("https://contoso.sharepoint.cn/sites/customer-1")]
+    public async Task A_Site_in_another_cloud_than_the_worldwide_one_is_refused_before_signing_in_however_that_is_asked_for(string site)
+    {
+        string[] sites = ["--site", $"CustomerSite={site}"];
+        string[][] commands =
+        [
+            [.. Without("--site"), .. sites],
+            [.. Without("--site", "--tenant-id"), .. sites],
+            [.. Without("--site", "--certificate-thumbprint"), .. sites],
+            [.. Without("--site", "--certificate-thumbprint", "--tenant-id"), .. sites],
+        ];
+
+        foreach (var command in commands)
+        {
+            _error.GetStringBuilder().Clear();
+
+            Assert.Equal(1, await RunAsync(command));
+
+            var error = Assert.Single(Lines(_error));
+            Assert.StartsWith($"error: Site {new Uri(site)} is in another cloud of Microsoft's, and this tool only signs in to the worldwide one.", error);
+            Assert.Contains("Write the classes by hand, or call Scaffolder", error);
+            Assert.DoesNotContain("--tenant-id", error);
+            Assert.Null(_signIn);
+            Assert.False(Directory.Exists(_folder));
+        }
+    }
+
+    [Fact]
+    public async Task Of_several_Sites_the_error_names_each_that_is_in_another_cloud_and_no_other()
+    {
+        string[] sites = ["https://contoso.sharepoint.com/sites/customer-1", "https://contoso.sharepoint.us/sites/hub", "https://contoso.sharepoint.cn/sites/hub"];
+
+        Assert.Equal(1, await RunAsync([.. Without("--site", "--list"), .. SiteOptions(sites)]));
+
+        Assert.Collection(
+            Errors(),
+            hub => Assert.StartsWith($"error: Site {sites[1]} is in another cloud", hub),
+            china => Assert.StartsWith($"error: Site {sites[2]} is in another cloud", china));
+        Assert.DoesNotContain(sites[0], _error.ToString());
+        Assert.Null(_signIn);
+    }
+
+    [Theory]
+    [InlineData("https://sharepoint.contoso.com/sites/customer-1")]
+    [InlineData("https://contososharepoint.us/sites/customer-1")]
+    [InlineData("https://sharepoint.us.contoso.com/sites/customer-1")]
+    public async Task An_address_in_no_cloud_that_is_known_is_signed_in_for_with_the_tenant_that_is_given(string site)
+    {
+        Assert.Equal(0, await RunAsync([.. Without("--site"), "--site", $"CustomerSite={site}"]));
+
+        Assert.Equal("contoso.onmicrosoft.com", _signIn!.TenantId);
     }
 
     [Theory]

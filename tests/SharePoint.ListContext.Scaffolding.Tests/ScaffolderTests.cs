@@ -39,13 +39,33 @@ public sealed class ScaffolderTests
         Assert.Contains("Site Role Hub", error.Message);
     }
 
+    [Theory]
+    [InlineData("http://contoso.sharepoint.com/sites/sales")]
+    [InlineData("/sites/sales")]
+    public async Task A_Site_without_https_is_refused_before_anything_is_read_since_the_access_token_would_go_out_unencrypted(string url)
+    {
+        var reader = new StubReader();
+        var sales = new RequestedSite("Sales", new Uri(url, UriKind.RelativeOrAbsolute), []);
+
+        var error = await Assert.ThrowsAsync<ArgumentException>(() => new Scaffolder(reader).ScaffoldAsync([Site("Hub"), sales], Options));
+
+        Assert.Contains($"Site Role 'Sales' must be an absolute https URL, so that the access token goes out encrypted, but was '{url}'", error.Message);
+        Assert.Equal(0, reader.Reads);
+    }
+
     private static RequestedSite Site(string siteRole) => new(siteRole, new Uri("https://contoso.sharepoint.com/sites/hub"), []);
 
     private sealed class StubReader : ISchemaReader
     {
         public List<SiteList> Lists { get; } = [new(Guid.NewGuid(), "Lists/Orders"), new(Guid.NewGuid(), "Shared Documents") { IsDocumentLibrary = true }];
 
-        public Task<IReadOnlyList<SiteList>> FindListsAsync(Uri site, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<SiteList>>(Lists);
+        public int Reads { get; private set; }
+
+        public Task<IReadOnlyList<SiteList>> FindListsAsync(Uri site, CancellationToken cancellationToken)
+        {
+            Reads++;
+            return Task.FromResult<IReadOnlyList<SiteList>>(Lists);
+        }
 
         public Task<IReadOnlyList<ListSchema>> ReadListsAsync(Uri site, IReadOnlyList<SiteList> lists, CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<ListSchema>>(

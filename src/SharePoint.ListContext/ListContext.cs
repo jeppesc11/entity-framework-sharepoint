@@ -141,7 +141,8 @@ public abstract class ListContext : IDisposable, IAsyncDisposable
     /// </summary>
     /// <remarks>
     /// It says nothing of what only a save goes by, though that may differ between the Sites of a Site Role too: a column's
-    /// choices, whether it is required or read-only, and the List's content types. See <see cref="SaveChangesAsync"/>.
+    /// choices, whether it is required or read-only, and the List's content types. See <see cref="SaveChangesAsync"/>. A required column that every Add leaves empty is among what
+    /// <see cref="GetModelDeviationsAsync"/> returns.
     /// </remarks>
     /// <param name="cancellationToken">Cancels the validation.</param>
     /// <exception cref="InvalidOperationException">
@@ -149,6 +150,19 @@ public abstract class ListContext : IDisposable, IAsyncDisposable
     /// </exception>
     public Task ValidateModelAsync(CancellationToken cancellationToken = default) =>
         ModelValidator.ValidateAsync(this, Model, cancellationToken);
+
+    /// <summary>
+    /// Finds how the Sites bound to this List Context differ from the model, e.g. to show an overview of many Sites, or to correct them. It checks and reads what
+    /// <see cref="ValidateModelAsync"/> does, and returns what that throws for, with the same sentences in the same order.
+    /// </summary>
+    /// <remarks>
+    /// There is one more: a required column without a default value that the Entity has no property to write to, so that every Add to the List is refused. It has
+    /// <see cref="ModelDeviation.StopsOnlyAdds"/> set. A hidden column, one that SharePoint fills in itself and the name of a file are none.
+    /// </remarks>
+    /// <param name="cancellationToken">Cancels the search.</param>
+    /// <returns>Every deviation; none if the Sites fit the model. Two Entities on one List each have their own.</returns>
+    public Task<IReadOnlyList<ModelDeviation>> GetModelDeviationsAsync(CancellationToken cancellationToken = default) =>
+        ModelValidator.DeviationsAsync(this, Model, cancellationToken);
 
     /// <summary>
     /// Sends the Pending Changes registered with <see cref="ListSet{TEntity}.Add(TEntity)"/>,

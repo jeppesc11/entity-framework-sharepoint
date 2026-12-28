@@ -37,6 +37,7 @@ public sealed class CancelledQueryTests
         },
         ["EnsureUsersAsync"] = (context, token) => context.EnsureUsersAsync("CustomerSite", ["ann@contoso.com"], token),
         ["ValidateModelAsync"] = (context, token) => context.ValidateModelAsync(token),
+        ["GetModelDeviationsAsync"] = (context, token) => context.GetModelDeviationsAsync(token),
     };
 
     public static TheoryData<string> Names => [.. Requests.Keys];

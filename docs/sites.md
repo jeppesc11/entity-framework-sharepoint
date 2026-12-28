@@ -110,13 +110,51 @@ Lists, whichever Site your application read before:
   access to it, since SharePoint may give the same answer for that. Nobody has tried it as a user who may not see a List.
 - **Where a List lacks a column, a query on it is refused**, and so is a save that would write the column. The error names the column and the Site.
 - **Where a List lacks a choice or a content type, or requires a column that the others do not, a save that goes against it is refused.** `ValidateModelAsync` does not tell you
-  of these.
+  of these. If a List requires a column that your class does not have, [the overview](#an-overview-of-many-sites) does.
 - Where SharePoint calculates a column, or fills it in itself, `Add(order)` and `Update(order)` leave it out. On the other Sites they write it.
 
 Mark a column that only some Sites have in [`OnModelCreatingPartial`](scaffolding.md#your-own-code). If only some have a `Segment` on their customers, that is
 `model.Entity<Customer>().HasOptionalColumn(c => c.Segment)`. On a Site without it, a query then gives `null` for it, and a customer can still be added. Filtering on it, or saving a
 value in it, is refused before anything is sent: where it matters, ask `context.Customers.HasColumnAsync(c => c.Segment)` first. Every column that is not marked must be on every
 Site.
+
+### An overview of many Sites
+
+`GetModelDeviationsAsync` finds what `ValidateModelAsync` throws for, and returns it as a list, which is empty if the Site fits. So you can show how all your Sites differ, or correct
+them:
+
+```csharp
+Uri[] salesSites =
+[
+    new("https://contoso.sharepoint.com/sites/sales-denmark"),
+    new("https://contoso.sharepoint.com/sites/sales-sweden"),
+];
+
+var overview = new List<ModelDeviation>();
+foreach (var site in salesSites)
+{
+    await using var sales = factory.Create(sites => sites.BindSiteRole("Sales", site));
+    overview.AddRange((await sales.GetModelDeviationsAsync()).Where(deviation => deviation.Site == site)); // Not those of the hub, once for each Site.
+}
+
+foreach (var deviation in overview)
+{
+    Console.WriteLine($"{(deviation.StopsOnlyAdds ? "Nothing can be added" : "Does not fit")}: {deviation}");
+}
+```
+
+- Each has its `Site`, its `List` and the internal name of its `Column`, which is `null` if the List itself is missing. Its text is the sentence that `ValidateModelAsync` has for it.
+- **`StopsOnlyAdds` is set for a required column that your class does not have, or only reads.** If it has no default value, every `Add` to that List is refused, but queries and updates
+  work. `ValidateModelAsync` does not throw for it, so an application that only reads still starts.
+
+When the Lists are to change on all the Sites, work in this order:
+
+1. **Change the Lists**, by applying the changed template to every Site. A column that is added does no harm to the application that runs already, unless it is required and has no default
+   value.
+2. **[Scaffold again](scaffolding.md#scaffolding-again)**, from a Site that has been changed.
+3. **Look at each Site** with the new classes, before you put them into use. Where a Site differs, the template did not get through: apply it there again, and look once more.
+
+The other way around, the new classes meet Sites without the new column, and every query on that List is refused there.
 
 ## Lists that are called something else
 
