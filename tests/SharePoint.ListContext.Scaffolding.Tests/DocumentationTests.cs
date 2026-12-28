@@ -352,6 +352,38 @@ public sealed partial class DocumentationTests : IDisposable
             Assert.Single(services.GetRequiredService<RecordingLoggerProvider>().Entries).Message);
     }
 
+    /// <summary>One save of which SharePoint refuses a change, and one that gets no answer.</summary>
+    [Fact]
+    public async Task The_lines_of_the_log_that_the_guide_to_saving_shows_of_a_save_are_those_of_the_log()
+    {
+        const string IsRefused = """
+            var chairs = await context.Orders.FirstAsync(o => o.Title == "Chairs");
+            context.Orders.Update(chairs, o => o.Stage);
+            context.Orders.Add(new Order { Title = "Desks", Stage = "Planned", CustomerId = 7 });
+            await context.SaveChangesAsync();
+            """;
+        const string IsLost = """
+            var chairs = await context.Orders.FirstAsync(o => o.Title == "Chairs");
+            context.Orders.Update(chairs, o => o.Stage);
+            await context.SaveChangesAsync();
+            """;
+        var samples = GuideSamples.Compile(Guides.Scaffolding, (await ScaffoldAsync(Guides.Commands(Guides.Scaffolding).First())).Files, [IsRefused, IsLost]);
+        await using var services = Services(samples.Assembly, out var factory, out var orders);
+        orders.RefusesAdd = _ => new SharePointError(400, "-2130575169, Microsoft.SharePoint.SPDuplicateValuesFoundException", "Desks") { RequestId = HttpSharePoint.RequestId };
+
+        await Assert.ThrowsAsync<SaveChangesException>(() => samples.RunAsync(IsRefused, factory));
+        orders.RefusesChange = _ => throw new HttpRequestException("Chairs");
+        await Assert.ThrowsAsync<SaveChangesException>(() => samples.RunAsync(IsLost, factory));
+
+        var logged = Logged(services).Where(entry => entry.Category == "SharePoint.Lists.Save").ToList();
+        Assert.Equal([LogLevel.Warning, LogLevel.Information, LogLevel.Error, LogLevel.Information], logged.Select(line => line.Level));
+        var lines = Guides.Samples(Guides.Saving, "text").ToList();
+        Assert.Equal(WithoutFigures(Assert.Single(lines, sample => sample.StartsWith("A save of", StringComparison.Ordinal))), WithoutFigures(logged[1].Message));
+        Assert.Equal(
+            Assert.Single(lines, sample => sample.StartsWith("SharePoint refused", StringComparison.Ordinal)),
+            $"{logged[0].Message}\n{logged[2].Message}".ReplaceLineEndings("\n"));
+    }
+
     [Fact]
     public async Task The_edit_form_saves_and_tells_a_change_by_somebody_else_from_any_other_failure()
     {

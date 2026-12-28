@@ -250,6 +250,7 @@ internal sealed partial class HttpSharePoint : HttpMessageHandler, IAsyncDisposa
         {
             var refused = Json(Error("-1, Microsoft.SharePoint.Client.InvalidClientQueryException", "Refused."));
             refused.StatusCode = refusal;
+            refused.Headers.Add("SPRequestGuid", RequestId);
             refused.Headers.RetryAfter = refusal == HttpStatusCode.ServiceUnavailable ? new RetryConditionHeaderValue(TimeSpan.Zero) : null;
             return refused;
         }
@@ -283,6 +284,7 @@ internal sealed partial class HttpSharePoint : HttpMessageHandler, IAsyncDisposa
         }
 
         var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(answers.ToString()) };
+        response.Headers.Add("SPRequestGuid", RequestId);
         response.Content.Headers.Remove("Content-Type");
         response.Content.Headers.TryAddWithoutValidation("Content-Type", "multipart/mixed; boundary=batchresponse_1");
         return response;

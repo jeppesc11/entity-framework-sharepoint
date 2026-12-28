@@ -51,7 +51,7 @@ internal sealed class SiteSaver(ListContext context, Uri site, IReadOnlyList<IRe
 
             if (stopped is not null)
             {
-                _log.SkippedFrom(index + 1, $"batch {index + 1} stopped the Site's save ({stopped.GetType().Name})");
+                _log.StoppedAt(index, stopped);
                 return new SiteSave(_outcomes, Cancelled: false, stopped, _throttled);
             }
         }
@@ -61,7 +61,7 @@ internal sealed class SiteSaver(ListContext context, Uri site, IReadOnlyList<IRe
 
     private SiteSave CancelledBefore(int index)
     {
-        _log.SkippedFrom(index, "the save was cancelled");
+        _log.CancelledBefore(index);
         return new SiteSave(_outcomes, Cancelled: true, Stopped: null, _throttled);
     }
 

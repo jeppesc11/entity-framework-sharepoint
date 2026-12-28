@@ -1,4 +1,5 @@
 using System.Text;
+using SharePoint.Lists.Gateway;
 
 namespace SharePoint.Lists;
 
@@ -216,6 +217,15 @@ public sealed class SharePointError
     /// <summary>SharePoint's error message. It may quote the values sent.</summary>
     public string Message { get; }
 
+    /// <summary>
+    /// The id that SharePoint gave the request, its <c>SPRequestGuid</c>, by which Microsoft's support can find it; <c>null</c> if the answer had none. The changes of one batch are sent in one
+    /// request, so they have the same.
+    /// </summary>
+    public string? RequestId { get; init; }
+
+    /// <summary>All that SharePoint answered but its message, which may quote the values sent.</summary>
+    internal SharePointAnswer Answer => new(StatusCode, Code, RequestId);
+
     /// <summary>Whether SharePoint refused the change because the item is not at the version it was read at, or no longer was when it came to saving.</summary>
     internal bool IsVersionConflict => StatusCode == 412 || (StatusCode == 409 && SaveConflicts.Contains(Number));
 
@@ -226,5 +236,5 @@ public sealed class SharePointError
     private string? Number => Code?.Split(',')[0];
 
     /// <inheritdoc />
-    public override string ToString() => $"{StatusCode}{(Code is null ? "" : $" {Code}")}: {Message}";
+    public override string ToString() => $"{Answer}: {Message}";
 }

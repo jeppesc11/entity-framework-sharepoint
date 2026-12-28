@@ -93,7 +93,7 @@ using PnP.Core.Auth;
 using SharePoint.Lists;
 
 var builder = Host.CreateApplicationBuilder(args);
-builder.Logging.AddFilter("System.Net.Http.HttpClient", LogLevel.Warning); // Otherwise .NET logs every request. The library logs a line for each query.
+builder.Logging.AddFilter("System.Net.Http.HttpClient", LogLevel.Warning); // Otherwise .NET logs every request. The library logs a line for each query and each save.
 
 var settings = builder.Configuration.GetSection("SignIn");
 var signIn = new X509CertificateAuthenticationProvider(

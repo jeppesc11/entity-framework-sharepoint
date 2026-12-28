@@ -64,6 +64,18 @@ public sealed class NothingToSaveTests
         Assert.Single(log.Entries, entry => entry.EventId == NothingToSave);
     }
 
+    [Fact]
+    public async Task A_save_that_is_cancelled_before_it_begins_writes_the_line_too_and_throws()
+    {
+        var (gateway, _, log, context) = Fake();
+        await using var _1 = context;
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => context.SaveChangesAsync(new CancellationToken(canceled: true)));
+
+        Assert.Empty(gateway.Requests);
+        Assert.Equal((LogLevel.Information, NothingToSave), Assert.Single(log.Entries.Select(entry => (entry.Level, entry.EventId))));
+    }
+
     /// <summary>What was registered is saved then, or an exception says what became of it.</summary>
     [Theory]
     [InlineData("SharePoint makes the change", null)]
