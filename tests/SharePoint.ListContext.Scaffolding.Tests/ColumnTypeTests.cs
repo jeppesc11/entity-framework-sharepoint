@@ -1,5 +1,4 @@
 using System.Reflection;
-using PnP.Core.Model.SharePoint;
 using SharePoint.Lists.Tests;
 
 namespace SharePoint.Lists.Scaffolding.Tests;
@@ -23,11 +22,11 @@ public sealed class ColumnTypeTests
     [InlineData("DateTime", typeof(DateTime?))]
     [InlineData("User", typeof(int?))]
     [InlineData("UserMulti", typeof(IReadOnlyList<int>))]
-    [InlineData("URL", typeof(IFieldUrlValue))]
-    [InlineData("TaxonomyFieldType", typeof(IFieldTaxonomyValue))]
-    [InlineData("TaxonomyFieldTypeMulti", typeof(IFieldValueCollection))]
-    [InlineData("Lookup", typeof(IFieldLookupValue))]
-    [InlineData("LookupMulti", typeof(IFieldValueCollection))]
+    [InlineData("URL", typeof(HyperlinkValue))]
+    [InlineData("TaxonomyFieldType", typeof(TermValue))]
+    [InlineData("TaxonomyFieldTypeMulti", typeof(IReadOnlyList<TermValue>))]
+    [InlineData("Lookup", typeof(LookupItemValue))]
+    [InlineData("LookupMulti", typeof(IReadOnlyList<LookupItemValue>))]
     [InlineData("Calculated", typeof(string), "Text")]
     [InlineData("Calculated", typeof(double?), "Number")]
     public async Task A_column_gets_a_nullable_property_of_its_type_which_validates_also_when_it_is_required(string columnType, Type propertyType, string? resultType = null)

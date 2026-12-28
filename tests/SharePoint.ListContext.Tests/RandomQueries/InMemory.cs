@@ -32,7 +32,7 @@ internal sealed class InMemory(ListModel model, RandomItems items) : ExpressionV
             return node;
         }
 
-        var leadsToSeveral = model.GetEntity(from.Type).FindRelationship(node.Member.Name) is MultiLookupRelationship;
+        var leadsToSeveral = OwnValueType.Of(from.Type) is null && model.GetEntity(from.Type).FindRelationship(node.Member.Name) is MultiLookupRelationship;
         return OrNull(Visit(from), there => Expression.MakeMemberAccess(there, node.Member), leadsToSeveral);
     }
 

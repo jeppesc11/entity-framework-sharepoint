@@ -1,3 +1,4 @@
+using PnP.Core.Model.SharePoint;
 using SharePoint.Lists.Gateway;
 using SharePoint.Lists.Tests;
 
@@ -154,6 +155,59 @@ public sealed class GeneratedModelTests
         await context.ValidateModelAsync();
         Assert.Equal(("Ann", (int?)null), await assembly.RunAsync(context));
         Assert.Equal("""{"SellerId":7}""", Assert.Single(Assert.Single(gateway.WriteBatches).Requests).Body);
+    }
+
+    /// <summary>Nothing changes for an application until its Lists are scaffolded again, whatever version of the library it takes.</summary>
+    [Fact]
+    public async Task The_files_that_0_1_1_wrote_with_PnP_Core_s_types_compile_and_work_as_before()
+    {
+        ScaffoldedFile[] files = [new("Product.cs", FieldValuesWrittenBy011.Entity), new("SalesContext.cs", FieldValuesWrittenBy011.Context)];
+        var (furniture, office) = (Guid.NewGuid(), Guid.NewGuid());
+        var gateway = new FakeSharePointGateway();
+        var products = gateway.AddList("https://contoso.sharepoint.com/sites/hub", "Lists/Products")
+            .Column("Title", FieldType.Text).Column("Link_x0020_", FieldType.URL).Column("Category", FieldType.Invalid, typeAsString: "TaxonomyFieldType")
+            .Column("Topics", FieldType.Invalid, allowsMultipleValues: true, typeAsString: "TaxonomyFieldTypeMulti")
+            .Column("Supplier", FieldType.Lookup).Column("Suppliers", FieldType.Lookup, allowsMultipleValues: true).Column("Seller", FieldType.User)
+            .Row(1,
+                ("Title", "Chairs"), ("Link_x0020_", new FieldUrlValue("https://contoso.com", "Contoso")), ("Category", new FieldTaxonomyValue(furniture, "Furniture")),
+                ("Topics", new FieldValueCollection([new FieldTaxonomyValue(office, "Office")])), ("Supplier", new Projected(3, "Fabrikam")),
+                ("Suppliers", new FieldValueCollection([new Projected(3, "Fabrikam"), new Projected(4, "Northwind")])))
+            .Row(2,
+                ("Title", "Samples"), ("Link_x0020_", new StubUrlValue(null, null)), ("Category", new StubTermValue(Guid.Empty, null)),
+                ("Topics", new FieldValueCollection()), ("Supplier", new FieldLookupValue(-1)), ("Suppliers", new FieldValueCollection()), ("owshiddenversion", 1));
+        products.Terms[furniture] = "Furniture";
+        var assembly = GeneratedAssembly.Compile(files, """
+            using System.Linq;
+            using System.Threading.Tasks;
+            using Contoso.Sales;
+            using PnP.Core.Model.SharePoint;
+            using SharePoint.Lists;
+
+            internal static class Program
+            {
+                public static async Task<object> RunAsync(SalesContext context)
+                {
+                    var products = await context.Products.ToListAsync();
+                    var chairs = products[0];
+                    context.Products.Add(new Product { Link = new FieldUrlValue("https://contoso.com/lamps"), Category = chairs.Category }, p => new { p.Link, p.Category });
+                    context.Products.Update(products[1], p => new { p.Link, p.Category });
+                    await context.SaveChangesAsync();
+                    return string.Join("\n", products.Select(p =>
+                        $"{p.Link!.Url} {p.Category!.Label} {string.Join("+", p.Topics!.Values.OfType<IFieldTaxonomyValue>().Select(t => t.Label))} " +
+                        $"{(p.Supplier!.LookupId > 0 ? p.Supplier.LookupValue : "nobody")} {string.Join("+", p.Suppliers!.Values.OfType<IFieldLookupValue>().Select(s => s.LookupValue))}"));
+                }
+            }
+            """);
+        await using var context = assembly.CreateContext("Contoso.Sales.SalesContext", new ListContextOptions().UseGateway(gateway));
+
+        await context.ValidateModelAsync();
+        Assert.Equal("https://contoso.com Furniture Office Fabrikam Fabrikam+Northwind\n   nobody ", await assembly.RunAsync(context));
+        Assert.Equal(
+            [
+                $$$"""{"Link_x0020_":{"Url":"https://contoso.com/lamps","Description":"https://contoso.com/lamps"},"Category":{"Label":"Furniture","TermGuid":"{{{furniture}}}","WssId":-1}}""",
+                """{"Link_x0020_":null,"Category":null}""",
+            ],
+            Assert.Single(gateway.WriteBatches).Requests.Select(request => request.Body));
     }
 
     private static ListContext ContextOn(FakeSharePointGateway gateway, GeneratedAssembly assembly, string site = Site) =>

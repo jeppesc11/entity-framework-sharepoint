@@ -52,6 +52,8 @@ It is no warning, since code that saves at the end of every request often has no
 - Some are never written, whatever you set them to: those SharePoint fills in itself (`Created`, `Modified`, `Author`, `Editor`), those it calculates, and those that you mark in
   [`OnModelCreatingPartial`](scaffolding.md#your-own-code), with `model.Entity<Order>().HasReadOnlyColumn(o => o.ProductNumber)`. That goes for the column, whichever property you
   set.
+- Nor is the status of an item in a [List that requires approval](querying.md#lists-that-require-approval): `Add` and `Update` leave it out, and neither approves anything.
+  **What SharePoint makes of the status when you change an approved item has not been tried yet.** The item may have to be approved again, so try it on your List first.
 - A lookup with several values may have [items that SharePoint does not tell of](querying.md#lookups-with-several-values). So `Update(shipment)` leaves such a lookup out if its ids
   are as the context read them. They are written, and those items are removed from the lookup, in three cases: you changed the ids, you named them in the `Update`, or this
   context did not read the shipment.
@@ -284,11 +286,9 @@ nobody would know otherwise what came of it, and stops before the next: what was
 throws an `OperationCanceledException`, and nothing is saved.
 Give each request a context of its own, as a scoped service is: a second save on one context while the first runs is refused.
 
-**An Entity with a hyperlink, managed metadata or a lookup to a List that is not scaffolded can neither be returned as JSON nor received.** The types of those are PnP.Core's:
-`IFieldUrlValue?`, `IFieldTaxonomyValue?`, `IFieldLookupValue?`, `IFieldValueCollection?`, and the `IFieldUserValue?` that you add for a person. The serializer can neither write
-nor read them, and that goes for an empty hyperlink, term, lookup or person too. So return the parts that you need, with a `Select` such as
-`p => new { p.Title, p.Link!.Url, p.Link.Description }` for a hyperlink `Link`, and receive a record of your own, such as `OrderForm` above.
-[Scaffolding](scaffolding.md#as-json) has the `Select` for each type.
+What an Entity holds of its columns can be returned as JSON, and received, also a hyperlink, a term and what a lookup shows: [Scaffolding](scaffolding.md#as-json) shows how that
+looks. A hyperlink that arrives without its `url`, or a term without its `termId`, is refused in the save, and not taken for an empty column.
+**PnP.Core's types can neither be returned nor received**, such as the `IFieldUserValue?` that you add for a person, and those in files that 0.1.1 or an earlier version wrote.
 
 ### Items that this context did not read
 

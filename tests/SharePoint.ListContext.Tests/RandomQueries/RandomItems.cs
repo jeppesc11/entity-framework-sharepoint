@@ -54,7 +54,7 @@ internal sealed class RandomItems
         _entities = model.Entities.ToDictionary(entity => entity, entity => (IReadOnlyList<object>)Enumerable.Range(1, Each).Select(entity.NewInstance).ToList());
         ForEach((entity, instance) =>
         {
-            foreach (var column in OwnColumnsOf(entity).Where(column => PropertyTypes.CanBeNull(column.Property.PropertyType)))
+            foreach (var column in OwnColumnsOf(entity).Where(column => PropertyTypes.CanBeNull(column.Property.PropertyType) && TypeOf(column) is not FieldType.URL))
             {
                 column.Property.SetValue(instance, TypeOf(column) is FieldType.Calculated ? AgencyContext.LabelOf(instance) : ValueFor(column));
             }
@@ -80,8 +80,7 @@ internal sealed class RandomItems
 
             foreach (var shown in entity.Columns.Except(OwnColumnsOf(entity)))
             {
-                var lookup = entity.Lookups.OfType<SingleLookupRelationship>().Single(lookup => lookup.LookupColumn == shown.ColumnName);
-                shown.Property.SetValue(instance, IdIn(instance, lookup) is { } id ? new Projected(id, TitleOf(lookup.Navigation.GetValue(instance), lookup.Referenced)) : null);
+                shown.Property.SetValue(instance, ShownBy(instance, entity.Lookups.Single(lookup => lookup.LookupColumn == shown.ColumnName), shown.Property.PropertyType));
             }
 
             entity.VersionProperty?.SetValue(instance, VersionOf(entity, instance));
@@ -94,6 +93,13 @@ internal sealed class RandomItems
             {
                 var isEmpty = someAreEmpty && random.Next(4) == 0 && _empty.Add((instance, column.Property.Name));
                 column.Property.SetValue(instance, isEmpty && column.Property.PropertyType == typeof(bool) ? false : ValueFor(column));
+            }
+        });
+        ForEach((entity, instance) =>
+        {
+            foreach (var link in entity.Columns.Where(column => TypeOf(column) is FieldType.URL))
+            {
+                link.Property.SetValue(instance, ValueFor(link));
             }
         });
     }
@@ -140,6 +146,7 @@ internal sealed class RandomItems
         return Type.GetTypeCode(type) switch
         {
             _ when TypeOf(column) is FieldType.User => _random.Next(1, 5),
+            _ when type == typeof(HyperlinkValue) => new HyperlinkValue($"https://contoso.com/{_random.Next(1, 5)}", $"{column.ColumnName} {_random.Next(1, 5)}"),
             TypeCode.String => $"{column.ColumnName} {_random.Next(1, 5)}",
             TypeCode.Boolean => _random.Next(2) == 0,
             TypeCode.DateTime => new DateTime(2026, 1, 1, 8, 0, 0, DateTimeKind.Utc).AddHours(_random.Next(100)),
@@ -161,7 +168,8 @@ internal sealed class RandomItems
 
         return Type.GetTypeCode(type) switch
         {
-            _ when type == typeof(IFieldLookupValue) => FieldType.Lookup,
+            _ when PropertyTypes.CanHoldLookupValue(type) || HoldsSeveralShown(type) => FieldType.Lookup,
+            _ when type == typeof(HyperlinkValue) => FieldType.URL,
             _ when type.IsEnum => FieldType.Choice,
             _ when PropertyTypes.IsDay(type) => FieldType.DateTime,
             TypeCode.String => FieldType.Text,
@@ -170,6 +178,26 @@ internal sealed class RandomItems
             TypeCode.Decimal => FieldType.Currency,
             _ => FieldType.Number,
         };
+    }
+
+    /// <summary>Whether a property holds what a lookup with several values shows.</summary>
+    public static bool HoldsSeveralShown(Type type) => type == typeof(IReadOnlyList<LookupItemValue>);
+
+    /// <summary>What a lookup of an Entity's item shows, as a property of a type holds it.</summary>
+    private object? ShownBy(object instance, LookupRelationship lookup, Type type)
+    {
+        if (HoldsSeveralShown(type))
+        {
+            return IdsIn(instance, lookup).Select(each => new LookupItemValue(each, TitleOf(Find(lookup.Referenced, each), lookup.Referenced))).ToList();
+        }
+
+        if (IdIn(instance, (SingleLookupRelationship)lookup) is not { } id)
+        {
+            return null;
+        }
+
+        var title = TitleOf(lookup.Navigation.GetValue(instance), lookup.Referenced);
+        return type == typeof(LookupItemValue) ? new LookupItemValue(id, title) : new Projected(id, title);
     }
 
     private void ForEach(Action<EntityModel, object> fill)

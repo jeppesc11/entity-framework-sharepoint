@@ -9,7 +9,7 @@ namespace SharePoint.Lists.Gateway;
 /// <summary>
 /// The PnP.Core implementation of <see cref="ISharePointGateway.ResolveListsAsync"/>: every List of a Site resolved to
 /// its id in one PnP.Core batch, by server-relative URL (ADR 0003) or by title, and loaded with the properties the
-/// caller asks for in the same batch.
+/// caller asks for in the same batch. If some are named by URL and some by title, each kind has a batch.
 /// </summary>
 /// <remarks>The production gateway calls this with the <see cref="PnPContext"/> of the Site.</remarks>
 internal static class PnPCoreListResolution
@@ -18,7 +18,7 @@ internal static class PnPCoreListResolution
     /// <param name="site">The Site's context; the returned lists belong to it.</param>
     /// <param name="lists">The Lists to resolve.</param>
     /// <param name="properties">What to load each List with; it must include its <c>Id</c>.</param>
-    /// <param name="cancellationToken">Checked before the batch is sent.</param>
+    /// <param name="cancellationToken">Checked before each batch is sent.</param>
     /// <returns>Each List found, with the PnP.Core list loaded through <paramref name="site"/>.</returns>
     public static async Task<IReadOnlyList<(ResolvedList Resolved, IList List)>> ResolveListsAsync(
         PnPContext site,
@@ -26,8 +26,21 @@ internal static class PnPCoreListResolution
         Expression<Func<IList, object>>[] properties,
         CancellationToken cancellationToken)
     {
-        cancellationToken.ThrowIfCancellationRequested();
+        // A URL and a title may be one List. PnP.Core (1.18) keeps one object for each List that a batch finds, and every use of the other throws that it "was deleted", so all of the batch is lost.
+        // From two batches it keeps both.
+        var resolved = new List<(ResolvedList, IList)>(lists.Count);
+        foreach (var kind in lists.GroupBy(l => l.Kind))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            resolved.AddRange(await ResolveInOneBatchAsync(site, kind.ToList(), properties).ConfigureAwait(false));
+        }
 
+        return resolved;
+    }
+
+    private static async Task<IReadOnlyList<(ResolvedList Resolved, IList List)>> ResolveInOneBatchAsync(
+        PnPContext site, IReadOnlyList<ListIdentity> lists, Expression<Func<IList, object>>[] properties)
+    {
         var batch = site.NewBatch();
         var requested = new List<(ListIdentity Identity, IList List)>(lists.Count);
         foreach (var identity in lists)

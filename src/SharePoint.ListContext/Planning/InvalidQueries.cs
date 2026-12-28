@@ -67,14 +67,14 @@ internal static class InvalidQueries
         foreach (var column in query.Filter?.Columns ?? [])
         {
             yield return (column.Via?.Referenced ?? query.Root, column.ColumnName);
-            switch (column.Via)
+            foreach (var relationship in column.Followed)
             {
-                case LookupRelationship lookup:
-                    yield return (query.Root, lookup.LookupColumn);
-                    break;
-                case LogicalRelationship logical:
-                    yield return (query.Root, logical.ReferencingKey.ColumnName);
-                    break;
+                yield return (relationship.Referencing, relationship switch
+                {
+                    LookupRelationship lookup => lookup.LookupColumn,
+                    LogicalRelationship logical => logical.ReferencingKey.ColumnName,
+                    _ => throw new InvalidOperationException($"Unknown Relationship {relationship}."),
+                });
             }
         }
     }

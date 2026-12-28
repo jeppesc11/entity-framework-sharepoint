@@ -21,15 +21,27 @@ public sealed class ItTopicsItem
     public IFieldValueCollection? Topics { get; set; }
 }
 
+/// <summary>An item of ItTagged with its columns in the library's own types.</summary>
+public sealed class ItTagged
+{
+    public int Id { get; set; }
+    public string? Title { get; set; }
+    public HyperlinkValue? Website { get; set; }
+    public TermValue? Department { get; set; }
+    public IReadOnlyList<TermValue>? Topics { get; set; }
+}
+
 public sealed class ItTaggedContext(ListContextOptions options) : ListContext(options)
 {
     public ListSet<ItTaggedItem> Items { get; set; } = null!;
     public ListSet<ItTopicsItem> Topics { get; set; } = null!;
+    public ListSet<ItTagged> Tagged { get; set; } = null!;
 
     protected override void OnModelCreating(ListModelBuilder model)
     {
         model.Entity<ItTaggedItem>().ToList("Lists/ItTagged").InSiteRole("CustomerSite").HasVersion(i => i.Version);
         model.Entity<ItTopicsItem>().ToList("Lists/ItTagged").InSiteRole("CustomerSite");
+        model.Entity<ItTagged>().ToList("Lists/ItTagged").InSiteRole("CustomerSite").HasReadOnlyColumn(i => i.Topics);
     }
 }
 
@@ -106,6 +118,53 @@ public sealed class HyperlinkAndTaxonomyWriteTests(CrossSites sites, ITestOutput
         Assert.Equal(4, again.Version);
         Assert.Null(again.Website!.Url);
         Assert.Equal(Guid.Empty, again.Department!.TermId);
+    }
+
+    [TenantFact]
+    public async Task A_hyperlink_and_a_term_in_the_library_s_own_types_are_saved_read_again_as_they_were_and_emptied()
+    {
+        var terms = sites.Terms!.Terms;
+        var run = Guid.NewGuid().ToString("N")[..8];
+        var item = new ItTagged
+        {
+            Title = run,
+            Website = new HyperlinkValue("https://contoso.com/a?b=1&c=%C3%A6", "Contoso \"æøå\""),
+            Department = new TermValue(terms["Cloud"], "Cloud"),
+        };
+        await using var context = Context();
+        context.Tagged.Add(item);
+        await context.SaveChangesAsync();
+        var read = await ReadTaggedAsync();
+        Assert.Equal((item.Website, item.Department), (read.Website, read.Department));
+        Assert.Empty(read.Topics!);
+        await FindsAsync(1, i => i.Title == run && i.Website != null && i.Department != null);
+
+        // Without a description, a hyperlink gets its address for one, and without a label, a term gets its own.
+        (item.Website, item.Department) = (new HyperlinkValue("https://contoso.com/y"), new TermValue(terms["AI"]));
+        context.Tagged.Update(item);
+        await context.SaveChangesAsync();
+        read = await ReadTaggedAsync();
+        Assert.Equal((new HyperlinkValue("https://contoso.com/y", "https://contoso.com/y"), new TermValue(terms["AI"], "AI")), (read.Website, read.Department));
+
+        (item.Website, item.Department) = (null, null);
+        context.Tagged.Update(item);
+        await context.SaveChangesAsync();
+        read = await ReadTaggedAsync();
+        Assert.Equal((null, null), (read.Website, read.Department));
+        await FindsAsync(1, i => i.Title == run && i.Website == null && i.Department == null && !i.Topics!.Any());
+        await FindsAsync(0, i => i.Title == run && i.Topics!.Any());
+
+        async Task<ItTagged> ReadTaggedAsync()
+        {
+            await using var reader = Context();
+            return await reader.Tagged.Where(i => i.Title == run).SingleAsync();
+        }
+
+        async Task FindsAsync(int count, System.Linq.Expressions.Expression<Func<ItTagged, bool>> filter)
+        {
+            await using var reader = Context();
+            Assert.Equal(count, (await reader.Tagged.Where(filter).ToListAsync()).Count);
+        }
     }
 
     [TenantFact]

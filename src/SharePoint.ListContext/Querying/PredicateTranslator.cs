@@ -60,10 +60,10 @@ internal sealed class PredicateTranslator
                 ? $"SharePoint can only be asked whether it references any item, with {navigation}.Any(), or one that meets a condition, as in " +
                   $"{navigation}.Any(i => i.{multiLookup.Referenced.IdProperty.Name} == id). "
                 : $"SharePoint can only be asked for the items that the lookups of '{_entity.Name}' itself reference. " +
-                  (multiLookup.IdProperty is { } ids
-                      ? $"Filter on the ids it holds, as in {string.Join(".", before.Select(step => step.Navigation.Name))}.{ids.Name}.Contains(id), or query "
-                      : "Query ") +
-                  $"{referencing} first, and filter on the ids found. ") +
+                  (before.Count > 1
+                      ? $"Instead, {SeveralRelationships.Instead(before[0])}. "
+                      : (multiLookup.IdProperty is { } ids ? $"Filter on the ids it holds, as in {before[0].Navigation.Name}.{ids.Name}.Contains(id), or query " : "Query ") +
+                        $"{referencing} first, and filter on the ids found. ")) +
             "Filters are never evaluated in memory.");
     }
 
@@ -158,7 +158,7 @@ internal sealed class PredicateTranslator
     /// <summary><c>t.TagIds.Contains(id)</c>: whether a column holding several values holds one. <c>null</c> for any other call.</summary>
     private Filter? HoldsOne(MethodCallExpression call, (Expression Source, Expression Item) contains, bool negate)
     {
-        if (ColumnOf(contains.Source) is not { HoldsSeveral: true } column)
+        if (SeveralIn(contains.Source) is not { } column)
         {
             return null;
         }
@@ -211,7 +211,7 @@ internal sealed class PredicateTranslator
         }
 
         return onItem.Columns.Any(column => column.Via is not null)
-            ? throw Untranslatable(call, OverSeveralRelationships)
+            ? throw TooFar(call, lookup)
             : new AnyItemFilter(lookup, onItem.MapColumns(column => column with { Via = lookup }));
     }
 
@@ -252,7 +252,7 @@ internal sealed class PredicateTranslator
             return null;
         }
 
-        if (ColumnOf(any.Source) is { HoldsSeveral: true } column)
+        if (SeveralIn(any.Source) is { } column)
         {
             return ValuesFor(one, condition.Body) is { } values
                 ? Holds(column, values, negate)
@@ -264,11 +264,18 @@ internal sealed class PredicateTranslator
         return condition.Body is MethodCallExpression held
             && ContainsIn(held) is { } contains
             && StripConversions(contains.Item) == one
-            && ColumnOf(contains.Source) is { HoldsSeveral: true } asked
+            && SeveralIn(contains.Source) is { } asked
             && KnownValues(any.Source) is { } known
                 ? Holds(asked, known, negate)
                 : null;
     }
+
+    /// <summary>
+    /// The column behind an expression that holds several values, each of which can be asked for: not terms, nor what lookups show, of which SharePoint is only asked whether
+    /// there are any. <c>null</c> for any other expression.
+    /// </summary>
+    private FilterColumn? SeveralIn(Expression expression) =>
+        ColumnOf(expression) is { HoldsSeveral: true, Kind: not ValueKind.Presence } column ? column : null;
 
     /// <summary>The values that a condition asks one value of a column to be one of; <c>null</c> if it asks for anything else.</summary>
     private IReadOnlyList<object>? ValuesFor(ParameterExpression one, Expression condition) =>
@@ -402,8 +409,6 @@ internal sealed class PredicateTranslator
             UnaryExpression { NodeType: ExpressionType.Convert, Method.Name: "op_Implicit" } convert => convert.Operand,
             _ => span,
         };
-
-    private const string OverSeveralRelationships = "filters over more than one Relationship are not supported yet";
 
     private Filter In(FilterColumn column, IReadOnlyList<object?> values, Expression expression)
     {
@@ -651,14 +656,14 @@ internal sealed class PredicateTranslator
             };
         }
 
-        if (column.HoldsSeveral)
-        {
-            throw Untranslatable(expression, $"column '{column.ColumnName}' holds several values; ask whether it holds one with Contains(value), or any with Any()");
-        }
-
         if (column.Kind == ValueKind.Presence)
         {
             throw Untranslatable(expression, $"column '{column.ColumnName}' can only be compared with null, which tells whether it is empty");
+        }
+
+        if (column.HoldsSeveral)
+        {
+            throw Untranslatable(expression, $"column '{column.ColumnName}' holds several values; ask whether it holds one with Contains(value), or any with Any()");
         }
 
         if (column.Kind == ValueKind.Choice && op is not (ComparisonOperator.Eq or ComparisonOperator.Neq))
@@ -766,16 +771,44 @@ internal sealed class PredicateTranslator
             return ColumnOf(nullable);
         }
 
-        return MemberPath.From(expression, _parameter) switch
+        if (MemberPath.From(expression, _parameter) is not { } members)
+        {
+            return null;
+        }
+
+        var followed = NavigationsIn(expression).ToList();
+        return members switch
         {
             [PropertyInfo property] => Column(property),
 
-            // r.Customer.Title: a column of the Entity a navigation references.
-            [var navigation, PropertyInfo related] when _entity.FindRelationship(navigation.Name) is { } relationship => RelatedColumn(relationship, related),
-            _ when NavigationsIn(expression).Count() > 1 => throw Untranslatable(expression, OverSeveralRelationships),
+            // r.Customer.Title, or r.Customer.Country.Title: a column of the Entity that the last navigation references.
+            [.., PropertyInfo related] when followed.Count == members.Count - 1 => RelatedColumn(followed, related) ?? throw TooFar(expression, followed[0]),
+
+            // r.Customer.Country, whether it is there: that takes two Relationships too, though it reads no column by the second.
+            [_, ..] when followed.Count == members.Count => throw TooFar(expression, followed[0]),
             _ => null,
         };
     }
+
+    /// <summary>
+    /// A column of the Entity that some navigations lead to, one after another. If there are several, <c>null</c> for any that no Server Join can filter on, as far
+    /// as the types of the properties tell. The planner refuses the others, by the schema of the List.
+    /// </summary>
+    private FilterColumn? RelatedColumn(IReadOnlyList<Relationship> path, PropertyInfo property)
+    {
+        if (path.Count == 1)
+        {
+            return RelatedColumn(path[0], property);
+        }
+
+        return path.All(step => step is SingleLookupRelationship) && RelatedColumn(path[^1], property) is { Kind: ValueKind.Text, HoldsSeveral: false } column
+            ? column with { Before = path.SkipLast(1).Cast<SingleLookupRelationship>().Aggregate((LookupPath?)null, (before, lookup) => new LookupPath(before, lookup)) }
+            : null;
+    }
+
+    /// <summary>The error for a part that follows more than one Relationship, where the library does not.</summary>
+    private NotSupportedException TooFar(Expression part, Relationship first) =>
+        Untranslatable(part, $"{SeveralRelationships.Limit}; {SeveralRelationships.Instead(first)}");
 
     /// <summary>The navigations a member chain such as <c>r.Account.Region.Title</c> follows from the Entity being filtered, in order.</summary>
     private IEnumerable<Relationship> NavigationsIn(Expression expression)
@@ -872,6 +905,12 @@ internal sealed class PredicateTranslator
         if (PropertyTypes.IsTextList(type))
         {
             return new FilterColumn(mapping.ColumnName, ValueKind.Text) { HoldsSeveral = true };
+        }
+
+        // Several lookups, or people, are asked by their ids whether there are any, as a list of the ids is.
+        if (OwnValueType.Of(type) is { IsSeveral: true } own)
+        {
+            return new FilterColumn(mapping.ColumnName, ValueKind.Presence) { HoldsSeveral = true, LookupId = own.Held == typeof(LookupItemValue) };
         }
 
         if (PropertyTypes.IsFieldValue(type))

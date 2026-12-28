@@ -143,62 +143,56 @@ public partial class Order
 | Date and time, date only | `DateTime?`, `DateOnly?` |
 | Calculated, that gives text or a number | `string?`, `double?` |
 | Person, several people | `int?`, `IReadOnlyList<int>?`: user ids on that Site |
-| Hyperlink | `IFieldUrlValue?` |
-| Managed metadata, with several terms | `IFieldTaxonomyValue?`, `IFieldValueCollection?` |
+| Hyperlink | `HyperlinkValue?` |
+| Managed metadata, with several terms | `TermValue?`, `IReadOnlyList<TermValue>?` |
 | Lookup to a scaffolded List | `int? CustomerId` and `Customer? Customer` |
 | The same, with several values | `IReadOnlyList<int>? OrdersIds` and `IReadOnlyList<Order>? Orders` |
-| Lookup to a List that is not scaffolded, with several values | `IFieldLookupValue?`, `IFieldValueCollection?` |
+| Lookup to a List that is not scaffolded, with several values | `LookupItemValue?`, `IReadOnlyList<LookupItemValue>?` |
 
+- **A List that requires approval** also gives its class an `int? ModerationStatus`, which is only read, and a warning, since
+  [a query may return items that are not approved](querying.md#lists-that-require-approval).
 - **Multiple lines** hold HTML if the column allows formatting, both when you read them and when you save them. HTML-encode plain text for such a column: SharePoint drops
   what follows a `<` otherwise, without an error.
 - **Choices** are text, since a choice such as `In progress` cannot be an enum member. In a class that you write yourself, an enum works for a column with one value, if every choice
   is a valid C# name, but you cannot order by it.
 - **A calculated column** is read, filtered and ordered by like any other, and never written.
-- **The types that start with `IField`** are PnP.Core's. To save a value, make it with the class of that name, from `PnP.Core.Model.SharePoint`:
-  `new FieldUrlValue("https://contoso.com", "Contoso")`, `new FieldUserValue(userId)` or `new FieldTaxonomyValue(termId, "Label")`.
-- **An empty column of those types is not `null`.** It is a value that holds nothing: the `Url` of a hyperlink is `null`, the `TermId` of a term is `Guid.Empty`, and the
-  `LookupId` of a person or a lookup is -1. Check that first, since reading the `LookupValue` or `Email` of an empty one throws. A filter finds them with `== null` all the
-  same.
+- **Hyperlinks, terms, and lookups to a List that is not scaffolded** are small records of the library's. A `HyperlinkValue` has a `Url` and a `Description`, a `TermValue` a
+  `TermId` and a `Label`, and a `LookupItemValue` a `LookupId`, the item's id, and a `LookupValue`, what the lookup shows of it. Where the column is empty, the property is
+  `null`, or a list without any if the column takes several.
+- To save a hyperlink or a term, make a new one: `new HyperlinkValue("https://contoso.com", "Contoso")` or `new TermValue(termId, "Furniture")`. SharePoint goes by the `TermId`,
+  and puts the term's own label, whatever yours says. `null` empties the column. One without a `Url` or a `TermId` is refused.
 - **A person** is the id of a user, which [Saving](saving.md#people) shows how to find. To read the name (`LookupValue`) and the e-mail (`Email`) too, add an
   `IFieldUserValue?` in [your own code](#your-own-code), and let it take the column over from the generated property. For a column `Seller`:
-  `model.Entity<Order>().Ignore(o => o.Seller).HasColumnName(o => o.SellerUser, "Seller")`. From then on, save the person through `SellerUser` too: `Seller` is ignored.
-- **The terms** of a managed metadata column have a `Label` and a `TermId`. A column with several has them in `Values`:
-  `product.Topics?.Values.OfType<IFieldTaxonomyValue>().Select(t => t.Label)`.
+  `model.Entity<Order>().Ignore(o => o.Seller).HasColumnName(o => o.SellerUser, "Seller")`. From then on, save the person through `SellerUser` too, as a
+  `new FieldUserValue(userId)`: `Seller` is ignored.
+- **That type is PnP.Core's**, from `PnP.Core.Model.SharePoint`, and an empty column is not `null` in it, but a value whose `LookupId` is -1. Check that first, since reading the
+  `LookupValue` or `Email` of an empty one throws. A filter finds the empty ones with `== null` all the same.
 
 ### As JSON
 
-**A web API cannot return an Entity with one of the types that start with `IField`, nor receive one.** That goes for `IFieldUrlValue?`, `IFieldTaxonomyValue?`,
-`IFieldLookupValue?`, `IFieldValueCollection?`, and the `IFieldUserValue?` that you add for a person.
+A web API can return what an Entity holds of its columns, and receive it. The example's products have no hyperlinks, terms or lookups. With a hyperlink `Link`, managed
+metadata `Category` and `Topics`, and a lookup `Supplier` to a List that is not scaffolded, ASP.NET Core writes them so:
 
-- **Returning one fails**, also where the column is empty, with an error such as `Property AutoIndexed was not yet loaded`. The value refers to its column, and through that to
-  the List and the whole of PnP.Core's context, and the JSON serializer goes there too. Only a column with several values can be returned while it is empty: it fails once an
-  item has one.
-- **Receiving one fails** if the JSON has a value for it, since the serializer does not know how to make such a value.
-
-To return one, take the parts that you need in a `Select`. The example's products have no such columns. With a hyperlink `Link`, managed metadata `Category` and `Topics`, and
-lookups `Supplier` and `Suppliers` to a List that is not scaffolded, it would be:
-
-```csharp
-using PnP.Core.Model.SharePoint;
-
-var products = await context.Products
-    .Select(p => new
-    {
-        p.Title,
-        p.Link!.Url,
-        p.Link.Description,
-        Category = p.Category!.Label,
-        Topics = p.Topics!.Values.OfType<IFieldTaxonomyValue>().Select(t => t.Label).ToList(),
-        Supplier = p.Supplier!.LookupId > 0 ? p.Supplier.LookupValue : null, // The LookupValue of an empty one throws, and ends the query.
-        Suppliers = p.Suppliers!.Values.OfType<IFieldLookupValue>().Select(s => s.LookupValue).ToList(),
-    })
-    .ToListAsync();
+```json
+{
+  "title": "Chairs",
+  "link": { "url": "https://contoso.com/chairs", "description": "Our chairs" },
+  "category": { "termId": "d3ae298e-4ef5-489e-a572-26fa66dbc454", "label": "Furniture" },
+  "topics": [
+    { "termId": "91ef9969-e764-40c9-b77c-1db907b40363", "label": "Office" },
+    { "termId": "0c5d6f4b-1f0e-4f5b-9d2e-5b8a4a3f7c11", "label": "Wood" }
+  ],
+  "supplier": { "lookupId": 3, "lookupValue": "Fabrikam" }
+}
 ```
 
-Where a column is empty, this gives `null`, or an empty list for one with several values. A person goes as `Supplier` does, and has an `Email` too.
+Where a column is empty, that is `null`, or `[]` for one that takes several.
 
-To receive one, take a record of your own, as [the edit form](saving.md#an-edit-form) does. [Make the value](#column-types) of a hyperlink, a term or a person from what it holds,
-or `null` where it holds nothing. The library [does not write](#what-is-left-out) the others.
+**PnP.Core's types cannot be returned as JSON, nor received.** That goes for the `IFieldUserValue?` that you add for a person, and for those in
+[the files of 0.1.1](#files-that-011-or-an-earlier-version-wrote). Returning one fails, also where the column is empty, with an error such as
+`Property Principal was not yet loaded`. The value refers to its column, and through that to the List and the whole of PnP.Core's context, and the JSON serializer goes there too.
+To return a person, take the parts that you need in a `Select`: `p => new { p.Title, Seller = p.SellerUser!.LookupId > 0 ? p.SellerUser.LookupValue : null }`. To receive one, take
+a record of your own with the user id.
 
 ## Your own code
 
@@ -265,6 +259,27 @@ folder of the manifest.
 - The same Lists give the same files again, so a diff shows only what changed in SharePoint. They do whoever signs in: columns are named in the Site's own language,
   whatever yours is.
 
+### Files that 0.1.1 or an earlier version wrote
+
+These have PnP.Core's types for hyperlinks, terms, and lookups to a List that is not scaffolded: `IFieldUrlValue?`, `IFieldTaxonomyValue?`, `IFieldLookupValue?` and
+`IFieldValueCollection?`. They work as before until you scaffold again. Then the properties keep their names, but get [the library's own types](#column-types). Update the package
+`SharePoint.ListContext` along with the tool, since 0.1.1 does not have those. The parts of a value are called what they were, so most code that reads them still compiles. This is
+what to change:
+
+| Your code | What it becomes |
+|---|---|
+| `product.Link!.Url` | `product.Link?.Url` |
+| `product.Supplier!.LookupId > 0` | `product.Supplier != null` |
+| `product.Topics!.Values.OfType<IFieldTaxonomyValue>()` | `product.Topics!` |
+| `product.Link = new FieldUrlValue("https://contoso.com", "Contoso")` | `product.Link = new HyperlinkValue("https://contoso.com", "Contoso")` |
+| `product.Category = new FieldTaxonomyValue(termId, "Furniture")` | `product.Category = new TermValue(termId, "Furniture")` |
+| `product.Link!.Description = "Contoso"` | `product.Link = product.Link! with { Description = "Contoso" }` |
+
+- **The first two are not found by the compiler.** They still compile, but throw where the column is empty, since `Link` and `Supplier` are `null` there now. Look for `Link!` and
+  the like. In a `Select`, `p.Link!.Url` goes on giving `null`.
+- A filter such as `p => p.Link == null` stays as it is.
+- To have PnP.Core's type for a column all the same, add a property of your own for it, as for [a person](#column-types).
+
 ## What is left out
 
 - Document libraries are not scaffolded, but you can [map one yourself](files.md#the-columns-of-files), and work with the columns of its files.
@@ -274,7 +289,7 @@ folder of the manifest.
 - Relationships that are not lookup columns are not found: add those [yourself](#your-own-code).
 - A relationship goes one way, from the List that holds the lookup or the number. There is no `customer.Orders`: query the orders whose `CustomerId` is the customer's. Nor is
   there a many-to-many: a List that connects two others has a lookup to each, and `Include` takes both.
-- The library does not write a managed metadata column with several terms, nor a lookup that is a field value instead of a navigation. An Entity with one cannot be added,
+- The library does not write a managed metadata column with several terms, nor a lookup that is a value instead of a navigation. An Entity with one cannot be added,
   nor updated without naming the columns. The warning says what to do: scaffold the lookup's List too, or mark the property with `HasReadOnlyColumn` in
   `OnModelCreatingPartial`.
 - A lookup or person column `X` cannot be written if its List also has a column `XId`: SharePoint would write that one instead. The library refuses to, and the tool warns

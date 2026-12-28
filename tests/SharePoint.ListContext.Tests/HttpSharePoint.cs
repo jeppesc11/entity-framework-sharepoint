@@ -164,10 +164,14 @@ internal sealed partial class HttpSharePoint : HttpMessageHandler, IAsyncDisposa
     public Task<PnPContext> CreatePnPContextAsync() => _services.GetRequiredService<IPnPContextFactory>().CreateAsync(Site);
 
     /// <summary>A List with its columns and its one content type, as SharePoint gives them to PnP.Core.</summary>
-    public static string ListOf(Guid id, params Field[] fields) =>
+    public static string ListOf(Guid id, params Field[] fields) => ListThatMayRequireApproval(id, requiresApproval: false, fields);
+
+    /// <summary>The same, of a List that requires approval or does not.</summary>
+    public static string ListThatMayRequireApproval(Guid id, bool requiresApproval, params Field[] fields) =>
         new JsonObject
         {
             ["Id"] = id,
+            ["EnableModeration"] = requiresApproval,
             ["ContentTypes"] = new JsonArray(new JsonObject { ["StringId"] = "0x0100A1", ["Name"] = "Item" }),
             ["Fields"] = new JsonArray([.. fields.Select(field => field.ToJson())]),
         }.ToJsonString();
@@ -375,7 +379,7 @@ internal sealed partial class HttpSharePoint : HttpMessageHandler, IAsyncDisposa
         }
     }
 
-    [GeneratedRegex(@"^(?<method>[A-Z]+) (?<url>https://\S+) HTTP/1\.1\n(?<headers>(?:[^\n]+\n)*)(?<body>.*?)(?=^--)", RegexOptions.Multiline | RegexOptions.Singleline)]
+    [GeneratedRegex(@"^(?<method>[A-Z]+) (?<url>https://[^\n]+) HTTP/1\.1\n(?<headers>(?:[^\n]+\n)*)(?<body>.*?)(?=^--)", RegexOptions.Multiline | RegexOptions.Singleline)]
     private static partial Regex RequestPart();
 
     [GeneratedRegex(@"[?&]\$select=(?<names>[^&]+)")]

@@ -86,3 +86,39 @@ jobs:
             10.0.x
 
       - run: dotnet test --configuration Release
+
+  # What somebody has who installs .NET today. The runners have older versions too, so this takes a container.
+  newer:
+    name: Run the packed tool on .NET 11
+    needs: build
+    runs-on: ubuntu-latest
+    container: mcr.microsoft.com/dotnet/sdk:11.0
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: packages-${{ inputs.tag || github.run_number }}
+          path: packages
+
+      - name: Install the tool where there is only .NET 11
+        run: |
+          dotnet --list-runtimes
+          if dotnet --list-runtimes | grep -v ' 11\.'; then echo "There is an older .NET here too."; exit 1; fi
+          package=$(basename packages/SharePoint.ListContext.Tool.*.nupkg .nupkg)
+          dotnet tool install SharePoint.ListContext.Tool --version "${package#SharePoint.ListContext.Tool.}" --source "$PWD/packages" --tool-path tools
+          echo "$PWD/tools" >> "$GITHUB_PATH"
+
+      - name: Run it
+        run: dotnet listcontext --help
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Run it where .NET 10 is there too, which it was built for
+        run: |
+          dotnet --list-runtimes | grep 'NETCore.App 11\.'
+          COREHOST_TRACE=1 COREHOST_TRACEFILE=trace.txt dotnet listcontext --help
+          grep 'Microsoft.NETCore.App/10\.' trace.txt

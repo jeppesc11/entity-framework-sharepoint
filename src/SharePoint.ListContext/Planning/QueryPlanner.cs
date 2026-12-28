@@ -394,23 +394,35 @@ internal sealed partial class QueryPlanner
         var resolved = new Dictionary<FilterColumn, FilterColumn>();
         foreach (var column in filter.Columns.Where(c => c.Via is not null).Distinct())
         {
-            var lookup = (SingleLookupRelationship)column.Via!;
             var names = await NamesAsync(segment).ConfigureAwait(false);
-
-            // A filter follows a navigation of the step's own Entity, so only a join from the step's List can serve it.
-            var index = joins.FindIndex(j => j.Parent is null && j.Relationship == lookup);
-            if (index < 0)
-            {
-                joins.Add(ServerJoinOver(segment, lookup, [], names));
-                index = joins.Count - 1;
-            }
-
+            var index = JoinAlong(column.Followed.Cast<SingleLookupRelationship>(), segment, names);
             var (join, field) = Projecting(joins[index], column, names);
             joins[index] = join;
             resolved[column] = new FilterColumn(field, ValueKind.Lookup);
         }
 
         return filter.MapLeaves(leaf => resolved.TryGetValue(leaf.Column, out var field) ? Resolved(leaf, field) : leaf);
+    }
+
+    /// <summary>
+    /// Where in a segment's joins the last of some lookups is followed, each from the List that the one before it joins, the first from the step's own. It adds a
+    /// join for each that an <c>Include</c> or another condition does not follow already.
+    /// </summary>
+    private static int JoinAlong(IEnumerable<SingleLookupRelationship> lookups, Segment segment, JoinNames names)
+    {
+        var (joins, index) = (segment.Joins, -1);
+        foreach (var lookup in lookups)
+        {
+            var parent = index < 0 ? null : joins[index];
+            index = joins.FindIndex(join => join.Parent?.Path == parent?.Path && join.Relationship == lookup);
+            if (index < 0)
+            {
+                joins.Add(ServerJoinOver(segment, lookup, [], names, parent));
+                index = joins.Count - 1;
+            }
+        }
+
+        return index;
     }
 
     /// <summary>

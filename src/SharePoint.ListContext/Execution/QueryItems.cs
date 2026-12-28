@@ -55,8 +55,8 @@ internal sealed class SelectedItems(Selection selection, ItemVersions versions, 
     /// <summary>Remembers which item an instance is, and the Item Version of the row it is filled from, if the row carries one.</summary>
     public void Remember(QueryItem item, ItemVersion? version) => versions.Record(_entity, item.Instance, item.Id, version);
 
-    /// <summary>Remembers that an item is a folder.</summary>
-    public void RememberFolder(int id) => versions.RecordFolder(_entity, id);
+    /// <summary>Remembers that an item of a List is a folder.</summary>
+    public void RememberFolder(Guid list, int id) => versions.RecordFolder(list, id);
 
     /// <summary>Remembers the ids an instance's multi-value lookups were read with, unless it is read partly, and so never updated.</summary>
     public void RememberIds(QueryItem item, IReadOnlyList<MultiLookupRelationship> lookups)

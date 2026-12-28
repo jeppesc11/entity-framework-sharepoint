@@ -60,7 +60,7 @@ You can order by the List's own columns that hold a line of text, a number, an a
 last with `OrderByDescending`.
 
 You cannot order by a related column, by the id of a lookup or a person, by multiple lines of text, or by a column with several values. Order those in memory, after
-`ToListAsync`. A person or a lookup that your class holds as a value, an `IFieldUserValue?` or `IFieldLookupValue?`, is an exception: SharePoint goes by the name, or by what the
+`ToListAsync`. A person or a lookup that your class holds as a value, an `IFieldUserValue?` or a `LookupItemValue?`, is an exception: SharePoint goes by the name, or by what the
 lookup shows.
 
 ### Instead of the LINQ methods Join, GroupBy, Count and Skip
@@ -140,6 +140,8 @@ There is nothing wrong with your `DbContext` then. Call `AsListQueryable()` on t
   20 characters. The error names the property and the character, such as `U+000B`, and not the text. Take such characters out of what users search for.
 - Any column can be compared with `null`, to find the items where it is empty, whatever its type. Otherwise an empty one counts as `null` does in C#: `o.Stage != "Closed"` finds
   the orders without a stage too, and `o.Customer!.City != "Aarhus"` those without a customer, while `o.DueDate < limit` leaves out those without a date.
+- Of a hyperlink, a term or a lookup that is a value, you can only ask whether it is `null`: `p.Link == null`, but not `p.Link!.Url == url`. Where the column takes
+  several, `p.Topics!.Any()` finds the items that have one.
 - **In a class that you write yourself, make every property but the id nullable.** [Any column can be empty](scaffolding.md#what-you-get), and a filter goes by the column,
   whatever the property says. So with `bool Done`, `!o.Done` finds the orders where `Done` is empty too, and the query throws at the first of them, since it cannot be
   read. With `bool? Done`, `o.Done != true` finds them, and `o.Done == false` leaves them out.
@@ -203,7 +205,10 @@ customer that you find on an order is always whole.
   has the key. The lookup keeps the id of a deleted item: `o.CustomerId` has it, and so does `o.Customer!.Id` in a `Select`.
 - There is no lazy loading: use `Include` and `ThenInclude`, or read the related columns in a `Select`.
 - A relationship goes one way. For the orders of a customer, query the orders: `context.Orders.Where(o => o.CustomerId == customer.Id)`.
-- A filter can follow one relationship, as in `o.Customer!.City`, but not a second one from there: find the customers' ids first, and use `ids.Contains(o.CustomerId!.Value)`.
+- A filter can follow several lookups, as a `Select` can. If a customer had a lookup to its country, `o.Customer!.Country!.Title == "Denmark"` would be one request too. Where one
+  of the lookups leads to no item, the column counts as empty. It has to be a line of text, or a calculated one that gives text and is compared as a whole. More than one
+  relationship away, you cannot filter by any other column, by whether there is an item, across a relationship of your own, or from a lookup with several values. That is the
+  library's limit, not SharePoint's. Find the customers' ids first then, and use `ids.Contains(o.CustomerId!.Value)`. The error says how.
 - A filter on a related text column is part of the join, and so is `==` on a calculated one that gives text. For any other type, a choice among them, and across a relationship
   of your own, the library finds the related items first, and then asks for the items that point at them. Such a condition can be combined with others by `&&`, but by `||` only
   with one on the same related item, or on the id that the lookup holds. A query can have it across one relationship only, and throws if it is ordered while more than 500
@@ -370,7 +375,7 @@ works on a List of any size, but how long it takes depends on whether an index h
 - SharePoint goes by the first indexed column in the filter, so put that one before any other that is indexed: `o.CustomerId == 1 && o.Modified > date` took one request, and
   `o.Modified > date && o.CustomerId == 1` two, since 7,996 of the orders were modified after that date.
 - `||` takes one request between conditions on the same indexed column, as in `o.CustomerId == 1 || o.CustomerId == 2`, but not between two columns, even if both are indexed.
-- A related column has no index here. A filter on one, such as `o.Customer!.City == "Aarhus"`, takes one request only with an indexed condition beside it.
+- A related column has no index here, however many lookups away. A filter on one, such as `o.Customer!.City == "Aarhus"`, takes one request only with an indexed condition beside it.
 - A lookup or person column with several values cannot be indexed, and need not be. To [ask for one of its values, for one of some, or for none at all](#lookups-with-several-values)
   takes one request, if at most 5,000 items match. "None of these" takes more, and so does any question to a choice with several values.
 
@@ -504,6 +509,19 @@ the time that SharePoint asks to wait. So pass on the token of a web request, an
   them apart. Document sets come along either way. Theirs starts with `0x0120D520`. If you remove one of either kind,
   [all that is in it goes with it](saving.md#a-folder-or-a-document-set).
 - A lookup can point at a folder. `Include` gives you that folder in either scope, though `FindAsync` with its id gives `null` in the default one.
+
+## Lists that require approval
+
+A List can require that somebody approves its items. **A query may then return items that nobody has approved**, and nothing says so. Microsoft writes that a pending item is, by default,
+[visible to its creator and to those who may manage the List](https://support.microsoft.com/en-us/office/how-versioning-works-in-lists-and-libraries-0f6cd105-974f-44a4-aadb-43ac5bdfd247).
+An application that signs in as itself, with full control, may be among those.
+
+- To leave them out, filter by the status: `Where(o => o.ModerationStatus == 0)`. 0 is approved, 1 rejected, 2 pending, 3 a draft, and 4 scheduled.
+- The tool gives the property to the class of every List that requires approval, and warns about it. In a class that you write yourself, add an `int? ModerationStatus`, and map it with
+  `HasColumnName(o => o.ModerationStatus, "_ModerationStatus")` and `HasReadOnlyColumn(o => o.ModerationStatus)`.
+- The filter is for the items that the query returns. `Include` does not look at the status of those it fills in, so check the property there.
+- **What SharePoint does here has not been tried yet**: which of the items an application gets, and whether SharePoint takes the filter. So try both on your List, with an item that is
+  pending. If it refuses the filter, leave that out, and check the property once the items are read.
 
 ## Several queries at once
 
