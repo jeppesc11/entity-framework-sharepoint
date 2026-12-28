@@ -164,7 +164,7 @@ public sealed class ColumnTypeWriteTests(CrossSites sites, ITestOutputHelper out
 
             output.WriteLine(error.Message);
             Assert.Contains("'ItLooseTypedItem.Stage'", error.Message);
-            Assert.Contains("'Not a choice'", error.Message);
+            Assert.DoesNotContain("Not a choice", error.Message);
             Assert.Contains("Choice column 'Stage': Planned, Active, Closed", error.Message);
             Assert.Contains(sites.Customer1.ToString(), error.Message);
         }
@@ -212,7 +212,7 @@ public sealed class ColumnTypeWriteTests(CrossSites sites, ITestOutputHelper out
 
         var error = await Assert.ThrowsAsync<SaveChangesException>(() => context.SaveChangesAsync());
 
-        output.WriteLine(error.Changes[1].Error!.ToString());
+        output.WriteLine($"{error.Changes[1].Error}: {error.Changes[1].Error!.Message}");
         Assert.Equal([ChangeOutcome.Succeeded, ChangeOutcome.Failed, ChangeOutcome.Succeeded], error.Changes.Select(c => c.Outcome));
         Assert.Equal(["after", "before"], (await context.Items.Where(i => i.Title == run).ToListAsync()).Select(i => i.Body).Order());
     }

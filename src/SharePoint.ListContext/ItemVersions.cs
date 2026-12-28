@@ -203,8 +203,8 @@ internal sealed class ItemVersions
             IFieldLookupValue { LookupValue: var text } when ItemVersion.Parse(text) is { } projected => projected,
             string text when ItemVersion.Parse(text) is { } parsed => parsed,
             _ => throw new InvalidOperationException(
-                $"Field '{field}' holds the {value.GetType().Name} '{(value is IFieldLookupValue lookup ? lookup.LookupValue : value)}', " +
-                "which is not an Item Version. Please report this."),
+                $"Field '{field}' holds a value of type {value.GetType().Name} " +
+                "that is not an Item Version. Please report this."),
         };
     }
 

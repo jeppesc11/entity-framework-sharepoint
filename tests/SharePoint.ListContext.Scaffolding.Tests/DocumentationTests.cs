@@ -1,14 +1,19 @@
 using System.Net;
 using System.Reflection;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using PnP.Core;
+using PnP.Core.Auth;
 using PnP.Core.Model.SharePoint;
 using PnP.Core.Services;
+using PnP.Core.Services.Builder.Configuration;
 using SharePoint.Lists.Gateway;
 using SharePoint.Lists.Tests;
 using SharePoint.Lists.Tool;
@@ -194,6 +199,29 @@ public sealed partial class DocumentationTests : IDisposable
         Assert.All(lines, line => Assert.InRange(line.Length, 0, 180));
     }
 
+    /// <summary>Whoever chooses the library reads it first, so it stays half a page.</summary>
+    [Fact]
+    public void What_you_can_count_on_is_said_in_at_most_30_lines_that_the_README_leads_to()
+    {
+        var lines = Guides.Text(Guides.Maintenance).TrimEnd('\n').Split('\n');
+
+        Assert.InRange(lines.Length, 1, 30);
+        Assert.Contains($"]({Guides.Maintenance})", Guides.Text(Guides.Readme));
+    }
+
+    [Theory]
+    [InlineData(Guides.Readme)]
+    [InlineData(Guides.Maintenance)]
+    public void The_versions_of_dotnet_that_are_named_are_those_that_the_library_is_built_for(string document)
+    {
+        var project = XDocument.Load(Path.Combine(Guides.Repository, "src", "SharePoint.ListContext", "SharePoint.ListContext.csproj"));
+        var builtFor = project.Descendants("TargetFrameworks").Single().Value.Split(';').Select(framework => framework.Replace("net", ".NET ").Replace(".0", ""));
+
+        var named = DotnetVersion().Matches(Guides.Prose(document)).Select(m => m.Value).Distinct();
+
+        Assert.Equal(builtFor.Order(StringComparer.Ordinal), named.Order(StringComparer.Ordinal));
+    }
+
     /// <summary>
     /// Whoever knows Entity Framework leaves the <c>Update</c> out, and no error follows. So it is said before anybody has read, or copied, more than the first sample.
     /// </summary>
@@ -224,21 +252,98 @@ public sealed partial class DocumentationTests : IDisposable
     }
 
     /// <summary>
-    /// Unless it is told otherwise, PnP.Core gives every application the same name towards SharePoint, and up to 1.19 it sends usage data with the tenant's id to its
-    /// makers.
+    /// Unless it is told otherwise, PnP.Core gives every application the same name towards SharePoint, and up to 1.19 it sends usage data to its makers.
     /// </summary>
     [Fact]
-    public async Task An_application_registered_as_the_README_says_sends_no_usage_data_and_has_a_name_of_its_own()
+    public async Task Every_application_registered_as_the_README_or_a_guide_says_sends_no_usage_data_and_has_a_name_of_its_own()
     {
-        var samples = await CompiledAsync(Guides.Readme);
+        var registrations = Documents.SelectMany(document => Guides.Samples(document, "csharp"))
+            .Where(sample => sample.Contains("AddPnPCore(", StringComparison.Ordinal))
+            .Select(RegistrationOfPnPCore)
+            .ToList();
+        var samples = GuideSamples.Compile(Guides.Scaffolding, (await ScaffoldAsync(Guides.Commands(Guides.Scaffolding).First())).Files, registrations);
         await using var sales = Services(samples.Assembly, out var factory, out _);
-        var application = Host.CreateApplicationBuilder();
 
-        await samples.RunAsync(samples.StatementsWith("AddPnPCore"), factory, application);
+        Assert.Equal(4, samples.Statements.Count);
+        foreach (var statements in samples.Statements)
+        {
+            var application = ApplicationWithCertificateFiles();
+            await samples.RunAsync(statements, factory, application);
+
+            using var host = application.Build();
+            Assert.True(!PnPCoreCanSendUsageData || host.Services.GetRequiredService<IOptions<PnPGlobalSettingsOptions>>().Value.DisableTelemetry);
+            Assert.Equal("NONISV|Contoso|Sales/1.0", host.Services.GetRequiredService<SharePointRestClient>().Client.DefaultRequestHeaders.UserAgent.ToString());
+        }
+
+        // What a sample tells PnP.Core, without the rest of its program, which looks for a certificate in the store.
+        static string RegistrationOfPnPCore(string sample)
+        {
+            var (usings, code) = Guides.Parts(sample);
+            var from = code.IndexOf("builder.Services.AddPnPCore(options =>\n{", StringComparison.Ordinal);
+            Assert.True(from >= 0, sample);
+            return $$"""
+                {{string.Join('\n', usings)}}
+                var settings = builder.Configuration.GetSection("SignIn");
+                var signIn = new PnP.Core.Auth.ExternalAuthenticationProvider((site, scopes) => Task.FromResult("a token"));
+                {{code[from..(code.IndexOf("\n});", from, StringComparison.Ordinal) + "\n});".Length)]}}
+                """.ReplaceLineEndings("\n");
+        }
+    }
+
+    [Fact]
+    public async Task The_sample_that_reads_its_certificate_from_files_signs_in_with_that_one_and_its_private_key()
+    {
+        var samples = await CompiledAsync(Guides.Scaffolding);
+        await using var sales = Services(samples.Assembly, out var factory, out _);
+        var application = ApplicationWithCertificateFiles();
+
+        await samples.RunAsync(samples.StatementsWith("CreateFromPemFile"), factory, application);
 
         using var host = application.Build();
-        Assert.True(host.Services.GetRequiredService<IOptions<PnPGlobalSettingsOptions>>().Value.DisableTelemetry);
-        Assert.Equal("NONISV|Contoso|Sales/1.0", host.Services.GetRequiredService<SharePointRestClient>().Client.DefaultRequestHeaders.UserAgent.ToString());
+        var signIn = Assert.IsType<X509CertificateAuthenticationProvider>(host.Services.GetRequiredService<IOptions<PnPCoreOptions>>().Value.DefaultAuthenticationProvider);
+        Assert.Equal((ClientId, "contoso.onmicrosoft.com"), (signIn.ClientId, signIn.TenantId));
+        Assert.Equal("CN=Contoso.Sales", signIn.Certificate.Subject);
+        Assert.True(signIn.Certificate.HasPrivateKey);
+    }
+
+    /// <summary>
+    /// The tool only reads, so its command asks for no more, and the README's first example saves. An application with a certificate gets no Site of the tenant until it is
+    /// given it.
+    /// </summary>
+    [Fact]
+    public void The_guide_to_signing_in_leads_an_application_to_the_permission_that_it_needs_and_to_no_more()
+    {
+        var guide = Guides.Text(Guides.SigningIn);
+        var commands = Guides.Samples(Guides.SigningIn, "powershell").Select(Guides.OnOneLine).ToList();
+
+        Assert.Contains("`AllSites.Write`", Guides.Before(Guides.SigningIn, "Register-PnPEntraIDAppForInteractiveLogin"));
+        Assert.Contains("`AllSites.Write`", Assert.Single(guide.Split("\n\n"), part => part.StartsWith("1. Under **App registrations**", StringComparison.Ordinal)));
+        Assert.EndsWith(" -SharePointApplicationPermissions Sites.Selected", Assert.Single(commands, command => command.StartsWith("Register-PnPEntraIDApp ", StringComparison.Ordinal)));
+        Assert.Contains("`Sites.FullControl.All`", Guides.Before(Guides.SigningIn, "Grant-PnPEntraIDAppSitePermission"));
+        Assert.DoesNotContain(commands, command => command.Contains("Sites.ReadWrite.All", StringComparison.Ordinal));
+    }
+
+    /// <summary>The Playground is no part of the solution's tests, so this goes by its text.</summary>
+    [Fact]
+    public void The_Playground_has_a_name_of_its_own_and_sends_no_usage_data()
+    {
+        var program = File.ReadAllText(Path.Combine(Guides.Repository, Guides.Playground, "Program.cs"));
+
+        Assert.Contains("options.HttpRequests.UserAgent = \"NONISV|SharePoint.ListContext|Playground/1.0\";", program);
+        Assert.Contains("options.DisableTelemetry = true;", program);
+    }
+
+    /// <summary>It sends them with Application Insights, which it does not have any more from 1.20 on.</summary>
+    private static bool PnPCoreCanSendUsageData => typeof(PnPContext).Assembly.GetReferencedAssemblies().Any(assembly => assembly.Name == "Microsoft.ApplicationInsights");
+
+    /// <summary>The version that sends none is the one that makes the setting obsolete.</summary>
+    [Fact]
+    public void The_guide_to_signing_in_says_from_which_version_on_PnP_Core_sends_no_usage_data()
+    {
+        var setting = typeof(PnPGlobalSettingsOptions).GetProperty("DisableTelemetry");
+
+        Assert.Equal(PnPCoreCanSendUsageData, setting is not null && setting.GetCustomAttribute<ObsoleteAttribute>() is null);
+        Assert.Contains("From PnP.Core 1.20 on it does nothing", Guides.Prose(Guides.SigningIn), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -429,6 +534,70 @@ public sealed partial class DocumentationTests : IDisposable
         Assert.Equal("Lists/Orders", (await Assert.ThrowsAsync<ListViewThresholdException>(() => SaveAsync("over the threshold"))).List);
     }
 
+    /// <summary>They are run as xUnit does it: each on an instance of its own, and with nothing but what the application has.</summary>
+    [Fact]
+    public async Task The_tests_in_the_guide_to_testing_pass_without_SharePoint()
+    {
+        var assembly = (await CompiledAsync(Guides.Scaffolding)).Assembly;
+        var tests = assembly.PublicTypes.SelectMany(name => assembly.Type(name).GetMethods()).Where(method => method.IsDefined(typeof(FactAttribute))).ToList();
+
+        Assert.Equal(
+            [
+                "An_order_is_closed",
+                "An_order_that_is_not_there_is_not_found",
+                "An_order_that_somebody_else_changed_is_not_closed",
+                "SharePoint_filters_the_orders_of_a_customer",
+            ],
+            tests.Select(test => test.Name).Order(StringComparer.Ordinal));
+        foreach (var test in tests)
+        {
+            await (Task)test.Invoke(Activator.CreateInstance(test.DeclaringType!), null)!;
+        }
+    }
+
+    /// <summary>What the tests have a class of their own for, the application has the List Context for.</summary>
+    [Fact]
+    public async Task The_service_in_the_guide_to_testing_does_with_the_List_Context_what_its_tests_say()
+    {
+        var assembly = (await CompiledAsync(Guides.Scaffolding)).Assembly;
+        await using var services = Services(assembly, out var factory, out var orders);
+        await using var context = factory.Create();
+        dynamic service = Activator.CreateInstance(assembly.Type("Contoso.Sales.OrderService"), context)!;
+        async Task<string> CloseAsync() => $"{await service.CloseAsync(5)}";
+
+        orders.Rows.Clear();
+        Assert.Equal("NotFound", await CloseAsync());
+
+        orders.Rows.Add(new SharePointRow(5, new Dictionary<string, object?> { ["Title"] = "Desks", ["Stage"] = "Planned", ["owshiddenversion"] = 1 }));
+        Assert.Equal("Closed", await CloseAsync());
+        Assert.Equal("Closed", Assert.Single(orders.Rows).Values["Stage"]);
+
+        // The save that is refused must not be sent again with the next one.
+        orders.RefusesChange = id =>
+        {
+            orders.RefusesChange = null;
+            orders.ChangeElsewhere(id, ("Stage", "In progress"));
+            return null;
+        };
+        Assert.Equal("ChangedBySomebodyElse", await CloseAsync());
+        Assert.Equal("In progress", Assert.Single(orders.Rows).Values["Stage"]);
+        Assert.Equal("Closed", await CloseAsync());
+        Assert.Equal("Closed", Assert.Single(orders.Rows).Values["Stage"]);
+    }
+
+    [Fact]
+    public async Task A_List_Context_scaffolded_without_its_Sites_can_be_created_in_a_test_once_each_Site_Role_has_an_address()
+    {
+        var (files, _) = await ScaffoldAsync(Guides.Commands(Guides.Scaffolding).First(), "--no-onconfiguring");
+        var sample = Assert.Single(Guides.Samples(Guides.Testing, "csharp"), s => s.StartsWith("var nowhere =", StringComparison.Ordinal));
+        const string plan = "\nvar plan = await unconnected.Orders.Where(o => o.Stage == \"Planned\").ToQueryPlanAsync();\nConsole.WriteLine(plan.Steps.Count);";
+        var assembly = GeneratedAssembly.Compile(files, GuideSamples.AsProgram($"{sample}{plan}\nreturn plan.Steps[0].Caml;"));
+
+        var error = Assert.Throws<TargetInvocationException>(() => assembly.CreateContext("Contoso.Sales.SalesContext", new ListContextOptions()));
+        Assert.Contains("Site Role", Assert.IsType<InvalidOperationException>(error.InnerException).Message);
+        Assert.Contains("Planned", (string)await assembly.RunAsync(null!));
+    }
+
     [Fact]
     public void The_command_for_making_an_app_registration_is_the_one_the_tool_gives()
     {
@@ -448,6 +617,11 @@ public sealed partial class DocumentationTests : IDisposable
 
         Assert.Equal(OptionsIn(ScaffoldArguments.Usage), table.SelectMany(OptionsIn).Order(StringComparer.Ordinal));
     }
+
+    /// <summary>It stands beside the same task done with PnP.Core. <see cref="Guides.SamplesUsing"/> counts on it too.</summary>
+    [Fact]
+    public void The_guide_to_alternatives_has_the_first_example_of_the_README_as_it_stands() =>
+        Assert.Contains(Guides.Samples(Guides.Readme, "csharp").First(), Guides.Samples(Guides.Alternatives, "csharp"));
 
     [Fact]
     public void Every_link_to_a_file_or_a_heading_in_the_repository_leads_there()
@@ -492,6 +666,27 @@ public sealed partial class DocumentationTests : IDisposable
     private static string WithoutFigures(string line) => Figures().Replace(line, "$1");
 
     /// <summary>The environment as the guides have it set up.</summary>
+    /// <summary>An application whose settings name a certificate that is in two files, as the guide to signing in has it.</summary>
+    private HostApplicationBuilder ApplicationWithCertificateFiles()
+    {
+        using var key = RSA.Create(2048);
+        using var certificate = new CertificateRequest("CN=Contoso.Sales", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1)
+            .CreateSelfSigned(DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddDays(1));
+        var (certificateFile, keyFile) = (Path.Combine(_folder, "sales.crt"), Path.Combine(_folder, "sales.key"));
+        File.WriteAllText(certificateFile, certificate.ExportCertificatePem());
+        File.WriteAllText(keyFile, key.ExportPkcs8PrivateKeyPem());
+
+        var application = Host.CreateApplicationBuilder();
+        application.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["SignIn:TenantId"] = "contoso.onmicrosoft.com",
+            ["SignIn:ClientId"] = ClientId,
+            ["SignIn:CertificateFile"] = certificateFile,
+            ["SignIn:KeyFile"] = keyFile,
+        });
+        return application;
+    }
+
     private static string? ClientIdIn(string variable) => variable == Guides.ClientIdVariable ? ClientId : null;
 
     /// <summary>The C# samples that use the model of a document's command, compiled with it.</summary>
@@ -570,6 +765,9 @@ public sealed partial class DocumentationTests : IDisposable
         Heading().Matches(Guides.Prose(document)).Select(m => Punctuation().Replace(m.Groups[1].Value.ToLowerInvariant(), "").Replace(' ', '-'));
 
     /// <summary>The List Context's section of a settings file, without the comma after it.</summary>
+    [GeneratedRegex(@"\.NET \d+")]
+    private static partial Regex DotnetVersion();
+
     [GeneratedRegex(@"^  ""SalesContext"": \{$.*?^  \}", RegexOptions.Multiline | RegexOptions.Singleline)]
     private static partial Regex Section();
 

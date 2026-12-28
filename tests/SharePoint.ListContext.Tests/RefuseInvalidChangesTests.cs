@@ -390,8 +390,7 @@ public sealed class RefuseInvalidChangesTests
         Assert.Contains("a new Engagement", error.Message);
         Assert.Contains("'Engagement.Client'", error.Message);
         Assert.Contains("'Engagement.ClientNumber'", error.Message);
-        Assert.Contains("C-001", error.Message);
-        Assert.Contains("C-002", error.Message);
+        Assert.Contains("points at HubClient item 2", error.Message);
         Assert.Empty(gateway.Requests);
     }
 

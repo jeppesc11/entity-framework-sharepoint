@@ -47,14 +47,14 @@ public sealed class EnumOfAnotherTypeFilterTests
     /// <summary>The first keeps 2 of the number in a <c>byte</c>, which is <see cref="Size.Big"/>, and the others likewise.</summary>
     public static TheoryData<Expression<Func<Parcel, bool>>, string> NoMembers => new()
     {
-        { p => (int?)p.Size == 258, "'258' is not a member of enum Size" },
-        { p => (int?)p.Size != 258, "'258' is not a member of enum Size" },
-        { p => (int?)p.Shift == 255, "'255' is not a member of enum Shift" },
-        { p => (int?)p.Floor == 65236, "'65236' is not a member of enum Floor" },
-        { p => (int?)p.Zone == -5536, $"'{-5536}' is not a member of enum Zone" }, // A number as the caller writes it.
-        { p => new[] { 1, 258 }.Contains((int)p.Size!), "'258' is not a member of enum Size" },
-        { p => (long?)p.Color == 4294967297, "'4294967297' is not a member of enum Color" },
-        { p => (decimal?)p.Size == 2.5m, " is not a member of enum Size" },
+        { p => (int?)p.Size == 258, "a value that is not a member of enum Size" },
+        { p => (int?)p.Size != 258, "a value that is not a member of enum Size" },
+        { p => (int?)p.Shift == 255, "a value that is not a member of enum Shift" },
+        { p => (int?)p.Floor == 65236, "a value that is not a member of enum Floor" },
+        { p => (int?)p.Zone == -5536, "a value that is not a member of enum Zone" }, // A number as the caller writes it.
+        { p => new[] { 1, 258 }.Contains((int)p.Size!), "a value that is not a member of enum Size" },
+        { p => (long?)p.Color == 4294967297, "a value that is not a member of enum Color" },
+        { p => (decimal?)p.Size == 2.5m, "a value that is not a member of enum Size" },
     };
 
     [Theory]

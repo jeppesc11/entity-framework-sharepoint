@@ -124,6 +124,9 @@ public sealed class TrimmedApplicationTests
         }
     }
 
+    /// <summary>The version of PnP.Core that this test was built with, as the project files of the repository name it.</summary>
+    private static string PnPCoreVersion => typeof(TrimmedApplicationTests).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>().Single(data => data.Key == nameof(PnPCoreVersion)).Value!;
+
     /// <summary>The project of the application. It takes the library as it was built for this test, and what the library's package would bring along.</summary>
     private static string ProjectWith(string settings)
     {
@@ -140,6 +143,7 @@ public sealed class TrimmedApplicationTests
                 <PublishTrimmed>true</PublishTrimmed>
                 <!-- The fake SharePoint uses what the library has only for its own tests. -->
                 <AssemblyName>SharePoint.ListContext.Tests</AssemblyName>
+                <PnPCoreVersion>{PnPCoreVersion}</PnPCoreVersion>
               </PropertyGroup>
               {settings}
               <ItemGroup>

@@ -1,4 +1,5 @@
 using PnP.Core;
+using PnP.Core.Services;
 
 namespace SharePoint.Lists.Gateway;
 
@@ -27,6 +28,10 @@ internal sealed record SharePointAnswer(int? Status, string? Code, string? Reque
 
         return null;
     }
+
+    /// <summary>The refusal of one request of a batch.</summary>
+    public static SharePointAnswer Of(BatchResult refusal) =>
+        new((int)refusal.StatusCode, refusal.Error is ServiceError error ? CodeOf(error) : refusal.Error?.Code, (refusal.Error as ServiceError)?.ClientRequestId);
 
     /// <summary>SharePoint's code as it gives it, e.g. <c>-2130575169, Microsoft.SharePoint.SPDuplicateValuesFoundException</c>, which PnP.Core takes apart.</summary>
     public static string? CodeOf(ServiceError error) =>

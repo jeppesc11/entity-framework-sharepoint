@@ -56,7 +56,6 @@ internal static class PnPCoreUsers
         }
 
         throw new InvalidOperationException(
-            $"SharePoint refused to look up users on Site {site}, with status {(int)refusal.StatusCode}: " +
-            $"{(refusal.Error as ServiceError)?.Message ?? refusal.ApiResponse}");
+            $"SharePoint refused to look up users on Site {site}, with status {SharePointAnswer.Of(refusal)}.");
     }
 }
