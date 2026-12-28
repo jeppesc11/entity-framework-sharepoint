@@ -35,10 +35,19 @@ internal static class ChangeSaver
         }
 
         RefuseUnknownOutcomes(context, queue);
-        var changes = await ChangePlanner.PlanAsync(context, queue, cancellationToken).ConfigureAwait(false);
+        IReadOnlyList<PlannedChange> changes;
+        try
+        {
+            changes = await ChangePlanner.PlanAsync(context, queue, cancellationToken).ConfigureAwait(false);
+        }
+        catch (WriteBatchNotSentException notSent)
+        {
+            SaveLog.NothingSent(context.SaveLogger, queue, notSent.Cause);
+            throw new SaveChangesException([.. queue.Select(c => c.Result(context.SiteFor(c.Model.SiteRole), ChangeOutcome.NotSent))], notSent.Cause);
+        }
 
         // Sites are saved in parallel, each Site's changes one batch at a time: a Site's PnPContext is not thread-safe. A
-        // Site that fails or stops does not stop the others. All are ready before the first of them sends anything.
+        // Site that fails or stops does not stop the others. All are open and ready before the first of them sends anything.
         var savers = changes.GroupBy(c => c.Site).Select(site => new SiteSaver(context, site.Key, Batches(site))).ToList();
         var sites = await Task.WhenAll(savers.Select(site => site.SaveAsync(cancellationToken))).ConfigureAwait(false);
         var outcomes = sites.SelectMany(site => site.Outcomes).ToDictionary(o => o.Key, o => o.Value);

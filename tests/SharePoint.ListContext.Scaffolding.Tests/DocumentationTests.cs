@@ -35,6 +35,46 @@ public sealed partial class DocumentationTests : IDisposable
         "tests/SharePoint.ListContext.IntegrationTests/DevProxy/README.md",
     ];
 
+    /// <summary>What an application has in its tests of the guide's <c>OrderEditor</c>.</summary>
+    private const string TestsOfAnApplication = """
+        using SharePoint.Lists;
+
+        namespace Contoso.Sales.Tests;
+
+        public sealed class ContextThatEnds(Exception? error) : SalesContext(new ListContextOptions())
+        {
+            public override Task<int> SaveChangesAsync(CancellationToken cancellationToken = default) =>
+                error is null ? Task.FromResult(1) : Task.FromException<int>(error);
+        }
+
+        public sealed class ContextsThatEnd(Exception? error) : IListContextFactory<SalesContext>
+        {
+            public SalesContext Create(Action<ListContextOptions>? bindSiteRoles = null) => new ContextThatEnds(error);
+        }
+
+        public static class OrderEditorTests
+        {
+            private static readonly Uri Site = new("https://contoso.sharepoint.com/sites/sales-denmark");
+
+            public static Task<bool> SaveAsync(string end) =>
+                new OrderEditor(new ContextsThatEnd(ErrorOf(end))).SaveAsync(new OrderForm(5, 1, "Closed", null));
+
+            private static Exception? ErrorOf(string end) => end switch
+            {
+                "changed by somebody else" => Refused(new SharePointError(412, null, "The version is another.")),
+                "deleted" => Refused(new SharePointError(404, "-2130575338", "Item does not exist.")),
+                "throttled" => new SaveChangesException([Change(ChangeOutcome.NotSent)], new ThrottledException(TimeSpan.FromSeconds(30))),
+                "over the threshold" => new ListViewThresholdException("Lists/Orders", Site),
+                _ => null,
+            };
+
+            private static SaveChangesException Refused(SharePointError error) => new([Change(ChangeOutcome.Failed, error)]);
+
+            private static ChangeResult Change(ChangeOutcome outcome, SharePointError? error = null) =>
+                new(new Order { Id = 5 }, ChangeKind.Update, "Lists/Orders", Site, outcome, error);
+        }
+        """;
+
     private readonly string _folder = Directory.CreateTempSubdirectory("listcontext-").FullName;
 
     static DocumentationTests() => Environment.SetEnvironmentVariable(Guides.ClientIdVariable, ClientId);
@@ -336,6 +376,22 @@ public sealed partial class DocumentationTests : IDisposable
         form = await editor.LoadAsync(5);
         orders.Rows.Clear();
         await Assert.ThrowsAsync<SaveChangesException>(() => (Task<bool>)editor.SaveAsync(form));
+    }
+
+    /// <summary>An application tries its own code in this way: it has only what is public, and no SharePoint, not even a fake one.</summary>
+    [Fact]
+    public async Task The_edit_form_can_be_tried_without_SharePoint_with_a_List_Context_whose_save_ends_as_a_test_wants()
+    {
+        var (files, _) = await ScaffoldAsync(Guides.Commands(Guides.Scaffolding).First());
+        var samples = GuideSamples.Compile(Guides.Scaffolding, files, [.. Guides.SamplesUsing(Guides.Scaffolding), TestsOfAnApplication]);
+        var tests = samples.Assembly.Type("Contoso.Sales.Tests.OrderEditorTests");
+        Task<bool> SaveAsync(string end) => (Task<bool>)tests.GetMethod("SaveAsync")!.Invoke(null, [end])!;
+
+        Assert.True(await SaveAsync("saved"));
+        Assert.False(await SaveAsync("changed by somebody else"));
+        Assert.Equal(404, Assert.Single((await Assert.ThrowsAsync<SaveChangesException>(() => SaveAsync("deleted"))).Changes).Error!.StatusCode);
+        Assert.IsType<ThrottledException>((await Assert.ThrowsAsync<SaveChangesException>(() => SaveAsync("throttled"))).InnerException);
+        Assert.Equal("Lists/Orders", (await Assert.ThrowsAsync<ListViewThresholdException>(() => SaveAsync("over the threshold"))).List);
     }
 
     [Fact]

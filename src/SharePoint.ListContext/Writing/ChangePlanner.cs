@@ -14,18 +14,18 @@ internal sealed class PlannedChange(PendingChange change, Uri site, WriteRequest
     public IReadOnlyList<WrittenColumn> Written { get; } = written;
 
     /// <summary>What happened to the change, as the developer is told.</summary>
-    public ChangeResult Result(ChangeOutcome outcome, SharePointError? error = null) =>
-        new(Change.Entity, Change.Kind, Change.Model.List.ToString(), Site, outcome, error);
+    public ChangeResult Result(ChangeOutcome outcome, SharePointError? error = null) => Change.Result(Site, outcome, error);
 }
 
 /// <summary>
 /// Turns the Pending Changes of a save into the requests that carry them out (ADR 0005), or refuses them all, before anything is
 /// sent, when one cannot be written: for what the List Context alone can tell of any of them before any request, for what
-/// needs a List's schema once it is read.
+/// needs a List's schema once it is read. Whatever it needs of the Sites is asked for here, so a save that cannot reach one of them has sent nothing to any.
 /// </summary>
 internal static class ChangePlanner
 {
     /// <exception cref="InvalidOperationException">A change cannot be written; the message names it.</exception>
+    /// <exception cref="WriteBatchNotSentException">Something kept the save from reaching a Site, so it sends nothing to any.</exception>
     public static async Task<IReadOnlyList<PlannedChange>> PlanAsync(ListContext context, IReadOnlyList<PendingChange> queue, CancellationToken cancellationToken)
     {
         InvalidChanges.ThrowIfAny(context, queue);
@@ -35,7 +35,7 @@ internal static class ChangePlanner
         var metadata = new Dictionary<EntityModel, ListMetadata>();
         foreach (var model in queue.Select(change => change.Model).Distinct())
         {
-            metadata.Add(model, await context.Metadata.GetAsync(model, cancellationToken).ConfigureAwait(false));
+            metadata.Add(model, await AskAsync(() => context.Metadata.FindAsync(model, cancellationToken), cancellationToken).ConfigureAwait(false) ?? throw context.Metadata.Missing(model));
         }
 
         InvalidChanges.ThrowIfTwoForOneItem(queue.Select(change => (change, metadata[change.Model].Site, metadata[change.Model].List.Id)));
@@ -54,7 +54,26 @@ internal static class ChangePlanner
             planned.Add(new PlannedChange(change, site, requestFor(list.Id, body), written));
         }
 
+        // The process may have known all it needs of a Site. That one is opened too, before another Site is sent anything.
+        await AskAsync(() => Task.WhenAll(planned.Select(c => c.Site).Distinct().Select(site => context.Gateway.ConnectAsync(site, cancellationToken))), cancellationToken)
+            .ConfigureAwait(false);
         return planned;
+    }
+
+    /// <summary>Asks a Site for what the save needs before it sends anything.</summary>
+    /// <exception cref="WriteBatchNotSentException">It did not get it, whatever the reason: SharePoint refuses, throttles or is too slow, or nobody can sign in.</exception>
+    private static async Task<T> AskAsync<T>(Func<Task<T>> ask, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await ask().ConfigureAwait(false);
+        }
+        catch (Exception failure)
+        {
+            // Nothing was sent, so a caller that has cancelled is told just that, also if this failed at the same moment.
+            cancellationToken.ThrowIfCancellationRequested();
+            throw new WriteBatchNotSentException(failure);
+        }
     }
 
     /// <summary>
@@ -190,7 +209,9 @@ internal static class ChangePlanner
         Dictionary<(Uri Site, ListIdentity List), ListSchema> reread,
         CancellationToken cancellationToken)
     {
-        var zone = change.Model.HasDays ? await context.Gateway.GetTimeZoneAsync(site, cancellationToken).ConfigureAwait(false) : null;
+        var zone = change.Model.HasDays
+            ? await AskAsync(() => context.Gateway.GetTimeZoneAsync(site, cancellationToken), cancellationToken).ConfigureAwait(false)
+            : null;
         if (!reread.TryGetValue((site, change.Model.List), out var latest))
         {
             if (ItemPayload.Of(change, context.ItemVersions, schema, site, zone) is Payload.Written written)
@@ -198,7 +219,8 @@ internal static class ChangePlanner
                 return written;
             }
 
-            latest = await context.Metadata.ReloadSchemaAsync(change.Model, cancellationToken).ConfigureAwait(false);
+            latest = await AskAsync(() => context.Metadata.FindSchemaAgainAsync(change.Model, cancellationToken), cancellationToken).ConfigureAwait(false)
+                ?? throw context.Metadata.Missing(change.Model);
             reread.Add((site, change.Model.List), latest);
         }
 
