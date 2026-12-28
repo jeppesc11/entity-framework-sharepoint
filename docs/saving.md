@@ -157,12 +157,15 @@ catch (SaveChangesException failure)
 |---|---|
 | `Succeeded` | SharePoint made the change. |
 | `Failed` | SharePoint refused it. `Error` has its `StatusCode`, `Code` and `Message`, and `IsVersionConflict` tells whether it was because someone else changed the item. |
-| `NotSent` | It was never sent: a batch before it got no answer, SharePoint throttles your application, or the save was cancelled. |
+| `NotSent` | It was never sent: a Site of the save could not be opened, a batch before it got no answer, SharePoint throttles your application, or the save was cancelled. |
 | `Unknown` | [SharePoint's answer never arrived, or does not tell](#when-no-answer-arrives), so nobody knows whether it made the change. |
 
 Either way, what was not saved stays registered, and the next save tries it again. Correct it, drop it with `context.DiscardPendingChange(entity)`, or go on with a new context.
 If you update the object again, that is one change with the update that is still registered. `DiscardPendingChange` drops all that is registered for the object: to keep one of
 two changes, register that one again.
+
+**If a Site cannot be opened, nothing is sent, also not to the other Sites of the save.** The first save on a Site opens it, unless a query has, and that fails when nobody can
+sign in, for example, or when SharePoint refuses. The `InnerException` says why. If a Site that is open already refuses, the changes on the other Sites are saved.
 
 If the `InnerException` is a `ThrottledException`, [SharePoint throttles your application](querying.md#when-sharepoint-is-busy). Its `RetryAfter` says how long to wait before you save again.
 
@@ -335,13 +338,16 @@ themselves, and no save sends anything until you have dealt with them:
 
 The `InnerException` of the `SaveChangesException` says why there was no answer, and after how many seconds if [a time limit](querying.md#when-sharepoint-is-busy) ended the request.
 
-Some answers do not tell either, and the `InnerException` has their status:
+Some answers do not tell either, and the `InnerException` says what came:
 
 - **For a whole batch**, any error that is no refusal, such as a 500, a 504, or a 503 that does not say how long to wait. A gateway between your application and SharePoint may
   answer so when it has lost the connection to SharePoint. All changes of the batch are `Unknown` then.
 - **For a single change**, a 408 or a 504: something took too long. An `Add`, or a `Remove` to the recycle bin, is `Unknown` then. An update or a permanent delete is `Failed`: it
   may have been made too, but it does no harm to save it again. The update is then refused as [a version conflict](#when-somebody-else-was-faster), or writes the same once
   more if it overwrites, and the delete fails, since the item is gone.
+- **An answer that is not as expected**, which SharePoint is not known to give. An `Add` that is answered without the id of its item is `Unknown`, and the other changes keep their
+  outcomes. If it has the id but no version, it is `Succeeded`, and you have to read the item again before you update it. If a response has fewer answers than the batch has changes,
+  nobody can tell which are missing, so all of them are `Unknown`.
 
 ## People
 

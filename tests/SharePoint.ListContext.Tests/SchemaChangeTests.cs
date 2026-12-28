@@ -149,7 +149,9 @@ public sealed class SchemaChangeTests
         context.Items.Add(new Item { Stage = "Active" });
         _gateway.FailNextSchema = true;
 
-        await Assert.ThrowsAsync<HttpRequestException>(() => context.SaveChangesAsync());
+        var error = await Assert.ThrowsAsync<SaveChangesException>(() => context.SaveChangesAsync());
+        Assert.Equal(ChangeOutcome.NotSent, Assert.Single(error.Changes).Outcome);
+        Assert.IsType<HttpRequestException>(error.InnerException);
         Assert.Empty(_gateway.WriteBatches);
 
         Assert.Equal(1, await context.SaveChangesAsync());

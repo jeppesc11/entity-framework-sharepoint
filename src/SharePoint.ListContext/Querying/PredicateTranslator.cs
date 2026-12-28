@@ -36,6 +36,7 @@ internal sealed class PredicateTranslator
         {
             new MultiLookupFinder(translator).Visit(predicate.Body);
             var filter = translator.Translate(predicate.Body, negate: false);
+            UnsendableText.ThrowIfIn(entity, filter);
             return filter == Filter.Everything ? null : filter;
         }
         catch (InsufficientExecutionStackException) when (PartsIn(predicate.Body) is > ConditionLimit.Most and var parts)

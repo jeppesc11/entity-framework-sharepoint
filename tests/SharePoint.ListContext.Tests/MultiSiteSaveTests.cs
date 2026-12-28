@@ -234,6 +234,41 @@ public sealed class MultiSiteSaveTests
         Assert.Single(customerNotes.Rows);
     }
 
+    /// <summary>Also if the process knows the Lists of both, so that the save needs nothing of a Site but to send its changes.</summary>
+    [Theory]
+    [InlineData(false, HubUrl)]
+    [InlineData(false, Notes.CustomerSiteUrl)]
+    [InlineData(true, HubUrl)]
+    [InlineData(true, Notes.CustomerSiteUrl)]
+    public async Task When_one_Site_cannot_be_opened_nothing_is_sent_to_either(bool areKnown, string closed)
+    {
+        var (known, customerNotes, hubNotes) = Fake();
+        if (areKnown)
+        {
+            await using var earlier = Context(known);
+            await earlier.Notes.ToListAsync();
+            await earlier.HubNotes.ToListAsync();
+        }
+
+        var gateway = known.ForAnotherListContext();
+        var refusal = new HttpRequestException("The Site is locked.");
+        gateway.RefusesToOpen = site => site == new Uri(closed) ? refusal : null;
+        await using var context = Context(gateway);
+        context.Notes.Add(new Note { Title = "Customer" });
+        context.HubNotes.Add(new HubNote { Title = "Hub" });
+
+        var error = await Assert.ThrowsAsync<SaveChangesException>(() => context.SaveChangesAsync());
+
+        Assert.Same(refusal, error.InnerException);
+        Assert.Equal([ChangeOutcome.NotSent, ChangeOutcome.NotSent], error.Changes.Select(c => c.Outcome));
+        Assert.Equal([Notes.CustomerSiteUrl, HubUrl], error.Changes.Select(c => c.Site.AbsoluteUri));
+        Assert.Empty(gateway.WriteBatches);
+        gateway.RefusesToOpen = null;
+        Assert.Equal(2, await context.SaveChangesAsync());
+        Assert.Single(customerNotes.Rows);
+        Assert.Single(hubNotes.Rows);
+    }
+
     private static (FakeSharePointGateway Gateway, FakeSharePointGateway.FakeList Notes, FakeSharePointGateway.FakeList HubNotes) Fake()
     {
         var gateway = new FakeSharePointGateway();

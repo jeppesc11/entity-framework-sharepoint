@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Net;
+using System.Text.Json;
 using PnP.Core;
 using PnP.Core.Services;
 
@@ -87,6 +88,14 @@ internal static class PnPCoreWriteBatch
             throw new InvalidOperationException(
                 "A write batch was sent through a PnP.Core HTTP pipeline without the List Context's write guard, which keeps " +
                 "PnP.Core from resending a write whose response was lost. Register List Contexts with AddListContext.");
+        }
+
+        if (write.IsComplete && write.Answers.Count != requests.Count)
+        {
+            // They come in the order of the writes, and say nothing else of whose they are. Of a response that was cut short, it is the end that is missing.
+            throw new WriteOutcomeUnknownException(
+                $"SharePoint answered a batch of {requests.Count} changes with {write.Answers.Count} answers. Nothing tells which answer is to which change, so whether SharePoint " +
+                "carried them out is unknown, and they are not sent again.");
         }
 
         return requests.Select((request, i) => ResponseTo(request, answers[i], i < write.Answers.Count ? write.Answers[i] : null)).ToList();
@@ -186,7 +195,10 @@ internal static class PnPCoreWriteBatch
             _ => throw Unknown(request),
         };
 
-    /// <summary>The item an Add made. An answer cut off before the end of its JSON does not tell which that is.</summary>
+    /// <summary>
+    /// The item an Add made. An answer cut off before the end of its JSON does not tell which that is, and one without an id not even that there is one. Nothing is thrown for it, since that
+    /// would lose the answers to the other writes of the batch. Without a version that can be read, the item is known all the same, and its Item Version is not.
+    /// </summary>
     private static WriteResponse Added(RestAnswer answer)
     {
         if (answer.Json is null)
@@ -194,13 +206,21 @@ internal static class PnPCoreWriteBatch
             return new WriteResponse.Unanswered();
         }
 
-        using var item = answer.Read();
-        var etag = item.RootElement.GetProperty("odata.etag").GetString();
-        return new WriteResponse.Succeeded(
-            item.RootElement.GetProperty("Id").GetInt32(),
-            ItemVersion.Parse(etag?.Trim('"'))
-            ?? throw new InvalidOperationException($"SharePoint answered an Add with ETag '{etag}', which is not an Item Version."));
+        try
+        {
+            using var item = answer.Read();
+            return item.RootElement.TryGetProperty("Id", out var id) && id.ValueKind == JsonValueKind.Number && id.TryGetInt32(out var itemId) && itemId > 0
+                ? new WriteResponse.Succeeded(itemId, VersionOf(item.RootElement))
+                : new WriteResponse.Unidentified();
+        }
+        catch (JsonException)
+        {
+            return new WriteResponse.Unidentified();
+        }
     }
+
+    private static ItemVersion? VersionOf(JsonElement item) =>
+        item.TryGetProperty("odata.etag", out var etag) && etag.ValueKind == JsonValueKind.String ? ItemVersion.Parse(etag.GetString()!.Trim('"')) : null;
 
     /// <summary>An Item Version as an ETag, e.g. <c>"3"</c>, quotes included: without them SharePoint refuses even the right one.</summary>
     private static string ETagOf(ItemVersion version) => $"\"{version}\"";

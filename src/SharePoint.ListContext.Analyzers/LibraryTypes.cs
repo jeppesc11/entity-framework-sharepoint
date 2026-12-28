@@ -24,8 +24,16 @@ internal sealed class LibraryTypes
             ? new LibraryTypes(listContext, listSet, listQueryable)
             : null;
 
-    /// <summary>Whether a method is <c>SaveChangesAsync</c>.</summary>
-    public bool IsSave(IMethodSymbol method) => method.Name == "SaveChangesAsync" && IsSame(method.ContainingType, _listContext);
+    /// <summary>Whether a method is <c>SaveChangesAsync</c>, or overrides it.</summary>
+    public bool IsSave(IMethodSymbol method)
+    {
+        while (method.OverriddenMethod is { } overridden)
+        {
+            method = overridden;
+        }
+
+        return method.Name == "SaveChangesAsync" && IsSame(method.ContainingType, _listContext);
+    }
 
     /// <summary>Whether a method is one of the library's.</summary>
     public bool IsOwn(IMethodSymbol method) => IsSame(method.ContainingAssembly, _listContext.ContainingAssembly);
