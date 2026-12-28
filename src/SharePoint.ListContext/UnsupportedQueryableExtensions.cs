@@ -329,6 +329,39 @@ public static class UnsupportedQueryableExtensions
         throw new NotSupportedException(UnsupportedOperators.Join);
 
     /// <summary>Not supported: the compiler says what to do instead.</summary>
+    [Obsolete(UnsupportedOperators.Join, error: true)]
+    public static IListQueryable<TResult> LeftJoin<TEntity, TInner, TKey, TResult>(
+        this IListQueryable<TEntity> source,
+        IEnumerable<TInner> inner,
+        Expression<Func<TEntity, TKey>> outerKeySelector,
+        Expression<Func<TInner, TKey>> innerKeySelector,
+        Expression<Func<TEntity, TInner?, TResult>> resultSelector,
+        IEqualityComparer<TKey>? comparer = null) =>
+        throw new NotSupportedException(UnsupportedOperators.Join);
+
+    /// <summary>Not supported: the compiler says what to do instead.</summary>
+    [Obsolete(UnsupportedOperators.Join, error: true)]
+    public static IListQueryable<TResult> RightJoin<TEntity, TInner, TKey, TResult>(
+        this IListQueryable<TEntity> source,
+        IEnumerable<TInner> inner,
+        Expression<Func<TEntity, TKey>> outerKeySelector,
+        Expression<Func<TInner, TKey>> innerKeySelector,
+        Expression<Func<TEntity?, TInner, TResult>> resultSelector,
+        IEqualityComparer<TKey>? comparer = null) =>
+        throw new NotSupportedException(UnsupportedOperators.Join);
+
+    /// <summary>Not supported: the compiler says what to do instead.</summary>
+    [Obsolete(UnsupportedOperators.Join, error: true)]
+    public static IListQueryable<TResult> GroupJoin<TEntity, TInner, TKey, TResult>(
+        this IListQueryable<TEntity> source,
+        IEnumerable<TInner> inner,
+        Expression<Func<TEntity, TKey>> outerKeySelector,
+        Expression<Func<TInner, TKey>> innerKeySelector,
+        Expression<Func<TEntity, IEnumerable<TInner>, TResult>> resultSelector,
+        IEqualityComparer<TKey>? comparer = null) =>
+        throw new NotSupportedException(UnsupportedOperators.Join);
+
+    /// <summary>Not supported: the compiler says what to do instead.</summary>
     [Obsolete(UnsupportedOperators.Distinct, error: true)]
     public static IListQueryable<TEntity> Distinct<TEntity>(this IListQueryable<TEntity> source, IEqualityComparer<TEntity>? comparer = null) =>
         throw new NotSupportedException(UnsupportedOperators.Distinct);

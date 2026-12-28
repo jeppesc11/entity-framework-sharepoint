@@ -66,7 +66,14 @@ public sealed class UnsupportedOperatorTests
                 ("Include(o => o.Customer)", ["orders.Join(context.Customers, o => o.CustomerId, c => c.Id, (o, c) => new { o.Id, c.City })",
                     "orders.Join(context.Customers, o => o.Stage, c => c.City, (o, c) => o, StringComparer.Ordinal)",
                     "await orders.Join(new[] { 1, 2 }, o => o.Id, id => id, (o, id) => o).ToListAsync()",
-                    "from o in orders join c in context.Customers on o.CustomerId equals c.Id select new { o.Id, c.City }"]),
+                    "from o in orders join c in context.Customers on o.CustomerId equals c.Id select new { o.Id, c.City }",
+                    "await orders.LeftJoin(context.Customers, o => o.CustomerId, c => (int?)c.Id, (o, c) => new { o.Stage, c!.City }).ToListAsync()",
+                    "orders.LeftJoin(context.Customers, o => o.Stage, c => c.City, (o, c) => o, StringComparer.Ordinal)",
+                    "await orders.RightJoin(context.Customers, o => o.CustomerId, c => (int?)c.Id, (o, c) => new { o!.Stage, c.City }).ToListAsync()",
+                    "orders.RightJoin(context.Customers, o => o.Stage, c => c.City, (o, c) => c, StringComparer.Ordinal)",
+                    "await orders.GroupJoin(context.Customers, o => o.CustomerId, c => (int?)c.Id, (o, all) => new { o.Stage, Count = all.Count() }).ToListAsync()",
+                    "orders.GroupJoin(context.Customers, o => o.Stage, c => c.City, (o, all) => o, StringComparer.Ordinal)",
+                    "from o in orders join c in context.Customers on o.CustomerId equals c.Id into all from c in all.DefaultIfEmpty() select new { o.Id, c.City }"]),
                 ("Distinct(", ["orders.Distinct()", "orders.Distinct(EqualityComparer<Order>.Default)", "await orders.Select(o => o.Stage).Distinct().ToListAsync()"]),
                 ("Nothing is tracked", ["orders.AsNoTracking()", "await context.Orders.AsNoTracking().Where(o => o.Id > 1).ToListAsync()",
                     "orders.AsNoTrackingWithIdentityResolution()"]),
@@ -267,6 +274,11 @@ public sealed class UnsupportedOperatorTests
         { "Where(o => o.Id > lastId)", q => q.OrderBy(r => r.Id).Skip(50).Take(50) },
         { "GroupBy(", q => q.GroupBy(r => r.Budget) },
         { "Include(o => o.Customer)", q => q.Join(q, r => r.Id, r => r.Budget, (r, _) => r) },
+        { "Include(o => o.Customer)", q => q.GroupJoin(q, r => r.Id, r => r.Budget, (r, _) => r) },
+#if NET10_0_OR_GREATER
+        { "Include(o => o.Customer)", q => q.LeftJoin(q, r => r.Id, r => r.Budget, (r, _) => r) },
+        { "Include(o => o.Customer)", q => q.RightJoin(q, r => r.Id, r => r.Budget, (_, r) => r) },
+#endif
         { "Distinct(", q => q.Select(r => r.Title).Distinct() },
     };
 
