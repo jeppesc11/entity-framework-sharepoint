@@ -98,6 +98,7 @@ saved, the good changes neither. That goes for:
 - an item whose [version is not known](#items-that-this-context-did-not-read)
 - an update of an object whose `Id` you [changed after it was read](#items-that-this-context-did-not-read)
 - a `Customer` that is not the one `CustomerId` names
+- an id of 0 or less for a customer or a person: a new customer's `Id` is 0 until [it is saved](#related-items), and an `int` of your own is 0 until you set it
 - a content type that the List does not have
 - two changes to one item
 
@@ -129,7 +130,7 @@ catch (SaveChangesException failure)
 Either way, what was not saved stays registered, and the next save tries it again. Correct it, drop it with `context.DiscardPendingChange(entity)`, or go on with a new context.
 
 **Nobody checks** that a customer or a person with the id you set exists, unless the lookup [is set to do so](#when-a-customer-is-removed). Otherwise SharePoint saves the id as it
-is, or leaves it out of a column with several values, without an error.
+is, or leaves it out of a column with several values, without an error. The library itself refuses only an id of 0 or less.
 
 ## When somebody else was faster
 
