@@ -585,6 +585,6 @@ public sealed class ForgottenUpdateTests
             await context.SaveChangesAsync();
             """));
 
-        Assert.Contains($"warning {warning.Id}: {warning.Message}", await File.ReadAllTextAsync(Path.Combine(PackageTests.Repository, "docs", "saving.md")));
+        Assert.Contains($"warning {warning.Id}: {warning.Message}", await File.ReadAllTextAsync(Path.Combine(Repository.Folder, "docs", "saving.md")));
     }
 }

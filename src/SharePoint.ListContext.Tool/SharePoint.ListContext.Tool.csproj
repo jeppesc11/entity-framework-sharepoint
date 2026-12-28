@@ -14,8 +14,8 @@
     <PackAsTool>true</PackAsTool>
     <ToolCommandName>dotnet-listcontext</ToolCommandName>
     <PackageId>SharePoint.ListContext.Tool</PackageId>
-    <Description>Scaffolds the Entities and the List Context of SharePoint.ListContext from existing SharePoint lists.</Description>
-    <PackageTags>SharePoint;PnP;scaffolding</PackageTags>
+    <Description>The command dotnet listcontext, which scaffolds the Entities and the List Context of SharePoint.ListContext from existing SharePoint Online lists. This is an independent project, not affiliated with Microsoft.</Description>
+    <PackageTags>SharePoint;SharePointOnline;Microsoft365;PnP;scaffolding</PackageTags>
   </PropertyGroup>
 
   <ItemGroup>

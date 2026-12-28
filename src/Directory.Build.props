@@ -23,11 +23,21 @@
     <ApiCompatEnableRuleCannotChangeParameterName>true</ApiCompatEnableRuleCannotChangeParameterName>
   </PropertyGroup>
 
-  <!-- What the packages say of themselves. -->
+  <!--
+    The symbols are in the DLLs, so that an exception has its line numbers in every application, with no setting and no second package. The SDK adds where the source is:
+    the commit on GitHub, in a clone that came from there.
+  -->
+  <PropertyGroup>
+    <DebugType>embedded</DebugType>
+  </PropertyGroup>
+
+  <!-- What the packages say of themselves. What they say of their release is in Directory.Build.targets. -->
   <PropertyGroup>
     <Authors>Jeppe Mastrup Spanggaard</Authors>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <PackageProjectUrl>https://github.com/jeppesc11/entity-framework-sharepoint</PackageProjectUrl>
+    <RepositoryUrl>$(PackageProjectUrl)</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
     <PackageReadmeFile>README.md</PackageReadmeFile>
   </PropertyGroup>
 

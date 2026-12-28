@@ -53,13 +53,24 @@ dotnet pack -p:ApiCompatGenerateSuppressionFile=true
 - A break takes [a new minor version](#branches-and-releases).
 - Some breaks are not noticed: a default value that changes or goes away, and a value that may be `null` from now on. Say so in your pull request.
 
+## What the packages hold
+
+The symbols are in the DLLs, so an exception has its line numbers in an application, and a debugger can step into the library. The build workflow opens the packages, and fails if
+a DLL has none, or has a path of the machine that built it, or if a package does not name the repository. To do the same with yours, commit first, in a clone from GitHub:
+
+```sh
+dotnet build --configuration Release -p:ContinuousIntegrationBuild=true
+dotnet pack --configuration Release --no-build --output artifacts
+LISTCONTEXT_PACKAGES="$PWD/artifacts" dotnet test tests/SharePoint.ListContext.Analyzers.Tests --configuration Release --no-build --framework net10.0 --filter PackageTests
+```
+
 ## Branches and releases
 
 Work goes on in `dev`: branch from it, and open your pull request against it. `main` is what has been released.
 
 To release, merge `dev` into `main`, and make a release on GitHub with a new tag on `main`, called after the version: `v0.2.0`, or `v0.2.0-beta.1` for a prerelease.
 [A workflow](.github/workflows/release.yml) then builds and tests what the tag is on, and puts its packages on NuGet. A tag that is on `dev` already is released when it
-is merged, unless the merge squashes its commit.
+is merged, unless the merge squashes its commit. On NuGet, the release notes of a package are a link to the release on GitHub, which it finds by that tag.
 
 Until 1.0, a release is a new minor version, such as 0.2.0 after 0.1.1, if it has any of these. Its notes name each. Without them, it can be 0.1.2.
 [What you can count on](docs/maintenance.md) promises that to those who use the library.
