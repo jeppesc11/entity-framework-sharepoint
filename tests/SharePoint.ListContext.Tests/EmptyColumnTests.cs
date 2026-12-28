@@ -55,7 +55,12 @@ public sealed class EmptyColumnTests
     public static TheoryData<string, Expression<Func<Order, bool>>, int[]> ConditionsThatSayNot()
     {
         var (no, early) = (false, DateOnly.FromDateTime(Early));
-        bool[] noes = [false], both = [true, false];
+        bool[] noes = [false], yes = [true], both = [true, false];
+        double[] fives = [0, 5];
+        DateTime[] instants = [Early];
+        DateOnly[] days = [early];
+        Stage[] planned = [Stage.Planned];
+        int[] ones = [1];
         return new()
         {
             { "Done", o => !o.Done, [1, 3] },
@@ -84,6 +89,13 @@ public sealed class EmptyColumnTests
             { "OwnerId", o => !(o.OwnerId == 2), [1, 3] },
             { "AgentId", o => o.AgentId != 1, [2, 3] },
             { "AgentId", o => !(o.AgentId > 1), [1, 3] },
+            { "Done", o => !yes.Contains(o.Done), [1, 3] },
+            { "Amount", o => !fives.Contains(o.Amount), [2, 3] },
+            { "Due", o => !instants.Contains(o.Due), [2, 3] },
+            { "Day", o => !days.Contains(o.Day), [2, 3] },
+            { "Stage", o => !planned.Contains(o.Stage), [2, 3] },
+            { "OwnerId", o => !ones.Contains(o.OwnerId), [2, 3] },
+            { "AgentId", o => !ones.Contains(o.AgentId), [2, 3] },
         };
     }
 
@@ -156,7 +168,10 @@ public sealed class EmptyColumnTests
 
     public static TheoryData<Expression<Func<Order, bool>>, int[]> ConditionsOnARelatedItem()
     {
-        bool[] noes = [false];
+        bool[] noes = [false], yes = [true];
+        int[] ids = [1, 2], none = [];
+        int?[] customers = [1, 9], customersOrNone = [1, 9, null];
+        string?[] numbers = ["C-1"], numbersOrNone = ["C-1", null];
         return new()
         {
             { o => !o.Customer!.Active, [2, 3] },
@@ -171,12 +186,21 @@ public sealed class EmptyColumnTests
             { o => o.Payer!.Active, [1] },
             { o => o.Partners!.Any(p => !p.Active), [2, 3] },
             { o => o.Partners!.Any(p => p.Active), [1] },
+            { o => !yes.Contains(o.Customer!.Active), [2, 3, 4, 5] },
+            { o => !numbers.Contains(o.Customer!.Number), [2, 3, 4, 5] },
+            { o => !numbersOrNone.Contains(o.Customer!.Number), [2, 3] },
+            { o => !customers.Contains(o.CustomerId), [2, 3, 4] },
+            { o => !customersOrNone.Contains(o.CustomerId), [2, 3] },
+            { o => !numbers.Contains(o.PayerNumber), [2, 3, 4, 5] },
+            { o => !numbersOrNone.Contains(o.PayerNumber), [2, 3, 5] },
+            { o => !ids.Contains(o.Id), [3, 4, 5] },
+            { o => !none.Contains(o.Id), [1, 2, 3, 4, 5] },
         };
     }
 
     /// <summary>
     /// Order 1 has a customer that is active, 2 one that is not, and 3 one where that column is empty. Order 4 has none, and that of order 5 is gone. As in Entity
-    /// Framework, <c>!=</c> finds these two as well, but <c>!</c> does not.
+    /// Framework, <c>!=</c> finds these two as well, and so does <c>!</c> before a list, but <c>!</c> before a yes or no does not.
     /// </summary>
     [Theory]
     [MemberData(nameof(ConditionsOnARelatedItem))]
