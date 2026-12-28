@@ -451,7 +451,7 @@ A query on List Lists/Orders on Site https://contoso.sharepoint.com/sites/sales-
   `AsAsyncEnumerable` is not in it.
 - The List and the Site are those that the query starts from, also if it fails on another.
 - A line of its own, also a `Warning`, names each item whose [key](scaffolding.md#your-own-code) has a character that no request can carry. It leaves out the text.
-- No line has a value that you filter on. The message of an exception may quote one, so it is not there.
+- No line has a value that you filter on. The message of an exception of PnP.Core may quote one, so it is not there.
 - A query that [SharePoint cannot run](#what-a-query-can-do) logs nothing, since it never ran.
 
 To see only what failed or was costly, set the category to `Warning`. If your application reads much on purpose, as an export does, let a query take more requests before the log

@@ -9,7 +9,8 @@ namespace SharePoint.Lists;
 /// succeeded left the queue; the others are still pending, so fixing the cause and saving again sends only them, except
 /// those with an <see cref="ChangeOutcome.Unknown"/> outcome, which must be resolved first. When a Site could not be opened, a batch never left, no answer
 /// tells whether SharePoint carried out a change, or a response could not be applied to its Entity, <see cref="Exception.InnerException"/> is the
-/// reason. If SharePoint throttled the application for too long, that is a <see cref="ThrottledException"/>.
+/// reason. The message quotes neither the values sent nor SharePoint's words, which may quote them: those are the <see cref="SharePointError.Message"/> of a change's
+/// <see cref="ChangeResult.Error"/>. If SharePoint throttled the application for too long, that is a <see cref="ThrottledException"/>.
 /// </summary>
 public sealed class SaveChangesException : Exception
 {
@@ -39,7 +40,12 @@ public sealed class SaveChangesException : Exception
                 "ListContext.DiscardPendingChange(entity) and register the change again if it should still be made.");
         }
 
-        message.Append(':');
+        if (changes.Any(c => c.Error is not null))
+        {
+            message.Append(" What SharePoint said is in the Error.Message of each that failed, and not here, since it may quote values.");
+        }
+
+        message.Append(" The changes:");
         foreach (var change in changes)
         {
             message.AppendLine().Append("- ").Append(change);
@@ -120,9 +126,15 @@ public sealed class ChangeResult
     /// </remarks>
     public bool IsVersionConflict => Outcome == ChangeOutcome.Failed && Error is { IsVersionConflict: true };
 
-    /// <inheritdoc />
+    /// <summary>The id of the item, for the text of the result; <c>null</c> if it has none, or if an application's own test made the result.</summary>
+    internal int? ItemId { get; init; }
+
+    /// <summary>
+    /// The change, the id of its item, if it has one, and what happened, with the status and code of its <see cref="Error"/>. It leaves out <see cref="SharePointError.Message"/>, which may
+    /// quote the values sent.
+    /// </summary>
     public override string ToString() =>
-        $"{Kind} of {Entity.GetType().Name} to List {List} on Site {Site}: {Outcome}" +
+        $"{Kind} of {Entity.GetType().Name}{(ItemId is { } id ? $" item {id}" : "")} to List {List} on Site {Site}: {Outcome}" +
         (IsVersionConflict ? ", Version Conflict: the item changed since it was read" : "") +
         (Error is null ? "" : $" ({Error})");
 }
@@ -214,7 +226,10 @@ public sealed class SharePointError
     /// <summary>SharePoint's error code, e.g. <c>-2130575169, Microsoft.SharePoint.SPDuplicateValuesFoundException</c>, when it gave one.</summary>
     public string? Code { get; }
 
-    /// <summary>SharePoint's error message. It may quote the values sent.</summary>
+    /// <summary>
+    /// SharePoint's error message, in the language of the Site. It may quote the values sent, so neither <see cref="ToString"/> nor the message of the <see cref="SaveChangesException"/> has it:
+    /// print it on its own where such values may go.
+    /// </summary>
     public string Message { get; }
 
     /// <summary>
@@ -235,6 +250,6 @@ public sealed class SharePointError
     /// <summary>What <see cref="Code"/> starts with, before the name of an exception.</summary>
     private string? Number => Code?.Split(',')[0];
 
-    /// <inheritdoc />
-    public override string ToString() => $"{Answer}: {Message}";
+    /// <summary>The status, the code and the id of the request. It leaves out <see cref="Message"/>, which may quote the values sent.</summary>
+    public override string ToString() => $"{Answer}";
 }

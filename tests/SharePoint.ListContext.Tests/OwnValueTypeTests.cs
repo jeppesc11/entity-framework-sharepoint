@@ -78,7 +78,7 @@ public sealed class OwnValueTypeTests
 
             var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.Pages.ToListAsync());
 
-            Assert.StartsWith($"Column '{column}' of item 5 in List Lists/Pages on Site {SiteUrl} holds the ", error.Message);
+            Assert.StartsWith($"Column '{column}' of item 5 in List Lists/Pages on Site {SiteUrl} holds a value of type {value.GetType().Name}, which ", error.Message);
             Assert.Contains($"cannot be converted to property 'Page.{column}' of type {type}", error.Message);
         }
     }

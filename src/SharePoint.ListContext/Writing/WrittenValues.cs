@@ -1,4 +1,3 @@
-using System.Globalization;
 using PnP.Core.Model.SharePoint;
 using SharePoint.Lists.Gateway;
 using SharePoint.Lists.Modeling;
@@ -210,9 +209,7 @@ internal static class WrittenValues
                 "Give it Kind Utc or Local, e.g. with DateTime.SpecifyKind, or read it from a ListContext, which gives Utc",
             double number when !double.IsFinite(number) => "it is not a finite number, which no column holds",
             float number when !float.IsFinite(number) => "it is not a finite number, which no column holds",
-            Enum choice when !Enum.IsDefined(choice.GetType(), choice) =>
-                $"it is the value {Convert.ToInt64(choice, CultureInfo.InvariantCulture).ToString(CultureInfo.InvariantCulture)}, " +
-                $"which names no member of {choice.GetType().Name}, so it is no choice",
+            Enum choice when !Enum.IsDefined(choice.GetType(), choice) => $"it is a number that names no member of {choice.GetType().Name}, so it is no choice",
             HyperlinkValue link when string.IsNullOrWhiteSpace(link.Url) => $"it is a hyperlink without an address. {setToNull}",
             TermValue term when term.TermId == Guid.Empty => $"it is a term without an id, by which a term is saved. {setToNull}",
             _ => null,
@@ -238,11 +235,13 @@ internal static class WrittenValues
             IEnumerable<string> texts => texts,
             _ => [],
         };
-        return values.FirstOrDefault(v => !string.IsNullOrEmpty(v) && !choices.Contains(v, StringComparer.Ordinal)) is not { } value
+        return values.All(v => string.IsNullOrEmpty(v) || choices.Contains(v, StringComparer.Ordinal))
             ? null
-            : $"property '{change.Model.Name}.{column.Property.Name}' holds '{value}', which is not among the choices of {found.Type} " +
-              $"column '{column.ColumnName}': {string.Join(", ", choices)}. SharePoint's REST API would store it as it is. Write one of the " +
-              "choices, or let the column take fill-in choices.";
+            : $"property '{change.Model.Name}.{column.Property.Name}' holds a value that is not among the choices of {found.Type} " +
+              $"column '{column.ColumnName}': {string.Join(", ", choices)}. SharePoint's REST API would store it as it is. Write one of the choices, " +
+              (change.Kind == ChangeKind.Update
+                  ? "let the column take fill-in choices, or name the columns that the Update writes, without this one."
+                  : "or let the column take fill-in choices.");
     }
 
     /// <summary>

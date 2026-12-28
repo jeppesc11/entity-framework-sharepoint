@@ -43,9 +43,10 @@ public sealed class ListModelBuilder
 
         // Relationships point at other Entities, so they are linked once every Entity is built.
         var entities = built.ToDictionary(b => b.Entity.ClrType, b => b.Entity);
-        foreach (var (factory, entity) in built)
+        var relationships = built.SelectMany(b => b.Factory.RelationshipsOf(b.Entity, entities)).ToList();
+        foreach (var (_, entity) in built)
         {
-            entity.SetRelationships(factory.RelationshipsOf(entity, entities));
+            entity.SetRelationships(relationships);
         }
 
         return new ListModel(entities);

@@ -127,7 +127,7 @@ saved, the good changes neither. Its `Entity` is the object that you registered,
 do. That goes for:
 
 - a required column that is left empty
-- a choice that the column does not have, in exactly those letters
+- a choice that the column does not have, in exactly those letters. If an order got its choice before that was taken off the column, name the columns to update, without that one
 - a `DateTime` that does not say whether it is UTC or local
 - an item whose [version is not known](#items-that-this-context-did-not-read)
 - an `Add` of an object that has an `Id`, and an update or a remove of one that has none
@@ -142,6 +142,9 @@ do. That goes for:
 
 `PropertyName` is `null` for the last two and for the folder, where no property is wrong. If the version is not known, it is the [property that you have for it](#an-edit-form), or
 `null` if you have none.
+
+**No message of the library quotes what an item holds**, since your application may log it: a key can be somebody's e-mail address. It names the property, the column and the id of the
+item, and you find the value there.
 
 **What no value can correct is an `InvalidOperationException` of another kind**: a context that is not set up, a save that is running already, a change whose
 [outcome is unknown](#when-no-answer-arrives), and a column that the List lacks, that the library does not write, or that the List requires and your class does not have. An
@@ -160,7 +163,7 @@ catch (SaveChangesException failure)
     foreach (var change in failure.Changes.Where(c => c.Outcome != ChangeOutcome.Succeeded))
     {
         var title = change.Entity is Order order ? order.Title : null; // The object that you registered.
-        Console.WriteLine($"{title}: {change}");
+        Console.WriteLine($"{title}: {change} {change.Error?.Message}");
     }
 }
 ```
@@ -171,6 +174,9 @@ catch (SaveChangesException failure)
 | `Failed` | SharePoint refused it. `Error` has its `StatusCode`, `Code` and `Message`, and the `RequestId` by which Microsoft's support can find it. `IsVersionConflict` tells whether it was because someone else changed the item. |
 | `NotSent` | It was never sent: a Site of the save could not be opened, a batch before it got no answer, SharePoint throttles your application, or the save was cancelled. |
 | `Unknown` | [SharePoint's answer never arrived, or does not tell](#when-no-answer-arrives), so nobody knows whether it made the change. |
+
+**`Error.Message` has SharePoint's own words, which may quote the values that you save.** So the message of the `SaveChangesException` does not have them, nor does the text of a
+change, as `change.ToString()` gives it: they have the id of the item, and SharePoint's status and code. Print `Error.Message` on its own, as above, where such values may go.
 
 Either way, what was not saved stays registered, and the next save tries it again. Correct it, drop it with `context.DiscardPendingChange(entity)`, or go on with a new context.
 If you update the object again, that is one change with the update that is still registered. `DiscardPendingChange` drops all that is registered for the object: to keep one of
@@ -390,7 +396,7 @@ Update of Order item 1 to List Lists/Orders: Unknown, HttpRequestException
 | `Debug` | Every batch, and every change with its outcome |
 
 - If SharePoint answered, its status, its code and the id of the request are there. The changes of one batch are sent in one request, so they have the same id.
-- **No line has a value that you save**, at any level. SharePoint's message and that of an exception may quote one, so they are not there: of an exception, the log has the type.
+- **No line has a value that you save**, at any level. SharePoint's message and that of an exception of PnP.Core may quote one, so they are not there: of an exception, the log has the type.
 - A save that [the library refuses](#what-is-refused) logs nothing. The exception says why.
 
 ## People

@@ -11,9 +11,9 @@ public sealed class RequestIdTests
     private const string Id = HttpSharePoint.RequestId;
 
     [Theory]
-    [InlineData("""{"odata.error":{"code":"-2130575169, Microsoft.SharePoint.SPDuplicateValuesFoundException","message":{"lang":"en-US","value":"It is there already."}}}""", $"409 -2130575169, Microsoft.SharePoint.SPDuplicateValuesFoundException, request id {Id}: It is there already.")]
-    [InlineData("", $"409, request id {Id}: SharePoint gave no reason.")]
-    public async Task A_change_that_is_refused_in_a_batch_has_the_id_of_the_request_also_in_its_text(string answer, string text)
+    [InlineData("""{"odata.error":{"code":"-2130575169, Microsoft.SharePoint.SPDuplicateValuesFoundException","message":{"lang":"en-US","value":"It is there already."}}}""", $"409 -2130575169, Microsoft.SharePoint.SPDuplicateValuesFoundException, request id {Id}", "It is there already.")]
+    [InlineData("", $"409, request id {Id}", "SharePoint gave no reason.")]
+    public async Task A_change_that_is_refused_in_a_batch_has_the_id_of_the_request_also_in_its_text(string answer, string text, string words)
     {
         await using var sharePoint = ReusedConnectionTests.Serving(HttpSharePoint.ForListContexts());
         await using var context = await TimeLimitTests.OpenAsync(sharePoint);
@@ -25,7 +25,8 @@ public sealed class RequestIdTests
         Assert.Null(error.Changes[0].Error);
         Assert.Equal(Id, error.Changes[1].Error!.RequestId);
         Assert.Equal(text, error.Changes[1].Error!.ToString());
-        Assert.Contains(text, error.Message);
+        Assert.Equal(words, error.Changes[1].Error!.Message);
+        Assert.EndsWith($"({text})", error.Message);
     }
 
     [Theory]
@@ -49,7 +50,7 @@ public sealed class RequestIdTests
         var error = new SharePointError(412, null, "Changed.");
 
         Assert.Null(error.RequestId);
-        Assert.Equal("412: Changed.", error.ToString());
-        Assert.Equal("412, request id 1: Changed.", new SharePointError(412, null, "Changed.") { RequestId = "1" }.ToString());
+        Assert.Equal("412", error.ToString());
+        Assert.Equal("412, request id 1", new SharePointError(412, null, "Changed.") { RequestId = "1" }.ToString());
     }
 }
