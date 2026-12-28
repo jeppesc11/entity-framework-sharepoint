@@ -23,6 +23,9 @@ public sealed class ReusedConnectionTests
 
     private static readonly Guid CommentsId = new("44444444-4444-4444-4444-444444444444");
 
+    /// <summary>The List of comments, as SharePoint gives it to PnP.Core.</summary>
+    internal static readonly string Comments = HttpSharePoint.ListOf(CommentsId, new("Title", FieldType.Text), new("CommentNote", FieldType.Lookup));
+
     [Fact]
     public async Task The_next_List_Context_on_a_Site_sends_nothing_but_its_queries()
     {
@@ -309,10 +312,9 @@ public sealed class ReusedConnectionTests
     internal static void GiveNotes(HttpSharePoint sharePoint, params HttpSharePoint.Field[] columns)
     {
         var notes = HttpSharePoint.ListOf(NotesId, columns);
-        var comments = HttpSharePoint.ListOf(CommentsId, new("Title", FieldType.Text), new("CommentNote", FieldType.Lookup));
         sharePoint.Answer = request => request.Method == "POST"
             ? (HttpStatusCode.Created, """{"odata.etag":"\"1\"","Id":2}""")
-            : (HttpStatusCode.OK, request.Url.Contains("NoteComments", StringComparison.Ordinal) ? comments : notes);
+            : (HttpStatusCode.OK, request.Url.Contains("NoteComments", StringComparison.Ordinal) ? Comments : notes);
         sharePoint.AnswerAlone = path =>
             path.EndsWith(LoadsAList, StringComparison.Ordinal) ? (HttpStatusCode.OK, $$"""{"value":[{{notes}}]}""")
             : path.EndsWith("/getlist('/sites/a/Lists/Notes')", StringComparison.Ordinal) ? (HttpStatusCode.OK, notes)
