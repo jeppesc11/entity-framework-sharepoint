@@ -150,6 +150,12 @@ public abstract class ListContext : IDisposable, IAsyncDisposable
     /// without any column value. A save sends the changes registered when it starts; one registered while it runs is sent
     /// by the next save, and a second save while one runs is refused.
     /// <para>
+    /// A save makes one change for each item. Two Updates of one object are one, made where the first was registered, which
+    /// writes the columns of both. A <see cref="ListSet{TEntity}.Remove"/> takes back an Add of the object that is not saved yet.
+    /// A change that a save did not save is still registered, so an Update after one that failed is one change with it too. Any
+    /// other two changes for one item are refused.
+    /// </para>
+    /// <para>
     /// An Add or Update naming no columns writes every writable mapped column, an empty one as empty: the system columns (<c>ID</c>,
     /// <c>Created</c>, <c>Modified</c>, <c>Author</c>, <c>Editor</c>) and the columns SharePoint marks read-only or computes
     /// (Calculated, Computed) are left out, so an Entity may map them to read them; an Update naming one fails before
@@ -202,7 +208,7 @@ public abstract class ListContext : IDisposable, IAsyncDisposable
     /// A save of this List Context is already running; or a change cannot be written, e.g. its Entity maps a column type the
     /// library does not write, an Update's or permanent delete's Item Version is unknown, its Entity's <c>Id</c> was changed after it was read or saved, or a queued change has an Unknown
     /// Outcome not yet resolved; or the model alone tells it is wrong: an Add of an Entity whose <c>Id</c> is set, two
-    /// changes for one item (or one instance) in one save, a navigation that points at another item than the id or key
+    /// changes for one item that are not one, a navigation that points at another item than the id or key
     /// property the change writes (navigations are never saved; one that agrees, or is null, is ignored), an Add whose
     /// lookup navigation has no id property to be written from, or an Update naming a system column; or, once the List's
     /// schema is read, an Update naming a read-only column, a value not among a Choice column's choices, an id of 0 or less
@@ -225,11 +231,11 @@ public abstract class ListContext : IDisposable, IAsyncDisposable
     }
 
     /// <summary>
-    /// Drops the Pending Change registered for <paramref name="entity"/> from the queue, whatever its outcome so far, so
-    /// <see cref="SaveChangesAsync"/> no longer sends it. This is how a change with an <see cref="ChangeOutcome.Unknown"/>
-    /// outcome is resolved: read its item again to see whether SharePoint carried it out, discard the change, and register
-    /// it again if it should still be made. It also drops a change that failed and should not be retried, e.g. an Update
-    /// refused as a Version Conflict.
+    /// Drops all that is registered for <paramref name="entity"/> from the queue, whatever its outcome so far, so
+    /// <see cref="SaveChangesAsync"/> no longer sends it. To keep one of two changes, register that one again afterwards. This
+    /// is how a change with an <see cref="ChangeOutcome.Unknown"/> outcome is resolved, and the only way: read its item again to
+    /// see whether SharePoint carried it out, discard the change, and register it again if it should still be made. It also
+    /// drops a change that failed and should not be retried, e.g. an Update refused as a Version Conflict.
     /// </summary>
     /// <param name="entity">The Entity instance the change was registered for.</param>
     /// <returns><c>true</c> if a change was queued for the Entity and is now dropped; otherwise <c>false</c>.</returns>

@@ -1,4 +1,5 @@
 using PnP.Core.Model.SharePoint;
+using SharePoint.Lists.Gateway;
 
 namespace SharePoint.Lists.Tests;
 
@@ -30,41 +31,114 @@ public sealed class RefuseInvalidChangesTests
         Assert.Equal(["Valid", "Read elsewhere"], list.Rows.Select(r => r.Values["Title"]));
     }
 
-    public static TheoryData<string> TwoChangesOfOneInstance => ["Add, Add", "Update, Update", "Update, Remove", "Remove, Remove permanently"];
+    /// <summary>The kinds of change that can be registered for an object.</summary>
+    private static readonly string[] Kinds = ["Add", "Update", "Update overwriting", "Remove", "Remove permanently"];
+
+    /// <summary>Every two changes of one object, but those that are one change, or none (<see cref="ChangesOfOneObjectTests"/>).</summary>
+    public static TheoryData<string, string> TwoChangesOfOneObject =>
+        Pairs(Kinds, (first, second) => (first == second && first is "Update" or "Update overwriting") || (first == "Add" && second is "Remove" or "Remove permanently"));
+
+    /// <summary>What the error says to do has to work, since what it drops is lost without another error.</summary>
+    [Theory]
+    [MemberData(nameof(TwoChangesOfOneObject))]
+    public async Task Two_changes_of_one_object_fail_the_save_before_any_request_and_doing_what_the_error_says_saves_the_one_to_be_kept(string first, string second)
+    {
+        foreach (var kept in new[] { first, second })
+        {
+            var (gateway, list) = Notes.Fake();
+            list.Row(3, ("Title", "Read"), ("owshiddenversion", 1));
+            await using var context = Notes.Context(gateway);
+
+            // Only what is no item yet can be added, and only what is one can be changed or removed.
+            var note = kept == "Add" ? new Note() : Assert.Single(await context.Notes.ToListAsync());
+            note.Title = "Edited";
+            var requests = gateway.Requests.Count;
+            Register(context, note, first);
+            Register(context, note, second);
+            context.Notes.Add(new Note { Title = "Another" });
+
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+
+            Assert.Contains($"two changes for {(kept == "Add" ? "the same new Note" : "Note item 3")} in List Lists/Notes on Site {Notes.CustomerSiteUrl}", error.Message);
+            Assert.Contains(
+                "registered for one object. One save makes one change per item. DiscardPendingChange(entity) drops all that is registered for the object: " +
+                "call it, and then register the one change that should be made. Nothing was sent.",
+                error.Message);
+            Assert.Equal(requests, gateway.Requests.Count);
+
+            Assert.True(context.DiscardPendingChange(note));
+            Register(context, note, kept);
+            Assert.Equal(2, await context.SaveChangesAsync());
+            Assert.Equal(RequestOf(kept, list), Assert.Single(gateway.WriteBatches).Requests[1]);
+        }
+    }
+
+    public static TheoryData<string, string> TwoChangesOfOneItem => Pairs(Kinds[1..], (_, _) => false);
 
     [Theory]
-    [MemberData(nameof(TwoChangesOfOneInstance))]
-    public async Task Registering_two_changes_for_one_instance_fails_the_save_before_any_request(string changes)
+    [MemberData(nameof(TwoChangesOfOneItem))]
+    public async Task Changes_of_two_objects_for_one_item_fail_the_save_before_any_request_and_doing_what_the_error_says_saves_the_one_to_be_kept(string first, string second)
     {
-        var (gateway, list) = Notes.Fake();
-        list.Row(3, ("Title", "Read"), ("owshiddenversion", 1));
-        await using var context = Notes.Context(gateway);
-        var note = changes.StartsWith("Add", StringComparison.Ordinal) ? new Note { Title = "New" } : Assert.Single(await context.Notes.ToListAsync());
-        var requests = gateway.Requests.Count;
-        foreach (var change in changes.Split(", "))
+        foreach (var keepsFirst in new[] { true, false })
         {
-            switch (change)
-            {
-                case "Add": context.Notes.Add(note); break;
-                case "Update": context.Notes.Update(note); break;
-                case "Remove": context.Notes.Remove(note); break;
-                default: context.Notes.Remove(note, permanently: true); break;
-            }
+            var (gateway, list) = Notes.Fake();
+            list.Row(3, ("Title", "Read"), ("owshiddenversion", 1));
+            await using var context = Notes.Context(gateway);
+            Note one = Assert.Single(await context.Notes.ToListAsync()), other = Assert.Single(await context.Notes.ToListAsync());
+            (one.Title, other.Title) = ("Edited", "Edited");
+            var requests = gateway.Requests.Count;
+            Register(context, one, first);
+            Register(context, other, second);
+
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+
+            Assert.Contains($"two changes for Note item 3 in List Lists/Notes on Site {Notes.CustomerSiteUrl}", error.Message);
+            Assert.Contains(
+                "registered for two objects. One save makes one change per item. Keep the one that should be made, and drop the other: call " +
+                "DiscardPendingChange(entity) with the object it is registered for. Nothing was sent.",
+                error.Message);
+            Assert.Equal(requests, gateway.Requests.Count);
+
+            Assert.True(context.DiscardPendingChange(keepsFirst ? other : one));
+            Assert.Equal(1, await context.SaveChangesAsync());
+            Assert.Equal(RequestOf(keepsFirst ? first : second, list), Assert.Single(Assert.Single(gateway.WriteBatches).Requests));
         }
-
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
-
-        Assert.Contains("Note", error.Message);
-        Assert.Contains("Lists/Notes", error.Message);
-        Assert.Contains("DiscardPendingChange", error.Message);
-        Assert.Contains("Nothing was sent", error.Message);
-        if (note.Id != 0)
-        {
-            Assert.Contains("item 3", error.Message);
-        }
-
-        Assert.Equal(requests, gateway.Requests.Count);
     }
+
+    /// <summary>The kinds in twos, in either order, and each beside itself.</summary>
+    private static TheoryData<string, string> Pairs(string[] kinds, Func<string, string, bool> areOne)
+    {
+        var pairs = new TheoryData<string, string>();
+        foreach (var (first, second) in kinds.SelectMany(first => kinds.Select(second => (first, second))).Where(pair => !areOne(pair.first, pair.second)))
+        {
+            pairs.Add(first, second);
+        }
+
+        return pairs;
+    }
+
+    private static void Register(NotesContext context, Note note, string kind)
+    {
+        switch (kind)
+        {
+            case "Add": context.Notes.Add(note); break;
+            case "Update": context.Notes.Update(note, n => n.Title); break;
+            case "Update overwriting": context.Notes.Update(note, n => n.Title, overwrite: true); break;
+            case "Remove": context.Notes.Remove(note); break;
+            default: context.Notes.Remove(note, permanently: true); break;
+        }
+    }
+
+    /// <summary>What <see cref="Register"/> has sent for a note called Edited, which is item 3 at version 1 unless it is added.</summary>
+    private static WriteRequest RequestOf(string kind, FakeSharePointGateway.FakeList list) =>
+        kind switch
+        {
+            "Add" => new WriteRequest.Add(list.Id, """{"Title":"Edited","Amount":null}"""),
+            "Update" => new WriteRequest.Update(list.Id, 3, new ItemVersion(1), """{"Title":"Edited"}"""),
+            "Update overwriting" => new WriteRequest.Overwrite(list.Id, 3, """{"Title":"Edited"}"""),
+            "Remove" => new WriteRequest.Recycle(list.Id, 3),
+            _ => new WriteRequest.Delete(list.Id, 3, new ItemVersion(1)),
+        };
 
     [Fact]
     public async Task Changes_of_two_instances_naming_one_item_fail_the_save_before_any_request_but_the_same_id_in_another_List_is_another_item()

@@ -45,6 +45,29 @@ public sealed class ConcurrentSaveTests
     }
 
     [Fact]
+    public async Task Changes_discarded_while_a_save_runs_are_not_in_the_next_one_whether_or_not_that_save_began_with_them()
+    {
+        var (gateway, list) = Notes.Fake();
+        list.RefusesAdd = _ => new SharePointError(400, null, "Refused.");
+        await using var context = Notes.Context(gateway);
+        Note begunWith = new() { Title = "Early" }, late = new() { Title = "Late" }, kept = new() { Title = "Kept" };
+        gateway.OnWriteBatch = _ =>
+        {
+            context.Notes.Add(late);
+            Assert.True(context.DiscardPendingChange(late));
+            Assert.True(context.DiscardPendingChange(begunWith));
+            Assert.False(context.DiscardPendingChange(begunWith));
+        };
+        context.Notes.Add(begunWith);
+        context.Notes.Add(kept);
+        await Assert.ThrowsAsync<SaveChangesException>(() => context.SaveChangesAsync());
+        (gateway.OnWriteBatch, list.RefusesAdd) = (null, null);
+
+        Assert.Equal(1, await context.SaveChangesAsync());
+        Assert.Equal(["Kept"], list.Rows.Select(r => r.Values["Title"]));
+    }
+
+    [Fact]
     public async Task A_save_after_one_that_was_refused_or_failed_runs()
     {
         var (gateway, list) = Notes.Fake();

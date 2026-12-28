@@ -185,7 +185,7 @@ internal static class ChangePlanner
         return ItemPayload.Of(change, context.ItemVersions, latest, site, zone) switch
         {
             Payload.Written written => written,
-            Payload.Refused refused => throw new InvalidOperationException(refused.Reason),
+            Payload.Refused refused => throw change.Refused(refused.Reason),
             _ => throw new UnreachableException(),
         };
     }
