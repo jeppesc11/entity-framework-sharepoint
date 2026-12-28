@@ -37,9 +37,12 @@ internal static class ControlFlow
                 ReachHandlers(block, known);
             }
 
-            foreach (var next in new[] { block.ConditionalSuccessor, block.FallThroughSuccessor }.Select(branch => branch?.Destination).OfType<BasicBlock>())
+            foreach (var branch in new[] { block.ConditionalSuccessor, block.FallThroughSuccessor }.OfType<ControlFlowBranch>())
             {
-                Reach(next.Ordinal, known);
+                if (branch.Destination is { } next)
+                {
+                    Reach(next.Ordinal, Leave(branch.LeavingRegions, known));
+                }
             }
         }
 
@@ -57,26 +60,35 @@ internal static class ControlFlow
 
         void ReachHandlers(BasicBlock block, ImmutableHashSet<Fact> known)
         {
-            foreach (var handler in HandlersOf(block))
+            foreach (var (handler, left) in HandlersOf(block))
             {
-                Reach(handler.FirstBlockOrdinal, known);
+                Reach(handler.FirstBlockOrdinal, Leave(left, known));
             }
         }
+    }
+
+    /// <summary>What is still known once the code has left these regions. The parts of an expression are gone with it: a long function has thousands, which would all be carried along.</summary>
+    private static ImmutableHashSet<Fact> Leave(IEnumerable<ControlFlowRegion> regions, ImmutableHashSet<Fact> known)
+    {
+        var parts = new HashSet<CaptureId>(regions.SelectMany(region => region.CaptureIds));
+        return parts.Count == 0 ? known : known.Except(known.OfType<Fact.Keeps>().Where(fact => parts.Contains(fact.Part)));
     }
 
     /// <summary>What a block does, in this order. Last comes what decides where it goes on, or what it returns or throws.</summary>
     private static IEnumerable<IOperation> OperationsOf(BasicBlock block) => block.BranchValue is { } last ? block.Operations.Add(last) : block.Operations;
 
-    /// <summary>Where an exception can lead to from a block: the <c>catch</c> and <c>finally</c> of each <c>try</c> that it is in.</summary>
-    private static IEnumerable<ControlFlowRegion> HandlersOf(BasicBlock block)
+    /// <summary>Where an exception can lead to from a block: the <c>catch</c> and <c>finally</c> of each <c>try</c> that it is in, with the regions that it leaves for that.</summary>
+    private static IEnumerable<(ControlFlowRegion Handler, IReadOnlyList<ControlFlowRegion> Left)> HandlersOf(BasicBlock block)
     {
+        var left = new List<ControlFlowRegion>();
         for (var region = block.EnclosingRegion; region is { Kind: not ControlFlowRegionKind.Root }; region = region.EnclosingRegion)
         {
+            left.Add(region);
             if (region is { Kind: ControlFlowRegionKind.Try, EnclosingRegion: { } whole })
             {
                 foreach (var handler in whole.NestedRegions.Where(nested => nested != region))
                 {
-                    yield return handler;
+                    yield return (handler, left);
                 }
             }
         }
