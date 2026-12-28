@@ -49,7 +49,7 @@ internal sealed class ListQueryProvider(ListContext context) : IQueryProvider
         Expression expression,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
-        var running = new LoggedQuery<TEntity>(Translate(expression), context, cancellationToken);
+        var running = new LoggedQuery<TEntity>(Translate(expression), context, takeBack: null, cancellationToken);
         await using var _ = running.ConfigureAwait(false);
         while (await running.MoveNextAsync().ConfigureAwait(false))
         {
@@ -60,7 +60,7 @@ internal sealed class ListQueryProvider(ListContext context) : IQueryProvider
     private async Task<(List<TEntity> Entities, QueryPlan Plan)> RunAsync<TEntity>(LogicalQuery query, CancellationToken cancellationToken)
     {
         var entities = new List<TEntity>();
-        var running = new LoggedQuery<TEntity>(query, context, cancellationToken);
+        var running = new LoggedQuery<TEntity>(query, context, entities.Clear, cancellationToken);
         await using var _ = running.ConfigureAwait(false);
         while (await running.MoveNextAsync().ConfigureAwait(false))
         {

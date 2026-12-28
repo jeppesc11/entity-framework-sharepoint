@@ -5,14 +5,14 @@ namespace SharePoint.Lists.Metadata;
 
 /// <summary>
 /// The List schemas and list ids as one List Context reads them: from the process-wide <see cref="ListMetadataCache"/>,
-/// through its own gateway, each List on the Site bound to its Site Role (ADR 0004), a schema read again once it is older than
+/// through its own gateway, each List on the Site bound to its Site Role (ADR 0004), a schema read again, and an id looked up again, once it is older than
 /// <paramref name="lifetime"/>.
 /// </summary>
 /// <param name="gateway">The List Context's gateway.</param>
 /// <param name="model">The List Context's model.</param>
 /// <param name="siteFor">The Site the List Context binds a Site Role to.</param>
-/// <param name="lifetime">How long a cached schema serves this List Context.</param>
-/// <param name="clock">Tells how old a schema is.</param>
+/// <param name="lifetime">How long a cached schema or id serves this List Context.</param>
+/// <param name="clock">Tells how old they are.</param>
 internal sealed class ListMetadataSource(
     ISharePointGateway gateway, ListModel model, Func<string, Uri> siteFor, TimeSpan lifetime, TimeProvider clock)
 {
@@ -30,15 +30,19 @@ internal sealed class ListMetadataSource(
     public async Task<ListMetadata?> FindAsync(EntityModel entity, CancellationToken cancellationToken)
     {
         var site = siteFor(entity.SiteRole);
-        if (await _cache.ResolveAsync(gateway, model, entity, site, cancellationToken).ConfigureAwait(false) is not { } list)
+        if (await ResolveAsync(entity, site, cancellationToken).ConfigureAwait(false) is not { } list)
         {
             return null;
         }
 
         var schema = await _cache.GetSchemaAsync(gateway, site, list, lifetime, clock.GetUtcNow(), cancellationToken).ConfigureAwait(false);
-        if (schema is not null && !entity.IsCompleteIn(schema))
+        if (schema is null)
         {
-            schema = await FindSchemaAgainAsync(entity, cancellationToken).ConfigureAwait(false);
+            _cache.Doubt(site, list);
+        }
+        else if (!entity.IsCompleteIn(schema))
+        {
+            schema = await ReloadSchemaAsync(site, list, cancellationToken).ConfigureAwait(false);
         }
 
         return schema is null ? null : new ListMetadata(site, list, schema);
@@ -52,15 +56,65 @@ internal sealed class ListMetadataSource(
     public async Task<ListSchema> ReloadSchemaAsync(EntityModel entity, CancellationToken cancellationToken) =>
         await FindSchemaAgainAsync(entity, cancellationToken).ConfigureAwait(false) ?? throw Missing(entity);
 
-    /// <summary>As <see cref="ReloadSchemaAsync"/>, but <c>null</c> if the Site does not have the List.</summary>
+    /// <summary>As <see cref="ReloadSchemaAsync(EntityModel, CancellationToken)"/>, but <c>null</c> if the Site does not have the List.</summary>
     public async Task<ListSchema?> FindSchemaAgainAsync(EntityModel entity, CancellationToken cancellationToken)
     {
         var site = siteFor(entity.SiteRole);
-        var now = clock.GetUtcNow();
-        return await _cache.ResolveAsync(gateway, model, entity, site, cancellationToken).ConfigureAwait(false) is { } list
-            ? await _cache.ReloadSchemaAsync(gateway, site, list, lifetime, now, cancellationToken).ConfigureAwait(false)
+        return await ResolveAsync(entity, site, cancellationToken).ConfigureAwait(false) is { } list
+            ? await ReloadSchemaAsync(site, list, cancellationToken).ConfigureAwait(false)
             : null;
     }
+
+    /// <summary>
+    /// Returns the schema of a List as it is on its Site now, which is the kept one from then on; <c>null</c> if the Site gives no List with that id any more. Then the List is looked up
+    /// again before it is next used.
+    /// </summary>
+    public async Task<ListSchema?> ReloadSchemaAsync(Uri site, ResolvedList list, CancellationToken cancellationToken)
+    {
+        var schema = await _cache.ReloadSchemaAsync(gateway, site, list, lifetime, clock.GetUtcNow(), cancellationToken).ConfigureAwait(false);
+        if (schema is null)
+        {
+            _cache.Doubt(site, list);
+        }
+
+        return schema;
+    }
+
+    /// <summary>The id that an Entity's List is known by, without a request; <c>null</c> if it has to be looked up first.</summary>
+    public Guid? KnownIdOf(EntityModel entity) => _cache.KnownIdOf(siteFor(entity.SiteRole), entity.List, lifetime, clock.GetUtcNow());
+
+    /// <summary>Has an Entity's List looked up again before it is next used: SharePoint has refused something by its id, and the List may have been made again since.</summary>
+    public void Doubt(EntityModel entity, Guid id) => _cache.Doubt(siteFor(entity.SiteRole), new ResolvedList(id, entity.List));
+
+    /// <summary>
+    /// Looks up the Lists of some Entities, whatever is kept, along with the others of their Site Roles, which were mostly made again with them: that is one request for each Site Role. The
+    /// ids found are the kept ones from then on.
+    /// </summary>
+    /// <returns>The ids of those that are there.</returns>
+    public async Task<IReadOnlyDictionary<EntityModel, Guid>> LookAgainAsync(IEnumerable<EntityModel> entities, CancellationToken cancellationToken)
+    {
+        var ids = new Dictionary<EntityModel, Guid>();
+        foreach (var role in entities.GroupBy(entity => entity.SiteRole, StringComparer.Ordinal))
+        {
+            var found = await LookAgainAsync(siteFor(role.Key), model.ListsIn(role.Key), cancellationToken).ConfigureAwait(false);
+            foreach (var entity in role)
+            {
+                if (found.FirstOrDefault(list => list.Identity == entity.List) is { } list)
+                {
+                    ids.Add(entity, list.Id);
+                }
+            }
+        }
+
+        return ids;
+    }
+
+    /// <summary>Looks up Lists on a Site, whatever is kept. The ids found are the kept ones from then on.</summary>
+    public Task<IReadOnlyList<ResolvedList>> LookAgainAsync(Uri site, IReadOnlyList<ListIdentity> lists, CancellationToken cancellationToken) =>
+        _cache.ResolveAgainAsync(gateway, site, lists, lifetime, clock.GetUtcNow(), cancellationToken);
+
+    private Task<ResolvedList?> ResolveAsync(EntityModel entity, Uri site, CancellationToken cancellationToken) =>
+        _cache.ResolveAsync(gateway, model, entity, site, lifetime, clock.GetUtcNow(), cancellationToken);
 
     /// <summary>The error for an Entity whose List its Site does not have.</summary>
     public InvalidOperationException Missing(EntityModel entity) =>

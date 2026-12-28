@@ -43,7 +43,7 @@ internal interface ISharePointGateway
     /// <param name="list">The List, resolved on that Site.</param>
     /// <param name="again">
     /// Whether to read the schema as it is in SharePoint now, never one the connection has kept: it may have loaded the List
-    /// before its schema changed, for this List Context or for one before it.
+    /// before its schema changed, for this List Context or for one before it. Otherwise one that it loaded in the last minutes will do.
     /// </param>
     /// <param name="cancellationToken">Cancels the load before it is sent.</param>
     /// <returns>The schema; <c>null</c> if the Site gives no List with that id any more, or not to whoever is signed in.</returns>

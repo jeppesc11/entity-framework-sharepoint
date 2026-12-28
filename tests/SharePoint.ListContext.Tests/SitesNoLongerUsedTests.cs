@@ -40,6 +40,15 @@ public sealed class SitesNoLongerUsedTests
         Assert.InRange(await MemoryTakenByAHundredSitesAsync(sharePoint), long.MinValue, 1_000_000);
     }
 
+    /// <summary>The ids take little, but the URL of the Site that they are kept for can be long.</summary>
+    [Fact]
+    public async Task The_ids_of_the_Lists_of_Sites_go_once_their_time_has_passed_and_another_is_opened()
+    {
+        await using var sharePoint = Serving();
+
+        Assert.InRange(await MemoryTakenByAHundredSitesAsync(sharePoint, path: new string('x', 30_000)), long.MinValue, 1_000_000);
+    }
+
     /// <summary>
     /// A Site is opened every second, and drops what the one from two minutes ago was opened from. By the time that each is opened again, its connection has given way
     /// to others, of which only so many are kept.
@@ -84,7 +93,7 @@ public sealed class SitesNoLongerUsedTests
         ReusedConnectionTests.Serving(HttpSharePoint.ForListContexts(services => services.AddSingleton(new PnPCoreMetadataScope(_clock))));
 
     /// <summary>How much more memory is in use than with one Site, once a hundred have been opened, their time has passed, and one more has been opened.</summary>
-    private async Task<long> MemoryTakenByAHundredSitesAsync(HttpSharePoint sharePoint, bool eachByAUserOfItsOwn = false)
+    private async Task<long> MemoryTakenByAHundredSitesAsync(HttpSharePoint sharePoint, bool eachByAUserOfItsOwn = false, string path = "customer")
     {
         var users = Enumerable.Range(0, eachByAUserOfItsOwn ? 102 : 1).Select(number => new SignedInAs($"user{number}")).ToList();
         await ReadAsync(sharePoint, site: 0);
@@ -92,10 +101,11 @@ public sealed class SitesNoLongerUsedTests
         for (var site = 1; site <= 100; site++)
         {
             SignInWith(sharePoint, users[site % users.Count]);
-            await ReadAsync(sharePoint, site);
+            await ReadAsync(sharePoint, site, path);
         }
 
-        _clock.Advance(ListContextOptions.DefaultSchemaLifetime);
+        // The ids are kept for as long after their time as somebody may be handed a connection from before.
+        _clock.Advance(ListContextOptions.DefaultSchemaLifetime + PnPContextTemplates.Lifetime);
         SignInWith(sharePoint, users[^1]);
         await ReadAsync(sharePoint, site: 101);
         var taken = MemoryInUse(sharePoint) - withOne;
@@ -103,16 +113,16 @@ public sealed class SitesNoLongerUsedTests
         return taken;
     }
 
-    private async Task ReadAsync(HttpSharePoint sharePoint, int site)
+    private async Task ReadAsync(HttpSharePoint sharePoint, int site, string path = "customer")
     {
-        await using var context = CreateListContext(sharePoint, site);
+        await using var context = CreateListContext(sharePoint, site, path);
         Assert.Equal("A", Assert.Single(await context.Notes.ToListAsync()).Title);
     }
 
-    private NotesContext CreateListContext(HttpSharePoint sharePoint, int site) =>
+    private NotesContext CreateListContext(HttpSharePoint sharePoint, int site, string path = "customer") =>
         sharePoint.CreateListContext(options => options
             .UseClock(_clock)
-            .BindSiteRole("CustomerSite", new Uri($"https://contoso.sharepoint.com/sites/customer-{site}")));
+            .BindSiteRole("CustomerSite", new Uri($"https://contoso.sharepoint.com/sites/{path}-{site}")));
 
     private static void SignInWith(HttpSharePoint sharePoint, IAuthenticationProvider user) =>
         sharePoint.Services.GetRequiredService<IOptions<PnPContextFactoryOptions>>().Value.DefaultAuthenticationProvider = user;

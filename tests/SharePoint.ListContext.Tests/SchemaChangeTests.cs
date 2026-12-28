@@ -216,7 +216,9 @@ public sealed class SchemaChangeTests
 
         // The first load, the failed one, and the one that replaced it: never one the List Context had kept.
         Assert.Equal([false, true, true], _gateway.SchemaRequests.Select(r => r.Again));
-        Assert.Single(_gateway.ResolveRequests);
+
+        // The List's id is looked up again when its schema is.
+        Assert.Equal(2, _gateway.ResolveRequests.Count());
     }
 
     [Fact]
