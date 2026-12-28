@@ -43,8 +43,9 @@ internal static class ChangeSaver
         var outcomes = sites.SelectMany(site => site.Outcomes).ToDictionary(o => o.Key, o => o.Value);
 
         // Why the first Site, in registration order, that stopped early did: a batch that never left, or whose response
-        // never arrived.
-        var stopped = sites.Select(site => site.Stopped).FirstOrDefault(reason => reason is not null);
+        // never arrived. If none did, why one gave up a batch that SharePoint refused each time.
+        var reason = sites.Select(site => site.Stopped).FirstOrDefault(stopped => stopped is not null)
+            ?? sites.Select(site => site.Throttled).FirstOrDefault(throttled => throttled is not null);
         if (sites.Any(site => site.Cancelled))
         {
             if (outcomes.Count > 0)
@@ -56,9 +57,9 @@ internal static class ChangeSaver
             cancellationToken.ThrowIfCancellationRequested();
         }
 
-        if (stopped is not null || outcomes.Values.Any(o => o.Outcome != ChangeOutcome.Succeeded))
+        if (reason is not null || outcomes.Values.Any(o => o.Outcome != ChangeOutcome.Succeeded))
         {
-            throw Unsaved(changes, outcomes, stopped);
+            throw Unsaved(changes, outcomes, reason);
         }
 
         return outcomes.Count;

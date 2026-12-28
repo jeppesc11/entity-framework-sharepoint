@@ -357,11 +357,18 @@ hands that on to the next one on the Site, for up to two minutes. Neither the pl
 ## When SharePoint is busy
 
 If SharePoint throttles your application, it answers 429 or 503, and says how long to wait. All requests of the application then wait that long, not only the one that got the
-answer, and are sent again. So a query that takes long need not hang: each wait is logged as a warning in the category `SharePoint.Lists.Throttling`. After 10 times in vain,
-a query throws PnP.Core's `ServiceException`, and a save a `SaveChangesException`.
+answer, and are sent again. So a query that takes long need not hang: each wait is logged as a warning in the category `SharePoint.Lists.Throttling`.
 
-Nor does a query wait for ever if the connection goes silent, as when a firewall drops it. Each request ends after 100 seconds, however much of its answer has come. The query
-then fails, and the next one asks again. PnP.Core's `options.HttpRequests.Timeout`, in `AddPnPCore`, sets the limit.
+**A request gets 100 seconds, for all its tries and the waits between them**, and is tried at most 10 times more. A query can take several requests. When one is given up, the error
+says why:
+
+- **SharePoint throttles your application**: a query throws a `ThrottledException`. Its `RetryAfter` is how long SharePoint still asks to wait, or `null` if it did not say. A save
+  throws a `SaveChangesException` that has it as its `InnerException`, and the next save sends what was not saved.
+- **SharePoint is slow to answer**, or the connection has gone silent, as when a firewall drops it: a query throws a `TimeoutException`, and the next one asks again. A save has
+  [an Unknown Outcome](saving.md#when-no-answer-arrives).
+
+Neither is an `OperationCanceledException`. That one says that your application has cancelled, so code that ignores it misses neither. PnP.Core's `options.HttpRequests.Timeout`, in
+`AddPnPCore`, sets the limit: [a job can wait longer](sign-in.md#more-settings).
 
 **`AddListContext` takes .NET's resilience handlers off the client that PnP.Core sends to SharePoint with.** Many applications have the standard one on all their HTTP clients,
 as the service defaults of .NET Aspire put it there. It ends each try after 10 seconds, also that of a save which SharePoint is still working on. PnP.Core does the same work,
@@ -371,7 +378,7 @@ other clients keep their handlers.
 The client is called `SharePointRestClient`. Do not put any other handler on it that gives up or sends again. The library leaves it there, and a save that it cuts off has
 [an Unknown Outcome](saving.md#when-no-answer-arrives).
 
-[Name your application](sign-in.md#two-more-settings) to be served first. [The Playground](../samples/SharePoint.ListContext.Playground/README.md#when-sharepoint-is-busy-slow-or-fails)
+[Name your application](sign-in.md#more-settings) to be served first. [The Playground](../samples/SharePoint.ListContext.Playground/README.md#when-sharepoint-is-busy-slow-or-fails)
 lets you see it happen, with Dev Proxy.
 
 ## Folders

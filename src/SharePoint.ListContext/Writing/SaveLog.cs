@@ -115,6 +115,7 @@ internal sealed class SaveLog(ILogger logger, Uri site, IReadOnlyList<IReadOnlyL
             WriteResponse.Succeeded { ItemId: var id } => $"Succeeded, item {id}",
             WriteResponse.Failed { Error: { Code: { } code } error } => $"Failed, {error.StatusCode} {code}",
             WriteResponse.Failed { Error: var error } => $"Failed, {error.StatusCode}",
+            WriteResponse.Throttled { Error: var error } => $"Failed, {error.StatusCode}",
             _ => $"{ChangeOutcome.Unknown}, no response",
         };
 }

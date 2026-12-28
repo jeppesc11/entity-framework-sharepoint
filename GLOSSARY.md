@@ -101,7 +101,7 @@ SharePoint's limit of 12 columns that it looks up for one query. It looks up a l
 _Avoid_: Lookup limit, list view lookup threshold
 
 **Throttle Gate**:
-What makes every SharePoint request of the application wait once SharePoint has throttled one of them: when a response carries `Retry-After`, every later request to that host waits until then, not only the request being retried. SharePoint throttles an app, not a request, and each request sent while throttled extends the throttling. `AddListContext` puts it inside PnP.Core's retry handler, so it covers the application's own PnP.Core requests too. It logs a warning for each wait.
+What makes every SharePoint request of the application wait once SharePoint has throttled one of them: when a response carries `Retry-After`, every later request to that host waits until then, not only the request being retried. SharePoint throttles an app, not a request, and each request sent while throttled extends the throttling. `AddListContext` puts it inside PnP.Core's retry handler, so it covers the application's own PnP.Core requests too. It logs a warning for each wait. The waiting counts in the time that a request gets, and a query that is given up for it throws a `ThrottledException`.
 _Avoid_: Rate limiter, circuit breaker
 
 ## Writing

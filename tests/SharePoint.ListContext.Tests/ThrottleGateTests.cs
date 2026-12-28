@@ -174,6 +174,19 @@ public sealed class ThrottleGateTests
         Assert.Equal(1, sharePoint.Sent);
     }
 
+    /// <summary>It has nothing to wait for then. A write that left all the same would have an Unknown Outcome.</summary>
+    [Fact]
+    public async Task A_request_that_is_cancelled_before_it_comes_to_a_held_gate_is_not_sent()
+    {
+        var (_, sharePoint, invoker) = Gate();
+        sharePoint.Next(Throttled(HttpStatusCode.TooManyRequests, TimeSpan.FromMinutes(5)));
+        await invoker.SendAsync(Get(Site), CancellationToken.None);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => invoker.SendAsync(Get(Site), new CancellationToken(canceled: true)));
+
+        Assert.Equal(1, sharePoint.Sent);
+    }
+
     [Theory]
     [InlineData(HttpStatusCode.TooManyRequests, 429)]
     [InlineData(HttpStatusCode.ServiceUnavailable, 503)]
@@ -256,6 +269,10 @@ public sealed class ThrottleGateTests
         Assert.True(retry >= 0, $"no PnP.Core retry handler in {names}");
         Assert.True(sharePoint.FindIndex(h => h is ThrottleGateHandler) > retry, $"the gate must be inside the retry handler: {names}");
         Assert.Single(sharePoint, h => h is ThrottleGateHandler);
+
+        // What says why a request was given up has to be outside it: that is where a refused one waits.
+        Assert.True(sharePoint.FindIndex(h => h is GivingUpHandler) < retry, names);
+        Assert.Single(sharePoint, h => h is GivingUpHandler);
 
         // The List Context sends only SharePoint requests; the application's own Graph requests are left as they are.
         Assert.DoesNotContain(Chain(handlers.CreateHandler(nameof(MicrosoftGraphClient))), h => h is ThrottleGateHandler);

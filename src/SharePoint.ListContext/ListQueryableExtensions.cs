@@ -8,6 +8,10 @@ namespace SharePoint.Lists;
 /// The operators of queries over a <see cref="ListSet{TEntity}"/>: those of LINQ that SharePoint can carry out, <c>Include</c>, the
 /// terminal operators that run a query, and plan inspection. A terminal operator's predicate is translated exactly like <c>Where</c>, and its row limit is sent to SharePoint.
 /// </summary>
+/// <remarks>
+/// A terminal operator throws a <see cref="ThrottledException"/> if SharePoint throttles the application for longer than a request may take, and a <see cref="TimeoutException"/> if
+/// SharePoint is only slow to answer. An <see cref="OperationCanceledException"/> always means that the application has cancelled.
+/// </remarks>
 public static class ListQueryableExtensions
 {
     /// <summary>

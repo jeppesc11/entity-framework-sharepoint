@@ -8,7 +8,7 @@ namespace SharePoint.Lists;
 /// succeeded left the queue; the others are still pending, so fixing the cause and saving again sends only them, except
 /// those with an <see cref="ChangeOutcome.Unknown"/> outcome, which must be resolved first. When a batch never left, its
 /// response never arrived, or a response could not be applied to its Entity, <see cref="Exception.InnerException"/> is the
-/// reason.
+/// reason. If SharePoint throttled the application for too long, that is a <see cref="ThrottledException"/>.
 /// </summary>
 public sealed class SaveChangesException : Exception
 {

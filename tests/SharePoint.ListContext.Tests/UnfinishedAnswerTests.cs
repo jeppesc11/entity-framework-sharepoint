@@ -208,22 +208,32 @@ public sealed class UnfinishedAnswerTests
         Assert.Equal([Batch], sharePoint.Sent);
     }
 
-    /// <summary>The guide to querying says so.</summary>
-    [Fact]
-    public async Task The_limit_is_100_seconds_unless_the_application_sets_another()
+    /// <summary>The README and the guides to querying and to signing in say so, and that a request that hangs would never end with -1.</summary>
+    [Theory]
+    [InlineData(null, 100)]
+    [InlineData(600, 600)]
+    [InlineData(-1, null)]
+    public async Task The_limit_is_100_seconds_unless_the_application_sets_another_and_with_minus_1_there_is_none(int? timeout, int? seconds)
     {
-        await using var services = new ServiceCollection().AddLogging().AddPnPCore().Services.BuildServiceProvider();
+        await using var services = new ServiceCollection().AddLogging()
+            .AddPnPCore(options => options.HttpRequests.Timeout = timeout ?? options.HttpRequests.Timeout)
+            .Services.BuildServiceProvider();
 
-        Assert.Equal(TimeSpan.FromSeconds(100), services.GetRequiredService<SharePointRestClient>().Client.Timeout);
+        Assert.Equal(
+            seconds is { } limit ? TimeSpan.FromSeconds(limit) : Timeout.InfiniteTimeSpan,
+            services.GetRequiredService<SharePointRestClient>().Client.Timeout);
     }
 
-    private static HttpSharePoint WithALimitOfASecond() =>
-        ReusedConnectionTests.Serving(HttpSharePoint.ForListContexts(
-            services => services.PostConfigure<PnPCoreOptions>(options => options.HttpRequests.Timeout = 1)));
+    /// <summary>The guide to querying says so.</summary>
+    [Fact]
+    public void A_request_is_tried_at_most_10_times_more_unless_the_application_sets_another_number() =>
+        Assert.Equal(10, new PnPCoreOptions().HttpRequests.SharePointRest.MaxRetries);
+
+    private static HttpSharePoint WithALimitOfASecond() => TimeLimitTests.WithALimitOf(seconds: 1);
 
     private static async Task FailsAtTheLimitAsync(Task request)
     {
-        var error = await Assert.ThrowsAsync<TaskCanceledException>(() => request.WaitAsync(ForEver));
-        Assert.Contains("Timeout of 1 seconds", error.Message);
+        var error = await Assert.ThrowsAsync<TimeoutException>(() => request.WaitAsync(ForEver));
+        Assert.Contains("PnP.Core's own limit is 1 seconds", error.Message);
     }
 }

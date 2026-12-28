@@ -6,7 +6,8 @@ namespace SharePoint.Lists.Gateway;
 /// The only place the library talks to SharePoint, and the single test seam.
 /// The production implementation wraps PnP.Core (ADR 0001).
 /// Every request ends, if only with an error, however long its answer takes: List Contexts share what some of them give, and nothing else limits how
-/// long they wait for it together (<see cref="Metadata.ListMetadataCache"/>).
+/// long they wait for it together (<see cref="Metadata.ListMetadataCache"/>). One that takes too long ends with a <see cref="ThrottledException"/> or a
+/// <see cref="TimeoutException"/>, and with an <see cref="OperationCanceledException"/> only if the application has cancelled it.
 /// </summary>
 internal interface ISharePointGateway
 {
@@ -74,8 +75,8 @@ internal interface ISharePointGateway
     /// Sends one batch of write requests to a Site (ADR 0005) and returns each request's outcome, in the order of the
     /// requests. SharePoint batches are not transactional: a request SharePoint refuses does not stop the others, so it
     /// is reported on the request that caused it, never thrown, and so is one its response has no answer to. A batch SharePoint
-    /// refused as a whole before doing anything (e.g. still throttled after every retry) comes back as a failure of each
-    /// request. The batch is sent once, resent only after a refusal made before doing anything (<c>429</c>, <c>503</c>).
+    /// refused as a whole before doing anything comes back as a failure of each request, with why it was given up if it was still
+    /// throttled after every retry. The batch is sent once, resent only after a refusal made before doing anything (<c>429</c>, <c>503</c>).
     /// </summary>
     /// <exception cref="WriteBatchNotSentException">The batch never left, e.g. no access token could be acquired.</exception>
     /// <exception cref="Exception">
@@ -295,6 +296,11 @@ internal abstract record WriteResponse
     /// <summary>SharePoint did not carry it out.</summary>
     /// <param name="Error">SharePoint's error.</param>
     public sealed record Failed(SharePointError Error) : WriteResponse;
+
+    /// <summary>SharePoint refused the whole batch each time that it was sent, since it throttles the application, and so carried out none of it.</summary>
+    /// <param name="Error">SharePoint's error, with the status of the last refusal.</param>
+    /// <param name="Reason">Why the batch was given up.</param>
+    public sealed record Throttled(SharePointError Error, Exception Reason) : WriteResponse;
 
     /// <summary>The batch's response has no answer to it, so whether SharePoint carried it out is unknown.</summary>
     public sealed record Unanswered : WriteResponse;
