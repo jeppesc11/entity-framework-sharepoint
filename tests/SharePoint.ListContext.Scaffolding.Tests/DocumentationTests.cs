@@ -1,14 +1,19 @@
 using System.Net;
 using System.Reflection;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using PnP.Core;
+using PnP.Core.Auth;
 using PnP.Core.Model.SharePoint;
 using PnP.Core.Services;
+using PnP.Core.Services.Builder.Configuration;
 using SharePoint.Lists.Gateway;
 using SharePoint.Lists.Tests;
 using SharePoint.Lists.Tool;
@@ -34,6 +39,11 @@ public sealed partial class DocumentationTests : IDisposable
         "tests/SharePoint.ListContext.IntegrationTests/README.md",
         "tests/SharePoint.ListContext.IntegrationTests/DevProxy/README.md",
     ];
+
+    /// <summary>The guide's class for Sites whose Lists are called something else.</summary>
+    private const string ImportedContext = "Contoso.Sales.ImportedSalesContext";
+
+    private static readonly Uri ImportedSite = new("https://contoso.sharepoint.com/sites/sales-imported");
 
     /// <summary>What an application has in its tests of the guide's <c>OrderEditor</c>.</summary>
     private const string TestsOfAnApplication = """
@@ -247,21 +257,85 @@ public sealed partial class DocumentationTests : IDisposable
     }
 
     /// <summary>
-    /// Unless it is told otherwise, PnP.Core gives every application the same name towards SharePoint, and up to 1.19 it sends usage data with the tenant's id to its
-    /// makers.
+    /// Unless it is told otherwise, PnP.Core gives every application the same name towards SharePoint, and up to 1.19 it sends usage data to its makers.
     /// </summary>
     [Fact]
-    public async Task An_application_registered_as_the_README_says_sends_no_usage_data_and_has_a_name_of_its_own()
+    public async Task Every_application_registered_as_the_README_or_a_guide_says_sends_no_usage_data_and_has_a_name_of_its_own()
     {
-        var samples = await CompiledAsync(Guides.Readme);
+        var registrations = Documents.SelectMany(document => Guides.Samples(document, "csharp"))
+            .Where(sample => sample.Contains("AddPnPCore(", StringComparison.Ordinal))
+            .Select(RegistrationOfPnPCore)
+            .ToList();
+        var samples = GuideSamples.Compile(Guides.Scaffolding, (await ScaffoldAsync(Guides.Commands(Guides.Scaffolding).First())).Files, registrations);
         await using var sales = Services(samples.Assembly, out var factory, out _);
-        var application = Host.CreateApplicationBuilder();
 
-        await samples.RunAsync(samples.StatementsWith("AddPnPCore"), factory, application);
+        Assert.Equal(4, samples.Statements.Count);
+        foreach (var statements in samples.Statements)
+        {
+            var application = ApplicationWithCertificateFiles();
+            await samples.RunAsync(statements, factory, application);
+
+            using var host = application.Build();
+            Assert.True(!PnPCoreCanSendUsageData || host.Services.GetRequiredService<IOptions<PnPGlobalSettingsOptions>>().Value.DisableTelemetry);
+            Assert.Equal("NONISV|Contoso|Sales/1.0", host.Services.GetRequiredService<SharePointRestClient>().Client.DefaultRequestHeaders.UserAgent.ToString());
+        }
+
+        // What a sample tells PnP.Core, without the rest of its program, which looks for a certificate in the store.
+        static string RegistrationOfPnPCore(string sample)
+        {
+            var (usings, code) = Guides.Parts(sample);
+            var from = code.IndexOf("builder.Services.AddPnPCore(options =>\n{", StringComparison.Ordinal);
+            Assert.True(from >= 0, sample);
+            return $$"""
+                {{string.Join('\n', usings)}}
+                var settings = builder.Configuration.GetSection("SignIn");
+                var signIn = new PnP.Core.Auth.ExternalAuthenticationProvider((site, scopes) => Task.FromResult("a token"));
+                {{code[from..(code.IndexOf("\n});", from, StringComparison.Ordinal) + "\n});".Length)]}}
+                """.ReplaceLineEndings("\n");
+        }
+    }
+
+    [Fact]
+    public async Task The_sample_that_reads_its_certificate_from_files_signs_in_with_that_one_and_its_private_key()
+    {
+        var samples = await CompiledAsync(Guides.Scaffolding);
+        await using var sales = Services(samples.Assembly, out var factory, out _);
+        var application = ApplicationWithCertificateFiles();
+
+        await samples.RunAsync(samples.StatementsWith("CreateFromPemFile"), factory, application);
 
         using var host = application.Build();
-        Assert.True(!PnPCoreCanSendUsageData || host.Services.GetRequiredService<IOptions<PnPGlobalSettingsOptions>>().Value.DisableTelemetry);
-        Assert.Equal("NONISV|Contoso|Sales/1.0", host.Services.GetRequiredService<SharePointRestClient>().Client.DefaultRequestHeaders.UserAgent.ToString());
+        var signIn = Assert.IsType<X509CertificateAuthenticationProvider>(host.Services.GetRequiredService<IOptions<PnPCoreOptions>>().Value.DefaultAuthenticationProvider);
+        Assert.Equal((ClientId, "contoso.onmicrosoft.com"), (signIn.ClientId, signIn.TenantId));
+        Assert.Equal("CN=Contoso.Sales", signIn.Certificate.Subject);
+        Assert.True(signIn.Certificate.HasPrivateKey);
+    }
+
+    /// <summary>
+    /// The tool only reads, so its command asks for no more, and the README's first example saves. An application with a certificate gets no Site of the tenant until it is
+    /// given it.
+    /// </summary>
+    [Fact]
+    public void The_guide_to_signing_in_leads_an_application_to_the_permission_that_it_needs_and_to_no_more()
+    {
+        var guide = Guides.Text(Guides.SigningIn);
+        var commands = Guides.Samples(Guides.SigningIn, "powershell").Select(Guides.OnOneLine).ToList();
+
+        Assert.Contains("`AllSites.Write`", Guides.Before(Guides.SigningIn, "Register-PnPEntraIDAppForInteractiveLogin"));
+        Assert.Contains("`AllSites.Write`", Assert.Single(guide.Split("\n\n"), part => part.StartsWith("1. Under **App registrations**", StringComparison.Ordinal)));
+        Assert.EndsWith(" -SharePointApplicationPermissions Sites.Selected", Assert.Single(commands, command => command.StartsWith("Register-PnPEntraIDApp ", StringComparison.Ordinal)));
+        Assert.Contains("`Sites.FullControl.All`", Guides.Before(Guides.SigningIn, "Grant-PnPEntraIDAppSitePermission"));
+        Assert.DoesNotContain(commands, command => command.Contains("Sites.ReadWrite.All", StringComparison.Ordinal));
+    }
+
+    /// <summary>The Playground is no part of the solution's tests, so this goes by its text.</summary>
+    [Fact]
+    public void The_Playground_has_a_name_of_its_own_and_sends_no_usage_data()
+    {
+        var program = File.ReadAllText(Path.Combine(Guides.Repository, Guides.Playground, "Program.cs"));
+
+        Assert.Contains("options.HttpRequests.UserAgent = \"NONISV|SharePoint.ListContext|Playground/1.0\";", program);
+        Assert.Contains("options.DisableTelemetry = true;", program);
     }
 
     /// <summary>It sends them with Application Insights, which it does not have any more from 1.20 on.</summary>
@@ -422,6 +496,16 @@ public sealed partial class DocumentationTests : IDisposable
     }
 
     [Fact]
+    public async Task The_shipment_in_the_guide_to_saving_is_made_only_once_both_of_its_orders_are_and_no_order_twice()
+    {
+        var samples = GuideSamples.Compile(Guides.Scaffolding, (await ScaffoldAsync(Guides.Commands(Guides.Scaffolding).First())).Files, [GuideSamples.StoppedHalfway()]);
+        await using var services = Services(samples.Assembly, out var factory, out var orders);
+        orders.RefusesAdd = values => ((string)values["Title"]!).Length > 255 ? new SharePointError(400, null, "The text is too long.") : null;
+
+        Assert.Equal(GuideSamples.PrintedByStoppedHalfway, await samples.RunAsync(samples.Statements.Single(), factory));
+    }
+
+    [Fact]
     public async Task The_edit_form_saves_and_tells_a_change_by_somebody_else_from_any_other_failure()
     {
         var assembly = (await CompiledAsync(Guides.Scaffolding)).Assembly;
@@ -465,6 +549,116 @@ public sealed partial class DocumentationTests : IDisposable
         Assert.Equal("Lists/Orders", (await Assert.ThrowsAsync<ListViewThresholdException>(() => SaveAsync("over the threshold"))).List);
     }
 
+    /// <summary>They are run as xUnit does it: each on an instance of its own, and with nothing but what the application has.</summary>
+    [Fact]
+    public async Task The_tests_in_the_guide_to_testing_pass_without_SharePoint()
+    {
+        var assembly = (await CompiledAsync(Guides.Scaffolding)).Assembly;
+        var tests = assembly.PublicTypes.SelectMany(name => assembly.Type(name).GetMethods()).Where(method => method.IsDefined(typeof(FactAttribute))).ToList();
+
+        Assert.Equal(
+            [
+                "An_order_is_closed",
+                "An_order_that_is_not_there_is_not_found",
+                "An_order_that_somebody_else_changed_is_not_closed",
+                "SharePoint_filters_the_orders_of_a_customer",
+            ],
+            tests.Select(test => test.Name).Order(StringComparer.Ordinal));
+        foreach (var test in tests)
+        {
+            await (Task)test.Invoke(Activator.CreateInstance(test.DeclaringType!), null)!;
+        }
+    }
+
+    /// <summary>What the tests have a class of their own for, the application has the List Context for.</summary>
+    [Fact]
+    public async Task The_service_in_the_guide_to_testing_does_with_the_List_Context_what_its_tests_say()
+    {
+        var assembly = (await CompiledAsync(Guides.Scaffolding)).Assembly;
+        await using var services = Services(assembly, out var factory, out var orders);
+        await using var context = factory.Create();
+        dynamic service = Activator.CreateInstance(assembly.Type("Contoso.Sales.OrderService"), context)!;
+        async Task<string> CloseAsync() => $"{await service.CloseAsync(5)}";
+
+        orders.Rows.Clear();
+        Assert.Equal("NotFound", await CloseAsync());
+
+        orders.Rows.Add(new SharePointRow(5, new Dictionary<string, object?> { ["Title"] = "Desks", ["Stage"] = "Planned", ["owshiddenversion"] = 1 }));
+        Assert.Equal("Closed", await CloseAsync());
+        Assert.Equal("Closed", Assert.Single(orders.Rows).Values["Stage"]);
+
+        // The save that is refused must not be sent again with the next one.
+        orders.RefusesChange = id =>
+        {
+            orders.RefusesChange = null;
+            orders.ChangeElsewhere(id, ("Stage", "In progress"));
+            return null;
+        };
+        Assert.Equal("ChangedBySomebodyElse", await CloseAsync());
+        Assert.Equal("In progress", Assert.Single(orders.Rows).Values["Stage"]);
+        Assert.Equal("Closed", await CloseAsync());
+        Assert.Equal("Closed", Assert.Single(orders.Rows).Values["Stage"]);
+    }
+
+    /// <summary>The Lists of the Site have other addresses, and orders have another name for a column and for the lookup of their customer.</summary>
+    [Fact]
+    public async Task The_class_for_Sites_whose_Lists_are_called_something_else_reads_and_saves_orders_there()
+    {
+        var samples = await ImportedSamplesAsync();
+        await using var services = ImportedServices(samples.Assembly, out var orders);
+
+        var printed = await samples.RunAsync(GuideSamples.ReadsAndSavesOrders, FactoryOf(services, samples.Assembly.Type(ImportedContext)));
+
+        Assert.Equal("Chairs for Fabrikam, due 2026-03-02\nChairs, due 2027-03-01\nLamps, due 2027-04-01\n", printed);
+        Assert.Equal(
+            [("Chairs", new DateTime(2027, 3, 1, 9, 0, 0, DateTimeKind.Utc)), ("Lamps", new DateTime(2027, 4, 1, 9, 0, 0, DateTimeKind.Utc))],
+            orders.Rows.Select(row => ((string)row.Values["Title"]!, (DateTime)row.Values["field_7"]!)));
+        Assert.All(orders.Rows, row => Assert.Equal(7, ((IFieldLookupValue)row.Values["Kunde"]!).LookupId));
+    }
+
+    [Fact]
+    public async Task ValidateModelAsync_finds_a_List_that_is_called_something_else_and_passes_where_a_choice_is()
+    {
+        var assembly = (await ImportedSamplesAsync()).Assembly;
+        await using var services = ImportedServices(assembly, out var orders);
+        dynamic sites = ActivatorUtilities.CreateInstance(services, assembly.Type("Contoso.Sales.SalesSites"));
+
+        await using ListContext scaffolded = sites.Create(ImportedSite, false);
+        await using ListContext imported = sites.Create(ImportedSite, true);
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => scaffolded.ValidateModelAsync());
+        Assert.Contains("Lists/Orders", error.Message);
+        Assert.Contains("Lists/Customers", error.Message);
+        Assert.Equal(["Planlagt"], orders.Columns.Single(column => column.InternalName == "Stage").Choices);
+        await imported.ValidateModelAsync();
+    }
+
+    [Fact]
+    public async Task The_class_for_Sites_whose_Lists_are_called_something_else_is_registered_beside_the_scaffolded_one()
+    {
+        var samples = await ImportedSamplesAsync();
+        await using var services = Services(samples.Assembly, out var factory, out _);
+        var application = Host.CreateApplicationBuilder();
+
+        await samples.RunAsync(samples.StatementsWith("AddListContext<ImportedSalesContext>"), factory, application);
+
+        Assert.All(["Contoso.Sales.SalesContext", ImportedContext], context =>
+            Assert.Contains(application.Services, service => service.ServiceType == typeof(IListContextFactory<>).MakeGenericType(samples.Assembly.Type(context))));
+    }
+
+    [Fact]
+    public async Task A_List_Context_scaffolded_without_its_Sites_can_be_created_in_a_test_once_each_Site_Role_has_an_address()
+    {
+        var (files, _) = await ScaffoldAsync(Guides.Commands(Guides.Scaffolding).First(), "--no-onconfiguring");
+        var sample = Assert.Single(Guides.Samples(Guides.Testing, "csharp"), s => s.StartsWith("var nowhere =", StringComparison.Ordinal));
+        const string plan = "\nvar plan = await unconnected.Orders.Where(o => o.Stage == \"Planned\").ToQueryPlanAsync();\nConsole.WriteLine(plan.Steps.Count);";
+        var assembly = GeneratedAssembly.Compile(files, GuideSamples.AsProgram($"{sample}{plan}\nreturn plan.Steps[0].Caml;"));
+
+        var error = Assert.Throws<TargetInvocationException>(() => assembly.CreateContext("Contoso.Sales.SalesContext", new ListContextOptions()));
+        Assert.Contains("Site Role", Assert.IsType<InvalidOperationException>(error.InnerException).Message);
+        Assert.Contains("Planned", (string)await assembly.RunAsync(null!));
+    }
+
     [Fact]
     public void The_command_for_making_an_app_registration_is_the_one_the_tool_gives()
     {
@@ -489,6 +683,20 @@ public sealed partial class DocumentationTests : IDisposable
     [Fact]
     public void The_guide_to_alternatives_has_the_first_example_of_the_README_as_it_stands() =>
         Assert.Contains(Guides.Samples(Guides.Readme, "csharp").First(), Guides.Samples(Guides.Alternatives, "csharp"));
+
+    /// <summary>The one who leaves the library takes it from there.</summary>
+    [Fact]
+    public async Task The_CAML_in_the_example_of_leaving_is_what_the_query_of_the_README_prints()
+    {
+        var printsPlan = $"{GuideSamples.FirstQueryOfTheReadme}.ToQueryPlanAsync());".Replace("var orders = ", "Console.WriteLine(");
+        var samples = GuideSamples.Compile(Guides.Scaffolding, (await ScaffoldAsync(Guides.Commands(Guides.Scaffolding).First())).Files, [printsPlan]);
+        await using var services = Services(samples.Assembly, out var factory, out _);
+
+        var plan = (await samples.RunAsync(printsPlan, factory)).Split('\n').Select(line => line.Trim()).ToList();
+
+        Assert.Contains(Assert.Single(plan, line => line.StartsWith("<View ", StringComparison.Ordinal)), Assert.Single(Guides.Samples(Guides.Alternatives, "csharp"), sample => sample.Contains("class OrdersByCaml", StringComparison.Ordinal)));
+        Assert.Contains("Incremental results: allowed", plan);
+    }
 
     [Fact]
     public void Every_link_to_a_file_or_a_heading_in_the_repository_leads_there()
@@ -533,6 +741,27 @@ public sealed partial class DocumentationTests : IDisposable
     private static string WithoutFigures(string line) => Figures().Replace(line, "$1");
 
     /// <summary>The environment as the guides have it set up.</summary>
+    /// <summary>An application whose settings name a certificate that is in two files, as the guide to signing in has it.</summary>
+    private HostApplicationBuilder ApplicationWithCertificateFiles()
+    {
+        using var key = RSA.Create(2048);
+        using var certificate = new CertificateRequest("CN=Contoso.Sales", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1)
+            .CreateSelfSigned(DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddDays(1));
+        var (certificateFile, keyFile) = (Path.Combine(_folder, "sales.crt"), Path.Combine(_folder, "sales.key"));
+        File.WriteAllText(certificateFile, certificate.ExportCertificatePem());
+        File.WriteAllText(keyFile, key.ExportPkcs8PrivateKeyPem());
+
+        var application = Host.CreateApplicationBuilder();
+        application.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["SignIn:TenantId"] = "contoso.onmicrosoft.com",
+            ["SignIn:ClientId"] = ClientId,
+            ["SignIn:CertificateFile"] = certificateFile,
+            ["SignIn:KeyFile"] = keyFile,
+        });
+        return application;
+    }
+
     private static string? ClientIdIn(string variable) => variable == Guides.ClientIdVariable ? ClientId : null;
 
     /// <summary>The C# samples that use the model of a document's command, compiled with it.</summary>
@@ -582,21 +811,75 @@ public sealed partial class DocumentationTests : IDisposable
         Add("sales-denmark", "Lists/Shipments").Rows.Add(new SharePointRow(3, new Dictionary<string, object?>
         {
             ["Title"] = "Aarhus",
-            ["Orders"] = new FieldValueCollection([new FieldLookupValue(1)]),
+            ["Orders"] = new FieldValueCollection([new Projected(1, "Chairs")]),
             ["owshiddenversion"] = 1,
         }));
 
         var contextType = assembly.Type("Contoso.Sales.SalesContext");
         var log = new RecordingLoggerProvider();
         var services = new ServiceCollection().AddSingleton(log).AddLogging(logging => logging.AddProvider(log));
+        AddListContext(services, contextType, options => options.UseGateway(gateway.ForAnotherListContext));
+        var provider = services.BuildServiceProvider();
+        factory = FactoryOf(provider, contextType);
+        return provider;
+    }
+
+    private static void AddListContext(IServiceCollection services, Type contextType, Action<ListContextOptions> configure) =>
         typeof(ListContextServiceCollectionExtensions)
             .GetMethods(BindingFlags.Public | BindingFlags.Static)
             .Single(m => m.Name == nameof(ListContextServiceCollectionExtensions.AddListContext) && m.GetParameters().Length == 2)
             .MakeGenericMethod(contextType)
-            .Invoke(null, [services, (Action<ListContextOptions>)(options => options.UseGateway(gateway.ForAnotherListContext))]);
-        var provider = services.BuildServiceProvider();
-        factory = (IListContextFactory<ListContext>)provider.GetRequiredService(typeof(IListContextFactory<>).MakeGenericType(contextType));
-        return provider;
+            .Invoke(null, [services, configure]);
+
+    private static IListContextFactory<ListContext> FactoryOf(IServiceProvider services, Type contextType) =>
+        (IListContextFactory<ListContext>)services.GetRequiredService(typeof(IListContextFactory<>).MakeGenericType(contextType));
+
+    /// <summary>The samples of the guides, and what reads and saves orders in Lists that are called something else.</summary>
+    private async Task<GuideSamples> ImportedSamplesAsync() =>
+        GuideSamples.Compile(
+            Guides.Scaffolding,
+            (await ScaffoldAsync(Guides.Commands(Guides.Scaffolding).First())).Files,
+            [.. Guides.SamplesUsing(Guides.Scaffolding), GuideSamples.ReadsAndSavesOrders]);
+
+    /// <summary>
+    /// The scaffolded List Context and the guide's class that derives from it, for a fake SharePoint with a Site whose Lists were made by hand: orders and customers are called what the guide's class
+    /// calls them, and orders have another choice. The rest is as on the other Sites.
+    /// </summary>
+    private static ServiceProvider ImportedServices(GeneratedAssembly assembly, out FakeSharePointGateway.FakeList orders)
+    {
+        var gateway = new FakeSharePointGateway();
+        FakeSharePointGateway.FakeList Add(string site, string list, IEnumerable<ColumnSchema> columns) =>
+            gateway.AddList(site, new ListSchema(Guid.NewGuid(), list, columns.ToList()));
+
+        Add("https://contoso.sharepoint.com/sites/hub", "Lists/Products", ContosoSites.Columns["Lists/Products"]);
+        orders = Add(ImportedSite.AbsoluteUri, "Lists/Ordrer", ContosoSites.Columns["Lists/Orders"].Select(column => column.InternalName switch
+        {
+            "Due_x0020_Date" => column with { InternalName = "field_7" },
+            "Customer" => column with { InternalName = "Kunde" },
+            "Stage" => column with { Choices = ["Planlagt"] },
+            _ => column,
+        }));
+        orders.Rows.Add(new SharePointRow(1, new Dictionary<string, object?>
+        {
+            ["Title"] = "Chairs",
+            ["field_7"] = new DateTime(2026, 3, 2, 9, 0, 0, DateTimeKind.Utc),
+            ["Kunde"] = new FieldLookupValue(7),
+            ["Customer_Title"] = new Projected(7, "Fabrikam"),
+            ["owshiddenversion"] = 1,
+        }));
+        Add(ImportedSite.AbsoluteUri, "Lists/Kunder", ContosoSites.Columns["Lists/Customers"]).Rows.Add(new SharePointRow(7, new Dictionary<string, object?> { ["Title"] = "Fabrikam" }));
+        foreach (var list in new[] { "Lists/Shipments", "Shared Documents" })
+        {
+            Add(ImportedSite.AbsoluteUri, list, ContosoSites.Columns[list]);
+        }
+
+        var services = new ServiceCollection();
+        foreach (var contextType in new[] { "Contoso.Sales.SalesContext", ImportedContext })
+        {
+            AddListContext(services, assembly.Type(contextType), options => options.UseGateway(gateway.ForAnotherListContext).BindSiteRole("Sales", ImportedSite));
+        }
+
+        return services.BuildServiceProvider();
     }
 
     /// <summary>The options a text names, each once, in alphabetical order.</summary>

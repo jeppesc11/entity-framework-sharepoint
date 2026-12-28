@@ -20,9 +20,13 @@ internal static partial class Guides
 
     public const string Saving = "docs/saving.md";
 
+    public const string Files = "docs/files.md";
+
     public const string SigningIn = "docs/sign-in.md";
 
     public const string Alternatives = "docs/alternatives.md";
+
+    public const string Testing = "docs/testing.md";
 
     /// <summary>Who maintains the library, and what those who use it can count on.</summary>
     public const string Maintenance = "docs/maintenance.md";

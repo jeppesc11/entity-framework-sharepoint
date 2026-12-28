@@ -8,7 +8,29 @@ internal sealed class GuideSamples
     /// <summary>The end of the statement in a program after which it has a List Context.</summary>
     public const string CreatesContext = "await using var context = factory.Create();";
 
+    /// <summary>The query that the README begins with, up to what runs it. The guide to alternatives has it too, and what to do for it without the library.</summary>
+    public static string FirstQueryOfTheReadme { get; } = Guides.Samples(Guides.Readme, "csharp").First().Split(".ToListAsync();")[0].TrimEnd();
+
+    /// <summary>
+    /// What is done with orders in Lists that are called something else, for which the guide to several Sites has a class: the first order of a customer is put off until 2027, and the customer gets another.
+    /// No other order may be due as late.
+    /// </summary>
+    public const string ReadsAndSavesOrders = """
+        var newYear = new DateTime(2027, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        var order = await context.Orders.Include(o => o.Customer).Where(o => o.DueDate < newYear && o.Customer!.Title == "Fabrikam").OrderBy(o => o.Id).FirstAsync();
+        Console.WriteLine($"{order.Title} for {order.Customer!.Title}, due {order.DueDate:yyyy-MM-dd}");
+        order.DueDate = new DateTime(2027, 3, 1, 9, 0, 0, DateTimeKind.Utc);
+        context.Orders.Update(order, o => o.DueDate);
+        context.Orders.Add(new Order { Title = "Lamps", DueDate = new DateTime(2027, 4, 1, 9, 0, 0, DateTimeKind.Utc), CustomerId = order.CustomerId });
+        await context.SaveChangesAsync();
+        var late = await context.Orders.Where(o => o.DueDate >= newYear && o.CustomerId == order.CustomerId).OrderBy(o => o.DueDate).ToListAsync();
+        late.ForEach(o => Console.WriteLine($"{o.Title}, due {o.DueDate:yyyy-MM-dd}"));
+        """;
+
     private const string Context = "global::Contoso.Sales.SalesContext context";
+
+    /// <summary>The line of a sample that is a file of a test project, which <c>dotnet new xunit</c> gives the packages of xUnit.</summary>
+    private const string UsesXunit = "using Xunit;";
 
     private GuideSamples(GeneratedAssembly assembly, IReadOnlyList<string> statements)
     {
@@ -22,7 +44,7 @@ internal sealed class GuideSamples
     public IReadOnlyList<string> Statements { get; }
 
     /// <summary>
-    /// Compiles the samples that use the model of a document's command, with only what the text says: the packages of the README, and the <c>using</c> lines that a
+    /// Compiles the samples that use the model of a document's command, with only what the text says: the packages of the README, those of xUnit if a sample is a test, and the <c>using</c> lines that a
     /// sample shows or that are named for all of them. A program is an application of its own, so only what it does with its List Context is compiled here.
     /// </summary>
     /// <param name="model">The document.</param>
@@ -38,7 +60,7 @@ internal sealed class GuideSamples
             .Concat(programs.Select(p => p[(p.IndexOf(CreatesContext, StringComparison.Ordinal) + CreatesContext.Length)..]))
             .ToList();
         var assembly = GeneratedAssembly.Compile(
-            NewApplication.Web(Guides.PackagesIn(Guides.Text(Guides.Readme))),
+            NewApplication.Web([.. Guides.PackagesIn(Guides.Text(Guides.Readme)), .. own.Any(s => Guides.Parts(s).Usings.Contains(UsesXunit)) ? ["xunit.core", "xunit.assert"] : Array.Empty<string>()]),
             files,
             [
                 NewApplication.ForEveryFile(NewApplication.ConsoleUsings),
@@ -62,6 +84,42 @@ internal sealed class GuideSamples
     /// </summary>
     public static string AsProgram(string statements) =>
         AsMethod("Program", [.. NewApplication.ConsoleUsings, .. Guides.UsingsWith(Guides.Scaffolding)], statements, "Task<object>", Context);
+
+    /// <summary>
+    /// The sample of the guide to saving that makes two orders and then their shipment, where the title of the lamps is too long for SharePoint. It corrects
+    /// what was refused and goes on with the sample from the save that failed. It prints which order it was, how many shipments more there were then, and what there is more in the end.
+    /// </summary>
+    public static string StoppedHalfway()
+    {
+        const string save = "await context.SaveChangesAsync();";
+        var sample = Guides.Samples(Guides.Saving, "csharp").Single(s => s.Contains("OrdersIds = [desks.Id, lamps.Id]", StringComparison.Ordinal));
+        var fromSave = sample.IndexOf(save, StringComparison.Ordinal);
+        return $$"""
+            var ordersBefore = (await context.Orders.ToListAsync()).Count;
+            var shipmentsBefore = (await context.Shipments.ToListAsync()).Count;
+            {{sample[..fromSave]}}
+            lamps.Title = new string('x', 300);
+            try
+            {
+                {{save}}
+            }
+            catch (SaveChangesException failure)
+            {
+                var refused = (Order)failure.Changes.Single(c => c.Outcome == ChangeOutcome.Failed).Entity;
+                Console.WriteLine($"Refused: {(refused == lamps ? "the lamps" : refused.Title)}");
+                Console.WriteLine($"Shipments: {(await context.Shipments.ToListAsync()).Count - shipmentsBefore}");
+                refused.Title = "Lamps";
+            }
+
+            {{sample[fromSave..]}}
+            var shipment = (await context.Shipments.Include(s => s.Orders).ToListAsync()).MaxBy(s => s.Id)!;
+            Console.WriteLine($"Shipments: {(await context.Shipments.ToListAsync()).Count - shipmentsBefore}, with {string.Join(" and ", shipment.Orders!.Select(o => o.Title))}");
+            Console.WriteLine($"Orders: {(await context.Orders.ToListAsync()).Count - ordersBefore}");
+            """;
+    }
+
+    /// <summary>What <see cref="StoppedHalfway"/> prints.</summary>
+    public const string PrintedByStoppedHalfway = "Refused: the lamps\nShipments: 0\nShipments: 1, with Desks and Lamps\nOrders: 2\n";
 
     /// <summary>Runs one of the statements, with a List Context of its own, and gives what it prints.</summary>
     /// <remarks>The console is the process's: no two may run at the same time, and what other tests print meanwhile is among it.</remarks>

@@ -63,12 +63,17 @@ public sealed class GuideTests(CrossSites sites, ITestOutputHelper log) : IDispo
             "var lamps = await context.Orders.Include(o => o.Customer).OrderByDescending(o => o.Id).FirstAsync(); Print([lamps.Title, lamps.Customer!.City]);",
             "Lamps, Odense"),
         ("var shipment = await context.Shipments.FirstAsync(", "Print((await context.Shipments.FindAsync(shipment.Id))!.OrdersIds!);", "1, 3, 8"),
+        ("OrdersIds = [desks.Id, lamps.Id]",
+            "var odense = await context.Shipments.Include(s => s.Orders).SingleAsync(s => s.Title == \"Odense\"); Print(odense.Orders!.OrderBy(o => o.Id).Select(o => o.Title));",
+            "Desks, Lamps"),
         ("late.ForEach(",
             "Print([$\"{await context.Orders.AnyAsync(o => o.Stage == \"Planned\" && o.DueDate < DateTime.UtcNow)}\", .. (await context.Orders.OrderByDescending(o => o.Id).Take(2).ToListAsync()).Select(o => o.Title)]);",
             "False, Lamps, Tables"),
         ("context.DiscardPendingChange(order); // It is still registered", "Print([(await context.Orders.FindAsync(order.Id))!.Stage]);", "Closed"),
         ("overwrite: true);", "await context.SaveChangesAsync(); var five = await context.Orders.FindAsync(5); Print([five!.Title, five.Stage]);", "Shelves, Closed"),
         ("context.EnsureUsersAsync(", "Print([ids.Count]);", "0"),
+        ("var packed =", "Print(packed.Where(s => s.Title == \"Aarhus\").Select(s => string.Join('+', s.OrdersIds!))); Print(titles.Order());",
+            "1+3+8\nAarhus: Chairs, Lamps, Cabinets, Copenhagen: Tables, Tables for the meeting room, Jutland: Shelves, Curtains, Chairs, Nothing packed yet: "),
         ("Uri[] countries =", "Print(open.Single(o => o.country == countries[1]).orders.OrderBy(o => o.DueDate).Select(o => o.Title));", "Chairs, Lamps, Benches"),
     ];
 
@@ -118,6 +123,8 @@ public sealed class GuideTests(CrossSites sites, ITestOutputHelper log) : IDispo
             await (Task)contracts.SaveAsync(sites.Customer1, 5, "contract.txt", content);
         }
 
+        await FindsWithCamlOfItsOwnAsync(samples.Assembly.Type("Contoso.Sales.OrdersByTitle"), scope.ServiceProvider.GetRequiredService<IPnPContextFactory>(), factory);
+
         var wrong = new List<string>();
         foreach (var statements in samples.Statements)
         {
@@ -131,11 +138,54 @@ public sealed class GuideTests(CrossSites sites, ITestOutputHelper log) : IDispo
 
         Assert.True(wrong.Count == 0, string.Join("\n\n", wrong));
 
+        // The two orders and their shipment once more, with a title that is too long for SharePoint.
+        var halfway = GuideSamples.Compile(Guides.Scaffolding, files, [GuideSamples.StoppedHalfway()]);
+        await using (var again = new Tenant(log, services => ScaffoldTests.AddListContext(services, halfway.Assembly.Type("Contoso.Sales.SalesContext"), [])))
+        {
+            await using var scopeAgain = again.Scope();
+            var factoryAgain = (IListContextFactory<ListContext>)scopeAgain.ServiceProvider.GetRequiredService(
+                typeof(IListContextFactory<>).MakeGenericType(halfway.Assembly.Type("Contoso.Sales.SalesContext")));
+            Assert.Equal(GuideSamples.PrintedByStoppedHalfway, await halfway.RunAsync(halfway.Statements.Single(), factoryAgain));
+        }
+
+        // Last, since the other samples look for the stages that the orders have.
+        dynamic corrections = Activator.CreateInstance(samples.Assembly.Type("Contoso.Sales.OrderCorrections"), scope.ServiceProvider.GetRequiredService<IPnPContextFactory>())!;
+        await (Task)corrections.SetStageAsync(sites.Customer1, new[] { 1, 2, 1_000_000 }, "Closed"); // The last one is not there.
+        using var denmark = await sales.PnPContextAsync(sites.Customer1);
+        var orders = await denmark.Web.Lists.GetByTitleAsync("Orders", l => l.Id);
+        Assert.Equal(["Closed", "Closed"], [(await orders.Items.GetByIdAsync(1))["Stage"], (await orders.Items.GetByIdAsync(2))["Stage"]]);
+
         // What the guides show of the log and of a Query Plan is what they give here too.
         var shown = Guides.All.SelectMany(guide => Guides.Samples(guide, "text")).ToList();
         Assert.All(shown.Single(s => s.StartsWith("Ran a query", StringComparison.Ordinal)).Split('\n'), line => Assert.Contains(recorded.Lines, l => l.EndsWith(line, StringComparison.Ordinal)));
         var plan = await samples.RunAsync(samples.StatementsWith("ToQueryPlanAsync"), factory);
         Assert.Contains(HereInsteadOfContoso(shown.Single(s => s.StartsWith("1. ", StringComparison.Ordinal))), plan);
+    }
+
+    /// <summary>The sample with CAML of its own: orders with their customers in the order of their titles, which can be saved, and none after the last. What it saves is what was there.</summary>
+    private static async Task FindsWithCamlOfItsOwnAsync(Type ordersByTitle, IPnPContextFactory sites, IListContextFactory<ListContext> factory)
+    {
+        await using var context = factory.Create();
+        dynamic sample = Activator.CreateInstance(ordersByTitle, sites, context)!;
+
+        dynamic orders = await sample.AfterAsync("Curtains", 7);
+        var found = new List<string>();
+        foreach (var order in orders)
+        {
+            found.Add($"{order.Id} {order.Title}: {order.Customer?.Title}");
+        }
+
+        Assert.Equal(
+            [
+                "4 Desks: Fabrikam", "13 From the old catalogue: ", "3 Lamps: Adventure Works", "14 Samples: ", "5 Shelves: Litware", "9 Stools: Fabrikam", "2 Tables: Northwind",
+                "12 Tables for the meeting room: Northwind",
+            ],
+            found);
+        Assert.Equal(7, (await sample.AfterAsync("Curtains", 6))[0].Id); // The same title, and a higher id.
+        Assert.Equal(0, (await sample.AfterAsync("Tables for the meeting room", 12)).Count);
+
+        ((dynamic)context).Orders.Update(orders[0]);
+        Assert.Equal(1, await context.SaveChangesAsync());
     }
 
     /// <summary>
@@ -173,10 +223,11 @@ public sealed class GuideTests(CrossSites sites, ITestOutputHelper log) : IDispo
 
     /// <summary>
     /// The task that the guide to alternatives does twice: with PnP.Core alone, and as the README does it. It changes the orders that the other samples look for, so
-    /// it has Lists of its own, on the hub. Of the planned orders in them, twelve are for customers in Aarhus: two more than the task takes.
+    /// it has Lists of its own, on the hub. Of the planned orders in them, twelve are for customers in Aarhus: two more than the task takes. First, while nothing is
+    /// changed, the guide's example of leaving the library reads the ten that the query finds, into the same classes.
     /// </summary>
     [TenantFact]
-    public async Task Both_versions_in_the_guide_to_alternatives_start_the_same_ten_orders()
+    public async Task The_guide_to_alternatives_reads_the_same_ten_orders_without_the_library_and_both_its_versions_start_them()
     {
         const string prepare = """
             var begun = await context.Orders.Where(o => o.Stage == "In progress").ToListAsync();
@@ -194,6 +245,8 @@ public sealed class GuideTests(CrossSites sites, ITestOutputHelper log) : IDispo
             context.Orders.UpdateRange(started, o => o.Stage);
             await context.SaveChangesAsync();
             """;
+        var printFound = $"{GuideSamples.FirstQueryOfTheReadme}.ToListAsync();\nConsole.WriteLine(System.Text.Json.JsonSerializer.Serialize(orders));";
+        var printPlan = $"{GuideSamples.FirstQueryOfTheReadme}.ToQueryPlanAsync());".Replace("var orders = ", "Console.WriteLine(");
         await using (var tenant = new Tenant(output: null))
         {
             await ProvisionAsync(tenant, "sales-denmark", sites.Hub);
@@ -201,12 +254,21 @@ public sealed class GuideTests(CrossSites sites, ITestOutputHelper log) : IDispo
 
         var command = Guides.Commands(Guides.Readme).First().Replace("https://contoso.sharepoint.com/sites/sales-denmark", $"{sites.Hub}");
         var (files, _) = await ScaffoldAsync($"{command} --list Lists/Orders=Order --list Lists/Customers=Customer");
-        var samples = GuideSamples.Compile(Guides.Readme, files, [.. Guides.Samples(Guides.Alternatives, "csharp"), prepare, printAndPutBack]);
+        var samples = GuideSamples.Compile(Guides.Readme, files, [.. Guides.Samples(Guides.Alternatives, "csharp"), prepare, printPlan, printFound, printAndPutBack]);
         var contextType = samples.Assembly.Type("Contoso.Sales.SalesContext");
         await using var sales = new Tenant(log, services => ScaffoldTests.AddListContext(services, contextType, []));
         await using var scope = sales.Scope();
         var factory = (IListContextFactory<ListContext>)scope.ServiceProvider.GetRequiredService(typeof(IListContextFactory<>).MakeGenericType(contextType));
         await samples.RunAsync(prepare, factory);
+
+        var view = (await samples.RunAsync(printPlan, factory)).Split('\n').Select(line => line.Trim()).Single(line => line.StartsWith("<View ", StringComparison.Ordinal));
+        Assert.Contains(view, Guides.Text(Guides.Alternatives), StringComparison.Ordinal); // The columns of the real Lists give the CAML that the guide shows.
+        dynamic afterLeaving = Activator.CreateInstance(samples.Assembly.Type("Contoso.Sales.OrdersByCaml"), scope.ServiceProvider.GetRequiredService<IPnPContextFactory>())!;
+        var readWithoutTheLibrary = JsonSerializer.Serialize((object)await afterLeaving.PlannedInAarhusAsync(sites.Hub));
+        log.WriteLine(readWithoutTheLibrary);
+        Assert.Equal((await samples.RunAsync(printFound, factory)).TrimEnd('\n'), readWithoutTheLibrary);
+        Assert.Contains("\"Customer\":{\"Id\":1,", readWithoutTheLibrary);
+        Assert.Contains("\"DueDate\":\"2027-01-06T09:00:00Z\"", readWithoutTheLibrary);
 
         dynamic withPnPCore = Activator.CreateInstance(samples.Assembly.Type("Contoso.Sales.PlannedOrders"), scope.ServiceProvider.GetRequiredService<IPnPContextFactory>())!;
         await (Task)withPnPCore.StartAsync(sites.Hub);
@@ -216,6 +278,162 @@ public sealed class GuideTests(CrossSites sites, ITestOutputHelper log) : IDispo
 
         const string dueFirst = "Cabinets, Chairs, Lamps, Shelves, Due 1 January, Due 2 January, Due 3 January, Due 4 January, Due 5 January, Due 6 January\n";
         Assert.Equal((dueFirst, dueFirst), (startedWithPnPCore, startedHere));
+    }
+
+    /// <summary>
+    /// The class of the guide to several Sites, on Lists as those of its example, but with the addresses, the columns and the choice called what the guide's class and text call them. No other test has
+    /// Lists at these addresses.
+    /// </summary>
+    [TenantFact]
+    public async Task The_class_for_Sites_whose_Lists_are_called_something_else_reads_and_saves_orders_there_and_a_choice_it_cannot_map_is_not_found()
+    {
+        const string countByChoice = """
+            Console.WriteLine($"{(await context.Orders.Where(o => o.Stage == "Planned").ToListAsync()).Count} Planned");
+            Console.WriteLine($"{await context.Orders.AnyAsync(o => o.Stage == "Planlagt")}");
+            """;
+        await using (var tenant = new Tenant(output: null))
+        {
+            await ProvisionAsync(tenant, Guides.ListsOf("sales-denmark").Where(list => list.Attribute("Title")!.Value is "Customers" or "Orders").Select(CalledSomethingElse), sites.Customer1);
+        }
+
+        // The Lists it would be scaffolded from need not be there: the Playground has the files that the command gives.
+        var files = Directory.GetFiles(Path.Combine(Guides.Repository, Guides.Playground, "Model"), "*.cs").Where(path => !path.EndsWith(".Own.cs", StringComparison.Ordinal))
+            .Select(path => new Scaffolding.ScaffoldedFile(Path.GetFileName(path), File.ReadAllText(path)))
+            .ToList();
+        var samples = GuideSamples.Compile(
+            Guides.Scaffolding,
+            files,
+            [.. Guides.Samples("docs/sites.md", "csharp").Where(s => s.Contains("class ImportedSalesContext", StringComparison.Ordinal)), GuideSamples.ReadsAndSavesOrders, countByChoice]);
+        var contextType = samples.Assembly.Type("Contoso.Sales.ImportedSalesContext");
+        await using var sales = new Tenant(log, services => ScaffoldTests.AddListContext(services, contextType, [("Hub", sites.Hub), ("Sales", sites.Customer1)]));
+        await using var scope = sales.Scope();
+        var factory = (IListContextFactory<ListContext>)scope.ServiceProvider.GetRequiredService(typeof(IListContextFactory<>).MakeGenericType(contextType));
+
+        Assert.Equal("0 Planned\nTrue\n", await samples.RunAsync(countByChoice, factory));
+        Assert.Equal("Chairs for Fabrikam, due 2026-03-02\nChairs, due 2027-03-01\nLamps, due 2027-04-01\n", await samples.RunAsync(GuideSamples.ReadsAndSavesOrders, factory));
+    }
+
+    /// <summary>Customer Site 2 was made in Danish, and the other in English.</summary>
+    [TenantFact]
+    public async Task The_library_that_a_Site_comes_with_is_only_called_Shared_Documents_on_a_Site_in_English()
+    {
+        await using var tenant = new Tenant(log);
+
+        Assert.Equal("Shared Documents", await LibraryOfAsync(sites.Customer1));
+        Assert.NotEqual("Shared Documents", await LibraryOfAsync(sites.Customer2));
+
+        async Task<string> LibraryOfAsync(Uri site)
+        {
+            using var context = await tenant.PnPContextAsync(site);
+            var headers = new Dictionary<string, string> { ["Accept"] = "application/json;odata=nometadata" };
+            var folder = await context.Web.ExecuteRequestAsync(
+                new ApiRequest(HttpMethod.Get, ApiRequestType.SPORest, "_api/web/DefaultDocumentLibrary/RootFolder?$select=ServerRelativeUrl", "", headers));
+            var url = JsonDocument.Parse(folder.Response).RootElement.GetProperty("ServerRelativeUrl").GetString()!;
+            log.WriteLine(url);
+            return url[(site.AbsolutePath.Length + 1)..];
+        }
+    }
+
+    /// <summary>A List of the Playground's templates as the guide to several Sites has it on a Site whose Lists were made by hand.</summary>
+    private static XElement CalledSomethingElse(XElement list)
+    {
+        var other = new XElement(list);
+        foreach (var attribute in other.DescendantsAndSelf().Attributes())
+        {
+            attribute.Value = attribute.Value switch
+            {
+                "Customers" => "Kunder",
+                "Orders" => "Ordrer",
+                "{listid:Customers}" => "{listid:Kunder}",
+                "Customer" => "Kunde",
+                "Due_x0020_Date" => "field_7",
+                var same => same,
+            };
+        }
+
+        foreach (var planned in other.Descendants().Where(element => !element.HasElements && element.Value == "Planned"))
+        {
+            planned.Value = "Planlagt";
+        }
+
+        return other;
+    }
+
+    /// <summary>The sample of the guide to files that reads only what has changed, on Lists of its own, on the hub: it counts every change to them.</summary>
+    [TenantFact]
+    public async Task Only_what_has_changed_since_last_time_is_read_whatever_happened_to_it_and_what_is_gone_is_told()
+    {
+        await using var tenant = new Tenant(output: null);
+        using var site = await tenant.PnPContextAsync(sites.Hub);
+        var customers = await site.Web.Lists.AddAsync("ChangingCustomers", ListTemplateType.GenericList);
+        var customer = await customers.Items.AddAsync(Titled("Fabrikam"));
+        var list = await site.Web.Lists.AddAsync("ChangingOrders", ListTemplateType.GenericList);
+        await list.Fields.AddLookupAsync("Customer", new FieldLookupOptions { LookupListId = customers.Id, LookupFieldName = "Title" });
+
+        var (files, _) = await ScaffoldAsync(
+            $"dotnet listcontext scaffold --site Sales={sites.Hub} --list Lists/ChangingOrders=Order --list Lists/ChangingCustomers=Customer --context SalesContext --namespace Contoso.Sales --output Model");
+        var sample = Assert.Single(Guides.Samples(Guides.Files, "csharp"), s => s.Contains("class ChangedOrders", StringComparison.Ordinal));
+        var assembly = GuideSamples.Compile(Guides.Scaffolding, files, [sample.Replace("/Lists/Orders", "/Lists/ChangingOrders")]).Assembly;
+        var contextType = assembly.Type("Contoso.Sales.SalesContext");
+        await using var sales = new Tenant(log, services => ScaffoldTests.AddListContext(services, contextType, []));
+        await using var scope = sales.Scope();
+        dynamic changed = Activator.CreateInstance(
+            assembly.Type("Contoso.Sales.ChangedOrders"),
+            scope.ServiceProvider.GetRequiredService<IPnPContextFactory>(),
+            scope.ServiceProvider.GetRequiredService(typeof(IListContextFactory<>).MakeGenericType(contextType)))!;
+
+        // The token of the first time is made as the guide says.
+        var first = $"1;3;{list.Id};{DateTime.UtcNow.AddMinutes(-5).Ticks};-1";
+        var kept = await AddAsync("Kept");
+        var (edited, recycled, deleted, restored) = (await AddAsync("Edited"), await AddAsync("Recycled"), await AddAsync("Deleted"), await AddAsync("Restored"));
+        var token = await ChangedAsync(first, [kept.Id, edited.Id, recycled.Id, deleted.Id, restored.Id], []);
+
+        var added = await AddAsync("Added");
+        await EditAsync(edited, "Edited once");
+        await recycled.RecycleAsync();
+        var inBin = await restored.RecycleAsync();
+        await EditAsync(edited, "Edited twice");
+        await deleted.DeleteAsync();
+        await (await site.Web.RecycleBin.GetByIdAsync(inBin)).RestoreAsync();
+        var briefly = await AddAsync("Added and removed again");
+        await briefly.DeleteAsync();
+        token = await ChangedAsync(token, [edited.Id, restored.Id, added.Id], [recycled.Id, deleted.Id, briefly.Id]);
+
+        Assert.Equal(token, await ChangedAsync(token, [], []));
+
+        await EditAsync(customer, "Fabrikam, renamed");
+        Assert.Equal(token, await ChangedAsync(token, [], []));
+
+        // More than one answer holds, with something to find on either side of where the first one ends.
+        await EditAsync(kept, "Kept, edited");
+        foreach (var number in Enumerable.Range(1, 1001))
+        {
+            await list.Items.AddBatchAsync(Titled($"One of many, {number}"));
+        }
+
+        await site.ExecuteAsync();
+        await added.DeleteAsync();
+        var many = Enumerable.Range(briefly.Id + 1, 1001);
+        token = await ChangedAsync(token, [kept.Id, .. many], [added.Id]);
+        Assert.Equal(token, await ChangedAsync(token, [], []));
+
+        async Task<string> ChangedAsync(string since, IEnumerable<int> newOrChanged, IEnumerable<int> gone)
+        {
+            var changes = JsonSerializer.SerializeToElement((object)await changed.SinceAsync(sites.Hub, since));
+            Assert.Equal(newOrChanged.Order(), changes.GetProperty("NewOrChanged").EnumerateArray().Select(order => order.GetProperty("Id").GetInt32()).Order());
+            Assert.Equal(gone.Order(), changes.GetProperty("Gone").EnumerateArray().Select(id => id.GetInt32()).Order());
+            return changes.GetProperty("Token").GetString()!;
+        }
+
+        Task<IListItem> AddAsync(string title) => list.Items.AddAsync(Titled(title));
+
+        static Task EditAsync(IListItem item, string title)
+        {
+            item["Title"] = title;
+            return item.UpdateAsync();
+        }
+
+        static Dictionary<string, object> Titled(string title) => new() { ["Title"] = title };
     }
 
     private static (string Words, string AndThen, string Printed)? ResultOf(string sample) =>
@@ -279,11 +497,14 @@ public sealed class GuideTests(CrossSites sites, ITestOutputHelper log) : IDispo
     }
 
     /// <summary>Makes the Lists of one of the Playground's templates, with their columns and their items.</summary>
-    private static async Task ProvisionAsync(Tenant tenant, string template, Uri site)
+    private static Task ProvisionAsync(Tenant tenant, string template, Uri site) => ProvisionAsync(tenant, Guides.ListsOf(template), site);
+
+    /// <summary>Makes Lists as a template defines them, those that others look up first.</summary>
+    private static async Task ProvisionAsync(Tenant tenant, IEnumerable<XElement> lists, Uri site)
     {
         using var context = await tenant.PnPContextAsync(site);
         var made = new Dictionary<string, Guid>();
-        foreach (var definition in Guides.ListsOf(template))
+        foreach (var definition in lists)
         {
             var title = definition.Attribute("Title")!.Value;
             var list = definition.Attribute("TemplateType")!.Value == "101" ? await LibraryAsync(context) : await context.Web.Lists.AddAsync(title, ListTemplateType.GenericList);

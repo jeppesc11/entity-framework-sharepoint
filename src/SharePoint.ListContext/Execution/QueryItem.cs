@@ -62,7 +62,7 @@ internal sealed class QueryItem(int id, object instance, bool isReadPartly, Unfi
             return;
         }
 
-        relationship.Navigation.SetValue(Instance, referenced);
+        relationship.Navigation.SetUnlessHeld(Instance, referenced);
     }
 
     /// <summary>

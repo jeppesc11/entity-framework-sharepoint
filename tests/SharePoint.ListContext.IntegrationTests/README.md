@@ -91,7 +91,9 @@ which packing compares the libraries with.
 
 `GuideTests` make the Lists of the Playground's templates on the three Sites, scaffold them with the command of the guides, and run every sample of the guides
 on them, in the order they come in. Each that finds or saves something has to give what the test says. The sample for JSON takes columns that those Lists do not have, so
-it has a List of its own. The task that the guide to alternatives does twice changes the orders that the other samples look for, so it has Lists of its own too, on the hub.
+it has a List of its own. The task that the guide to alternatives does twice changes the orders that the other samples look for, so it has Lists of its own too, on the hub. The guide's example of leaving the library is tried on them as well.
+The sample that reads only what has changed has two Lists of its own there, and adds over 1,000 items to one, since SharePoint gives at most that many changes in one answer.
+The guide's class for Sites whose Lists are called something else has two Lists on customer Site 1, with other addresses and column names than the templates'.
 
 `TwoUsersTests` need two people, so they are skipped unless you name them. Each signs in in the browser, to a web application that then reads and saves on their behalf:
 
@@ -101,7 +103,17 @@ LISTCONTEXT_TENANT_TESTS=1 LISTCONTEXT_TWO_USERS=ann@contoso.onmicrosoft.com,bo@
 ```
 
 Beside its certificate, the app registration in `SignIn` needs the platform **Mobile and desktop applications** with the redirect URI `http://localhost`, a scope of its own under
-**Expose an API**, and SharePoint's delegated permission `AllSites.Write`, to which an administrator has consented. The run makes the two members of the hub that it has made.
+**Expose an API**, and SharePoint's delegated permission `AllSites.Write`, to which an administrator has consented. The run makes the two members of the hub that it has made, and the first of them of a customer Site too, to check out a file there.
+
+`OneSiteAppTests` try [the commands of the guide](../../docs/sign-in.md#with-a-certificate) that give an app one Site. They cannot run the commands, which an administrator does in
+the browser: `Register-PnPEntraIDApp` with `Sites.Selected`, and `Grant-PnPEntraIDAppSitePermission` for a Site that has a List and is not Project Charlie. Then name the app's client id,
+the thumbprint of its certificate, and that Site. The test only reads, and expects to be let in there and refused on Project Charlie:
+
+```sh
+LISTCONTEXT_TENANT_TESTS=1 \
+LISTCONTEXT_ONE_SITE_APP=00000000-0000-0000-0000-000000000000,0000000000000000000000000000000000000000,https://contoso.sharepoint.com/sites/sales-denmark \
+  dotnet test tests/SharePoint.ListContext.IntegrationTests --filter OneSiteAppTests
+```
 
 `TimeZoneTests` hold the rules that the library has for SharePoint's time zones against what SharePoint answers, and only read. When they fail,
 SharePoint has changed a time zone or got another, and `TimeZones.txt` has to follow ([ADR 0012](../../docs/adr/0012-the-library-has-sharepoints-time-zones.md)).

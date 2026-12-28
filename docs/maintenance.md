@@ -10,7 +10,7 @@ An application that uses this library goes through it for all that it reads and 
   [open an issue](https://github.com/jeppesc11/entity-framework-sharepoint/issues).
 - **There is no promise of how soon an issue is answered**, or that it is.
 - **If the maintainer stops, the README will say so**, and the repository will be archived. You keep what you have: NuGet does not delete packages, and
-  the [MIT license](../LICENSE) lets anybody go on with the code.
+  the [MIT license](../LICENSE) lets anybody go on with the code. You can also [leave](alternatives.md#if-you-want-to-leave-again).
 
 ## Versions of .NET
 

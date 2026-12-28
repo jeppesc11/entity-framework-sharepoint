@@ -14,6 +14,9 @@ internal sealed partial record BrowserSignIn(string TenantId, string ClientId) :
     public const string PermissionNeeded =
         $"the delegated SharePoint permission {Permission}, accepted by you or by an administrator of the tenant";
 
+    /// <summary>Said where the command for an app registration is: whoever makes one for the tool may well use it for their application too.</summary>
+    public const string NeededToSave = $"An application that saves needs AllSites.Write instead of {Permission}.";
+
     /// <summary>
     /// What the app registration needs, said wherever a sign-in goes wrong: Microsoft Entra ID's error codes may change, so
     /// they are printed, never read.

@@ -17,7 +17,8 @@ if (builder.Configuration["Sweden"] is not { } sweden)
 builder.Services.AddPnPCore(options =>
 {
     options.DefaultAuthenticationProvider = SignIn.From(builder.Configuration.GetSection("SignIn"));
-    options.DisableTelemetry = true;
+    options.HttpRequests.UserAgent = "NONISV|SharePoint.ListContext|Playground/1.0"; // Tells SharePoint which application this is.
+    options.DisableTelemetry = true; // Otherwise PnP.Core sends usage data to its makers.
 });
 builder.Services.AddListContext<SalesContext>(builder.Configuration.GetSection("SalesContext"));
 

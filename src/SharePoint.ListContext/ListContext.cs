@@ -12,7 +12,8 @@ using SharePoint.Lists.Writing;
 namespace SharePoint.Lists;
 
 /// <summary>
-/// One unit of work against SharePoint, like an Entity Framework <c>DbContext</c>.
+/// One unit of work against SharePoint, like an Entity Framework <c>DbContext</c>, but changes are not tracked: an Entity that was changed is
+/// saved only if <see cref="ListSet{TEntity}.Update(TEntity)"/> is called for it, and no error tells of one that was forgotten.
 /// Subclass it, add a <see cref="ListSet{TEntity}"/> property per List, and configure the model in <see cref="OnModelCreating"/>.
 /// A List Context is short-lived and not thread-safe: do not register changes from several threads. Queries may be started
 /// at the same time, e.g. with <c>Task.WhenAll</c>. Those to one Site then run one after another, so give each a List Context
@@ -124,6 +125,12 @@ public abstract class ListContext : IDisposable, IAsyncDisposable
     }
 
     /// <summary>Configures the model: the Entities, the List each maps to and the Site Role it lives in.</summary>
+    /// <remarks>
+    /// It runs once for each class, when the first List Context of that class is created, and all later ones share the model. So do not
+    /// let the model depend on what your constructor is given, such as a customer: every customer would get the model of the first, without
+    /// an error. Where the Lists of some Sites are called something else, derive a class for those Sites: it has a model of its own.
+    /// </remarks>
+    /// <param name="model">What to configure it on.</param>
     protected abstract void OnModelCreating(ListModelBuilder model);
 
     /// <summary>

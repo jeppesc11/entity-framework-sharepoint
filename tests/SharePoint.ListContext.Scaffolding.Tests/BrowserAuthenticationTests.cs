@@ -1,3 +1,4 @@
+using Microsoft.Extensions.DependencyInjection;
 using PnP.Core.Services;
 using SharePoint.Lists.Tool;
 
@@ -9,6 +10,22 @@ namespace SharePoint.Lists.Scaffolding.Tests;
 /// </summary>
 public sealed class BrowserAuthenticationTests
 {
+    /// <summary>PnP.Core has one name for every application that gives none.</summary>
+    [Fact]
+    public async Task The_tool_tells_SharePoint_its_name_and_its_version()
+    {
+        var version = new StringWriter();
+        await ScaffoldCommand.RunAsync(["--version"], version, TextWriter.Null, _ => null, _ => throw new InvalidOperationException("Nobody signs in for that."));
+        IServiceCollection? services = null;
+
+        SharePointSignIn.ScaffolderWith(new StubBrowser(() => Task.CompletedTask), added => services = added);
+
+        await using var provider = services!.BuildServiceProvider();
+        Assert.Equal(
+            $"NONISV|SharePoint.ListContext|Tool/{version.ToString().Trim()}",
+            provider.GetRequiredService<SharePointRestClient>().Client.DefaultRequestHeaders.UserAgent.ToString());
+    }
+
     [Fact]
     public async Task A_sign_in_nobody_finishes_ends_with_an_error_that_says_what_to_do()
     {

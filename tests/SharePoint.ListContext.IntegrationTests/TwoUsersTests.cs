@@ -60,7 +60,9 @@ public sealed class ItSignedNotesContext(ListContextOptions options) : ListConte
 public sealed class TwoUsersTests(CrossSites sites, ITestOutputHelper output) : IAsyncLifetime
 {
     /// <summary>The application itself, which has access to everything.</summary>
-    private readonly Tenant _tenant = new(output, services => services.AddListContext<ItSignedNotesContext>(options => options.BindSiteRole("Hub", sites.Hub)));
+    private readonly Tenant _tenant = new(output, services => services
+        .AddListContext<ItSignedNotesContext>(options => options.BindSiteRole("Hub", sites.Hub))
+        .AddListContext<ItFilesContext>(options => options.BindSiteRole("CustomerSite", sites.Customer1)));
 
     private readonly string _run = Guid.NewGuid().ToString("N")[..8];
 
@@ -92,6 +94,39 @@ public sealed class TwoUsersTests(CrossSites sites, ITestOutputHelper output) : 
         var made = await all.Notes.Where(n => n.Title!.StartsWith($"{_run} by ")).ToListAsync();
         Assert.All(users, user => Assert.Equal(80, made.Count(n => n.AuthorId == user.Id && n.Title == TitleOf(user))));
         Assert.Equal(160, made.Count);
+    }
+
+    /// <summary>What the guide to files leaves open: an update by the application of a file that one of the users has checked out.</summary>
+    /// <remarks>Not verified on a tenant yet. That SharePoint refuses it, and that it is no Version Conflict, is a guess, and the guide says that it has not been tried.</remarks>
+    [TwoUsersFact]
+    public async Task A_file_that_somebody_has_checked_out_is_not_updated()
+    {
+        var user = await SignInAsync(TwoUsersFactAttribute.Users[0]);
+        var name = $"{_run}.txt";
+        var url = $"{sites.Customer1.AbsolutePath}/Shared Documents";
+        using (var site = await _tenant.PnPContextAsync(sites.Customer1))
+        {
+            await site.Web.LoadAsync(w => w.AssociatedMemberGroup);
+            await site.Web.AssociatedMemberGroup.AddUserAsync((await site.Web.EnsureUserAsync(user.Name)).LoginName);
+            var library = await site.Web.Lists.GetByServerRelativeUrlAsync(url, l => l.RootFolder);
+            using var content = new MemoryStream("checked out"u8.ToArray());
+            await library.RootFolder.Files.AddAsync(name, content);
+        }
+
+        using (var theirs = await _tenant.PnPContextAsync(sites.Customer1, OnBehalfOf(() => user.Token)))
+        {
+            await (await theirs.Web.GetFileByServerRelativeUrlAsync($"{url}/{name}")).CheckoutAsync();
+        }
+
+        await using var context = _tenant.Context<ItFilesContext>();
+        var item = await context.Files.SingleAsync(f => f.FileName == name);
+        item.Title = "Changed while somebody has it";
+        context.Files.Update(item, f => f.Title);
+        var failure = await Record.ExceptionAsync(() => context.SaveChangesAsync());
+        var change = (failure as SaveChangesException)?.Changes.Single();
+        output.WriteLine($"The update: {failure?.ToString() ?? "saved"}\n{change?.Error?.Message}");
+
+        Assert.Equal((ChangeOutcome.Failed, false), (change?.Outcome, change?.IsVersionConflict));
     }
 
     /// <summary>As the guide to signing in has it.</summary>
