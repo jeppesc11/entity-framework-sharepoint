@@ -304,7 +304,7 @@ var cards = await context.Orders
 - The same goes for the items of a lookup with several values, and for one that `FirstOrDefault`, `DefaultIfEmpty`, `??` or `let` does not find.
 - A method of yours is called with the `null`, and what it throws reaches you as it is. A variable of yours that is `null`, and a `null` that your method returns, throw as they do in C#.
 - An empty value that .NET's own method takes no `null` for counts as one before the `.`: `o.Title!.Contains(o.Stage!)` is `false` for an order without a stage.
-- A static method that takes no `null`, such as `Math.Round`, throws for an empty value, also after `(double?)`. Check first: `o.Count == null ? null : (double?)Math.Round(o.Count.Value)`.
+- A static method of .NET's that takes no `null`, such as `Math.Round` or `int.Parse`, throws for an empty value, also after `(double?)`: the same exception, which names the item. Check first: `o.Count == null ? null : (double?)Math.Round(o.Count.Value)`.
 
 ### Inner and right joins
 

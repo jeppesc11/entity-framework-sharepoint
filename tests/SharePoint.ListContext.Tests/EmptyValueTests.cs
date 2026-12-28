@@ -148,6 +148,21 @@ public sealed class EmptyValueTests
         AssertSays(await OrdersErrorAsync(o => o.Title!.IndexOf(o.Stage!)), 2, "'o.Title.IndexOf(o.Stage)' of type int", "'o.Stage' is null", "(int?)o.Title.IndexOf(o.Stage)");
     }
 
+    /// <summary>These hold their items by a key that cannot be null, though the interface does not say so.</summary>
+    [Fact]
+    public async Task A_dictionary_is_not_asked_for_an_empty_key_whatever_it_is_held_as()
+    {
+        IReadOnlyDictionary<string, string?> readOnly = Meanings;
+        IDictionary<string, string?> any = Meanings;
+
+        await AssertOrdersAsync<string?>(["running", null, null], o => readOnly[o.Stage!]);
+        await AssertOrdersAsync<string?>(["running", null, null], o => any[o.Stage!]);
+        await AssertOrdersAsync([true, false, true], o => readOnly.ContainsKey(o.Stage!));
+        await AssertOrdersAsync([true, false, true], o => any.ContainsKey(o.Stage!));
+        await AssertOrdersAsync<string?>(["running", null, null], o => o.Stage == null ? null : readOnly.GetValueOrDefault(o.Stage));
+        AssertSays(await OrdersErrorAsync(o => readOnly.GetValueOrDefault(o.Stage!)), 2, "'o.Stage' of type string", "o.Stage == null ? null : ");
+    }
+
     /// <summary>What .NET makes of a null, such as an order, counts.</summary>
     [Fact]
     public async Task A_method_of_NETs_that_takes_a_null_is_called_with_an_empty_column()
@@ -270,6 +285,42 @@ public sealed class EmptyValueTests
         await AssertOrdersAsync<int?>([3, null, null], o => o.Count == null ? null : (int?)Math.Abs(o.Count.Value));
     }
 
+    /// <summary>.NET's own error would name neither the order nor the column.</summary>
+    [Fact]
+    public async Task A_static_method_that_takes_no_null_text_fails_as_one_that_takes_a_number_does()
+    {
+        AssertSays(await OrdersErrorAsync(o => Path.Combine(o.Title!, o.Stage!)), 2, "'o.Stage' of type string", "where 'o.Stage' is null", "o.Stage == null ? null : Path.Combine(o.Title, o.Stage)");
+        AssertSays(await OrdersErrorAsync(o => Uri.EscapeDataString(o.Customer!.City!)), 2, "'o.Customer.City' is null", "o.Customer.City == null ? null : Uri.EscapeDataString(o.Customer.City)");
+        AssertSays(await OrdersErrorAsync(o => string.Join(", ", o.Marks!)), 2, "'o.Marks' is null");
+
+        await AssertOrdersAsync<string?>(["Desks/Active", null, "Lamps/New"], o => o.Stage == null ? null : Path.Combine(o.Title!, o.Stage).Replace('\\', '/'));
+        await AssertOrdersAsync([false, true, false], o => string.IsNullOrEmpty(o.Stage));
+        await AssertOrdersAsync([0, 1, 0], o => string.Compare(o.Title, o.Stage, StringComparison.Ordinal) > 0 && o.Stage == null ? 1 : 0);
+        await AssertOrdersAsync(["Desks-Active", "Chairs-", "Lamps-New"], o => string.Concat(o.Title, "-", o.Stage));
+    }
+
+    /// <summary>A column that takes several values is read as null where it is empty, and .NET's own operator would go on into that.</summary>
+    [Fact]
+    public async Task An_empty_column_of_several_values_adds_none_to_those_of_the_others()
+    {
+        await AssertNorthAsync(["a", "b"], s => s.Orders!.SelectMany(o => o.Marks!));
+        await AssertNorthAsync(["a0", "b0"], s => s.Orders!.SelectMany((o, i) => o.Marks!, (o, mark) => mark).Select((mark, i) => mark + "0"));
+        await AssertNorthAsync(["Desks a", "Desks b"], s => from o in s.Orders from mark in o.Marks! select o.Title + " " + mark);
+        await AssertNorthAsync(["a", "b"], s => s.Orders!.AsQueryable().SelectMany(o => o.Marks!));
+
+        await using var context = Context(Fake());
+        await Assert.ThrowsAsync<NullReferenceException>(() => context.Shipments.Select(s => s.Orders!.SelectMany(o => NoMarks(o)!).ToList()).ToListAsync());
+    }
+
+    [Fact]
+    public async Task What_a_selector_takes_out_of_an_object_that_it_has_just_made_goes_by_the_same_rules()
+    {
+        await AssertOrdersAsync<string?>([" Aarhus ", null, null], o => new[] { o.Customer, o.Payer }.FirstOrDefault(c => c != null)!.City);
+        await AssertOrdersAsync<string?>([" Aarhus ", null, null], o => new List<Customer?> { o.Customer, o.Payer }.FirstOrDefault(c => c != null)!.City);
+        await AssertOrdersAsync<string?>([" Aarhus ", null, null], o => new { C = o.Customer }.C!.City);
+        await AssertOrdersAsync<int?>([8, null, null], o => (int?)new Row { City = o.Customer!.City }.City!.Length);
+    }
+
     [Fact]
     public async Task What_is_made_of_a_column_changes_no_request()
     {
@@ -285,6 +336,8 @@ public sealed class EmptyValueTests
     private static readonly string?[] StagesArray = ["Active", null];
 
     private static readonly Dictionary<string, string?> Meanings = new() { ["Active"] = "running", ["New"] = null };
+
+    private static List<string>? NoMarks(Order order) => order.Id > 0 ? null : [];
 
     private static string OrNone(string? text) => text ?? "(none)";
 

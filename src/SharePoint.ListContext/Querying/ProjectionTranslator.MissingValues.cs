@@ -130,7 +130,7 @@ internal static partial class ProjectionTranslator
         /// <summary>
         /// A method is not called on something that is missing, and one of .NET's not with a value that is either, or with a <c>null</c> of the query that it
         /// does not take. LINQ's operators read as methods of their source, and count as such. Every other static method is called, and so are the
-        /// application's own: with <c>null</c> where they take it.
+        /// application's own: with <c>null</c> where they take it. The selector fails where one of .NET's does not, which would name neither the item nor the column.
         /// </summary>
         protected override Expression VisitMethodCall(MethodCallExpression node)
         {
@@ -147,8 +147,11 @@ internal static partial class ProjectionTranslator
                 .Select((argument, i) => argument switch
                 {
                     _ when isOperator && i == 0 => Source(argument),
+                    _ when isOperator && i == 1 && node.Method.Name == nameof(Enumerable.SelectMany) => new Part(OrNone(argument, node.Method), MayBeMissing: false),
                     _ when needsAll && IsOfQuery(argument) && TakesNoNull(node.Method, i) => Source(argument),
                     _ when needsAll => Operand(argument),
+                    _ when IsOfDotNet(node.Method) && PropertyTypes.CanBeNull(argument.Type) && IsOfQuery(argument) && TakesNoNull(node.Method, i) =>
+                        new Part(OrError(argument, base.Visit(argument), takenBy: node), MayBeMissing: false),
                     _ => new Part(Found(argument, base.Visit(argument), takenBy: node), MayBeMissing: false),
                 });
             var condition = node.Type == typeof(bool) ? Expression.Constant(false) : null;
@@ -160,15 +163,41 @@ internal static partial class ProjectionTranslator
 
         /// <summary>
         /// Whether .NET says that a parameter takes no <c>null</c>, as a text's <c>Contains</c> does and its <c>CompareTo</c> does not. Only the definition of a
-        /// generic type tells that a <c>List</c> takes one and a <c>Dictionary</c> none for a key. An item that a generic method looks for may be <c>null</c>,
-        /// though a span's <c>Contains</c> says otherwise.
+        /// generic type tells that a <c>List</c> takes one and a <c>Dictionary</c> none for a key, and the interfaces of a dictionary do not tell even that. An item that a
+        /// generic method looks for may be <c>null</c>, though a span's <c>Contains</c> says otherwise.
         /// </summary>
         private static bool TakesNoNull(MethodInfo method, int parameter)
         {
             var type = method.DeclaringType!;
             var definition = (MethodInfo)(type.IsGenericType ? type.GetGenericTypeDefinition() : type).GetMemberWithSameMetadataDefinitionAs(method);
             var taken = definition.GetParameters()[parameter];
-            return !taken.ParameterType.IsGenericMethodParameter && new NullabilityInfoContext().Create(taken).WriteState == NullabilityState.NotNull;
+            return IsKeyOfDictionary(definition, taken.ParameterType)
+                || (!taken.ParameterType.IsGenericMethodParameter && new NullabilityInfoContext().Create(taken).WriteState == NullabilityState.NotNull);
+        }
+
+        /// <summary>Whether a type is that of the keys of a dictionary, which a method is of or is given.</summary>
+        private static bool IsKeyOfDictionary(MethodInfo definition, Type type) =>
+            type.IsGenericParameter
+            && definition.GetParameters().Select(parameter => parameter.ParameterType).Prepend(definition.DeclaringType!)
+                .SelectMany(one => one.GetInterfaces().Prepend(one))
+                .Any(one => one.IsGenericType
+                    && (one.GetGenericTypeDefinition() == typeof(IReadOnlyDictionary<,>) || one.GetGenericTypeDefinition() == typeof(IDictionary<,>))
+                    && one.GetGenericArguments()[0] == type);
+
+        /// <summary>The lambda of a <c>SelectMany</c> that gives several for each item: none for an empty column of several values, which is read as <c>null</c>.</summary>
+        private Expression OrNone(Expression argument, MethodInfo selectMany)
+        {
+            if (SelectorPaths.LambdaIn(argument) is not { } several || !IsOfQuery(several.Body))
+            {
+                return Visit(argument);
+            }
+
+            var parameter = selectMany.GetParameters()[1].ParameterType;
+            var type = argument.NodeType == ExpressionType.Quote ? parameter.GenericTypeArguments[0] : parameter;
+            var items = type.GetMethod(nameof(Action.Invoke))!.ReturnType;
+            var none = Expression.Call(typeof(Enumerable), nameof(Enumerable.Empty), items.GenericTypeArguments);
+            var orNone = Expression.Lambda(type, Expression.Coalesce(Expression.Convert(Visit(several.Body), items), none), several.Parameters);
+            return argument.NodeType == ExpressionType.Quote ? Expression.Quote(orNone) : orNone;
         }
 
         /// <summary>Part of an expression, as rewritten.</summary>
@@ -257,6 +286,9 @@ internal static partial class ProjectionTranslator
                 BinaryExpression binary => IsOfQuery(binary.Left) || IsOfQuery(binary.Right),
                 ConditionalExpression either => IsOfQuery(either.IfTrue) || IsOfQuery(either.IfFalse),
                 NewArrayExpression array => array.Expressions.Any(IsOfQuery),
+                NewExpression made => made.Arguments.Any(IsOfQuery),
+                MemberInitExpression made => IsOfQuery(made.NewExpression) || made.Bindings.OfType<MemberAssignment>().Any(binding => IsOfQuery(binding.Expression)),
+                ListInitExpression made => made.Initializers.SelectMany(initializer => initializer.Arguments).Any(IsOfQuery),
                 MethodCallExpression call when IsOfDotNet(call.Method) =>
                     call.Object is { } on
                         ? IsOfQuery(on)
@@ -322,13 +354,15 @@ internal static partial class ProjectionTranslator
         /// <param name="node">The expression, as the selector has it.</param>
         /// <param name="rewritten">The expression, as rewritten.</param>
         /// <param name="takenBy">The method that takes it as an argument; <c>null</c> for any other use, for which it can be made nullable.</param>
-        private Expression Found(Expression node, Expression rewritten, MethodCallExpression? takenBy)
-        {
-            if (!IsMissable(node, rewritten))
-            {
-                return rewritten;
-            }
+        private Expression Found(Expression node, Expression rewritten, MethodCallExpression? takenBy) =>
+            IsMissable(node, rewritten) ? OrError(node, rewritten, takenBy) : rewritten;
 
+        /// <summary>A value, or an error that says what is empty and what to write instead.</summary>
+        /// <param name="node">The expression, as the selector has it.</param>
+        /// <param name="rewritten">The expression, as rewritten.</param>
+        /// <param name="takenBy">The method that takes it as an argument; <c>null</c> for any other use, for which it can be made nullable.</param>
+        private BinaryExpression OrError(Expression node, Expression rewritten, MethodCallExpression? takenBy)
+        {
             // A conversion around it is mostly not even written, and what is missing is what it converts.
             var value = node;
             while (value is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked } converted)
@@ -337,7 +371,7 @@ internal static partial class ProjectionTranslator
             }
 
             var (shown, type) = (CastsInCode.Of(value), PropertyTypes.CodeOf(PropertyTypes.WithoutNull(value.Type)));
-            var empty = EmptyIn(node).ToList();
+            var empty = (PropertyTypes.CanBeNull(node.Type) ? [node] : EmptyIn(node)).ToList();
             var names = empty.Select(CastsInCode.Of).Distinct().ToList();
             var isNull = string.Join(" || ", names.Select(name => $"{name} == null"));
             var instead = takenBy is null
