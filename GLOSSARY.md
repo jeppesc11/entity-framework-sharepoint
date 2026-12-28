@@ -77,7 +77,7 @@ A column of a Referenced List that a Server Join reads: Text, Number, Currency a
 _Avoid_: Joinable column
 
 **Reverse Walk**:
-Filtering the Referenced List first and passing the matching ids or keys into the query on the Referencing List. Used when a filter crosses a Logical Relationship or a multi-value lookup, or targets a related column that cannot be filtered inside a Server Join.
+Filtering the Referenced List first and passing the matching ids or keys into the query on the Referencing List. Used when a filter crosses a Logical Relationship or a multi-value lookup, or targets a related column that cannot be filtered inside a Server Join. It crosses one Relationship: a filter that follows more of them runs inside Server Joins, or is refused.
 _Avoid_: Reverse traversal, key pushdown
 
 **Query Plan**:

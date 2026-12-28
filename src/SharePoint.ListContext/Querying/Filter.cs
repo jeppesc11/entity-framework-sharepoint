@@ -211,6 +211,15 @@ internal enum ValueKind
     Presence,
 }
 
+/// <summary>Lookups of one item, each followed from the Entity that the one before it leads to.</summary>
+/// <param name="Before">Those before the last; <c>null</c> for none.</param>
+/// <param name="Last">The last.</param>
+internal sealed record LookupPath(LookupPath? Before, SingleLookupRelationship Last)
+{
+    /// <summary>The lookups, the first first.</summary>
+    public IEnumerable<SingleLookupRelationship> Lookups => [.. Before?.Lookups ?? [], Last];
+}
+
 /// <summary>A column a filter applies to, by internal name, with the CAML type of its values.</summary>
 internal sealed record FilterColumn(string ColumnName, ValueKind Kind)
 {
@@ -265,11 +274,21 @@ internal sealed record FilterColumn(string ColumnName, ValueKind Kind)
     public bool MayShowNothing => LookupId && !HoldsSeveral && !MayBeUserId;
 
     /// <summary>
-    /// The Relationship, from the filtered Entity, whose Referenced List holds the column, or <c>null</c> for a column of
-    /// the filtered Entity's own List. Before the filter is rendered, the planner resolves such a column to the field a
-    /// Server Join projects it as, or moves the condition to a Reverse Walk on the Referenced List.
+    /// The Relationship whose Referenced List holds the column, from the filtered Entity, or from the one that the lookups
+    /// <see cref="Before"/> it lead to; <c>null</c> for a column of the filtered Entity's own List. Before the filter is rendered, the
+    /// planner resolves such a column to the field a Server Join projects it as, or moves the condition to a Reverse Walk on the
+    /// Referenced List.
     /// </summary>
     public Relationship? Via { get; init; }
+
+    /// <summary>
+    /// The lookups that are followed before <see cref="Via"/>, for a column more than one Relationship away; <c>null</c> for any other. Such a column is
+    /// always filtered through Server Joins.
+    /// </summary>
+    public LookupPath? Before { get; init; }
+
+    /// <summary>The Relationships that lead to the column from the filtered Entity, the first first; none for one of its own List.</summary>
+    public IEnumerable<Relationship> Followed => Via is null ? [] : [.. Before?.Lookups ?? [], Via];
 
     /// <summary>
     /// The Referenced Entity's mapped column, for a column reached <see cref="Via"/> a Relationship; <c>null</c> for the item

@@ -30,7 +30,7 @@ internal interface ISharePointGateway
     Task<IDisposable> ConnectAsync(Uri site, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Resolves Lists on a Site to their ids in one batched request. Lists that do not exist on the Site, or that whoever is signed in may not see,
+    /// Resolves Lists on a Site to their ids in one batched request, or in two if some are named by URL and some by title. Lists that do not exist on the Site, or that whoever is signed in may not see,
     /// are left out of the result rather than failing the batch.
     /// </summary>
     Task<IReadOnlyList<ResolvedList>> ResolveListsAsync(Uri site, IReadOnlyList<ListIdentity> lists, CancellationToken cancellationToken);
@@ -99,12 +99,22 @@ internal enum ListIdentityKind
     Title,
 }
 
-/// <summary>How the model identifies a List on a Site: by web-relative URL or by title (ADR 0003).</summary>
+/// <summary>
+/// How the model identifies a List on a Site: by web-relative URL or by title (ADR 0003). Two are equal if SharePoint takes them for one List whatever Lists there are, though each keeps the
+/// words it was given, for messages: if they differ only in upper and lower case, or if they are URLs that differ in how they are encoded. A title is never decoded. Whether a URL and a title
+/// are one List, only the Site tells: that is one <see cref="ResolvedList.Id"/>.
+/// </summary>
 internal sealed record ListIdentity(ListIdentityKind Kind, string Value)
 {
+    private readonly string _name = Kind == ListIdentityKind.Url ? Uri.UnescapeDataString(Value) : Value;
+
     public static ListIdentity Url(string webRelativeUrl) => new(ListIdentityKind.Url, webRelativeUrl);
 
     public static ListIdentity Title(string title) => new(ListIdentityKind.Title, title);
+
+    public bool Equals(ListIdentity? other) => other is not null && Kind == other.Kind && string.Equals(_name, other._name, StringComparison.OrdinalIgnoreCase);
+
+    public override int GetHashCode() => HashCode.Combine(Kind, StringComparer.OrdinalIgnoreCase.GetHashCode(_name));
 
     public override string ToString() => Kind == ListIdentityKind.Url ? Value : $"title '{Value}'";
 }

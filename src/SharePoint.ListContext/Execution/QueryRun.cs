@@ -200,23 +200,23 @@ internal sealed class QueryRun(
     /// <param name="selection">What its items are filled with.</param>
     private async Task<(ListSchema Schema, StepReader Reader, Materializer Materializer)> PrepareAsync(QueryPlanStep step, Selection selection)
     {
-        var (_, list, schema) = await metadata.GetAsync(step.Entity, cancellationToken).ConfigureAwait(false);
+        var found = await metadata.GetAsync(step.Entity, cancellationToken).ConfigureAwait(false);
         var readsDays = step.Entity.HasDays || step.Joins.Any(join => join.Relationship.Referenced.HasDays);
         var zone = readsDays ? await gateway.GetTimeZoneAsync(step.Site, cancellationToken).ConfigureAwait(false) : null;
-        var materializer = new Materializer(step, selection, schema, _items, zone);
+        var materializer = new Materializer(step, selection, found, _items, zone);
 
         // Joins come parent first, so a join continued with ThenInclude goes to its parent join's materializer.
         // Keyed by path, which is unique per join and survives the planner copying a join record.
         var joined = new Dictionary<string, Materializer>(StringComparer.Ordinal);
         foreach (var join in step.Joins)
         {
-            // The Referenced List is on the same Site (one Site Role), so its schema comes from the same cache.
-            var (_, _, referenced) = await metadata.GetAsync(join.Relationship.Referenced, cancellationToken).ConfigureAwait(false);
+            // The Referenced List is on the same Site (one Site Role), so it comes with its schema from the same cache.
+            var referenced = await metadata.GetAsync(join.Relationship.Referenced, cancellationToken).ConfigureAwait(false);
             var from = join.Parent is null ? materializer : joined[join.Parent.Path];
             joined.Add(join.Path, from.AddJoin(join, referenced));
         }
 
-        return (schema, new StepReader(gateway, step, list.Id, _sent), materializer);
+        return (found.Schema, new StepReader(gateway, step, found.List.Id, _sent), materializer);
     }
 
     /// <summary>

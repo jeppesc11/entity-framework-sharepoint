@@ -200,7 +200,9 @@ internal sealed class RandomQuery(ListModel model, RandomItems items, Random ran
                     ? Expression.AndAlso(Expression.NotEqual(Expression.Property(from, lookup.Navigation), none), there)
                     : Expression.OrElse(Expression.Equal(Expression.Property(from, lookup.Navigation), none), there);
 
-            // A filter follows one Relationship at most.
+            case 7 when lookups.Any(lookup => LookupsOf(lookup.Referenced).Any()):
+                return FurtherRelated(from, random.Pick([.. lookups.Where(lookup => LookupsOf(lookup.Referenced).Any())]));
+
             case 3 or 4 when singles.Count > 0:
                 return Related(from, random.Pick(singles));
 
@@ -254,6 +256,24 @@ internal sealed class RandomQuery(ListModel model, RandomItems items, Random ran
     /// <summary>A comparison of a property of the Entity a Relationship leads to.</summary>
     private Expression Related(Expression from, Relationship related) =>
         Comparison(Expression.Property(from, related.Navigation), related.Referenced, random.Pick(ValuesOf(related.Referenced)));
+
+    /// <summary>
+    /// A comparison of a property two or three lookups away, mostly of one that a join filters by. A few of the others have the library refuse the query.
+    /// </summary>
+    private Expression FurtherRelated(Expression from, SingleLookupRelationship lookup)
+    {
+        for (var steps = random.Next(1, 3); steps > 0 && LookupsOf(lookup.Referenced).ToList() is { Count: > 0 } next; steps--)
+        {
+            (from, lookup) = (Expression.Property(from, lookup.Navigation), random.Pick(next));
+        }
+
+        var texts = lookup.Referenced.Columns.Where(column => RandomItems.TypeOf(column) is FieldType.Text or FieldType.Calculated).Select(column => column.Property).ToList();
+        return random.Next(20) == 0
+            ? Related(from, lookup)
+            : Comparison(Expression.Property(from, lookup.Navigation), lookup.Referenced, random.Pick(texts));
+    }
+
+    private IEnumerable<SingleLookupRelationship> LookupsOf(EntityModel entity) => _singles[entity].OfType<SingleLookupRelationship>();
 
     /// <summary>A comparison of a property with a value that some item holds in it.</summary>
     private Expression Comparison(Expression from, EntityModel entity, PropertyInfo property)
