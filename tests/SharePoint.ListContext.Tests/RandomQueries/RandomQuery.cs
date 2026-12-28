@@ -343,7 +343,8 @@ internal sealed class RandomQuery(ListModel model, RandomItems items, Random ran
         {
             var several = Array.CreateInstance(value.Type, held.Length);
             held.CopyTo(several, 0);
-            return Expression.Call(typeof(Enumerable), nameof(Enumerable.Contains), [value.Type], Expression.Constant(several), value);
+            var isOneOf = Expression.Call(typeof(Enumerable), nameof(Enumerable.Contains), [value.Type], Expression.Constant(several), value);
+            return random.Next(2) == 0 ? isOneOf : Expression.Not(isOneOf);
         }
 
         var isOrdered = property == entity.IdProperty || entity.FindLookupByIdProperty(property.Name) is not null

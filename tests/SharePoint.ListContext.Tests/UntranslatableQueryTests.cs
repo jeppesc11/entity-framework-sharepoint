@@ -41,7 +41,6 @@ public sealed class UntranslatableQueryTests
         { "arithmetic on a column", r => r.Budget * 2 > 1000 },
         { "a narrowing cast of a column", r => (int)r.Cost! == 5 },
         { "a negated Contains", r => !r.Title!.Contains("A") },
-        { "a negated collection Contains", r => !new[] { 1, 2 }.Contains(r.Budget) },
         { "Contains with null", r => r.Title!.Contains(null!) },
         { "Contains with another column", r => r.Title!.Contains(r.Title!) },
         { "Contains with a character", r => r.Title!.Contains('A') },
