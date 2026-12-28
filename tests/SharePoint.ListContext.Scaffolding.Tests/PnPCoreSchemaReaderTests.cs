@@ -195,6 +195,26 @@ public sealed partial class PnPCoreSchemaReaderTests
         Assert.Equal(["Customer_x003a_City"], (await ReadAsync(sharePoint)).Where(column => column.IsDependentLookup).Select(column => column.InternalName));
     }
 
+    /// <summary>
+    /// Every List has the column with the status of its items, whether it requires approval or not. Its name is in the language of whoever signs in, as that of any other is, so it is
+    /// asked for in the Site's also if the column is hidden.
+    /// </summary>
+    [Theory]
+    [InlineData(true, "Godkendelsesstatus")]
+    [InlineData(false, "Approval Status")]
+    public async Task A_List_requires_approval_if_SharePoint_says_so_and_then_the_status_is_called_what_it_is_in_the_language_of_the_Site(bool requiresApproval, string statusName)
+    {
+        var status = new HttpSharePoint.Field("_ModerationStatus", FieldType.ModStat) { Title = "Approval Status", Hidden = true, ReadOnlyField = true, FromBaseType = true };
+        await using var sharePoint = Serving(status);
+        sharePoint.Lists[Orders.Id] = HttpSharePoint.ListThatMayRequireApproval(Orders.Id, requiresApproval, status);
+        sharePoint.Answer = _ => (HttpStatusCode.OK, """{"value":"Godkendelsesstatus"}""");
+
+        var list = Assert.Single(await ReaderOf(sharePoint).ReadListsAsync(Site, [Orders], CancellationToken.None));
+
+        Assert.Equal(requiresApproval, list.RequiresApproval);
+        Assert.Equal([new ColumnSchema("_ModerationStatus", statusName, "ModStat") { Hidden = true, ReadOnly = true, FromBaseType = true }], list.Columns);
+    }
+
     /// <summary>The table names a property only where a column becomes two.</summary>
     [Fact]
     public async Task A_column_of_each_type_in_the_guides_table_becomes_what_the_table_says()

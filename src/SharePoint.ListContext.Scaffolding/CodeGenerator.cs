@@ -48,7 +48,9 @@ internal static class CodeGenerator
         List<string> warnings)
     {
         var properties = new List<ScaffoldedProperty>();
-        var columns = list.Schema.Columns.Where(c => IsPartOfModel(c) || (options.SystemColumns && IsSystemColumn(c))).ToList();
+        var columns = list.Schema.Columns
+            .Where(c => c.IsApprovalStatus ? list.Schema.RequiresApproval : IsPartOfModel(c) || (options.SystemColumns && IsSystemColumn(c)))
+            .ToList();
         foreach (var column in columns)
         {
             if (column.IsDependentLookup)
@@ -80,6 +82,7 @@ internal static class CodeGenerator
             warnings.Add(warning);
         }
 
+        warnings.AddRange(entity.Properties.Where(p => p.Column.IsApprovalStatus).Select(p => NotApproved(entity, p)));
         warnings.AddRange(entity.Properties.Where(p => p.Ids is null && p.Column.LookupList is not null).Select(p => NoNavigation(entity, p)));
         warnings.AddRange(entity.Properties
             .Where(p => p.Ids is not null || p.Column.Type is "User" or "UserMulti")
@@ -131,6 +134,14 @@ internal static class CodeGenerator
             $"To do either, mark each as only read with {Joined(notWritten.Select(p => $"HasReadOnlyColumn(e => e.{p.Name})"))}" +
             (lookups.Count == 0 ? "." : $", or scaffold the {(lookups.Count == 1 ? "List" : "Lists")} {Joined(lookups)} {(lookups.Count == 1 ? "points" : "point")} at too.");
     }
+
+    /// <summary>
+    /// The warning about a List that requires approval. Microsoft writes that those who may manage it see the items that are not approved too, and an application that signs in
+    /// as itself often may. What SharePoint gives one is not verified on a tenant yet, so the warning says that it may.
+    /// </summary>
+    private static string NotApproved(ScaffoldedEntity entity, ScaffoldedProperty status) =>
+        $"List {entity.List.Schema.Url} in Site Role {entity.List.SiteRole} requires approval, and queries may return items that are not approved. " +
+        $"To leave those out, filter with Where(e => e.{status.Name} == 0).";
 
     /// <summary>The warning about a lookup that is read as a field value: which List it points at, and whether to scaffold that too.</summary>
     private static string NoNavigation(ScaffoldedEntity entity, ScaffoldedProperty lookup)

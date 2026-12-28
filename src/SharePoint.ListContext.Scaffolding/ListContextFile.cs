@@ -85,6 +85,12 @@ internal static partial class ListContextFile
             .ToList();
     }
 
+    /// <summary>
+    /// The address that a List Context finds the List with this URL by. The library decodes it, since the browser gives it encoded, so a <c>%20</c> that is part of the URL itself is
+    /// encoded once more. Any other URL stands as it is.
+    /// </summary>
+    public static string AddressOf(string url) => Uri.UnescapeDataString(url) == url ? url : url.Replace("%", "%25", StringComparison.Ordinal);
+
     private static EarlierEntity EntityOf(Match mapping, string context, string set)
     {
         return new EarlierEntity(context, mapping.Groups["entity"].Value, set, TextsOf("siteRole").Single(), TextsOf("list").Single(),
@@ -149,14 +155,14 @@ internal static partial class ListContextFile
             """);
     }
 
-    /// <summary>Appends the statement that maps an Entity: its List, the columns not named like their property, and its navigations.</summary>
+    /// <summary>Appends the statement that maps an Entity: its List, the columns not named like their property, the one that is only read, and its navigations.</summary>
     private static void AppendMapping(StringBuilder code, ScaffoldedEntity entity)
     {
         code.Append(
             CultureInfo.InvariantCulture,
             $$"""
                     model.Entity<{{entity.Name}}>()
-                        .ToList({{CSharpText.Literal(entity.List.Schema.Url)}})
+                        .ToList({{CSharpText.Literal(AddressOf(entity.List.Schema.Url))}})
                         .InSiteRole({{CSharpText.Literal(entity.List.SiteRole)}})
             """);
         foreach (var property in entity.Properties.Where(p => p.Ids is null && p.Name != p.Column.InternalName))
@@ -166,6 +172,16 @@ internal static partial class ListContextFile
                 $$"""
 
                             .HasColumnName(e => e.{{property.Name}}, {{CSharpText.Literal(property.Column.InternalName)}})
+                """);
+        }
+
+        foreach (var status in entity.Properties.Where(p => p.Column.IsApprovalStatus))
+        {
+            code.Append(
+                CultureInfo.InvariantCulture,
+                $$"""
+
+                            .HasReadOnlyColumn(e => e.{{status.Name}})
                 """);
         }
 

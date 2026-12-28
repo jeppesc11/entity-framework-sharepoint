@@ -536,6 +536,19 @@ the time that SharePoint asks to wait. So pass on the token of a web request, an
   [all that is in it goes with it](saving.md#a-folder-or-a-document-set).
 - A lookup can point at a folder. `Include` gives you that folder in either scope, though `FindAsync` with its id gives `null` in the default one.
 
+## Lists that require approval
+
+A List can require that somebody approves its items. **A query may then return items that nobody has approved**, and nothing says so. Microsoft writes that a pending item is, by default,
+[visible to its creator and to those who may manage the List](https://support.microsoft.com/en-us/office/how-versioning-works-in-lists-and-libraries-0f6cd105-974f-44a4-aadb-43ac5bdfd247).
+An application that signs in as itself, with full control, may be among those.
+
+- To leave them out, filter by the status: `Where(o => o.ModerationStatus == 0)`. 0 is approved, 1 rejected, 2 pending, 3 a draft, and 4 scheduled.
+- The tool gives the property to the class of every List that requires approval, and warns about it. In a class that you write yourself, add an `int? ModerationStatus`, and map it with
+  `HasColumnName(o => o.ModerationStatus, "_ModerationStatus")` and `HasReadOnlyColumn(o => o.ModerationStatus)`.
+- The filter is for the items that the query returns. `Include` does not look at the status of those it fills in, so check the property there.
+- **What SharePoint does here has not been tried yet**: which of the items an application gets, and whether SharePoint takes the filter. So try both on your List, with an item that is
+  pending. If it refuses the filter, leave that out, and check the property once the items are read.
+
 ## Several queries at once
 
 Queries may be started at the same time on one context, e.g. with `Task.WhenAll`, but those on one Site run one after another. To run them in parallel, give each a
