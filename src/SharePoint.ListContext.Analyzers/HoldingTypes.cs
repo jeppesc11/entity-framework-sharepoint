@@ -28,6 +28,16 @@ internal static class HoldingTypes
     /// <summary>Whether a type or a member is one of .NET's own.</summary>
     public static bool IsDotNet(ISymbol symbol) => IsFrom(symbol, "System");
 
+    /// <summary>
+    /// Whether a method of .NET's may keep a value in something of this type that it is called on, or gets. It keeps none if it only
+    /// looks for it, or makes a query, nor in a text, a number or a culture.
+    /// </summary>
+    public static bool CanKeep(IMethodSymbol method, ITypeSymbol? type) =>
+        method.Name is not ("Compare" or "Contains" or "ContainsKey" or "Equals" or "IndexOf" or "TryGetValue")
+        && method.ContainingNamespace.ToDisplayString() is not "System.Linq"
+        && type is { TypeKind: not TypeKind.Delegate, SpecialType: not SpecialType.System_String } and ({ IsReferenceType: true } or { SpecialType: SpecialType.None, IsReadOnly: false })
+        && !type.AllInterfaces.Any(one => one.Name == "IFormatProvider" && IsDotNet(one));
+
     /// <summary>Whether a type or a member is in a namespace whose name starts with this.</summary>
     public static bool IsFrom(ISymbol symbol, string first)
     {
