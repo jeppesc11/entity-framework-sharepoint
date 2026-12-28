@@ -21,7 +21,6 @@ internal sealed class PnPCoreSchemaReader(IPnPContextFactory contexts) : ISchema
     /// <inheritdoc />
     public async Task<IReadOnlyList<SiteList>> FindListsAsync(Uri site, CancellationToken cancellationToken)
     {
-        UseOneCulture();
         using var context = await OpenAsync(site).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
         try
@@ -73,7 +72,7 @@ internal sealed class PnPCoreSchemaReader(IPnPContextFactory contexts) : ISchema
 
     /// <summary>
     /// Has PnP.Core do the same whatever the caller's culture is. PnP.Core 1.18 and 1.19 find the address of the Site in that of a request by the culture of the thread, and in Thai a batch goes
-    /// to a wrong one. Only an async method may call this: .NET gives whoever called that their own culture back. The sign-in sees it too.
+    /// to a wrong one. Finding the Lists takes no batch, and gives the same in any culture. Only an async method may call this: .NET gives whoever called that their own culture back. The sign-in sees it too.
     /// </summary>
     private static void UseOneCulture() => CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
 
