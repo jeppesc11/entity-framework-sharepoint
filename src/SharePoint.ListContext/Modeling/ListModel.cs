@@ -14,6 +14,20 @@ internal sealed class ListModel(IReadOnlyDictionary<Type, EntityModel> entities)
             : throw new InvalidOperationException(
                 $"Entity '{clrType.Name}' is not part of the model. Configure it in OnModelCreating with model.Entity<{clrType.Name}>().");
 
+    /// <summary>The Entity that an object is: its own class, or the nearest above it that the model has. <c>null</c> if it has none of them.</summary>
+    public EntityModel? EntityOf(object instance)
+    {
+        for (var type = instance.GetType(); type is not null; type = type.BaseType)
+        {
+            if (entities.TryGetValue(type, out var entity))
+            {
+                return entity;
+            }
+        }
+
+        return null;
+    }
+
     /// <summary>Every Site Role the model places a List in.</summary>
     public IReadOnlySet<string> SiteRoles { get; } =
         entities.Values.Select(e => e.SiteRole).ToHashSet(StringComparer.Ordinal);

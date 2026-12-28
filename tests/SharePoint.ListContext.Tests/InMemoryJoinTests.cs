@@ -186,6 +186,30 @@ public sealed class InMemoryJoinTests
         Assert.DoesNotContain("ur 7", error.ToString());
     }
 
+    /// <summary>
+    /// What the guide to scaffolding says to write a key alike for. SharePoint gives the client, but not by which of the keys it found it, and the client's own is
+    /// among them. So the library cannot tell that the other one led there too.
+    /// </summary>
+    [Fact]
+    public async Task A_key_that_SharePoint_alone_takes_for_the_clients_leads_to_none_if_the_page_has_the_clients_own_too()
+    {
+        var (gateway, engagements, clients, _) = Fake();
+        engagements
+            .Row(1, ("Title", "E1"), ("ClientNumber", "Cœur 7"), ("LedgerNumber", null))
+            .Row(2, ("Title", "E2"), ("ClientNumber", "Coeur 7"), ("LedgerNumber", null));
+        clients.Row(70, ("Title", "Contoso"), ("ClientNumber", "Coeur 7"), ("Revenue", null));
+        clients.AreOneText = (one, other) => one.Replace("œ", "oe") == other.Replace("œ", "oe");
+        await using var context = Context(gateway);
+        var query = context.Engagements.Include(e => e.Client);
+
+        var together = await query.ToListAsync();
+        engagements.PageSize = 1;
+        var apart = await Assert.ThrowsAsync<InvalidOperationException>(() => query.ToListAsync());
+
+        Assert.Equal([null, 70], together.Select(e => e.Client?.Id));
+        Assert.Contains("item 70 of List Lists/Clients", apart.Message);
+    }
+
     [Fact]
     public async Task Text_keys_that_differ_only_in_case_are_one_key_as_SharePoint_compares_text()
     {
