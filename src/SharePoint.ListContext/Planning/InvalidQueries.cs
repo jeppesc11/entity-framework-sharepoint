@@ -24,7 +24,7 @@ internal static class InvalidQueries
     {
         var root = query.Root;
         var ordered = root.Columns
-            .Where(c => PropertyTypes.IsId(c.Property.PropertyType) && query.Orderings.Any(o => o.ColumnName == c.ColumnName))
+            .Where(c => PropertyTypes.IsId(c.Property.PropertyType) && OrderingsSaid(query).Any(o => o.ColumnName == c.ColumnName))
             .ToList();
         if (ordered.Count == 0)
         {
@@ -56,10 +56,13 @@ internal static class InvalidQueries
         }
     }
 
+    /// <summary>What a query is to be ordered by, also where that is not asked for: AnyAsync would pass a query that ToListAsync refuses.</summary>
+    private static IEnumerable<Ordering> OrderingsSaid(LogicalQuery query) => query.Orderings.Concat(query.OrderingsLeftOut);
+
     /// <summary>The columns a query orders by or filters on, and those its filter follows to another List.</summary>
     private static IEnumerable<(EntityModel Entity, string ColumnName)> ColumnsUsed(LogicalQuery query)
     {
-        foreach (var ordering in query.Orderings)
+        foreach (var ordering in OrderingsSaid(query))
         {
             yield return (query.Root, ordering.ColumnName);
         }
