@@ -27,6 +27,8 @@
   <!-- The generated model runs against the same fake SharePoint as the library's own tests. -->
   <ItemGroup>
     <Compile Include="..\SharePoint.ListContext.Tests\FakeSharePointGateway.cs" Link="FakeSharePointGateway.cs" />
+    <Compile Include="..\SharePoint.ListContext.Tests\HttpSharePoint.cs" Link="HttpSharePoint.cs" />
+    <Compile Include="..\SharePoint.ListContext.Tests\NotesModel.cs" Link="NotesModel.cs" />
     <Compile Include="..\SharePoint.ListContext.Tests\RecordingLoggerProvider.cs" Link="RecordingLoggerProvider.cs" />
     <Compile Include="..\SharePoint.ListContext.Tests\SharePointLookups.cs" Link="SharePointLookups.cs" />
     <Compile Include="..\SharePoint.ListContext.Tests\StubFieldValues.cs" Link="StubFieldValues.cs" />

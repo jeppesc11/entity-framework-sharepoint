@@ -17,6 +17,21 @@ public sealed class VersionedTasksContext(ListContextOptions options) : ListCont
         model.Entity<VersionedTask>().ToList("Lists/Tasks").InSiteRole("CustomerSite").HasVersion(t => t.Version);
 }
 
+public sealed class NumberedTask
+{
+    public int Id { get; set; }
+    public string? Title { get; set; }
+    public int Version { get; set; }
+}
+
+public sealed class NumberedTasksContext(ListContextOptions options) : ListContext(options)
+{
+    public ListSet<NumberedTask> Tasks { get; set; } = null!;
+
+    protected override void OnModelCreating(ListModelBuilder model) =>
+        model.Entity<NumberedTask>().ToList("Lists/Tasks").InSiteRole("CustomerSite").HasVersion(t => t.Version);
+}
+
 public sealed class IgnoredVersionContext(ListContextOptions options) : ListContext(options)
 {
     public ListSet<VersionedTask> Tasks { get; set; } = null!;
@@ -93,11 +108,85 @@ public sealed class VersionPropertyTests
         await using var context = Context(gateway);
         var task = new VersionedTask { Id = 1, Version = 6 };
 
-        context.ItemVersions.Record(context.Model.GetEntity(typeof(VersionedTask)), task, new ItemVersion(7));
+        context.ItemVersions.Record(context.Model.GetEntity(typeof(VersionedTask)), task, itemId: 1, new ItemVersion(7));
 
         Assert.Equal(7, task.Version);
         Assert.True(context.TryGetVersion(task, out var version));
         Assert.Equal(7, version);
+    }
+
+    /// <summary>
+    /// What comes back from a form that lost its hidden field, set on an object that was just read. With the version of a moment ago, the save would overwrite
+    /// what somebody else saved while the form was open.
+    /// </summary>
+    [Theory]
+    [InlineData(null, "null")]
+    [InlineData(0, "0")]
+    [InlineData(-1, "-1")]
+    public async Task An_item_that_was_read_and_has_lost_its_version_since_is_refused_before_anything_is_sent(int? version, string named)
+    {
+        var (gateway, list) = Fake();
+        list.Row(1, ("Title", "A"), ("owshiddenversion", 4));
+        await using var context = Context(gateway);
+        var task = await context.Tasks.SingleAsync();
+        task.Version = version;
+
+        foreach (var change in new Action[]
+                 {
+                     () => context.Tasks.Update(task),
+                     () => context.Tasks.Update(task, t => t.Title),
+                     () => context.Tasks.Remove(task, permanently: true),
+                 })
+        {
+            change();
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+
+            Assert.Contains("VersionedTask item 1 in List Lists/Tasks", error.Message);
+            Assert.Contains($"its Item Version is unknown, as 'VersionedTask.Version' is {named}", error.Message);
+            Assert.DoesNotContain("HasVersion", error.Message);
+            context.DiscardPendingChange(task);
+        }
+
+        Assert.Empty(gateway.WriteBatches);
+    }
+
+    [Fact]
+    public async Task A_version_property_that_cannot_be_null_holds_0_while_the_version_is_unknown()
+    {
+        var (gateway, list) = Fake();
+        list.Row(1, ("Title", "A"), ("owshiddenversion", 4));
+        await using var context = new NumberedTasksContext(Options(gateway));
+        var task = await context.Tasks.SingleAsync();
+        Assert.Equal(4, task.Version);
+
+        context.Tasks.Update(task, t => t.Title, overwrite: true);
+        await context.SaveChangesAsync();
+        Assert.Equal(0, task.Version);
+
+        context.Tasks.Update(task, t => t.Title);
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+        Assert.Contains("its Item Version is unknown, as 'NumberedTask.Version' is 0", error.Message);
+    }
+
+    /// <summary>The property is the application's word for the version, also on an object that this List Context has read at another.</summary>
+    [Fact]
+    public async Task An_item_that_was_read_is_saved_by_the_version_in_its_property()
+    {
+        var (gateway, list) = Fake();
+        list.Row(1, ("Title", "Theirs"), ("owshiddenversion", 4));
+        await using var context = Context(gateway);
+        var task = await context.Tasks.SingleAsync();
+
+        (task.Title, task.Version) = ("Mine", 3);
+        context.Tasks.Update(task);
+        var refused = Assert.Single((await Assert.ThrowsAsync<SaveChangesException>(() => context.SaveChangesAsync())).Changes);
+        Assert.True(refused.IsVersionConflict);
+        Assert.Equal("Theirs", list.Rows.Single().Values["Title"]);
+
+        list.ChangeElsewhere(1, ("Title", "Theirs again"));
+        task.Version = 5;
+        Assert.Equal(1, await context.SaveChangesAsync());
+        Assert.Equal(("Mine", 6), (list.Rows.Single().Values["Title"], task.Version));
     }
 
     [Fact]

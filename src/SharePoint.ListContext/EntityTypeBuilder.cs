@@ -122,6 +122,11 @@ public sealed class EntityTypeBuilder<TEntity>
     /// item it read is known without it. It holds <c>null</c>, or <c>0</c> for an <c>int</c>, while the version is unknown,
     /// e.g. for an Entity that was never saved.
     /// </summary>
+    /// <remarks>
+    /// What the property holds is what counts, also on an Entity that the List Context has read itself: set it to the version that a
+    /// form brings back, and the change is checked by that one. If the form brings back none (<c>null</c>, 0 or less), the change is
+    /// refused before anything is sent: the version read a moment ago would let it overwrite what was saved while the form was open.
+    /// </remarks>
     /// <param name="property">The version property, e.g. <c>t => t.Version</c>.</param>
     public EntityTypeBuilder<TEntity> HasVersion<TProperty>(Expression<Func<TEntity, TProperty>> property)
     {

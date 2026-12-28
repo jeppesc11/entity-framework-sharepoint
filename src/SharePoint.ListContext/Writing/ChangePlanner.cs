@@ -82,7 +82,7 @@ internal static class ChangePlanner
             return (list, body) => new WriteRequest.Overwrite(list, itemId, body);
         }
 
-        var version = VersionOf(context, change, site);
+        var version = VersionOf(context, change, itemId, site);
         return change.Kind == ChangeKind.Delete
             ? (list, _) => new WriteRequest.Delete(list, itemId, version)
             : (list, body) => new WriteRequest.Update(list, itemId, version, body);
@@ -107,22 +107,23 @@ internal static class ChangePlanner
             "Nothing was sent.");
     }
 
-    /// <summary>The Item Version the List Context knows for the Entity of an Update or permanent delete, sent as <c>If-Match</c>.</summary>
-    /// <exception cref="InvalidOperationException">It is unknown, or the Entity was read only partly and the Update sends it whole.</exception>
-    private static ItemVersion VersionOf(ListContext context, PendingChange change, Uri site)
+    /// <summary>The Item Version of the item an Update or permanent delete is for, sent as <c>If-Match</c>.</summary>
+    /// <exception cref="InvalidOperationException">
+    /// It is unknown, or the Entity is another item, or was read only partly and the Update sends it whole.
+    /// </exception>
+    private static ItemVersion VersionOf(ListContext context, PendingChange change, int itemId, Uri site)
     {
         var model = change.Model;
+        if (context.ItemVersions.KnownAs(change.Entity) is { } known && known != itemId)
+        {
+            throw change.Refused(site,
+                $"this List Context read or saved the object as item {known}, and '{model.Name}.{model.IdProperty.Name}' has been changed since. An object " +
+                $"stays the item it is, and its Item Version says nothing of another. To {change.Kind.Verb()} item {itemId}, read it, or make a new object for it.");
+        }
+
         if (context.ItemVersions.Find(model, change.Entity) is not { } version)
         {
-            var verb = change.Kind.Verb();
-            throw change.Refused(site,
-                $"its Item Version is unknown, so SharePoint could not refuse the {change.Kind.Noun()} if someone changed the item since, and " +
-                $"it is never sent without one. {char.ToUpperInvariant(verb[0])}{verb[1..]} an instance this List Context read, or map a version property with " +
-                "HasVersion and carry the version the item was read with" +
-                (change.Kind == ChangeKind.Delete
-                    ? ", or recycle the item with Remove(entity), which needs no Item Version and can be undone"
-                    : ", or, to write whatever the item holds by now, name the columns and pass overwrite: true") +
-                ".");
+            throw change.Refused(site, UnknownVersion(change));
         }
 
         if (change.Kind == ChangeKind.Update && change.Columns.IsWhole && context.ItemVersions.WasReadPartly(change.Entity))
@@ -135,6 +136,24 @@ internal static class ChangePlanner
         }
 
         return version;
+    }
+
+    /// <summary>Why an Update or permanent delete is refused whose Item Version is unknown, and where it can have one from.</summary>
+    private static string UnknownVersion(PendingChange change)
+    {
+        var (model, verb) = (change.Model, change.Kind.Verb());
+        var (why, remedy) = model.VersionProperty is { } property
+            ? ($", as '{model.Name}.{property.Name}' is {property.GetValue(change.Entity) ?? "null"}",
+               "Set the property to the version the item was read with, or read the item again")
+            : ("",
+               $"{char.ToUpperInvariant(verb[0])}{verb[1..]} an instance this List Context read, or map a version property with " +
+               "HasVersion and carry the version the item was read with");
+        return $"its Item Version is unknown{why}, so SharePoint could not refuse the {change.Kind.Noun()} if someone changed the item since, and " +
+            $"it is never sent without one. {remedy}" +
+            (change.Kind == ChangeKind.Delete
+                ? ", or recycle the item with Remove(entity), which needs no Item Version and can be undone"
+                : ", or, to write whatever the item holds by now, name the columns and pass overwrite: true") +
+            ".";
     }
 
     /// <summary>
