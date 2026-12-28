@@ -242,8 +242,11 @@ public sealed class CrossSites : IAsyncLifetime
     /// <summary>The display name of a column of "It names": code, were it not escaped.</summary>
     public const string HostileColumn = "</summary> */ public class X { } \"{x}\"";
 
-    private readonly List<Uri> _sites = [];
+    private readonly HashSet<Uri> _sites = [];
     private Tenant? _tenant;
+
+    /// <summary>Who owns the Sites: creating one with application permissions needs an owner.</summary>
+    private string _owner = "";
 
     public Uri Hub { get; private set; } = null!;
     public Uri Customer1 { get; private set; } = null!;
@@ -297,22 +300,11 @@ public sealed class CrossSites : IAsyncLifetime
                 }
 
                 // Creating a Site with application permissions needs an owner: the anchor Site's own administrator.
-                var owner = (await manager.GetSiteCollectionAdminsAsync(anchor))
+                _owner = (await manager.GetSiteCollectionAdminsAsync(anchor))
                     .First(a => a.LoginName.Contains("membership", StringComparison.OrdinalIgnoreCase)).LoginName;
                 foreach (var site in new[] { Hub, Customer1, Customer2 })
                 {
-                    _sites.Add(site);
-
-                    // Customer Site 2 is in another locale and time zone than the others: Danish (a decimal comma) and
-                    // Auckland (UTC+13 in December, so a time near midnight UTC is on another day there).
-                    var options = new CommunicationSiteOptions(site, $"ListContext integration {site.Segments[^1]}") { Owner = owner, Language = Language.English };
-                    if (site == Customer2)
-                    {
-                        options.Language = Language.Danish;
-                        options.TimeZone = PnP.Core.Admin.Model.SharePoint.TimeZone.UTCPLUS1200_AUCKLAND_WELLINGTON;
-                    }
-
-                    using var created = await manager.CreateSiteCollectionAsync(options);
+                    await CreateAsync(manager, site);
                 }
             }
 
@@ -382,6 +374,40 @@ public sealed class CrossSites : IAsyncLifetime
 
         await _tenant.DisposeAsync();
         _tenant = null;
+    }
+
+    /// <summary>Makes one more Site for the run, <c>/sites/listcontext-it-&lt;run&gt;-&lt;name&gt;</c>, which is deleted with the others.</summary>
+    public async Task<Uri> MakeSiteAsync(string name)
+    {
+        var site = new Uri(Hub.ToString().Replace("-hub", $"-{name}", StringComparison.Ordinal));
+        using var admin = await AdminAsync();
+        await CreateAsync(admin.GetSiteCollectionManager(), site);
+        return site;
+    }
+
+    /// <summary>Deletes a Site that <see cref="MakeSiteAsync"/> made, recycle bin included, so that it can be made again.</summary>
+    public async Task DeleteSiteAsync(Uri site)
+    {
+        using var admin = await AdminAsync();
+        await admin.GetSiteCollectionManager().DeleteSiteCollectionAsync(site);
+    }
+
+    private Task<PnPContext> AdminAsync() => _tenant!.PnPContextAsync(new Uri(_tenant.Configuration["ProjectCharlie:SiteRoles:Project"]!));
+
+    private async Task CreateAsync(ISiteCollectionManager manager, Uri site)
+    {
+        _sites.Add(site);
+
+        // Customer Site 2 is in another locale and time zone than the others: Danish (a decimal comma) and
+        // Auckland (UTC+13 in December, so a time near midnight UTC is on another day there).
+        var options = new CommunicationSiteOptions(site, $"ListContext integration {site.Segments[^1]}") { Owner = _owner, Language = Language.English };
+        if (site == Customer2)
+        {
+            options.Language = Language.Danish;
+            options.TimeZone = PnP.Core.Admin.Model.SharePoint.TimeZone.UTCPLUS1200_AUCKLAND_WELLINGTON;
+        }
+
+        using var created = await manager.CreateSiteCollectionAsync(options);
     }
 
     private async Task ProvisionHubAsync(Uri anchor)

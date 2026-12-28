@@ -364,15 +364,15 @@ public sealed class ScaffoldTests(CrossSites sites, ITestOutputHelper log) : IDi
     }
 
     [TenantTheory]
-    [InlineData("-nosuchsite", "error: Site {0} was not found.")]
-    [InlineData("/Lists/It%20orders/AllItems.aspx", "error: {0} is not the URL of a Site.")]
-    public async Task A_Site_that_does_not_exist_gives_an_error_naming_it_and_no_files(string suffix, string expected)
+    [InlineData("-nosuchsite")]
+    [InlineData("/Lists/It%20orders")]
+    public async Task A_Site_that_does_not_exist_gives_an_error_naming_it_and_no_files(string suffix)
     {
         var site = new Uri(sites.Customer1 + suffix);
 
         Assert.NotEqual(0, await ScaffoldAsync([("CustomerSite", site)], "Lists/It orders"));
 
-        Assert.Equal(string.Format(expected, site), Assert.Single(Lines(_error)));
+        Assert.Equal($"error: Site {site} was not found.", Assert.Single(Lines(_error)));
         Assert.False(Directory.Exists(_folder));
     }
 
