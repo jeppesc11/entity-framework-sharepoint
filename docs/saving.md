@@ -170,9 +170,9 @@ do. That goes for:
 **No message of the library quotes what an item holds**, since your application may log it: a key can be somebody's e-mail address. It names the property, the column and the id of the
 item, and you find the value there.
 
-**What no value can correct is an `InvalidOperationException` of another kind**: a context that is not set up, a save that is running already, a change whose
-[outcome is unknown](#when-no-answer-arrives), and a column that the List lacks, that the library does not write, or that the List requires and your class does not have. An
-`InvalidChangeException` is an `InvalidOperationException` too, so a `catch` of that gets both.
+**What no value can correct is an `InvalidOperationException` of another kind**: a context that is not set up, since `AddListContext`, `AddPnPCore` or the sign-in
+is missing, a save that is running already, a change whose [outcome is unknown](#when-no-answer-arrives), and a column that the List lacks, that the library does not write, or that the
+List requires and your class does not have. An `InvalidChangeException` is an `InvalidOperationException` too, so a `catch` of that gets both.
 
 **SharePoint refuses the rest**, such as a text that is too long, a value that has to be unique, or an item that somebody else changed or removed. The other changes are saved
 all the same, and a `SaveChangesException` says what happened to each:
@@ -196,7 +196,7 @@ catch (SaveChangesException failure)
 |---|---|
 | `Succeeded` | SharePoint made the change. |
 | `Failed` | SharePoint refused it. `Error` has its `StatusCode`, `Code` and `Message`, and the `RequestId` by which Microsoft's support can find it. `IsVersionConflict` tells whether it was because someone else changed the item. |
-| `NotSent` | It was never sent: a Site of the save could not be opened, a batch before it got no answer, SharePoint throttles your application, the library does not work with your version of PnP.Core, or the save was cancelled. |
+| `NotSent` | It was never sent: a Site of the save could not be opened, no connection could be made, a batch before it got no answer, SharePoint throttles your application, the library does not work with your version of PnP.Core, or the save was cancelled. |
 | `Unknown` | [SharePoint's answer never arrived, or does not tell](#when-no-answer-arrives), so nobody knows whether it made the change. |
 
 **`Error.Message` has SharePoint's own words, which may quote the values that you save.** So the message of the `SaveChangesException` does not have them, nor does the text of a
@@ -361,7 +361,8 @@ tried with which status. Read the item then, and answer `409 Conflict` if it is 
 
 Every asynchronous method takes a `CancellationToken`. [A query ends at once](querying.md#cancelling-a-query) when it is cancelled. A save waits for the batch that is under way, since
 nobody would know otherwise what came of it, and stops before the next: what was sent by then is saved, and a `SaveChangesException` says which. If nothing was sent yet, it
-throws an `OperationCanceledException`, and nothing is saved.
+throws an `OperationCanceledException`, and nothing is saved. A batch that waits since
+[SharePoint throttles your application](querying.md#when-sharepoint-is-busy) is not under way: SharePoint has done nothing of it, so it is not sent any more.
 Give each request a context of its own, as a scoped service is: a second save on one context while the first runs is refused.
 
 What an Entity holds of its columns can be returned as JSON, and received, also a hyperlink, a term and what a lookup shows: [Scaffolding](scaffolding.md#as-json) shows how that
@@ -414,8 +415,11 @@ themselves, and no save sends anything until you have dealt with them:
 2. Drop the change with `context.DiscardPendingChange(entity)`. Nothing else does: `Remove` does not take back an `Add` that SharePoint may have made.
 3. If it was not made, make it again, for an update on the object that you just read.
 
+If no connection could be made at all, as when the network is down, nothing has left. The changes are `NotSent` then, and the next save sends them.
+
 The `InnerException` of the `SaveChangesException` says why there was no answer, and after how many seconds if [a time limit](querying.md#when-sharepoint-is-busy) ended the request.
-Before you set a shorter one, read [what to do with little time](querying.md#with-little-time).
+Before you set a shorter one, read [what to do with little time](querying.md#with-little-time). It says so too if you cancelled the save, or if another Site of it failed for a
+reason of its own: these changes are the ones that you have to look up.
 
 Some answers do not tell either, and the `InnerException` says what came:
 
@@ -426,7 +430,7 @@ Some answers do not tell either, and the `InnerException` says what came:
   more if it overwrites, and the delete fails, since the item is gone.
 - **An answer that is not as expected**, which SharePoint is not known to give. An `Add` that is answered without the id of its item is `Unknown`, and the other changes keep their
   outcomes. If it has the id but no version, it is `Succeeded`, and you have to read the item again before you update it. If a response has fewer answers than the batch has changes,
-  nobody can tell which are missing, so all of them are `Unknown`.
+  nobody can tell which are missing, so all of them are `Unknown`. If it broke off on its way, the answers that came whole count, and the other changes are `Unknown`.
 
 [The log](#what-the-log-says) has them too, each with the id of its item, in case your application did not note the exception.
 
