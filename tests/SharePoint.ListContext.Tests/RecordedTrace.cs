@@ -49,13 +49,17 @@ internal sealed class RecordedTrace : IDisposable
         Caller.Dispose();
     }
 
+    /// <summary>.NET 8 tells of an activity once more if somebody else begins or ends listening meanwhile, as other tests do.</summary>
     private void Keep(Activity activity)
     {
         if (activity.TraceId == Caller.TraceId)
         {
             lock (_ended)
             {
-                _ended.Add(activity);
+                if (!_ended.Contains(activity))
+                {
+                    _ended.Add(activity);
+                }
             }
         }
     }
