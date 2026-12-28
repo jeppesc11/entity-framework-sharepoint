@@ -1,0 +1,8 @@
+<Project>
+
+  <!-- The tag of a release is called after its version: see CONTRIBUTING.md. It is here since .NET has not put the version together yet when it reads Directory.Build.props. -->
+  <PropertyGroup>
+    <PackageReleaseNotes>$(PackageProjectUrl)/releases/tag/v$(Version)</PackageReleaseNotes>
+  </PropertyGroup>
+
+</Project>

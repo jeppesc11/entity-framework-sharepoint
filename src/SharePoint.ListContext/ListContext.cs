@@ -169,7 +169,7 @@ public abstract class ListContext : IDisposable, IAsyncDisposable
     /// <see cref="ListSet{TEntity}.Update(TEntity)"/> and <see cref="ListSet{TEntity}.Remove(TEntity, bool)"/>. Changes are not tracked, unlike in Entity
     /// Framework: an Entity that was changed is saved only if an Update is registered for it, and no error tells if that was forgotten.
     /// <para>
-    /// They are sent as REST requests (ADR 0005): per Site, in batches of at most 100, in the order they were registered, the Sites in parallel. An added Entity gets
+    /// They are sent as REST requests: per Site, in batches of at most 100, in the order they were registered, the Sites in parallel. An added Entity gets
     /// its new <c>Id</c>, and an added or updated Entity its new Item Version; a removed Entity keeps its <c>Id</c> and loses
     /// its Item Version. An Update or permanent delete SharePoint refuses because the item changed since it was read is a
     /// Version Conflict (<see cref="ChangeResult.IsVersionConflict"/>), and overwrites or deletes nothing; a recycle, and an
