@@ -29,6 +29,7 @@
     <Compile Include="..\SharePoint.ListContext.Tests\FakeSharePointGateway.cs" Link="FakeSharePointGateway.cs" />
     <Compile Include="..\SharePoint.ListContext.Tests\RecordingLoggerProvider.cs" Link="RecordingLoggerProvider.cs" />
     <Compile Include="..\SharePoint.ListContext.Tests\SharePointLookups.cs" Link="SharePointLookups.cs" />
+    <Compile Include="..\SharePoint.ListContext.Tests\SharePointText.cs" Link="SharePointText.cs" />
     <Compile Include="..\SharePoint.ListContext.Tests\StubFieldValues.cs" Link="StubFieldValues.cs" />
     <Compile Include="..\SharePoint.ListContext.Tests\WriteRequests.cs" Link="WriteRequests.cs" />
   </ItemGroup>

@@ -13,7 +13,7 @@ namespace SharePoint.Lists.IntegrationTests;
 
 /// <summary>
 /// The samples of the guides, on the Lists and the items of the Playground's templates, with the model that the guides' own command scaffolds of them. The unit
-/// tests run the samples over a fake, which answers with the items it holds, whatever it is asked: these tell whether what they find is right.
+/// tests run the samples over a fake, which answers most filters with all the items it holds: these tell whether what they find is right.
 /// </summary>
 [Collection(CrossSitesCollection.Name)]
 public sealed class GuideTests(CrossSites sites, ITestOutputHelper log) : IDisposable

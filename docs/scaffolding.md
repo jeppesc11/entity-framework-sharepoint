@@ -186,6 +186,10 @@ public partial class SalesContext
 `.Include(o => o.Product)` now works like any other. The product numbers must be unique on the hub: a number that two products have fails the query. An order whose number no
 product has is still returned, with `Product` as `null`.
 
+The two numbers need not be written alike. Upper and lower case make no difference to SharePoint, nor do spaces at the end, nor `æ` for `ae` or `ß` for `ss`. So an order whose
+number is `c-100` with a space after it gets the product `C-100`, and two products with the numbers `Straße 1` and `STRASSE 1` fail the query. If SharePoint finds a product by a
+number that differs from its own in any other way, the query fails too, and says which product it is.
+
 - `OnModelCreatingPartial` runs last, so what it says wins. A class can have only one, so everything you add to the model goes in there, one statement after the other. The
   other guides add [a version](saving.md#an-edit-form) to it, and [a document library](files.md#the-columns-of-files).
 - A property with a setter is a column, by its internal name. That is how you read a single system column, such as `public DateTime? Created { get; set; }`, if you

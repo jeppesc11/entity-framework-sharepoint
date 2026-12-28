@@ -154,7 +154,7 @@ internal static class InvalidChanges
             return Disagrees(change, site, logical, written, names, Points(logical.Referenced, id));
         }
 
-        return KeyComparer.Instance.Equals(key, referenced)
+        return KeyComparer.AsSharePoint.Equals(key, referenced)
             ? null
             : Disagrees(change, site, logical, written, names,
                 $"the {logical.Referenced.Name} whose '{logical.Referenced.Name}.{referencedKey.Name}' is {(referenced is null ? "null" : $"'{referenced}'")}");
