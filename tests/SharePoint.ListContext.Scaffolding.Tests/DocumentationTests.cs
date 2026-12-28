@@ -462,6 +462,11 @@ public sealed partial class DocumentationTests : IDisposable
         Assert.Equal(OptionsIn(ScaffoldArguments.Usage), table.SelectMany(OptionsIn).Order(StringComparer.Ordinal));
     }
 
+    /// <summary>It stands beside the same task done with PnP.Core. <see cref="Guides.SamplesUsing"/> counts on it too.</summary>
+    [Fact]
+    public void The_guide_to_alternatives_has_the_first_example_of_the_README_as_it_stands() =>
+        Assert.Contains(Guides.Samples(Guides.Readme, "csharp").First(), Guides.Samples(Guides.Alternatives, "csharp"));
+
     [Fact]
     public void Every_link_to_a_file_or_a_heading_in_the_repository_leads_there()
     {
