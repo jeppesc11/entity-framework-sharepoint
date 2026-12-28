@@ -857,5 +857,12 @@ internal sealed class FakeSharePointGateway : ISharePointGateway
             Rows.Add(new SharePointRow(id, values.ToDictionary(v => v.Column, v => v.Value)));
             return this;
         }
+
+        /// <summary>Adds an item that is a folder, or a document set. The fake does not know what is in it.</summary>
+        public FakeList Folder(int id, params (string Column, object? Value)[] values)
+        {
+            Rows.Add(new SharePointRow(id, values.ToDictionary(v => v.Column, v => v.Value)) { IsFolder = true });
+            return this;
+        }
     }
 }

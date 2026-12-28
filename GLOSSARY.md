@@ -28,6 +28,10 @@ _Avoid_: Model, POCO, class model
 A List whose items exist only to connect items of two other Lists, forming a many-to-many relationship (e.g. UsersCustomerRelations connecting Users and Customers).
 _Avoid_: Relation list, mapping list, link list
 
+**Folder**:
+An item of a List that holds others: files in a document library, items in any other List. A document set is one too. A query returns document sets like files (verified against a live tenant), and other Folders only if the model asks for them. SharePoint's answer says of every item whether it is a Folder, and the content type of every Folder starts with `0x0120`. Removing one removes all that is in it. That is what Microsoft writes, and not verified against a live tenant yet. So a permanent delete of one is refused, unless the code says that it is meant.
+_Avoid_: Directory, container
+
 ## Relationships
 
 **Relationship**:

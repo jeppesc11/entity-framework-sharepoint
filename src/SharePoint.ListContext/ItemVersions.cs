@@ -1,7 +1,9 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using PnP.Core.Model.SharePoint;
+using SharePoint.Lists.Gateway;
 using SharePoint.Lists.Modeling;
 
 namespace SharePoint.Lists;
@@ -11,17 +13,21 @@ namespace SharePoint.Lists;
 /// Entity's mapped version property if it has one: what an Update or permanent delete sends as <c>If-Match</c>. With it goes
 /// which item the instance is, since a version says nothing of another. It also remembers which instances were read only partly,
 /// through a <c>Select</c>, which an Update must not send whole, and the ids that multi-value lookups were read with, which it
-/// must not send back, as they may lack a Hidden Reference.
+/// must not send back, as they may lack a Hidden Reference. And it remembers which items are folders, which a permanent delete must
+/// not take for any other.
 /// </summary>
 /// <remarks>
-/// Instances are held weakly, so a streamed query's Entities are not kept alive by the List Context. Queries on one List
-/// Context may run concurrently; the tables are thread-safe.
+/// Instances are held weakly, so a streamed query's Entities are not kept alive by the List Context. Of a folder only the id is kept. Queries
+/// on one List Context may run concurrently; the tables are thread-safe.
 /// </remarks>
 internal sealed class ItemVersions
 {
     private readonly ConditionalWeakTable<object, KnownItem> _items = new();
     private readonly ConditionalWeakTable<object, object> _readPartly = new();
     private readonly ConditionalWeakTable<object, ReadLookups> _readLookups = new();
+
+    /// <summary>The folders this List Context has read. They are kept by their List and id, and not by instance, since an item that is a folder is one whichever object names it, and stays one.</summary>
+    private readonly ConcurrentDictionary<(string SiteRole, ListIdentity List, int Id), bool> _folders = new();
 
     /// <summary>
     /// The Item Version of an instance: what its mapped version property holds, or, for an Entity without one, what this List
@@ -73,6 +79,16 @@ internal sealed class ItemVersions
 
     /// <summary>Whether this List Context read an instance only partly, or added it naming only some of its columns.</summary>
     public bool WasReadPartly(object instance) => _readPartly.TryGetValue(instance, out _);
+
+    /// <summary>Remembers that an item is a folder, as a document set is too.</summary>
+    public void RecordFolder(EntityModel entity, int itemId) => _folders[(entity.SiteRole, entity.List, itemId)] = true;
+
+    /// <summary>
+    /// Whether the item of an instance is known to be a folder, or a document set: this List Context has read it as one, or the instance holds the content type of one. If it is
+    /// neither, the item may still be one that this List Context has not read.
+    /// </summary>
+    public bool IsFolder(EntityModel entity, object instance) =>
+        _folders.ContainsKey((entity.SiteRole, entity.List, entity.IdOf(instance))) || entity.HoldsFolderContentType(instance);
 
     /// <summary>
     /// Remembers the item an instance was read, added or updated as, and its Item Version, and sets its mapped version property if

@@ -205,15 +205,15 @@ public abstract class ListContext : IDisposable, IAsyncDisposable
     /// happened to each, the rest being <see cref="ChangeOutcome.NotSent"/>.
     /// </param>
     /// <returns>
-    /// The number of changes saved. Items that SharePoint removes along with a removed one, since a lookup column has Cascade delete, are not counted.
+    /// The number of changes saved. Items that SharePoint removes along with a removed one, since that is a folder or a lookup column has Cascade delete, are not counted.
     /// </returns>
     /// <exception cref="SaveChangesException">
     /// Not every change succeeded. <see cref="SaveChangesException.Changes"/> gives every change of the save with its outcome.
     /// </exception>
     /// <exception cref="InvalidOperationException">
     /// A save of this List Context is already running; or a change cannot be written, e.g. its Entity maps a column type the
-    /// library does not write, an Update's or permanent delete's Item Version is unknown, its Entity's <c>Id</c> was changed after it was read or saved, or a queued change has an Unknown
-    /// Outcome not yet resolved; or the model alone tells it is wrong: an Add of an Entity whose <c>Id</c> is set, two
+    /// library does not write, an Update's or permanent delete's Item Version is unknown, its Entity's <c>Id</c> was changed after it was read or saved, a folder or a document set is
+    /// to be deleted permanently without <c>recursive: true</c>, or a queued change has an Unknown Outcome not yet resolved; or the model alone tells it is wrong: an Add of an Entity whose <c>Id</c> is set, two
     /// changes for one item that are not one, a navigation that points at another item than the id or key
     /// property the change writes (navigations are never saved; one that agrees, or is null, is ignored), an Add whose
     /// lookup navigation has no id property to be written from, or an Update naming a system column; or, once the List's
@@ -261,13 +261,18 @@ public abstract class ListContext : IDisposable, IAsyncDisposable
     /// <param name="entity">The Entity.</param>
     /// <param name="columns">The columns an Add or Update names, e.g. <c>t => new { t.Title }</c>; <c>null</c> for every writable mapped column.</param>
     /// <param name="overwrite">Whether an Update is sent without a version check.</param>
+    /// <param name="recursive">Whether a permanent delete of a folder may delete all that is in it.</param>
     /// <exception cref="ArgumentException"><paramref name="columns"/> names anything but mapped columns.</exception>
     internal void Register(
-        ChangeKind kind, Type entityType, object entity, System.Linq.Expressions.LambdaExpression? columns = null, bool overwrite = false)
+        ChangeKind kind, Type entityType, object entity, System.Linq.Expressions.LambdaExpression? columns = null, bool overwrite = false, bool recursive = false)
     {
         ThrowIfDisposed();
         var model = Model.GetEntity(entityType);
-        _pendingChanges.Add(new PendingChange(kind, entity, model, columns is null ? null : UpdatedColumns.Of(kind, model, columns)) { Overwrites = overwrite });
+        _pendingChanges.Add(new PendingChange(kind, entity, model, columns is null ? null : UpdatedColumns.Of(kind, model, columns))
+        {
+            Overwrites = overwrite,
+            IsRecursive = recursive,
+        });
     }
 
     /// <summary>Releases what the List Context created. It cannot be used afterwards.</summary>

@@ -1,6 +1,8 @@
 using System.Text;
 using Microsoft.Extensions.DependencyInjection;
 using PnP.Core.Model.SharePoint;
+using PnP.Core.QueryModel;
+using PnP.Core.Services;
 
 namespace SharePoint.Lists.IntegrationTests;
 
@@ -34,6 +36,26 @@ public sealed class ItFilesAndFoldersContext(ListContextOptions options) : ItFil
     }
 }
 
+/// <summary>A file or a folder of the same library, with nothing that tells which of them it is.</summary>
+public sealed class ItUntoldFile
+{
+    public int Id { get; set; }
+    public string? FileName { get; set; }
+}
+
+public sealed class ItUntoldFilesContext(ListContextOptions options) : ListContext(options)
+{
+    public ListSet<ItUntoldFile> Files { get; set; } = null!;
+
+    protected override void OnModelCreating(ListModelBuilder model) =>
+        model.Entity<ItUntoldFile>()
+            .ToList("Shared Documents")
+            .InSiteRole("CustomerSite")
+            .Scope(ListScope.ItemsAndFolders)
+            .HasColumnName(f => f.FileName, "FileLeafRef")
+            .HasReadOnlyColumn(f => f.FileName);
+}
+
 /// <summary>The columns of files, in the document library of customer Site 1, whose content PnP.Core puts there.</summary>
 [Collection(CrossSitesCollection.Name)]
 public sealed class FileTests(CrossSites sites, ITestOutputHelper output) : IAsyncLifetime
@@ -44,6 +66,7 @@ public sealed class FileTests(CrossSites sites, ITestOutputHelper output) : IAsy
     private readonly Tenant _tenant = new(output, services => services
         .AddListContext<ItFilesContext>(options => options.BindSiteRole("CustomerSite", sites.Customer1))
         .AddListContext<ItFilesAndFoldersContext>(options => options.BindSiteRole("CustomerSite", sites.Customer1))
+        .AddListContext<ItUntoldFilesContext>(options => options.BindSiteRole("CustomerSite", sites.Customer1))
         .AddListContext<ItNotesContext>(options => options.BindSiteRole("Hub", sites.Hub)));
 
     public Task InitializeAsync() => Task.CompletedTask;
@@ -122,17 +145,8 @@ public sealed class FileTests(CrossSites sites, ITestOutputHelper output) : IAsy
     {
         using (var site = await _tenant.PnPContextAsync(sites.Customer1))
         {
-            await site.Site.Features.EnableAsync(new Guid("3bae86a2-776d-499d-9db8-fa4cdc7884f8")); // Document Sets, on the site collection.
-            var library = await site.Web.Lists.GetByServerRelativeUrlAsync($"{sites.Customer1.AbsolutePath}/Shared Documents", l => l.RootFolder, l => l.ContentTypesEnabled);
-            library.ContentTypesEnabled = true;
-            await library.UpdateAsync();
-            var type = await library.ContentTypes.AddAvailableContentTypeAsync(DocumentSet);
-            var set = await library.RootFolder.Folders.AddAsync("set-one");
-            await set.ListItemAllFields.LoadAsync();
-            set.ListItemAllFields["ContentTypeId"] = type.StringId;
-            await set.ListItemAllFields.UpdateAsync();
-            using var content = new MemoryStream(Encoding.UTF8.GetBytes("in the set"));
-            await set.Files.AddAsync("set-content.txt", content);
+            var (library, documentSet) = await LibraryWithDocumentSetsAsync(site);
+            await AddFolderAsync(library, "set-one", documentSet, "set-content.txt");
             await library.RootFolder.Folders.AddAsync("set-folder");
         }
 
@@ -142,5 +156,109 @@ public sealed class FileTests(CrossSites sites, ITestOutputHelper output) : IAsy
 
         await using var context = _tenant.Context<ItFilesContext>();
         Assert.Equal(["set-content.txt", "set-one"], (await context.Files.Where(f => f.FileName!.StartsWith("set-")).ToListAsync()).Select(f => f.FileName).Order());
+
+        // As the guide to files has it, for files only.
+        foreach (var files in new[] { both.Files, context.Files })
+        {
+            Assert.Equal("set-content.txt", (await files.SingleAsync(f => f.FileName!.StartsWith("set-") && f.ContentTypeId!.StartsWith("0x0101"))).FileName);
+        }
+    }
+
+    /// <summary>What the guide to saving says of removing a folder or a document set.</summary>
+    /// <remarks>
+    /// Not verified on a tenant yet. That the file goes along, and comes back, is what Microsoft writes, though not of an item that is removed by its id. That SharePoint's answer to
+    /// a query tells a folder from a file is what PnP.Core counts on. That a change of the file leaves the folder's version alone, and that the file has no entry of its own in the
+    /// recycle bin, are guesses. Until this has run, the guide says that it has not been tried.
+    /// </remarks>
+    [TenantTheory]
+    [InlineData("removed-set", true)]
+    [InlineData("removed-folder", false)]
+    public async Task A_folder_goes_and_comes_back_with_the_file_in_it_and_is_deleted_for_good_only_if_the_code_says_so(string name, bool isDocumentSet)
+    {
+        using var site = await _tenant.PnPContextAsync(sites.Customer1);
+        var (library, documentSet) = await LibraryWithDocumentSetsAsync(site);
+        var file = $"{name}.txt";
+        await AddFolderAsync(library, name, isDocumentSet ? documentSet : null, file);
+        await using var context = _tenant.Context<ItUntoldFilesContext>();
+        var folder = await context.Files.SingleAsync(f => f.FileName == name);
+
+        context.Files.Remove(folder, permanently: true);
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+        Assert.Contains($"ItUntoldFile item {folder.Id} in List Shared Documents", refused.Message);
+        Assert.Contains("it is a folder or a document set", refused.Message);
+        Assert.Equal([name, file], await ThereAsync());
+        context.DiscardPendingChange(folder);
+
+        context.Files.Remove(folder);
+        Assert.Equal(1, await context.SaveChangesAsync());
+        Assert.Empty(await ThereAsync());
+        var recycled = await InRecycleBinAsync();
+        var inBin = recycled.Select(item => $"{item.LeafName}: {item.ItemType}").ToList();
+        output.WriteLine($"In the recycle bin: {string.Join(", ", inBin)}");
+
+        await recycled.Single(item => item.LeafName == name).RestoreAsync();
+        Assert.Equal([name, file], await ThereAsync());
+        var content = await site.Web.GetFileByServerRelativeUrlAsync($"{sites.Customer1.AbsolutePath}/Shared Documents/{name}/{file}");
+        Assert.Equal($"Content of {file}", Encoding.UTF8.GetString(await content.GetContentBytesAsync()));
+
+        // The version that is sent is the folder's, so what somebody else does to the file in the meantime goes unnoticed.
+        var restored = await context.Files.SingleAsync(f => f.FileName == name);
+        Assert.Equal(folder.Id, restored.Id);
+        await using (var theirs = _tenant.Context<ItFilesContext>())
+        {
+            var inIt = await theirs.Files.SingleAsync(f => f.FileName == file);
+            inIt.Title = "Changed by someone else";
+            theirs.Files.Update(inIt, f => f.Title);
+            await theirs.SaveChangesAsync();
+        }
+
+        context.Files.Remove(restored, permanently: true, recursive: true);
+        Assert.Equal(1, await context.SaveChangesAsync());
+        Assert.Empty(await ThereAsync());
+        Assert.Empty(await InRecycleBinAsync());
+
+        // Last, since it is a guess: the file had no entry of its own.
+        Assert.Equal([$"{name}: Folder"], inBin);
+
+        async Task<IEnumerable<string?>> ThereAsync() =>
+            (await context.Files.Where(f => f.FileName!.StartsWith(name)).ToListAsync()).Select(f => f.FileName).Order(StringComparer.Ordinal);
+
+        async Task<List<IRecycleBinItem>> InRecycleBinAsync() =>
+            (await site.Web.GetAsync(w => w.RecycleBin)).RecycleBin.AsRequested().Where(item => item.LeafName.StartsWith(name, StringComparison.Ordinal)).ToList();
+    }
+
+    /// <summary>The library, and the id that the content type of its document sets has there. The first test that asks has the Site and the library take document sets.</summary>
+    private async Task<(IList Library, string DocumentSet)> LibraryWithDocumentSetsAsync(PnPContext site)
+    {
+        var library = await site.Web.Lists.GetByServerRelativeUrlAsync(
+            $"{sites.Customer1.AbsolutePath}/Shared Documents", l => l.RootFolder, l => l.ContentTypesEnabled, l => l.ContentTypes.QueryProperties(c => c.StringId));
+        if (library.ContentTypes.AsRequested().FirstOrDefault(c => c.StringId.StartsWith(DocumentSet, StringComparison.Ordinal)) is { } known)
+        {
+            return (library, known.StringId);
+        }
+
+        await site.Site.Features.EnableAsync(new Guid("3bae86a2-776d-499d-9db8-fa4cdc7884f8")); // Document Sets, on the site collection.
+        library.ContentTypesEnabled = true;
+        await library.UpdateAsync();
+        return (library, (await library.ContentTypes.AddAvailableContentTypeAsync(DocumentSet)).StringId);
+    }
+
+    /// <summary>Adds a folder with a file in it to a library.</summary>
+    /// <param name="library">The library.</param>
+    /// <param name="name">The folder's name.</param>
+    /// <param name="contentType">The id of its content type, as that of a document set; <c>null</c> for an ordinary folder.</param>
+    /// <param name="file">The file's name.</param>
+    private static async Task AddFolderAsync(IList library, string name, string? contentType, string file)
+    {
+        var folder = await library.RootFolder.Folders.AddAsync(name);
+        if (contentType is not null)
+        {
+            await folder.ListItemAllFields.LoadAsync();
+            folder.ListItemAllFields["ContentTypeId"] = contentType;
+            await folder.ListItemAllFields.UpdateAsync();
+        }
+
+        using var content = new MemoryStream(Encoding.UTF8.GetBytes($"Content of {file}"));
+        await folder.Files.AddAsync(file, content);
     }
 }

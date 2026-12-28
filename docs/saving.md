@@ -100,6 +100,7 @@ saved, the good changes neither. That goes for:
 - a `Customer` that is not the one `CustomerId` names
 - an id of 0 or less for a customer or a person: a new customer's `Id` is 0 until [it is saved](#related-items), and an `int` of your own is 0 until you set it
 - a content type that the List does not have
+- a folder or a document set that you delete for good, unless you [say that you mean it](#a-folder-or-a-document-set)
 - two changes to one item that are not [one change](#many-at-once): an update and a remove, for example, changes of two objects with the same `Id`, or two updates of which only
   one has `overwrite: true`
 
@@ -273,6 +274,21 @@ context.Orders.Update(new Order { Id = 5, Stage = "Closed" }, o => o.Stage, over
 the item for good, and needs its version, as an update does. The library does not look into the recycle bin: restore an item, or empty the bin, in SharePoint.
 
 What becomes of the items that point at the one you remove [depends on their lookup](#when-a-customer-is-removed). It may have SharePoint remove them too.
+
+### A folder or a document set
+
+**All the files in it go with it**, to the recycle bin or for good. You may have one without knowing: a query on a document library
+[returns its document sets like files](files.md#the-columns-of-files).
+
+- `Remove(contract)` moves it to the recycle bin with its files, from where you can restore them all.
+- `Remove(contract, permanently: true)` is refused, since all its files would be lost. The version does not protect them: it is that of the folder alone. If you mean it, pass
+  `recursive: true` as well, as you do for .NET's `Directory.Delete`.
+- The context knows what an item is if a query returned it. It does not know it of an object [from a form](#an-edit-form), and not always of one that came along with an
+  `Include`. Give the class a `string? ContentTypeId`, and have it travel with the form as the version does: it starts with `0x0120` for both. **Without it, the folder is deleted,
+  and all its files.**
+- **That the files go with it, and come back with it, has not been tried yet.** It is what Microsoft writes of
+  [deleting a folder](https://support.microsoft.com/en-US/sharepoint/documents-and-library/delete-a-file-folder-or-link-from-a-sharepoint-document-library) and of
+  [restoring one](https://support.microsoft.com/en-us/office/restore-deleted-items-from-the-site-collection-recycle-bin-5fa924ee-16d7-487b-9a0a-021b9062d14b).
 
 ## When no answer arrives
 

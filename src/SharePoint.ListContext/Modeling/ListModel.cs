@@ -47,6 +47,9 @@ internal sealed class EntityModel(
     /// <summary>The internal name of the column holding the id of an item's content type.</summary>
     public const string ContentTypeColumnName = "ContentTypeId";
 
+    /// <summary>What the content type id of every folder starts with, a document set's too: that of SharePoint's own Folder, which they are all made from.</summary>
+    private const string FolderContentType = "0x0120";
+
     public Type ClrType { get; } = clrType;
     public string Name => ClrType.Name;
     public ListIdentity List { get; } = list;
@@ -63,6 +66,10 @@ internal sealed class EntityModel(
         IdProperty.SetValue(instance, id);
         return instance;
     }
+
+    /// <summary>Whether an instance holds the content type of a folder. One that has no property for its content type, or holds nothing in it, does not tell.</summary>
+    public bool HoldsFolderContentType(object instance) =>
+        Columns.Any(c => c.ColumnName == ContentTypeColumnName && c.Property.GetValue(instance) is string id && id.StartsWith(FolderContentType, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
     /// The <c>int</c> or <c>int?</c> property mapped with <c>HasVersion</c> to hold the item's Item Version, filled on

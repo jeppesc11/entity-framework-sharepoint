@@ -229,6 +229,13 @@ public sealed class ListSet<TEntity> : IListQueryable<TEntity>
     /// as for an <see cref="Update(TEntity)"/>.
     /// </para>
     /// <para>
+    /// <b>A folder or a document set goes with all that is in it</b>, to the recycle bin or for good (by Microsoft's documentation). A query on a document library returns
+    /// document sets like files. So to delete one permanently fails the save before anything is sent, unless <paramref name="recursive"/> says that it is meant: all its files
+    /// would be lost, and the Item Version says nothing of them. The List Context knows what an item is if a query returned it. Of one that came along with an <c>Include</c>
+    /// it may not, and of one from a form it does not. There, a mapped <c>ContentTypeId</c> tells: it starts with <c>0x0120</c> for both. Without that, the item is deleted
+    /// with all that is in it.
+    /// </para>
+    /// <para>
     /// The items that point at it through a lookup stay (verified on a tenant), unless the lookup column is set to enforce the relationship,
     /// a setting that the library neither reads nor changes. By Microsoft's documentation, SharePoint then refuses to remove the item while
     /// others point at it (Restrict delete), or <b>removes those too</b> (Cascade delete), of which
@@ -251,10 +258,14 @@ public sealed class ListSet<TEntity> : IListQueryable<TEntity>
     /// <c>true</c> to delete the item for good, version-checked; <c>false</c> (the default) to recycle it, which can be
     /// undone but is not version-checked.
     /// </param>
-    public void Remove(TEntity entity, bool permanently = false)
+    /// <param name="recursive">
+    /// <c>true</c> to delete a folder or a document set for good with all that is in it; <c>false</c> (the default) to have that refused. It makes no difference to any other
+    /// item, nor to one that is recycled.
+    /// </param>
+    public void Remove(TEntity entity, bool permanently = false, bool recursive = false)
     {
         ArgumentNullException.ThrowIfNull(entity);
-        _context.Register(permanently ? ChangeKind.Delete : ChangeKind.Recycle, typeof(TEntity), entity);
+        _context.Register(permanently ? ChangeKind.Delete : ChangeKind.Recycle, typeof(TEntity), entity, recursive: recursive);
     }
 
     /// <summary>Registers a <see cref="Remove"/> for each Entity, in order. If one is <c>null</c>, none is registered.</summary>
@@ -263,11 +274,14 @@ public sealed class ListSet<TEntity> : IListQueryable<TEntity>
     /// <c>true</c> to delete the items for good, version-checked; <c>false</c> (the default) to recycle them, which can be undone
     /// but is not version-checked.
     /// </param>
-    public void RemoveRange(IEnumerable<TEntity> entities, bool permanently = false)
+    /// <param name="recursive">
+    /// <c>true</c> to delete the folders and document sets among them for good with all that is in them; <c>false</c> (the default) to have that refused.
+    /// </param>
+    public void RemoveRange(IEnumerable<TEntity> entities, bool permanently = false, bool recursive = false)
     {
         foreach (var entity in All(entities))
         {
-            Remove(entity, permanently);
+            Remove(entity, permanently, recursive);
         }
     }
 

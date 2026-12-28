@@ -17,6 +17,7 @@ public class Contract
     public int Id { get; set; }
     public string? FileName { get; set; }
     public string? OrderNumber { get; set; }
+    public string? ContentTypeId { get; set; }
 }
 
 public partial class SalesContext
@@ -35,10 +36,16 @@ public partial class SalesContext
 You can now query the files, change their columns, and remove them, as any other item:
 
 ```csharp
-var contracts = await context.Contracts.Where(c => c.OrderNumber == "5").ToListAsync();
+var contracts = await context.Contracts
+    .Where(c => c.OrderNumber == "5" && c.ContentTypeId!.StartsWith("0x0101"))
+    .ToListAsync();
 ```
 
-`Add` is refused, since a file needs content.
+- The content type of every file starts with `0x0101`. If you do not ask for that, you also get the document sets with that order number. A document set is a folder with files in
+  it, and its content type starts with `0x0120`, as that of every folder does.
+- **If you remove a document set or a folder, all the files in it go with it.** To delete one for good, you have to
+  [say that you mean it](saving.md#a-folder-or-a-document-set).
+- `Add` is refused, since a file needs content.
 
 ## The content of files
 
