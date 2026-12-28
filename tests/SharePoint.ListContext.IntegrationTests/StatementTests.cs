@@ -1,3 +1,4 @@
+using System.Linq.Expressions;
 using System.Net;
 using Microsoft.Extensions.DependencyInjection;
 using PnP.Core;
@@ -11,6 +12,7 @@ public sealed class ItStatement
     public int Id { get; set; }
     public string? Title { get; set; }
     public string? Notes { get; set; }
+    public string? Remark { get; set; }
     public double? Amount { get; set; }
     public double? Doubled { get; set; }
     public int? Owner { get; set; }
@@ -66,6 +68,7 @@ public sealed class StatementTests(CrossSites sites, ITestOutputHelper output) :
         var engagements = (await site.Web.Lists.GetByTitleAsync("ItEngagements", l => l.Id)).Id;
         var list = await site.Web.Lists.AddAsync("ItStatements", ListTemplateType.GenericList);
         await list.Fields.AddMultilineTextAsync("Notes", new FieldMultilineTextOptions { RichText = true });
+        await list.Fields.AddTextAsync("Remark", new FieldTextOptions());
         await list.Fields.AddNumberAsync("Amount", new FieldNumberOptions());
         await list.Fields.AddCalculatedAsync("Doubled", new FieldCalculatedOptions { Formula = "=[Amount]*2", OutputType = FieldType.Number });
         await list.Fields.AddUserAsync("Owner", new FieldUserOptions());
@@ -89,6 +92,35 @@ public sealed class StatementTests(CrossSites sites, ITestOutputHelper output) :
         context.Statements.Update(found[0]);
         await context.SaveChangesAsync();
         Assert.Equal(10, (await context.Statements.FindAsync(found[0].Id))!.Doubled);
+    }
+
+    /// <summary>Whether <c>string.IsNullOrEmpty</c> can be asked of SharePoint, and as what, goes by what this finds.</summary>
+    [TenantFact]
+    public async Task A_text_that_was_never_filled_or_was_emptied_is_found_as_it_is_read()
+    {
+        await using var context = Context();
+        var (emptied, noCharacters) = (new ItStatement { Title = "remark emptied", Remark = "some" }, new ItStatement { Title = "remark of no characters", Remark = "some" });
+        await AddAsync(context, [new ItStatement { Title = "remark never filled" }, new ItStatement { Title = "remark filled", Remark = "some" }, emptied, noCharacters]);
+        (emptied.Remark, noCharacters.Remark) = (null, "");
+        context.Statements.UpdateRange([emptied, noCharacters]);
+        await context.SaveChangesAsync();
+
+        var remarks = context.Statements.Where(s => s.Title!.StartsWith("remark"));
+        var all = await remarks.ToListAsync();
+        foreach (var statement in all)
+        {
+            output.WriteLine($"{statement.Title}: {(statement.Remark is { } remark ? $"'{remark}'" : "null")}");
+        }
+
+        Assert.Equal(4, all.Count);
+        await FindsAsReadAsync(s => s.Remark == "");
+        await FindsAsReadAsync(s => s.Remark != "");
+        await FindsAsReadAsync(s => s.Remark == null);
+        await FindsAsReadAsync(s => s.Remark == null || s.Remark == "");
+        await FindsAsReadAsync(s => s.Remark != null && s.Remark != "");
+
+        async Task FindsAsReadAsync(Expression<Func<ItStatement, bool>> condition) =>
+            Assert.Equal(all.Where(condition.Compile()).Select(s => s.Title).Order(), (await remarks.Where(condition).ToListAsync()).Select(s => s.Title).Order());
     }
 
     [TenantFact]

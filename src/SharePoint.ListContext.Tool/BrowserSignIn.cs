@@ -57,8 +57,7 @@ internal sealed partial record BrowserSignIn(string TenantId, string ClientId) :
 
     /// <summary>
     /// The tenant to sign in to where none is given: <c>contoso.onmicrosoft.com</c> for Sites on <c>contoso.sharepoint.com</c>, which
-    /// PnP PowerShell goes by too (verified on a tenant). <c>null</c> if the addresses do not all tell the same one, or are of another
-    /// cloud than Microsoft's public one.
+    /// PnP PowerShell goes by too (verified on a tenant). <c>null</c> if the addresses do not all tell the same one.
     /// </summary>
     public static string? DefaultTenant(IEnumerable<Uri> sites)
     {

@@ -100,12 +100,13 @@ internal sealed class RandomQuery(ListModel model, RandomItems items, Random ran
         }
 
         var one = Condition(from, entity, depth - 1);
-        return random.Next(7) switch
+        return random.Next(8) switch
         {
             0 => Expression.Not(one),
             1 or 2 => Expression.AndAlso(one, Condition(from, entity, depth - 1)),
             3 => WithKnown(one),
             4 => Guarded(() => Condition(from, entity, depth - 1)),
+            5 => OfEachValue(from, entity),
             _ => Expression.OrElse(one, Condition(from, entity, depth - 1)),
         };
     }
@@ -129,6 +130,49 @@ internal sealed class RandomQuery(ListModel model, RandomItems items, Random ran
         var guard = Expression.MakeBinary(isAnd ? ExpressionType.NotEqual : ExpressionType.Equal, search.Form, Expression.Constant(null, typeof(Form)));
         var after = Enumerable.Range(0, random.Next(1, 4)).Select(_ => search.Visit(condition()));
         return before.Append(guard).Concat(after).Aggregate((all, next) => isAnd ? Expression.AndAlso(all, next) : Expression.OrElse(all, next));
+    }
+
+    /// <summary>
+    /// As of a search for several words, or for one of several forms: words.Any(w => x.Title.Contains(w)), or forms.All(f => x.Stage == f.Stage || x.Office.City == f.City).
+    /// </summary>
+    private MethodCallExpression OfEachValue(Expression from, EntityModel entity)
+    {
+        var each = Expression.Parameter(typeof(Form), "f");
+        var forms = Enumerable.Range(0, random.Next(4)).Select(_ => new Form()).ToArray();
+        var condition = One();
+        if (random.Next(2) == 0)
+        {
+            condition = random.Next(2) == 0 ? Expression.AndAlso(condition, One()) : Expression.OrElse(condition, One());
+        }
+
+        return Expression.Call(
+            typeof(Enumerable), random.Next(3) == 0 ? nameof(Enumerable.All) : nameof(Enumerable.Any), [typeof(Form)], Expression.Constant(forms), Expression.Lambda(condition, each));
+
+        Expression One()
+        {
+            var (read, of) = random.Next(3) == 0 && _singles[entity] is { Count: > 0 } singles && random.Pick(singles) is { } related
+                ? (Expression.Property(from, related.Navigation), related.Referenced)
+                : (from, entity);
+            var property = random.Pick([.. ValuesOf(of).Where(property => !PropertyTypes.IsFieldValue(property.PropertyType))]);
+            var value = Value(read, property);
+            var held = forms.Select(_ => property.GetValue(random.Pick(items.Of(of)))).ToList();
+            var isPart = value.Type == typeof(string) && random.Next(2) == 0;
+            foreach (var (form, one) in forms.Zip(held))
+            {
+                form.Values.Add(isPart ? ((string?)one ?? "a").Trim()[..1] : one);
+            }
+
+            var asked = Expression.Call(each, nameof(Form.Value), [value.Type], Expression.Constant(forms.Select(form => form.Values.Count).FirstOrDefault(1) - 1));
+            if (isPart)
+            {
+                return Expression.Call(value, random.Next(2) == 0 ? nameof(string.StartsWith) : nameof(string.Contains), null, asked);
+            }
+
+            // C# compares enums by their numbers.
+            return PropertyTypes.WithoutNull(value.Type).IsEnum
+                ? Expression.MakeBinary(random.Pick(Equalities), Expression.Convert(value, typeof(int?)), Expression.Convert(asked, typeof(int?)))
+                : Expression.MakeBinary(random.Pick(Equalities), value, asked);
+        }
     }
 
     private sealed class Form
@@ -249,6 +293,10 @@ internal sealed class RandomQuery(ListModel model, RandomItems items, Random ran
         {
             condition = Guarded(() => Comparison(item, entity, random.Pick(ValuesOf(entity))));
         }
+        else if (random.Next(4) == 0)
+        {
+            condition = OfEachValue(item, entity);
+        }
 
         return Expression.Call(typeof(Enumerable), nameof(Enumerable.Any), [entity.ClrType], navigation, Expression.Lambda(condition, item));
     }
@@ -295,7 +343,8 @@ internal sealed class RandomQuery(ListModel model, RandomItems items, Random ran
         {
             var several = Array.CreateInstance(value.Type, held.Length);
             held.CopyTo(several, 0);
-            return Expression.Call(typeof(Enumerable), nameof(Enumerable.Contains), [value.Type], Expression.Constant(several), value);
+            var isOneOf = Expression.Call(typeof(Enumerable), nameof(Enumerable.Contains), [value.Type], Expression.Constant(several), value);
+            return random.Next(2) == 0 ? isOneOf : Expression.Not(isOneOf);
         }
 
         var isOrdered = property == entity.IdProperty || entity.FindLookupByIdProperty(property.Name) is not null

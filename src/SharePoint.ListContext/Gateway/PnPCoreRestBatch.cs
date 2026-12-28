@@ -12,6 +12,10 @@ internal sealed class PnPCoreRestBatch(PnPContext site)
 {
     private readonly Batch _batch = site.NewBatch();
     private readonly List<BatchRequest> _requests = [];
+    private readonly List<string?> _ifMatch = [];
+
+    /// <summary>The <c>If-Match</c> header that PnP.Core was given for each request, in the order they were added; <c>null</c> for one without.</summary>
+    public IReadOnlyList<string?> IfMatch => _ifMatch;
 
     /// <summary>Adds a request to the batch, which sends nothing yet.</summary>
     /// <param name="method">The HTTP method.</param>
@@ -26,6 +30,7 @@ internal sealed class PnPCoreRestBatch(PnPContext site)
         await site.Web.ExecuteRequestBatchAsync(_batch, new ApiRequest(method, ApiRequestType.SPORest, url, json, Headers(ifMatch)))
             .ConfigureAwait(false);
         _requests.Add(_batch.Requests.Values[^1]);
+        _ifMatch.Add(ifMatch);
     }
 
     /// <summary>Sends the batch, and returns SharePoint's answer to each request, in the order they were added.</summary>
@@ -38,7 +43,7 @@ internal sealed class PnPCoreRestBatch(PnPContext site)
     /// <summary>
     /// A request's headers: minimal metadata, so a body needs no type, and the answer to an Add carries its item's ETag. The key
     /// is spelled <c>IF-MATCH</c> on purpose: PnP.Core adds its own <c>If-Match: *</c>, which would override it, to every
-    /// batched request whose headers lack that exact key.
+    /// batched request whose headers lack that exact key. Before a write leaves, <see cref="VersionsSent"/> sees whether that still holds.
     /// </summary>
     private static Dictionary<string, string> Headers(string? ifMatch)
     {

@@ -58,15 +58,15 @@ internal static class PnPCoreWriteBatch
     private static async Task<IReadOnlyList<WriteResponse>> SendOnceAsync(Func<PnPContext> connected, IReadOnlyList<WriteRequest> requests)
     {
         var batch = await BatchOfAsync(connected, requests).ConfigureAwait(false);
-        using var write = WriteScope.Begin();
+        using var write = WriteScope.Begin(batch.IfMatch);
         IReadOnlyList<RestAnswer> answers;
         try
         {
             answers = await batch.SendAsync().ConfigureAwait(false);
         }
-        catch (Exception error) when (write.Attempts == 0)
+        catch (Exception error) when (write.Attempts == 0 || write.IsHeldBack)
         {
-            // Nothing left, e.g. no access token. (The WriteGuardHandler, which AddListContext puts in PnP.Core's
+            // Nothing left, e.g. no access token, or all that did was refused, and then the batch was held back. (The WriteGuardHandler, which AddListContext puts in PnP.Core's
             // pipeline with the Throttle Gate, counts the attempts; the gateway is only created through AddListContext.)
             throw new WriteBatchNotSentException(error);
         }

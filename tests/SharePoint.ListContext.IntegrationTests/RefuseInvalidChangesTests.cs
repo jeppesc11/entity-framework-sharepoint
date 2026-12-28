@@ -12,7 +12,8 @@ public sealed class RefuseInvalidChangesTests(CrossSites sites, ITestOutputHelpe
 {
     private readonly Tenant _tenant = new(output, services => services
         .AddListContext<ItAuditedNotesContext>(options => options.BindSiteRole("Hub", sites.Hub))
-        .AddListContext<ItTicketsContext>(options => options.BindSiteRole("Hub", sites.Hub)));
+        .AddListContext<ItTicketsContext>(options => options.BindSiteRole("Hub", sites.Hub))
+        .AddListContext<ItTicketsBeforeReferenceContext>(options => options.BindSiteRole("Hub", sites.Hub)));
 
     public Task InitializeAsync() => Task.CompletedTask;
 
@@ -54,6 +55,23 @@ public sealed class RefuseInvalidChangesTests(CrossSites sites, ITestOutputHelpe
         await using var reader = _tenant.Context<ItTicketsContext>();
         var tickets = await reader.Tickets.Where(t => t.Title!.StartsWith(run)).ToListAsync();
         Assert.Equal([(first.Id, "R-1")], tickets.Select(t => (t.Id, t.Reference)));
+    }
+
+    /// <summary>Not verified on a tenant yet: that no other column of a List is required, visible and without a default value, as SharePoint makes it.</summary>
+    [TenantFact]
+    public async Task A_required_column_that_the_class_does_not_have_is_a_deviation_that_stops_only_Adds_and_the_only_one()
+    {
+        await using var complete = _tenant.Context<ItTicketsContext>();
+        Assert.Empty(await complete.GetModelDeviationsAsync());
+
+        await using var context = _tenant.Context<ItTicketsBeforeReferenceContext>();
+        var deviation = Assert.Single(await context.GetModelDeviationsAsync());
+        output.WriteLine(deviation.ToString());
+        Assert.Equal((sites.Hub, "Lists/ItTickets", "Reference", true), (deviation.Site, deviation.List, deviation.Column, deviation.StopsOnlyAdds));
+        await context.ValidateModelAsync();
+
+        context.Tickets.Add(new ItTicket { Title = "No reference" });
+        Assert.Contains("required column 'Reference' is left empty", (await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync())).Message);
     }
 
     /// <summary>

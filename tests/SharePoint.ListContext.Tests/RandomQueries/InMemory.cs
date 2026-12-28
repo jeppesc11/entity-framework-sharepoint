@@ -47,6 +47,13 @@ internal sealed class InMemory(ListModel model, RandomItems items) : ExpressionV
             return Visit(negated);
         }
 
+        // An empty column holds none of the values, as != says of each of them, also of a false.
+        if (node is { NodeType: ExpressionType.Not, Operand: MethodCallExpression { Method.Name: nameof(Enumerable.Contains) } isOneOf } &&
+            IsEmpty(isOneOf.Arguments[^1]) is { } isEmpty)
+        {
+            return Expression.Condition(isEmpty, Expression.Constant(true), base.VisitUnary(node));
+        }
+
         if (node is not { NodeType: ExpressionType.Convert, Operand: MemberExpression { Expression: { } entity and not ParameterExpression } value })
         {
             return base.VisitUnary(node);
@@ -107,6 +114,12 @@ internal sealed class InMemory(ListModel model, RandomItems items) : ExpressionV
             BinaryExpression { NodeType: ExpressionType.OrElse } or => Expression.AndAlso(Expression.Not(or.Left), Expression.Not(or.Right)),
             BinaryExpression { NodeType: ExpressionType.Equal } equal => Expression.NotEqual(equal.Left, equal.Right),
             BinaryExpression { NodeType: ExpressionType.NotEqual } other => Expression.Equal(other.Left, other.Right),
+
+            // Of each value in a list that the query holds, not of what the item has several of.
+            MethodCallExpression { Method.Name: nameof(Enumerable.Any), Arguments: [not MemberExpression and var values, LambdaExpression one] } any =>
+                Expression.Call(typeof(Enumerable), nameof(Enumerable.All), any.Method.GetGenericArguments(), values, Expression.Lambda(Expression.Not(one.Body), one.Parameters)),
+            MethodCallExpression { Method.Name: nameof(Enumerable.All), Arguments: [var values, LambdaExpression one] } all =>
+                Expression.Call(typeof(Enumerable), nameof(Enumerable.Any), all.Method.GetGenericArguments(), values, Expression.Lambda(Expression.Not(one.Body), one.Parameters)),
             _ => null,
         };
 

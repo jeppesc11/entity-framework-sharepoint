@@ -32,7 +32,8 @@ public sealed class GuideTests(CrossSites sites, ITestOutputHelper log) : IDispo
         ("open.GroupBy(", "", "Planned: 7\nIn progress: 4"),
         ("var lastId = 0;", "Print(page.Select(o => o.Id));", "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14"),
         ("var last = new {", "Print(next.Select(o => o.Title));", "Chairs for the canteen, Tables for the meeting room"),
-        ("IListQueryable<Order> rest", "Print(untouched.Select(o => o.Id).Order());", "1, 3, 5, 7, 8, 11, 12"),
+        ("var withAnyWord =", "Print(withAnyWord.Select(o => o.Id).Order()); Print([withEveryWord.Count]);", "1, 3, 11\n0"),
+        ("var untouched =", "Print(untouched.Select(o => o.Id).Order());", "1, 3, 5, 7, 8, 11, 12"),
         ("var orders = await context.Orders\n    .Include(o => o.Customer)\n    .Where(o => o.Customer!.City == \"Aarhus\")",
             "Print(orders.OrderBy(o => o.Id).Select(o => $\"{o.Id} {o.Customer!.Title}\"));",
             "1 Fabrikam, 3 Adventure Works, 4 Fabrikam, 5 Litware, 8 Adventure Works, 9 Fabrikam, 11 Litware"),
@@ -75,6 +76,7 @@ public sealed class GuideTests(CrossSites sites, ITestOutputHelper log) : IDispo
         ("var packed =", "Print(packed.Where(s => s.Title == \"Aarhus\").Select(s => string.Join('+', s.OrdersIds!))); Print(titles.Order());",
             "1+3+8\nAarhus: Chairs, Lamps, Cabinets, Copenhagen: Tables, Tables for the meeting room, Jutland: Shelves, Curtains, Chairs, Nothing packed yet: "),
         ("Uri[] countries =", "Print(open.Single(o => o.country == countries[1]).orders.OrderBy(o => o.DueDate).Select(o => o.Title));", "Chairs, Lamps, Benches"),
+        ("overview.AddRange(", "Print([overview.Count]);", "0"),
     ];
 
     private readonly string _folder = Path.Combine(Path.GetTempPath(), $"listcontext-it-{Guid.NewGuid():N}");
