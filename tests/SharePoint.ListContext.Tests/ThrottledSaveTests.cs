@@ -200,6 +200,58 @@ public sealed class ThrottledSaveTests
         Assert.Equal(2, asked);
     }
 
+    /// <summary>With only what is left of the limit, up to 100 changes would have an Unknown Outcome that a few more seconds avoid.</summary>
+    [Fact]
+    public async Task A_batch_that_leaves_after_a_wait_has_the_whole_limit_for_its_answer()
+    {
+        await using var sharePoint = TimeLimitTests.WithALimitOf(seconds: 6);
+        await using var context = await TimeLimitTests.OpenAsync(sharePoint);
+        var asked = 0;
+        sharePoint.Refuses = _ => ++asked == 1 ? (HttpStatusCode.TooManyRequests, TimeSpan.FromSeconds(3)) : null;
+        sharePoint.Takes = _ => asked == 0 ? TimeSpan.Zero : TimeSpan.FromSeconds(4);
+        var note = new Note { Title = "B" };
+        context.Notes.Add(note);
+
+        Assert.Equal(1, await context.SaveChangesAsync());
+
+        Assert.Equal(2, note.Id);
+        Assert.Equal([Batch, Batch], sharePoint.Sent);
+    }
+
+    /// <summary>Each try has the whole limit for its answer, but there is no further one once the limit is up, also if that was while SharePoint worked on the last.</summary>
+    [Fact]
+    public async Task A_batch_that_is_refused_each_time_ends_at_the_limit_however_long_each_refusal_takes()
+    {
+        await using var sharePoint = TimeLimitTests.WithALimitOf(seconds: 4);
+        await using var context = await TimeLimitTests.OpenAsync(sharePoint);
+        sharePoint.Refuses = _ => (HttpStatusCode.TooManyRequests, TimeSpan.FromSeconds(1));
+        sharePoint.Takes = _ => TimeSpan.FromSeconds(1.5);
+        context.Notes.Add(new Note { Title = "B" });
+
+        var error = await Assert.ThrowsAsync<SaveChangesException>(() => context.SaveChangesAsync());
+
+        var change = Assert.Single(error.Changes);
+        Assert.Equal((ChangeOutcome.Failed, 429), (change.Outcome, change.Error?.StatusCode));
+        Assert.True(Assert.IsType<ThrottledException>(error.InnerException).IsOutOfTime);
+        Assert.InRange(sharePoint.Sent.Count, 1, 2); // A third would leave after 5 seconds.
+    }
+
+    [Fact]
+    public async Task A_batch_whose_answer_is_lost_after_a_wait_says_how_long_SharePoint_had_for_it_without_the_wait()
+    {
+        await using var sharePoint = TimeLimitTests.WithALimitOf(seconds: 100);
+        await using var context = await TimeLimitTests.OpenAsync(sharePoint);
+        var asked = 0;
+        sharePoint.Refuses = _ => ++asked == 1 ? (HttpStatusCode.TooManyRequests, TimeSpan.FromSeconds(4)) : null;
+        sharePoint.Arrives = _ => asked == 0 ? Arrival.Whole : Arrival.BreaksOff;
+        context.Notes.Add(new Note { Title = "B" });
+
+        var error = await Assert.ThrowsAsync<SaveChangesException>(() => context.SaveChangesAsync());
+
+        Assert.Equal(ChangeOutcome.Unknown, Assert.Single(error.Changes).Outcome);
+        Assert.Matches(@"got no response, and failed after [0-3] seconds", error.InnerException?.Message);
+    }
+
     /// <summary>SharePoint may have carried it out by then. To say that it throttles the application would be to say that it has not.</summary>
     [Fact]
     public async Task A_save_that_has_waited_and_gets_no_answer_in_the_time_that_is_left_has_an_Unknown_Outcome_and_says_that_there_was_no_answer()
