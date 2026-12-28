@@ -59,6 +59,45 @@ public sealed class EmptyValueTests
         await AssertOrdersAsync<bool?>([true, null, null], o => (bool?)o.Done!.Value);
     }
 
+    /// <summary>
+    /// As a filter of the library's has it, and so Entity Framework: neither the condition nor its opposite finds an order where the yes/no column is empty, or that has no
+    /// customer to ask.
+    /// </summary>
+    [Fact]
+    public async Task A_yes_or_no_that_is_missing_meets_neither_the_condition_nor_its_opposite()
+    {
+        await AssertNorthAsync([1], s => s.Orders!.Where(o => o.Customer!.Regular).Select(o => o.Id));
+        await AssertNorthAsync([3], s => s.Orders!.Where(o => !o.Customer!.Regular).Select(o => o.Id));
+        await AssertNorthAsync([1], s => s.Orders!.Where(o => o.Done!.Value).Select(o => o.Id));
+        await AssertNorthAsync<int>([], s => s.Orders!.Where(o => !o.Done!.Value).Select(o => o.Id));
+        await AssertNorthAsync([1], s => s.Orders!.AsQueryable().Where(o => (bool)o.Done!).Select(o => o.Id));
+
+        // In parts of a condition, each for itself.
+        await AssertNorthAsync([1, 2], s => s.Orders!.Where(o => o.Done!.Value || o.Id == 2).Select(o => o.Id));
+        await AssertNorthAsync([3], s => s.Orders!.Where(o => o.Id > 1 && !o.Customer!.Regular).Select(o => o.Id));
+        await AssertNorthAsync([1, 3], s => s.Orders!.Where(o => !(o.Customer!.Regular && o.Id > 1)).Select(o => o.Id));
+        await AssertNorthAsync([3], s => s.Orders!.Where(o => !(o.Customer!.Regular || o.Id == 2)).Select(o => o.Id));
+        await AssertNorthAsync([1], s => s.Orders!.Where(o => !!o.Customer!.Regular).Select(o => o.Id));
+
+        await AssertOrdersAsync(["yes", "no", "no"], o => o.Done!.Value ? "yes" : "no");
+        await AssertOrdersAsync(["no", "no", "yes"], o => !o.Customer!.Regular ? "yes" : "no");
+
+        await using var context = Context(Fake());
+        Assert.Equal([(1, 1, true, false), (0, 0, false, true)], await context.Shipments.Select(s => new ValueTuple<int, int, bool, bool>(
+            s.Orders!.Count(o => o.Done!.Value), s.Orders!.Count(o => !o.Customer!.Regular), s.Orders!.Any(o => o.Customer!.Regular), s.Orders!.All(o => o.Done!.Value))).ToListAsync());
+        Assert.Equal([1, null], await context.Shipments.Select(s => (int?)s.Orders!.FirstOrDefault(o => o.Done!.Value)!.Id).ToListAsync());
+    }
+
+    /// <summary>As a value, it is one that cannot be null.</summary>
+    [Fact]
+    public async Task A_yes_or_no_that_is_missing_still_fails_where_it_is_not_a_condition()
+    {
+        AssertSays(await OrdersErrorAsync(o => !o.Done!.Value), 2, "(bool?)!o.Done.Value");
+        await using var context = Context(Fake());
+        await Assert.ThrowsAsync<InvalidOperationException>(() => context.Shipments.Select(s => s.Orders!.Select(o => o.Done!.Value).ToList()).ToListAsync());
+        await Assert.ThrowsAsync<InvalidOperationException>(() => context.Shipments.Select(s => s.Orders!.OrderBy(o => o.Done!.Value).ToList()).ToListAsync());
+    }
+
     /// <summary>As C# compares values that can be null, and as Entity Framework does.</summary>
     [Fact]
     public async Task What_is_missing_equals_only_what_is_missing_too()
@@ -96,6 +135,38 @@ public sealed class EmptyValueTests
             await OrdersErrorAsync(o => (decimal?)Math.Round((decimal)o.Count!.Value)),
             2,
             "'Math.Round((decimal)o.Count.Value)' cannot take null", "o.Count == null ? null : (decimal?)Math.Round((decimal)o.Count.Value)");
+    }
+
+    /// <summary>It is meant to be copied, and nobody can write what the compiler makes of a variable, a condition or a <c>let</c>.</summary>
+    [Fact]
+    public async Task The_error_shows_what_the_developer_wrote_and_not_what_the_compiler_made_of_it()
+    {
+        var factor = 2;
+        var form = new Row { Length = 2 };
+        AssertSays(await OrdersErrorAsync(o => o.Count!.Value * factor), 2, "(int?)(o.Count.Value * factor),");
+        AssertSays(await OrdersErrorAsync(o => o.Count!.Value * form.Length!.Value), 2, "(int?)(o.Count.Value * form.Length.Value),");
+        AssertSays(await OrdersErrorAsync(o => o.Id > 0 ? o.Count!.Value : 1), 2, "(int?)((o.Id > 0) ? o.Count.Value : 1),");
+        AssertSays(await OrdersErrorAsync(o => (o.Id > 1 && !(o.Id > 2)) || o.Id == 0 ? o.Count!.Value : 1), 2, "(int?)((((o.Id > 1) && !(o.Id > 2)) || (o.Id == 0)) ? o.Count.Value : 1),");
+        AssertSays(await OrdersErrorAsync(o => !o.Done!.Value), 2, "'!o.Done.Value' of type bool");
+        AssertSays(await OrdersErrorAsync(o => o.Stage!.Split(new[] { 't' }).Length), 2, "(int?)o.Stage.Split(new [] {'t'}).Length,");
+        AssertSays(await OrdersErrorAsync(o => Powers[o.Count!.Value]), 2, "(int?)EmptyValueTests.Powers[o.Count.Value],");
+        AssertSays(await OrdersErrorAsync(o => Math.Abs(Math.Max(o.Count!.Value, 1))), 2, "o.Count == null ? null : (int?)Math.Max(o.Count.Value, 1)");
+    }
+
+    /// <summary>After a <c>let</c>, the compiler carries the order on in an object of its own.</summary>
+    [Fact]
+    public async Task The_error_names_the_order_that_lacks_the_value_after_a_let_too()
+    {
+        AssertSays(
+            await ShipmentsErrorAsync(s => (from o in s.Orders let n = o.Title select new { n, Count = o.Count!.Value }).ToList()),
+            2,
+            "'o.Count.Value' of type int", "(int?)o.Count.Value,", "'o.Count' for null");
+        AssertSays(
+            await ShipmentsErrorAsync(s => (from o in s.Orders let n = o.Title let m = n + "m" where m != "" select o.DueDate!.Value.Year).ToList()),
+            2,
+            "'o.DueDate.Value.Year' of type int");
+        AssertSays(await ShipmentsErrorAsync(s => s.Orders!.Select(o => new { Order = o, o.Title }).Select(x => x.Order.Count!.Value).ToList()), 2, "'x.Order.Count.Value' of type int");
+        AssertSays(await ShipmentsErrorAsync(s => s.Orders!.Concat(s.Orders!).Select(o => o.Count!.Value).ToList()), 2, "'o.Count.Value' of type int");
     }
 
     /// <summary>C# makes two casts of <c>(long?)</c>, one to <c>long</c> before it, and writes them itself for a property of type <c>long?</c>.</summary>
@@ -146,6 +217,21 @@ public sealed class EmptyValueTests
         await AssertOrdersAsync<int?>([3, null, null], o => (int?)o.Title!.Take(3).Concat(o.Stage!).Take(o.Count!.Value).Count());
 
         AssertSays(await OrdersErrorAsync(o => o.Title!.IndexOf(o.Stage!)), 2, "'o.Title.IndexOf(o.Stage)' of type int", "'o.Stage' is null", "(int?)o.Title.IndexOf(o.Stage)");
+    }
+
+    /// <summary>These hold their items by a key that cannot be null, though the interface does not say so.</summary>
+    [Fact]
+    public async Task A_dictionary_is_not_asked_for_an_empty_key_whatever_it_is_held_as()
+    {
+        IReadOnlyDictionary<string, string?> readOnly = Meanings;
+        IDictionary<string, string?> any = Meanings;
+
+        await AssertOrdersAsync<string?>(["running", null, null], o => readOnly[o.Stage!]);
+        await AssertOrdersAsync<string?>(["running", null, null], o => any[o.Stage!]);
+        await AssertOrdersAsync([true, false, true], o => readOnly.ContainsKey(o.Stage!));
+        await AssertOrdersAsync([true, false, true], o => any.ContainsKey(o.Stage!));
+        await AssertOrdersAsync<string?>(["running", null, null], o => o.Stage == null ? null : readOnly.GetValueOrDefault(o.Stage));
+        AssertSays(await OrdersErrorAsync(o => readOnly.GetValueOrDefault(o.Stage!)), 2, "'o.Stage' of type string", "o.Stage == null ? null : ");
     }
 
     /// <summary>What .NET makes of a null, such as an order, counts.</summary>
@@ -270,6 +356,43 @@ public sealed class EmptyValueTests
         await AssertOrdersAsync<int?>([3, null, null], o => o.Count == null ? null : (int?)Math.Abs(o.Count.Value));
     }
 
+    /// <summary>.NET's own error would name neither the order nor the column.</summary>
+    [Fact]
+    public async Task A_static_method_that_takes_no_null_text_fails_as_one_that_takes_a_number_does()
+    {
+        AssertSays(await OrdersErrorAsync(o => Path.Combine(o.Title!, o.Stage!)), 2, "'o.Stage' of type string", "where 'o.Stage' is null", "o.Stage == null ? null : Path.Combine(o.Title, o.Stage)");
+        AssertSays(await OrdersErrorAsync(o => Uri.EscapeDataString(o.Customer!.City!)), 2, "'o.Customer.City' is null", "o.Customer.City == null ? null : Uri.EscapeDataString(o.Customer.City)");
+        AssertSays(await OrdersErrorAsync(o => string.Join(", ", o.Marks!)), 2, "'o.Marks' is null");
+
+        await AssertOrdersAsync<string?>(["Desks/Active", null, "Lamps/New"], o => o.Stage == null ? null : Path.Combine(o.Title!, o.Stage).Replace('\\', '/'));
+        await AssertOrdersAsync([false, true, false], o => string.IsNullOrEmpty(o.Stage));
+        await AssertOrdersAsync([0, 1, 0], o => string.Compare(o.Title, o.Stage, StringComparison.Ordinal) > 0 && o.Stage == null ? 1 : 0);
+        await AssertOrdersAsync(["Desks-Active", "Chairs-", "Lamps-New"], o => string.Concat(o.Title, "-", o.Stage));
+    }
+
+    /// <summary>A column that takes several values is read as null where it is empty, and .NET's own operator would go on into that.</summary>
+    [Fact]
+    public async Task An_empty_column_of_several_values_adds_none_to_those_of_the_others()
+    {
+        await AssertNorthAsync(["a", "b"], s => s.Orders!.SelectMany(o => o.Marks!));
+        await AssertNorthAsync(["a0", "b0"], s => s.Orders!.SelectMany((o, i) => o.Marks!, (o, mark) => mark).Select((mark, i) => mark + "0"));
+        await AssertNorthAsync(["Desks a", "Desks b"], s => from o in s.Orders from mark in o.Marks! select o.Title + " " + mark);
+        await AssertNorthAsync(["a", "b"], s => s.Orders!.AsQueryable().SelectMany(o => o.Marks!));
+
+        await using var context = Context(Fake());
+        var own = await Assert.ThrowsAnyAsync<Exception>(() => context.Shipments.Select(s => s.Orders!.SelectMany(o => NoMarks(o)!).ToList()).ToListAsync());
+        Assert.True(own is NullReferenceException or ArgumentNullException, "It is .NET's own error, which each version has another of.");
+    }
+
+    [Fact]
+    public async Task What_a_selector_takes_out_of_an_object_that_it_has_just_made_goes_by_the_same_rules()
+    {
+        await AssertOrdersAsync<string?>([" Aarhus ", null, null], o => new[] { o.Customer, o.Payer }.FirstOrDefault(c => c != null)!.City);
+        await AssertOrdersAsync<string?>([" Aarhus ", null, null], o => new List<Customer?> { o.Customer, o.Payer }.FirstOrDefault(c => c != null)!.City);
+        await AssertOrdersAsync<string?>([" Aarhus ", null, null], o => new { C = o.Customer }.C!.City);
+        await AssertOrdersAsync<int?>([8, null, null], o => (int?)new Row { City = o.Customer!.City }.City!.Length);
+    }
+
     [Fact]
     public async Task What_is_made_of_a_column_changes_no_request()
     {
@@ -280,11 +403,15 @@ public sealed class EmptyValueTests
 
     private static readonly int[] CountsArray = [3, 4];
 
+    private static readonly List<int> Powers = [1, 2, 4, 8, 16];
+
     private static readonly List<string?> Stages = ["Active", null];
 
     private static readonly string?[] StagesArray = ["Active", null];
 
     private static readonly Dictionary<string, string?> Meanings = new() { ["Active"] = "running", ["New"] = null };
+
+    private static List<string>? NoMarks(Order order) => order.Id > 0 ? null : [];
 
     private static string OrNone(string? text) => text ?? "(none)";
 
@@ -320,6 +447,13 @@ public sealed class EmptyValueTests
         await using var context = Context(Fake());
 
         return await Assert.ThrowsAsync<InvalidOperationException>(() => context.Orders.Select(selector).ToListAsync());
+    }
+
+    private static async Task<InvalidOperationException> ShipmentsErrorAsync<T>(Expression<Func<Shipment, T>> selector)
+    {
+        await using var context = Context(Fake());
+
+        return await Assert.ThrowsAsync<InvalidOperationException>(() => context.Shipments.Select(selector).ToListAsync());
     }
 
     private static void AssertSays(InvalidOperationException error, int order, params string[] parts)

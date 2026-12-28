@@ -12,6 +12,7 @@ Most of it is as you know it. This is what is not:
 | `DbUpdateConcurrencyException` | A `SaveChangesException`, with a change whose `IsVersionConflict` is true |
 | Saving an order together with its new customer | Save the customer first, then set `CustomerId`: only the id is saved, never `Customer` |
 | `customer.Orders` | Relationships go one way: `context.Orders.Where(o => o.CustomerId == customer.Id)` |
+| `o.Customer == customer`, `s.Orders.Contains(order)` | `o.CustomerId == customer.Id`, `s.Orders!.Any(o => o.Id == order.Id)`. To compare with an item that you have read before throws, in a `Where` and in a `Select` |
 | `OnDelete` | [A setting of the lookup column](saving.md#when-a-customer-is-removed), which the library neither reads nor changes. Without it, the orders stay when their customer is removed, and keep its id |
 | `Join`, `LeftJoin`, `RightJoin`, `GroupJoin` | `Include`, `ThenInclude`, or a related column in a `Where` or `Select`: those are joins |
 | Many-to-many, as `shipment.Orders` | [A lookup with several values](querying.md#lookups-with-several-values). From the other side: `context.Shipments.Where(s => s.OrdersIds!.Contains(order.Id))` |

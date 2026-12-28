@@ -27,7 +27,7 @@ internal sealed class EntitiesReturned : ExpressionVisitor
 
     /// <summary>The navigation paths that lead to the Entities.</summary>
     /// <param name="selector">The selector.</param>
-    /// <param name="paths">Tells the expressions in it that yield Entities, once every call in it is entered.</param>
+    /// <param name="paths">Tells the expressions in it that yield Entities, once it has noted all parameters in it.</param>
     public static IEnumerable<IReadOnlyList<Relationship>> PathsIn(LambdaExpression selector, SelectorPaths paths)
     {
         var returned = new EntitiesReturned(paths);

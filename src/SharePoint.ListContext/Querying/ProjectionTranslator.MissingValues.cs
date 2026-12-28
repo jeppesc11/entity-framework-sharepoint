@@ -1,7 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Linq.Expressions;
 using System.Reflection;
-using System.Runtime.CompilerServices;
 using SharePoint.Lists.Modeling;
 
 namespace SharePoint.Lists.Querying;
@@ -11,7 +10,8 @@ internal static partial class ProjectionTranslator
     /// <summary>
     /// Has a selector find nothing in what is not there, as Entity Framework does: each <c>.</c> on something of the query works as <c>?.</c> would, which C# does
     /// not allow in an expression. So an empty column, and an item that a navigation or an operator does not find, make <c>null</c> of what can be
-    /// <c>null</c>, no items of a collection navigation, and <c>false</c> of a condition. Any other value fails with a message that says how to project it.
+    /// <c>null</c>, no items of a collection navigation, and <c>false</c> of a condition. A yes/no value that is itself a condition is not met then, nor is its
+    /// opposite, as in a filter. Any other value fails with a message that says how to project it.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -121,21 +121,52 @@ internal static partial class ProjectionTranslator
 
         protected override Expression VisitConditional(ConditionalExpression node)
         {
-            var (test, one, other) = (Visit(node.Test), Operand(node.IfTrue), Operand(node.IfFalse));
+            var (test, one, other) = (Condition(node.Test, isNegated: false), Operand(node.IfTrue), Operand(node.IfFalse));
             return one.MayBeMissing || other.MayBeMissing
                 ? Expression.Condition(test, OrNull(one.Value), OrNull(other.Value))
                 : node.Update(test, one.Value, other.Value);
         }
 
         /// <summary>
+        /// A condition, or its opposite, that is always met or not. The <c>!</c> is taken to its parts, as <see cref="PredicateTranslator"/> does: a yes/no value that
+        /// is missing meets neither.
+        /// </summary>
+        private Expression Condition(Expression node, bool isNegated)
+        {
+            switch (node)
+            {
+                case UnaryExpression { NodeType: ExpressionType.Not, Method: null } not:
+                    return Condition(not.Operand, !isNegated);
+                case BinaryExpression { NodeType: ExpressionType.AndAlso or ExpressionType.OrElse, Method: null } both:
+                    var isAnd = both.NodeType == ExpressionType.AndAlso != isNegated;
+                    return Expression.MakeBinary(isAnd ? ExpressionType.AndAlso : ExpressionType.OrElse, Condition(both.Left, isNegated), Condition(both.Right, isNegated));
+            }
+
+            var met = base.Visit(node);
+            if (IsMissable(node, met))
+            {
+                return Expression.Equal(met, Expression.Constant(!isNegated, typeof(bool?)));
+            }
+
+            return isNegated ? Expression.Not(met) : met;
+        }
+
+        /// <summary>A lambda by which a method of .NET's chooses items.</summary>
+        private Expression ConditionIn(Expression argument, LambdaExpression condition)
+        {
+            var met = Expression.Lambda(condition.Type, Condition(condition.Body, isNegated: false), condition.Parameters);
+            return argument.NodeType == ExpressionType.Quote ? Expression.Quote(met) : met;
+        }
+
+        /// <summary>
         /// A method is not called on something that is missing, and one of .NET's not with a value that is either, or with a <c>null</c> of the query that it
         /// does not take. LINQ's operators read as methods of their source, and count as such. Every other static method is called, and so are the
-        /// application's own: with <c>null</c> where they take it.
+        /// application's own: with <c>null</c> where they take it. The selector fails where one of .NET's does not, which would name neither the item nor the column.
         /// </summary>
         protected override Expression VisitMethodCall(MethodCallExpression node)
         {
             var isOperator = SelectorPaths.IsOperator(node.Method) || node.Method.DeclaringType == typeof(MemoryExtensions);
-            var needsAll = isOperator || (node.Object is not null && IsOfDotNet(node.Method));
+            var needsAll = isOperator || (node.Object is not null && SelectorPaths.IsOfDotNet(node.Method));
             if (!needsAll)
             {
                 // Such a method may run a quoted lambda, or read a name from it, as SortedBy(o => o.Title) does. It has to be rewritten only to follow what is not filled.
@@ -147,8 +178,13 @@ internal static partial class ProjectionTranslator
                 .Select((argument, i) => argument switch
                 {
                     _ when isOperator && i == 0 => Source(argument),
+                    _ when SelectorPaths.IsOfDotNet(node.Method) && SelectorPaths.LambdaIn(argument) is { } condition && TakesCondition(node.Method, i) =>
+                        new Part(ConditionIn(argument, condition), MayBeMissing: false),
+                    _ when isOperator && i == 1 && node.Method.Name == nameof(Enumerable.SelectMany) => new Part(OrNone(argument, node.Method), MayBeMissing: false),
                     _ when needsAll && IsOfQuery(argument) && TakesNoNull(node.Method, i) => Source(argument),
                     _ when needsAll => Operand(argument),
+                    _ when SelectorPaths.IsOfDotNet(node.Method) && PropertyTypes.CanBeNull(argument.Type) && IsOfQuery(argument) && TakesNoNull(node.Method, i) =>
+                        new Part(OrError(argument, base.Visit(argument), takenBy: node), MayBeMissing: false),
                     _ => new Part(Found(argument, base.Visit(argument), takenBy: node), MayBeMissing: false),
                 });
             var condition = node.Type == typeof(bool) ? Expression.Constant(false) : null;
@@ -160,15 +196,55 @@ internal static partial class ProjectionTranslator
 
         /// <summary>
         /// Whether .NET says that a parameter takes no <c>null</c>, as a text's <c>Contains</c> does and its <c>CompareTo</c> does not. Only the definition of a
-        /// generic type tells that a <c>List</c> takes one and a <c>Dictionary</c> none for a key. An item that a generic method looks for may be <c>null</c>,
-        /// though a span's <c>Contains</c> says otherwise.
+        /// generic type tells that a <c>List</c> takes one and a <c>Dictionary</c> none for a key, and the interfaces of a dictionary do not tell even that. An item that a
+        /// generic method looks for may be <c>null</c>, though a span's <c>Contains</c> says otherwise.
         /// </summary>
         private static bool TakesNoNull(MethodInfo method, int parameter)
         {
-            var type = method.DeclaringType!;
-            var definition = (MethodInfo)(type.IsGenericType ? type.GetGenericTypeDefinition() : type).GetMemberWithSameMetadataDefinitionAs(method);
+            var definition = DefinitionOf(method);
             var taken = definition.GetParameters()[parameter];
-            return !taken.ParameterType.IsGenericMethodParameter && new NullabilityInfoContext().Create(taken).WriteState == NullabilityState.NotNull;
+            return IsKeyOfDictionary(definition, taken.ParameterType)
+                || (!taken.ParameterType.IsGenericMethodParameter && new NullabilityInfoContext().Create(taken).WriteState == NullabilityState.NotNull);
+        }
+
+        /// <summary>Whether a method takes a lambda that always gives a <c>bool</c>, as <c>Where</c> does, and not one of any value, as <c>Select</c> and <c>OrderBy</c> do.</summary>
+        private static bool TakesCondition(MethodInfo method, int parameter)
+        {
+            var type = DefinitionOf(method).GetParameters()[parameter].ParameterType;
+            var taken = type.IsAssignableTo(typeof(LambdaExpression)) ? type.GetGenericArguments()[0] : type;
+            return taken.GetMethod(nameof(Action.Invoke))?.ReturnType == typeof(bool);
+        }
+
+        /// <summary>A method as its class has it, whatever it is used for.</summary>
+        private static MethodInfo DefinitionOf(MethodInfo method)
+        {
+            var type = method.DeclaringType!;
+            return (MethodInfo)(type.IsGenericType ? type.GetGenericTypeDefinition() : type).GetMemberWithSameMetadataDefinitionAs(method);
+        }
+
+        /// <summary>Whether a type is that of the keys of a dictionary, which a method is of or is given.</summary>
+        private static bool IsKeyOfDictionary(MethodInfo definition, Type type) =>
+            type.IsGenericParameter
+            && definition.GetParameters().Select(parameter => parameter.ParameterType).Prepend(definition.DeclaringType!)
+                .SelectMany(one => one.GetInterfaces().Prepend(one))
+                .Any(one => one.IsGenericType
+                    && (one.GetGenericTypeDefinition() == typeof(IReadOnlyDictionary<,>) || one.GetGenericTypeDefinition() == typeof(IDictionary<,>))
+                    && one.GetGenericArguments()[0] == type);
+
+        /// <summary>The lambda of a <c>SelectMany</c> that gives several for each item: none for an empty column of several values, which is read as <c>null</c>.</summary>
+        private Expression OrNone(Expression argument, MethodInfo selectMany)
+        {
+            if (SelectorPaths.LambdaIn(argument) is not { } several || !IsOfQuery(several.Body))
+            {
+                return Visit(argument);
+            }
+
+            var parameter = selectMany.GetParameters()[1].ParameterType;
+            var type = argument.NodeType == ExpressionType.Quote ? parameter.GenericTypeArguments[0] : parameter;
+            var items = type.GetMethod(nameof(Action.Invoke))!.ReturnType;
+            var none = Expression.Call(typeof(Enumerable), nameof(Enumerable.Empty), items.GenericTypeArguments);
+            var orNone = Expression.Lambda(type, Expression.Coalesce(Expression.Convert(Visit(several.Body), items), none), several.Parameters);
+            return argument.NodeType == ExpressionType.Quote ? Expression.Quote(orNone) : orNone;
         }
 
         /// <summary>Part of an expression, as rewritten.</summary>
@@ -244,8 +320,8 @@ internal static partial class ProjectionTranslator
             && IsOfQuery(node.Operand);
 
         /// <summary>
-        /// Whether what an expression yields comes from the query, so that it is <c>null</c> only where a column is empty or an item is not found. What a method of the
-        /// application's returns does not, whatever it was given.
+        /// Whether what an expression yields comes from the query, so that it is <c>null</c> where a column is empty or an item is not found. So does what is looked up by a
+        /// value of an item, as in a dictionary. What a method of the application's returns does not, whatever it was given.
         /// </summary>
         private bool IsOfQuery(Expression node) =>
             node switch
@@ -257,16 +333,16 @@ internal static partial class ProjectionTranslator
                 BinaryExpression binary => IsOfQuery(binary.Left) || IsOfQuery(binary.Right),
                 ConditionalExpression either => IsOfQuery(either.IfTrue) || IsOfQuery(either.IfFalse),
                 NewArrayExpression array => array.Expressions.Any(IsOfQuery),
-                MethodCallExpression call when IsOfDotNet(call.Method) =>
+                NewExpression made => made.Arguments.Any(IsOfQuery),
+                MemberInitExpression made => IsOfQuery(made.NewExpression) || made.Bindings.OfType<MemberAssignment>().Any(binding => IsOfQuery(binding.Expression)),
+                ListInitExpression made => made.Initializers.SelectMany(initializer => initializer.Arguments).Any(IsOfQuery),
+                MethodCallExpression call when SelectorPaths.IsOfDotNet(call.Method) =>
                     call.Object is { } on
-                        ? IsOfQuery(on)
+                        ? IsOfQuery(on) || call.Arguments.Any(IsOfQuery)
                         : SelectorPaths.SourcesOf(call).Any(IsOfQuery)
                             || (SelectorPaths.Projects(call) && SelectorPaths.LambdasOf(call).Any(lambda => IsOfQuery(lambda.Body))),
                 _ => false,
             };
-
-        private static bool IsOfDotNet(MethodInfo method) =>
-            method.DeclaringType?.Namespace is { } name && (name == nameof(System) || name.StartsWith("System.", StringComparison.Ordinal));
 
         /// <summary>Reads a member. A navigation that is empty is <c>null</c>, also if its getter throws then.</summary>
         /// <param name="from">What it is read of, as rewritten.</param>
@@ -324,13 +400,15 @@ internal static partial class ProjectionTranslator
         /// <param name="node">The expression, as the selector has it.</param>
         /// <param name="rewritten">The expression, as rewritten.</param>
         /// <param name="takenBy">The method that takes it as an argument; <c>null</c> for any other use, for which it can be made nullable.</param>
-        private Expression Found(Expression node, Expression rewritten, MethodCallExpression? takenBy)
-        {
-            if (!IsMissable(node, rewritten))
-            {
-                return rewritten;
-            }
+        private Expression Found(Expression node, Expression rewritten, MethodCallExpression? takenBy) =>
+            IsMissable(node, rewritten) ? OrError(node, rewritten, takenBy) : rewritten;
 
+        /// <summary>A value, or an error that says what is empty and what to write instead.</summary>
+        /// <param name="node">The expression, as the selector has it.</param>
+        /// <param name="rewritten">The expression, as rewritten.</param>
+        /// <param name="takenBy">The method that takes it as an argument; <c>null</c> for any other use, for which it can be made nullable.</param>
+        private BinaryExpression OrError(Expression node, Expression rewritten, MethodCallExpression? takenBy)
+        {
             // A conversion around it is mostly not even written, and what is missing is what it converts.
             var value = node;
             while (value is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked } converted)
@@ -338,60 +416,30 @@ internal static partial class ProjectionTranslator
                 value = converted.Operand;
             }
 
-            var (shown, type) = (CastsInCode.Of(value), PropertyTypes.CodeOf(PropertyTypes.WithoutNull(value.Type)));
-            var empty = EmptyIn(node).ToList();
-            var names = empty.Select(CastsInCode.Of).Distinct().ToList();
+            var (shown, type) = (SelectorCode.Of(value), PropertyTypes.CodeOf(PropertyTypes.WithoutNull(value.Type)));
+            var empty = (PropertyTypes.CanBeNull(node.Type) ? [node] : EmptyIn(node)).ToList();
+            var names = empty.Select(SelectorCode.Of).Distinct().ToList();
             var isNull = string.Join(" || ", names.Select(name => $"{name} == null"));
             var instead = takenBy is null
                 ? $"Project it as a value that can be null, as in ({type}?){shown}, or check '{names[0]}' for null."
-                : $"'{InCode(takenBy)}' cannot take null for it. Say what to project then, as in {isNull} ? null : {NullableInCode(takenBy)}.";
+                : $"'{SelectorCode.Of(takenBy)}' cannot take null for it. Say what to project then, as in {isNull} ? null : {NullableInCode(takenBy)}.";
 
-            var items = ItemsNamedFor(empty[0]).ToList();
+            var from = ItemNamedFor(empty[0]);
+            Expression[] items = from == item ? [item] : [Visit(from), item];
+            EntityModel[] entities = from == item ? [paths.EntityAt([])] : [paths.EntityOf(from)!, paths.EntityAt([])];
             return Expression.Coalesce(rewritten, Expression.Throw(
                 Expression.Call(
                     ErrorMethod,
                     sites,
-                    Expression.Constant(items.Select(paths.ToOne).Select(path => paths.EntityAt(path!)).ToArray()),
+                    Expression.Constant(entities),
                     Expression.NewArrayInit(typeof(object), items),
                     Expression.Constant($"The projection reads '{shown}' of type {type}, but there is none for "),
                     Expression.Constant($", where {string.Join(" or ", names.Select(name => $"'{name}'"))} is null. {instead}")),
                 node.Type));
         }
 
-        /// <summary>A call as C# has it, where an expression does not say of which class a static method is.</summary>
-        private static string InCode(MethodCallExpression call) =>
-            call.Object is null && !call.Method.IsDefined(typeof(ExtensionAttribute)) ? $"{call.Method.DeclaringType?.Name}.{CastsInCode.Of(call)}" : CastsInCode.Of(call);
-
         private static string NullableInCode(MethodCallExpression call) =>
-            PropertyTypes.CanBeNull(call.Type) ? InCode(call) : $"({PropertyTypes.CodeOf(call.Type)}?){InCode(call)}";
-
-        /// <summary>Shows casts as C# has them. An expression shows one as <c>Convert(o.Count.Value, Decimal)</c>, which no developer wrote.</summary>
-        private sealed class CastsInCode : ExpressionVisitor
-        {
-            public static string Of(Expression node) => new CastsInCode().Text(node);
-
-            private string Text(Expression node) => ExpressionText.Of(Visit(node));
-
-            /// <summary>An expression shows a parameter by its name, which may be anything.</summary>
-            protected override Expression VisitUnary(UnaryExpression node)
-            {
-                if (node.NodeType is not (ExpressionType.Convert or ExpressionType.ConvertChecked))
-                {
-                    return base.VisitUnary(node);
-                }
-
-                var isNullable = Nullable.GetUnderlyingType(node.Type) is not null;
-                return Expression.Parameter(node.Type, $"({PropertyTypes.CodeOf(PropertyTypes.WithoutNull(node.Type))}{(isNullable ? "?" : "")}){Text(node.Operand)}");
-            }
-
-            protected override Expression VisitMember(MemberExpression node) => node.Update(Enclosed(node.Expression));
-
-            protected override Expression VisitMethodCall(MethodCallExpression node) => node.Update(Enclosed(node.Object), Visit(node.Arguments));
-
-            /// <summary>What a <c>.</c> comes after.</summary>
-            private Expression? Enclosed(Expression? node) =>
-                node is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked } ? Expression.Parameter(node.Type, $"({Text(node)})") : Visit(node);
-        }
+            PropertyTypes.CanBeNull(call.Type) ? SelectorCode.Of(call) : $"({PropertyTypes.CodeOf(call.Type)}?){SelectorCode.Of(call)}";
 
         /// <summary>What may be <c>null</c> where the value of an expression is missing.</summary>
         private IEnumerable<Expression> EmptyIn(Expression node)
@@ -408,11 +456,14 @@ internal static partial class ProjectionTranslator
             return parts.SelectMany(part => PropertyTypes.CanBeNull(part.Type) && part != item && IsOfQuery(part) ? [part] : EmptyIn(part));
         }
 
-        /// <summary>The items to name in the error for something that is empty, by the parameters they are: the one it is read of, if that is there, and else the query's own.</summary>
-        private IEnumerable<ParameterExpression> ItemsNamedFor(Expression empty)
+        /// <summary>
+        /// The item to name in the error for something that is empty, if it is there: the one that it is read of, which a lambda or a variable of a query expression has, or
+        /// else the query's own.
+        /// </summary>
+        private Expression ItemNamedFor(Expression empty)
         {
             Expression? from = empty;
-            while (from is not (null or ParameterExpression))
+            while (from is not (null or ParameterExpression) && !IsCarried(from))
             {
                 from = from switch
                 {
@@ -425,8 +476,13 @@ internal static partial class ProjectionTranslator
                 };
             }
 
-            return from is ParameterExpression one && one != item && paths.ToOne(one) is not null ? [one, item] : [item];
+            return from is null || from == item || !IsOfQuery(from) || paths.EntityOf(from) is null ? item : from;
         }
+
+        /// <summary>Whether an expression takes an Entity out of an object that a step before it has put it in, as one after a <c>let</c> does.</summary>
+        private bool IsCarried(Expression node) =>
+            node is MemberExpression { Expression: ParameterExpression or MemberExpression } member && paths.EntityOf(member) is not null && paths.EntityOf(member.Expression) is null
+            && (member.Expression is ParameterExpression || SelectorCode.IsVariableOfQuery(member));
 
         /// <summary>The error for a value that is missing, which names the first of the items that is there.</summary>
         private static InvalidOperationException Error(Func<EntityModel, Uri> sites, EntityModel[] entities, object?[] items, string before, string after)

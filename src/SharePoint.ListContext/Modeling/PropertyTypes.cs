@@ -120,6 +120,7 @@ internal static class PropertyTypes
                 TypeCode.Single => "float",
                 TypeCode.Double => "double",
                 TypeCode.Decimal => "decimal",
+                TypeCode.String => "string",
                 _ => NameOf(type),
             };
 }

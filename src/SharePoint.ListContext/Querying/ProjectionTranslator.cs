@@ -39,6 +39,7 @@ internal static partial class ProjectionTranslator
     {
         selector = HeldLambdas.WrittenOut(selector);
         var paths = new SelectorPaths(source.Root, selector.Parameters[0]);
+        paths.NoteAll(selector.Body);
         var usage = new Usage(source.Root, paths);
         usage.Visit(selector.Body);
         usage.Own.Keep(source.Includes);
@@ -62,9 +63,13 @@ internal static partial class ProjectionTranslator
         };
     }
 
-    /// <summary>The lookup that a member reads the id through, as <c>r.Customer.Id</c> does; <c>null</c> for any other, or if it is not of the query's Entity.</summary>
+    /// <summary>
+    /// The lookup that a member reads the id through, as <c>r.Customer.Id</c> does; <c>null</c> for any other, or if it is not of the query's Entity. It has to be
+    /// read of the navigation itself: an operator that gives the same customer may also find none.
+    /// </summary>
     private static SingleLookupRelationship? LookupReadForItsId(MemberExpression node, SelectorPaths paths) =>
         node.Expression is { } navigation && paths.ToOne(navigation) is [SingleLookupRelationship lookup] && node.Member.Name == lookup.Referenced.IdProperty.Name
+        && MemberPath.WithoutCasts(navigation) is MemberExpression { Expression: { } from } && MemberPath.WithoutCasts(from) is ParameterExpression
             ? lookup
             : null;
 
@@ -175,6 +180,8 @@ internal static partial class ProjectionTranslator
     /// <summary>Collects what a selector reads.</summary>
     private sealed class Usage(EntityModel root, SelectorPaths paths) : ExpressionVisitor
     {
+        private readonly ComparedEntities _compared = new(paths);
+
         /// <summary>What it reads of the query's own Entity.</summary>
         public Read Own { get; } = new(root);
 
@@ -244,7 +251,7 @@ internal static partial class ProjectionTranslator
             if (paths.FollowedFromUnknown(node) is { } relationship)
             {
                 throw new NotSupportedException(
-                    $"The projection reads '{relationship}' of '{from}'. The library cannot tell by which navigation that comes from the query, so it does not know what to " +
+                    $"The projection reads '{relationship}' of '{SelectorCode.Of(from)}'. The library cannot tell by which navigation that comes from the query, so it does not know what to " +
                     $"fetch. Read '{relationship.Navigation.Name}' where the navigation is named, as in Select(x => x.Items.Select(i => i.{relationship.Navigation.Name})), " +
                     "or Include it, and make the projection in memory once the query has run.");
             }
@@ -261,7 +268,10 @@ internal static partial class ProjectionTranslator
 
         protected override Expression VisitMethodCall(MethodCallExpression node)
         {
-            paths.Enter(node);
+            if (_compared.RefusalOf(node) is { } reason)
+            {
+                throw new NotSupportedException(reason);
+            }
 
             // What gives something else than Entities, such as Count, has read what its lambda does. A method of the application's may read anything of them,
             // and so may whoever is given a result that holds them.
@@ -277,7 +287,6 @@ internal static partial class ProjectionTranslator
         /// <summary>An operator that passes on Entities of its source, or yields those that its lambda goes on to, such as <c>Where</c> and <c>Select</c>.</summary>
         private void VisitOperator(MethodCallExpression call)
         {
-            paths.Enter(call);
             VisitSources(call, areUsedWhole: !paths.TellsWhatIsRead(call));
             foreach (var lambda in SelectorPaths.LambdasOf(call))
             {
@@ -296,6 +305,13 @@ internal static partial class ProjectionTranslator
         {
             foreach (var source in SelectorPaths.SourcesOf(call))
             {
+                if (paths.ReadUnseen(call, source) is { } entity)
+                {
+                    throw new NotSupportedException(
+                        $"The projection gives '{call.Method.Name}' an expression that is made from the item, '{SelectorCode.Of(source)}'. That is not there before the query runs, so " +
+                        $"the library cannot tell what it reads of '{entity.Name}', nor what to fetch. Write the lambda itself there, or make the projection in memory once the query has run.");
+                }
+
                 if (areUsedWhole || paths.To(source) is null)
                 {
                     Visit(source);
@@ -316,6 +332,11 @@ internal static partial class ProjectionTranslator
 
         protected override Expression VisitBinary(BinaryExpression node)
         {
+            if (_compared.RefusalOf(node) is { } reason)
+            {
+                throw new NotSupportedException(reason);
+            }
+
             // r.Customer == null only needs to know whether there is one.
             if (ComparedWithNull(node) is { } other && paths.ToOne(other) is not null)
             {

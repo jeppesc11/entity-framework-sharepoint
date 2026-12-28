@@ -68,6 +68,24 @@ public sealed class MessagesWithoutValuesTests
         AssertTellsNoneOf(error, Secret);
     }
 
+    /// <summary>.NET's own error has the key in it.</summary>
+    [Fact]
+    public async Task A_key_of_a_dictionary_that_two_items_share_or_that_one_lacks_is_found_by_the_items()
+    {
+        _orders.Row(5, ("CustomerEmail", Secret));
+        _orders.Row(7, ("CustomerEmail", Secret));
+        await using var context = Context();
+
+        var shared = await Assert.ThrowsAsync<ArgumentException>(() => context.Orders.ToDictionaryAsync(o => o.CustomerEmail!));
+        _orders.Row(8, ("CustomerEmail", null));
+        var missing = await Assert.ThrowsAsync<ArgumentNullException>(() => context.Orders.ToDictionaryAsync(o => o.Id == 7 ? "" : o.CustomerEmail!));
+
+        Assert.StartsWith($"Items 5 and 7 of Entity 'Order' (List Lists/Orders on Site {Site}) have the same key.", shared.Message);
+        Assert.StartsWith($"Item 8 of Entity 'Order' (List Lists/Orders on Site {Site}) has no key", missing.Message);
+        AssertTellsNoneOf(shared, Secret);
+        AssertTellsNoneOf(missing, Secret);
+    }
+
     /// <summary>An Update can write the item without the column, whose choice may have been taken off it since the item got it. An Add cannot leave out what is wanted of a new item.</summary>
     [Theory]
     [InlineData("Stage", "Choice column 'Stage': Planned, Closed", ChangeKind.Add)]
@@ -165,6 +183,7 @@ public sealed class MessagesWithoutValuesTests
             await RefusalOfAsync(search.ByItself(context.Orders)),
             await RefusalOfAsync(search.InOrder(context.Orders)),
             await RefusalOfAsync(search.WithIncluded(context.Orders)),
+            await RefusalOfAsync(search.Followed(context.Orders)),
         ];
 
         Assert.Contains($"value({typeof(Search)}).Matches(o.Title)", messages[0]);
@@ -172,10 +191,11 @@ public sealed class MessagesWithoutValuesTests
         Assert.Contains("Convert(Large, ", messages[0]);
         Assert.Contains($"(o.Due == value({typeof(DateTime)}))", messages[1]);
         Assert.Contains($"(o.CustomerEmail == value({typeof(Search)}).Email)", messages[1]);
+        Assert.Contains($"'Order.Customer' of 'value({typeof(Search)}).Chosen(o)'", messages[4]);
         Assert.All(messages, message => Assert.DoesNotContain(Secret, message, StringComparison.OrdinalIgnoreCase));
         Assert.All(messages, message => Assert.DoesNotContain("1987", message, StringComparison.OrdinalIgnoreCase));
 
-        static async Task<string> RefusalOfAsync(IListQueryable<Order> query) =>
+        static async Task<string> RefusalOfAsync<T>(IListQueryable<T> query) =>
             (await Assert.ThrowsAsync<NotSupportedException>(() => query.ToListAsync())).ToString();
     }
 
@@ -210,9 +230,13 @@ public sealed class MessagesWithoutValuesTests
 
         public IListQueryable<Order> WithIncluded(IListQueryable<Order> orders) => orders.Include(o => CustomerOf(o));
 
+        public IListQueryable<string?> Followed(IListQueryable<Order> orders) => orders.Select(o => Chosen(o)!.Customer!.Title);
+
         public IListQueryable<int> Projected(IListQueryable<Order> orders) => orders.Select(o => Next(o.Customer!.Id, (int)Length()));
 
         private bool Matches(string? title) => title == Email;
+
+        private Order? Chosen(Order order) => order.CustomerEmail == Email ? order : null;
 
         private Customer? CustomerOf(Order order) => order.CustomerEmail == Email ? order.Customer : null;
 
