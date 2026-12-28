@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using PnP.Core;
+using SharePoint.Lists.Tracing;
 
 namespace SharePoint.Lists.Gateway;
 
@@ -36,6 +37,7 @@ internal sealed class SentRequest : IDisposable
     private static readonly AsyncLocal<SentRequest?> Latest = new();
 
     private readonly long _begun = Stopwatch.GetTimestamp();
+    private readonly ThrottledTime? _throttled = TracedOperation.ThrottledInFlow;
     private readonly CancellationToken _caller;
     private readonly CancellationTokenSource _givenUp;
     private CancellationTokenRegistration _whenCallerGoes;
@@ -74,13 +76,21 @@ internal sealed class SentRequest : IDisposable
     public static SentRequest Begin(CancellationToken caller, CancellationToken limit) => Latest.Value = new SentRequest(caller, limit);
 
     /// <summary>SharePoint has it wait, at the Throttle Gate or after a refusal.</summary>
-    public void Waits() => _hadToWait = true;
+    public void Waits()
+    {
+        _hadToWait = true;
+        if (!_isOver)
+        {
+            _throttled?.Begins(this);
+        }
+    }
 
     /// <summary>A try leaves for SharePoint. From now on it is left to be answered.</summary>
     /// <exception cref="OperationCanceledException">The caller has gone before that, so it is not sent.</exception>
     public void Leaves()
     {
         // In this order, so that a caller who goes in between does not cut it off when it has just been sent.
+        _throttled?.Ends(this);
         _whenCallerGoes.Dispose();
         _caller.ThrowIfCancellationRequested();
         _hasLeft = true;
@@ -101,6 +111,7 @@ internal sealed class SentRequest : IDisposable
     public void Dispose()
     {
         _isOver = true;
+        _throttled?.Ends(this);
         _whenCallerGoes.Dispose();
         _givenUp.Dispose();
     }

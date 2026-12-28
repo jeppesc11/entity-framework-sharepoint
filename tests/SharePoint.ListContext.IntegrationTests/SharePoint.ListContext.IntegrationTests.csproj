@@ -33,6 +33,12 @@
     <ProjectReference Include="..\..\src\SharePoint.ListContext.Tool\SharePoint.ListContext.Tool.csproj" />
   </ItemGroup>
 
+  <!-- What the guide to querying has an application add for its traces. -->
+  <ItemGroup>
+    <PackageReference Include="OpenTelemetry.Extensions.Hosting" Version="1.19.1" />
+    <PackageReference Include="OpenTelemetry.Instrumentation.Http" Version="1.19.0" />
+  </ItemGroup>
+
   <!-- Scaffolded code is compiled as the scaffolding unit tests compile it. -->
   <ItemGroup>
     <Compile Include="..\SharePoint.ListContext.Scaffolding.Tests\GeneratedAssembly.cs" Link="GeneratedAssembly.cs" />

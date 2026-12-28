@@ -452,6 +452,7 @@ Update of Order item 1 to List Lists/Orders: Unknown, HttpRequestException
 - If SharePoint answered, its status, its code and the id of the request are there. The changes of one batch are sent in one request, so they have the same id.
 - **No line has a value that you save**, at any level. SharePoint's message and that of an exception of PnP.Core may quote one, so they are not there: of an exception, the log has the type.
 - A save that [the library refuses](#what-is-refused) logs nothing. The exception says why.
+- [A trace](querying.md#in-a-trace) can have an activity for each save, with the same figures and how long it waited.
 
 ## People
 

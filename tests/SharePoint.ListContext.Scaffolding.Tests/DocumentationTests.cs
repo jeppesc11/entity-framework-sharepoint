@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Net;
 using System.Reflection;
 using System.Security.Cryptography;
@@ -9,6 +11,8 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using OpenTelemetry;
+using OpenTelemetry.Trace;
 using PnP.Core;
 using PnP.Core.Auth;
 using PnP.Core.Auth.Services.Builder.Configuration;
@@ -474,6 +478,34 @@ public sealed partial class DocumentationTests : IDisposable
 
         // Its last row is for two of the queries: one that was cancelled, and one that was left.
         static IEnumerable<string> LevelsInTable() => Level().Matches(Guides.Prose(Guides.Querying)).Select(row => row.Groups[1].Value);
+    }
+
+    /// <summary>A query and a save that go well, and a query that SharePoint refuses, in an application that has turned the traces on with the sample.</summary>
+    [Fact]
+    public async Task An_application_that_turns_on_the_traces_as_the_guide_to_querying_does_gets_the_tags_that_the_guide_names_and_no_other()
+    {
+        const string Works = "context.Orders.Add(new Order { Title = \"Desks\" }); await context.SaveChangesAsync(); await context.Orders.ToListAsync();";
+        var turnsOn = Assert.Single(Guides.Samples(Guides.Querying, "csharp"), sample => sample.Contains("AddOpenTelemetry", StringComparison.Ordinal));
+        var samples = GuideSamples.Compile(Guides.Scaffolding, (await ScaffoldAsync(Guides.Commands(Guides.Scaffolding).First())).Files, [turnsOn, Works]);
+        await using var services = Services(samples.Assembly, out var factory, out var orders);
+        var application = Host.CreateApplicationBuilder();
+        var traced = new EndedActivities();
+        await samples.RunAsync(samples.StatementsWith("AddOpenTelemetry"), factory, application);
+        application.Services.AddOpenTelemetry().WithTracing(tracing => tracing.AddProcessor(traced));
+        await using var running = application.Services.BuildServiceProvider();
+        Assert.NotNull(running.GetRequiredService<TracerProvider>());
+
+        using var caller = new Activity("Caller") { ActivityTraceFlags = ActivityTraceFlags.Recorded }.Start(); // OpenTelemetry leaves out what is part of one that is not recorded.
+        await samples.RunAsync(samples.StatementsWith("SaveChangesAsync"), factory);
+        orders.RefusesQuery = _ => new SharePointRestServiceException(ErrorType.SharePointRestServiceError, 500, "", new() { ["SPRequestGuid"] = HttpSharePoint.RequestId });
+        await Assert.ThrowsAsync<SharePointRestServiceException>(() => samples.RunAsync(samples.StatementsWith("SaveChangesAsync"), factory));
+
+        // Other tests may query at the same time.
+        var own = traced.All.Where(activity => activity.TraceId == caller.TraceId).ToList();
+        Assert.Equal(["save SalesContext", "query Lists/Orders", "save SalesContext", "query Lists/Orders"], own.Select(activity => activity.DisplayName));
+        Assert.Equal(
+            Tag().Matches(Guides.Prose(Guides.Querying)).Select(tag => tag.Value).Distinct().Order(StringComparer.Ordinal),
+            own.SelectMany(activity => activity.TagObjects).Select(tag => tag.Key).Distinct().Order(StringComparer.Ordinal));
     }
 
     /// <summary>That line is all that is taken from the guide: the rest signs in with a certificate, which is not on every machine.</summary>
@@ -995,6 +1027,10 @@ public sealed partial class DocumentationTests : IDisposable
     [GeneratedRegex(@"^\| [^|]+ \| `(Information|Warning|Error)` \|", RegexOptions.Multiline)]
     private static partial Regex Level();
 
+    /// <summary>A tag of an activity, with the backticks around it left out.</summary>
+    [GeneratedRegex(@"(?<=`)(db|sharepoint|error)\.[a-z_.]+(?=`)")]
+    private static partial Regex Tag();
+
     [GeneratedRegex("--[a-z]+(-[a-z]+)*")]
     private static partial Regex Option();
 
@@ -1047,5 +1083,15 @@ public sealed partial class DocumentationTests : IDisposable
 
         public Task<IReadOnlyList<ListSchema>> ReadListsAsync(Uri site, IReadOnlyList<SiteList> lists, CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<ListSchema>>(lists.Select(l => new ListSchema(l.Id, l.Url, Columns[l.Url])).ToList());
+    }
+
+    /// <summary>What an exporter of OpenTelemetry's gets.</summary>
+    private sealed class EndedActivities : BaseProcessor<Activity>
+    {
+        private readonly ConcurrentQueue<Activity> _all = new();
+
+        public IEnumerable<Activity> All => _all;
+
+        public override void OnEnd(Activity data) => _all.Enqueue(data);
     }
 }
