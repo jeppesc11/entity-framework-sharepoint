@@ -204,11 +204,11 @@ public sealed class ThrottledSaveTests
     [Fact]
     public async Task A_batch_that_leaves_after_a_wait_has_the_whole_limit_for_its_answer()
     {
-        await using var sharePoint = TimeLimitTests.WithALimitOf(seconds: 6);
+        await using var sharePoint = TimeLimitTests.WithALimitOf(seconds: 10);
         await using var context = await TimeLimitTests.OpenAsync(sharePoint);
         var asked = 0;
-        sharePoint.Refuses = _ => ++asked == 1 ? (HttpStatusCode.TooManyRequests, TimeSpan.FromSeconds(3)) : null;
-        sharePoint.Takes = _ => asked == 0 ? TimeSpan.Zero : TimeSpan.FromSeconds(4);
+        sharePoint.Refuses = _ => ++asked == 1 ? (HttpStatusCode.TooManyRequests, TimeSpan.FromSeconds(6)) : null;
+        sharePoint.Takes = _ => asked == 0 ? TimeSpan.Zero : TimeSpan.FromSeconds(6);
         var note = new Note { Title = "B" };
         context.Notes.Add(note);
 
@@ -222,10 +222,10 @@ public sealed class ThrottledSaveTests
     [Fact]
     public async Task A_batch_that_is_refused_each_time_ends_at_the_limit_however_long_each_refusal_takes()
     {
-        await using var sharePoint = TimeLimitTests.WithALimitOf(seconds: 4);
+        await using var sharePoint = TimeLimitTests.WithALimitOf(seconds: 10);
         await using var context = await TimeLimitTests.OpenAsync(sharePoint);
         sharePoint.Refuses = _ => (HttpStatusCode.TooManyRequests, TimeSpan.FromSeconds(1));
-        sharePoint.Takes = _ => TimeSpan.FromSeconds(1.5);
+        sharePoint.Takes = _ => TimeSpan.FromSeconds(4.5); // Far from the limit, since a busy machine may take seconds more.
         context.Notes.Add(new Note { Title = "B" });
 
         var error = await Assert.ThrowsAsync<SaveChangesException>(() => context.SaveChangesAsync());
@@ -233,7 +233,7 @@ public sealed class ThrottledSaveTests
         var change = Assert.Single(error.Changes);
         Assert.Equal((ChangeOutcome.Failed, 429), (change.Outcome, change.Error?.StatusCode));
         Assert.True(Assert.IsType<ThrottledException>(error.InnerException).IsOutOfTime);
-        Assert.InRange(sharePoint.Sent.Count, 1, 2); // A third would leave after 5 seconds.
+        Assert.InRange(sharePoint.Sent.Count, 1, 2); // A third would leave after 11 seconds.
     }
 
     [Fact]
