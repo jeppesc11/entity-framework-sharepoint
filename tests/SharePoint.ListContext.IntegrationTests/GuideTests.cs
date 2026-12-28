@@ -280,6 +280,85 @@ public sealed class GuideTests(CrossSites sites, ITestOutputHelper log) : IDispo
         Assert.Equal((dueFirst, dueFirst), (startedWithPnPCore, startedHere));
     }
 
+    /// <summary>
+    /// The class of the guide to several Sites, on Lists as those of its example, but with the addresses, the columns and the choice called what the guide's class and text call them. No other test has
+    /// Lists at these addresses.
+    /// </summary>
+    [TenantFact]
+    public async Task The_class_for_Sites_whose_Lists_are_called_something_else_reads_and_saves_orders_there_and_a_choice_it_cannot_map_is_not_found()
+    {
+        const string countByChoice = """
+            Console.WriteLine($"{(await context.Orders.Where(o => o.Stage == "Planned").ToListAsync()).Count} Planned");
+            Console.WriteLine($"{await context.Orders.AnyAsync(o => o.Stage == "Planlagt")}");
+            """;
+        await using (var tenant = new Tenant(output: null))
+        {
+            await ProvisionAsync(tenant, Guides.ListsOf("sales-denmark").Where(list => list.Attribute("Title")!.Value is "Customers" or "Orders").Select(CalledSomethingElse), sites.Customer1);
+        }
+
+        // The Lists it would be scaffolded from need not be there: the Playground has the files that the command gives.
+        var files = Directory.GetFiles(Path.Combine(Guides.Repository, Guides.Playground, "Model"), "*.cs").Where(path => !path.EndsWith(".Own.cs", StringComparison.Ordinal))
+            .Select(path => new Scaffolding.ScaffoldedFile(Path.GetFileName(path), File.ReadAllText(path)))
+            .ToList();
+        var samples = GuideSamples.Compile(
+            Guides.Scaffolding,
+            files,
+            [.. Guides.Samples("docs/sites.md", "csharp").Where(s => s.Contains("class ImportedSalesContext", StringComparison.Ordinal)), GuideSamples.ReadsAndSavesOrders, countByChoice]);
+        var contextType = samples.Assembly.Type("Contoso.Sales.ImportedSalesContext");
+        await using var sales = new Tenant(log, services => ScaffoldTests.AddListContext(services, contextType, [("Hub", sites.Hub), ("Sales", sites.Customer1)]));
+        await using var scope = sales.Scope();
+        var factory = (IListContextFactory<ListContext>)scope.ServiceProvider.GetRequiredService(typeof(IListContextFactory<>).MakeGenericType(contextType));
+
+        Assert.Equal("0 Planned\nTrue\n", await samples.RunAsync(countByChoice, factory));
+        Assert.Equal("Chairs for Fabrikam, due 2026-03-02\nChairs, due 2027-03-01\nLamps, due 2027-04-01\n", await samples.RunAsync(GuideSamples.ReadsAndSavesOrders, factory));
+    }
+
+    /// <summary>Customer Site 2 was made in Danish, and the other in English.</summary>
+    [TenantFact]
+    public async Task The_library_that_a_Site_comes_with_is_only_called_Shared_Documents_on_a_Site_in_English()
+    {
+        await using var tenant = new Tenant(log);
+
+        Assert.Equal("Shared Documents", await LibraryOfAsync(sites.Customer1));
+        Assert.NotEqual("Shared Documents", await LibraryOfAsync(sites.Customer2));
+
+        async Task<string> LibraryOfAsync(Uri site)
+        {
+            using var context = await tenant.PnPContextAsync(site);
+            var headers = new Dictionary<string, string> { ["Accept"] = "application/json;odata=nometadata" };
+            var folder = await context.Web.ExecuteRequestAsync(
+                new ApiRequest(HttpMethod.Get, ApiRequestType.SPORest, "_api/web/DefaultDocumentLibrary/RootFolder?$select=ServerRelativeUrl", "", headers));
+            var url = JsonDocument.Parse(folder.Response).RootElement.GetProperty("ServerRelativeUrl").GetString()!;
+            log.WriteLine(url);
+            return url[(site.AbsolutePath.Length + 1)..];
+        }
+    }
+
+    /// <summary>A List of the Playground's templates as the guide to several Sites has it on a Site whose Lists were made by hand.</summary>
+    private static XElement CalledSomethingElse(XElement list)
+    {
+        var other = new XElement(list);
+        foreach (var attribute in other.DescendantsAndSelf().Attributes())
+        {
+            attribute.Value = attribute.Value switch
+            {
+                "Customers" => "Kunder",
+                "Orders" => "Ordrer",
+                "{listid:Customers}" => "{listid:Kunder}",
+                "Customer" => "Kunde",
+                "Due_x0020_Date" => "field_7",
+                var same => same,
+            };
+        }
+
+        foreach (var planned in other.Descendants().Where(element => !element.HasElements && element.Value == "Planned"))
+        {
+            planned.Value = "Planlagt";
+        }
+
+        return other;
+    }
+
     /// <summary>The sample of the guide to files that reads only what has changed, on Lists of its own, on the hub: it counts every change to them.</summary>
     [TenantFact]
     public async Task Only_what_has_changed_since_last_time_is_read_whatever_happened_to_it_and_what_is_gone_is_told()
@@ -418,11 +497,14 @@ public sealed class GuideTests(CrossSites sites, ITestOutputHelper log) : IDispo
     }
 
     /// <summary>Makes the Lists of one of the Playground's templates, with their columns and their items.</summary>
-    private static async Task ProvisionAsync(Tenant tenant, string template, Uri site)
+    private static Task ProvisionAsync(Tenant tenant, string template, Uri site) => ProvisionAsync(tenant, Guides.ListsOf(template), site);
+
+    /// <summary>Makes Lists as a template defines them, those that others look up first.</summary>
+    private static async Task ProvisionAsync(Tenant tenant, IEnumerable<XElement> lists, Uri site)
     {
         using var context = await tenant.PnPContextAsync(site);
         var made = new Dictionary<string, Guid>();
-        foreach (var definition in Guides.ListsOf(template))
+        foreach (var definition in lists)
         {
             var title = definition.Attribute("Title")!.Value;
             var list = definition.Attribute("TemplateType")!.Value == "101" ? await LibraryAsync(context) : await context.Web.Lists.AddAsync(title, ListTemplateType.GenericList);

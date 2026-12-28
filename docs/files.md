@@ -33,6 +33,10 @@ public partial class SalesContext
 }
 ```
 
+**The library that a Site comes with is only called `Shared Documents` if the Site was made in English.** In another language it has another address.
+Give `ToList` the one that the browser shows when you open the library, with a space for `%20`. If you have Sites in several languages, see
+[Lists that are called something else](sites.md#lists-that-are-called-something-else).
+
 You can now query the files, change their columns, and remove them, as any other item:
 
 ```csharp

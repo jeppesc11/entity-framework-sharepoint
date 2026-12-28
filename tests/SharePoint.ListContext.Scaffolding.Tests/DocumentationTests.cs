@@ -40,6 +40,11 @@ public sealed partial class DocumentationTests : IDisposable
         "tests/SharePoint.ListContext.IntegrationTests/DevProxy/README.md",
     ];
 
+    /// <summary>The guide's class for Sites whose Lists are called something else.</summary>
+    private const string ImportedContext = "Contoso.Sales.ImportedSalesContext";
+
+    private static readonly Uri ImportedSite = new("https://contoso.sharepoint.com/sites/sales-imported");
+
     /// <summary>What an application has in its tests of the guide's <c>OrderEditor</c>.</summary>
     private const string TestsOfAnApplication = """
         using SharePoint.Lists;
@@ -595,6 +600,52 @@ public sealed partial class DocumentationTests : IDisposable
         Assert.Equal("Closed", Assert.Single(orders.Rows).Values["Stage"]);
     }
 
+    /// <summary>The Lists of the Site have other addresses, and orders have another name for a column and for the lookup of their customer.</summary>
+    [Fact]
+    public async Task The_class_for_Sites_whose_Lists_are_called_something_else_reads_and_saves_orders_there()
+    {
+        var samples = await ImportedSamplesAsync();
+        await using var services = ImportedServices(samples.Assembly, out var orders);
+
+        var printed = await samples.RunAsync(GuideSamples.ReadsAndSavesOrders, FactoryOf(services, samples.Assembly.Type(ImportedContext)));
+
+        Assert.Equal("Chairs for Fabrikam, due 2026-03-02\nChairs, due 2027-03-01\nLamps, due 2027-04-01\n", printed);
+        Assert.Equal(
+            [("Chairs", new DateTime(2027, 3, 1, 9, 0, 0, DateTimeKind.Utc)), ("Lamps", new DateTime(2027, 4, 1, 9, 0, 0, DateTimeKind.Utc))],
+            orders.Rows.Select(row => ((string)row.Values["Title"]!, (DateTime)row.Values["field_7"]!)));
+        Assert.All(orders.Rows, row => Assert.Equal(7, ((IFieldLookupValue)row.Values["Kunde"]!).LookupId));
+    }
+
+    [Fact]
+    public async Task ValidateModelAsync_finds_a_List_that_is_called_something_else_and_passes_where_a_choice_is()
+    {
+        var assembly = (await ImportedSamplesAsync()).Assembly;
+        await using var services = ImportedServices(assembly, out var orders);
+        dynamic sites = ActivatorUtilities.CreateInstance(services, assembly.Type("Contoso.Sales.SalesSites"));
+
+        await using ListContext scaffolded = sites.Create(ImportedSite, false);
+        await using ListContext imported = sites.Create(ImportedSite, true);
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => scaffolded.ValidateModelAsync());
+        Assert.Contains("Lists/Orders", error.Message);
+        Assert.Contains("Lists/Customers", error.Message);
+        Assert.Equal(["Planlagt"], orders.Columns.Single(column => column.InternalName == "Stage").Choices);
+        await imported.ValidateModelAsync();
+    }
+
+    [Fact]
+    public async Task The_class_for_Sites_whose_Lists_are_called_something_else_is_registered_beside_the_scaffolded_one()
+    {
+        var samples = await ImportedSamplesAsync();
+        await using var services = Services(samples.Assembly, out var factory, out _);
+        var application = Host.CreateApplicationBuilder();
+
+        await samples.RunAsync(samples.StatementsWith("AddListContext<ImportedSalesContext>"), factory, application);
+
+        Assert.All(["Contoso.Sales.SalesContext", ImportedContext], context =>
+            Assert.Contains(application.Services, service => service.ServiceType == typeof(IListContextFactory<>).MakeGenericType(samples.Assembly.Type(context))));
+    }
+
     [Fact]
     public async Task A_List_Context_scaffolded_without_its_Sites_can_be_created_in_a_test_once_each_Site_Role_has_an_address()
     {
@@ -767,14 +818,68 @@ public sealed partial class DocumentationTests : IDisposable
         var contextType = assembly.Type("Contoso.Sales.SalesContext");
         var log = new RecordingLoggerProvider();
         var services = new ServiceCollection().AddSingleton(log).AddLogging(logging => logging.AddProvider(log));
+        AddListContext(services, contextType, options => options.UseGateway(gateway.ForAnotherListContext));
+        var provider = services.BuildServiceProvider();
+        factory = FactoryOf(provider, contextType);
+        return provider;
+    }
+
+    private static void AddListContext(IServiceCollection services, Type contextType, Action<ListContextOptions> configure) =>
         typeof(ListContextServiceCollectionExtensions)
             .GetMethods(BindingFlags.Public | BindingFlags.Static)
             .Single(m => m.Name == nameof(ListContextServiceCollectionExtensions.AddListContext) && m.GetParameters().Length == 2)
             .MakeGenericMethod(contextType)
-            .Invoke(null, [services, (Action<ListContextOptions>)(options => options.UseGateway(gateway.ForAnotherListContext))]);
-        var provider = services.BuildServiceProvider();
-        factory = (IListContextFactory<ListContext>)provider.GetRequiredService(typeof(IListContextFactory<>).MakeGenericType(contextType));
-        return provider;
+            .Invoke(null, [services, configure]);
+
+    private static IListContextFactory<ListContext> FactoryOf(IServiceProvider services, Type contextType) =>
+        (IListContextFactory<ListContext>)services.GetRequiredService(typeof(IListContextFactory<>).MakeGenericType(contextType));
+
+    /// <summary>The samples of the guides, and what reads and saves orders in Lists that are called something else.</summary>
+    private async Task<GuideSamples> ImportedSamplesAsync() =>
+        GuideSamples.Compile(
+            Guides.Scaffolding,
+            (await ScaffoldAsync(Guides.Commands(Guides.Scaffolding).First())).Files,
+            [.. Guides.SamplesUsing(Guides.Scaffolding), GuideSamples.ReadsAndSavesOrders]);
+
+    /// <summary>
+    /// The scaffolded List Context and the guide's class that derives from it, for a fake SharePoint with a Site whose Lists were made by hand: orders and customers are called what the guide's class
+    /// calls them, and orders have another choice. The rest is as on the other Sites.
+    /// </summary>
+    private static ServiceProvider ImportedServices(GeneratedAssembly assembly, out FakeSharePointGateway.FakeList orders)
+    {
+        var gateway = new FakeSharePointGateway();
+        FakeSharePointGateway.FakeList Add(string site, string list, IEnumerable<ColumnSchema> columns) =>
+            gateway.AddList(site, new ListSchema(Guid.NewGuid(), list, columns.ToList()));
+
+        Add("https://contoso.sharepoint.com/sites/hub", "Lists/Products", ContosoSites.Columns["Lists/Products"]);
+        orders = Add(ImportedSite.AbsoluteUri, "Lists/Ordrer", ContosoSites.Columns["Lists/Orders"].Select(column => column.InternalName switch
+        {
+            "Due_x0020_Date" => column with { InternalName = "field_7" },
+            "Customer" => column with { InternalName = "Kunde" },
+            "Stage" => column with { Choices = ["Planlagt"] },
+            _ => column,
+        }));
+        orders.Rows.Add(new SharePointRow(1, new Dictionary<string, object?>
+        {
+            ["Title"] = "Chairs",
+            ["field_7"] = new DateTime(2026, 3, 2, 9, 0, 0, DateTimeKind.Utc),
+            ["Kunde"] = new FieldLookupValue(7),
+            ["Customer_Title"] = new Projected(7, "Fabrikam"),
+            ["owshiddenversion"] = 1,
+        }));
+        Add(ImportedSite.AbsoluteUri, "Lists/Kunder", ContosoSites.Columns["Lists/Customers"]).Rows.Add(new SharePointRow(7, new Dictionary<string, object?> { ["Title"] = "Fabrikam" }));
+        foreach (var list in new[] { "Lists/Shipments", "Shared Documents" })
+        {
+            Add(ImportedSite.AbsoluteUri, list, ContosoSites.Columns[list]);
+        }
+
+        var services = new ServiceCollection();
+        foreach (var contextType in new[] { "Contoso.Sales.SalesContext", ImportedContext })
+        {
+            AddListContext(services, assembly.Type(contextType), options => options.UseGateway(gateway.ForAnotherListContext).BindSiteRole("Sales", ImportedSite));
+        }
+
+        return services.BuildServiceProvider();
     }
 
     /// <summary>The options a text names, each once, in alphabetical order.</summary>

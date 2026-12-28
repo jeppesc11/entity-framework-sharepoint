@@ -94,6 +94,18 @@ public sealed class ModelBuildingTests
         Assert.Contains("'CustomerSite'", error.Message);
     }
 
+    /// <summary>So what the constructor is given must not decide the model: the second context has that of the first, without an error.</summary>
+    [Fact]
+    public async Task The_model_is_built_once_for_each_class_and_a_derived_class_has_its_own()
+    {
+        static async Task<string> ReadsAsync(NamedListContext context) => Assert.Single((await context.Notes.ToQueryPlanAsync()).Steps).List;
+
+        Assert.Equal("Lists/Notes", await ReadsAsync(new NamedListContext(Options(), "Lists/Notes")));
+        Assert.Equal("Lists/Notes", await ReadsAsync(new NamedListContext(Options(), "Lists/Noter")));
+        Assert.Equal("Lists/Notater", await ReadsAsync(new DerivedNamedListContext(Options())));
+        Assert.Equal("Lists/Notes", await ReadsAsync(new NamedListContext(Options(), "Lists/Noter")));
+    }
+
     [Fact]
     public async Task A_ListSet_exposed_through_Set_queries_like_a_ListSet_property()
     {
@@ -184,6 +196,23 @@ public sealed class ModelBuildingTests
             model.Entity<Note>().ToList("Lists/Notes").InSiteRole("CustomerSite");
             model.Entity<Memo>().ToList("Lists/Memos").InSiteRole("CustomerSite").HasOptionalColumn(m => m.NoteTitle)
                 .HasOne(m => m.Note).ViaKey(m => m.NoteTitle, n => n.Title);
+        }
+    }
+
+    private class NamedListContext(ListContextOptions options, string list) : ListContext(options)
+    {
+        public ListSet<Note> Notes { get; set; } = null!;
+
+        protected override void OnModelCreating(ListModelBuilder model) =>
+            model.Entity<Note>().ToList(list).InSiteRole("CustomerSite");
+    }
+
+    private sealed class DerivedNamedListContext(ListContextOptions options) : NamedListContext(options, "Lists/Noter")
+    {
+        protected override void OnModelCreating(ListModelBuilder model)
+        {
+            base.OnModelCreating(model);
+            model.Entity<Note>().ToList("Lists/Notater");
         }
     }
 
