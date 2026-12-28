@@ -24,6 +24,8 @@ internal static partial class Guides
 
     public const string Alternatives = "docs/alternatives.md";
 
+    public const string Testing = "docs/testing.md";
+
     public const string Playground = "samples/SharePoint.ListContext.Playground";
 
     /// <summary>Where the guides have you put the id of your app registration. The tool finds it there, and so does a sample.</summary>

@@ -442,6 +442,70 @@ public sealed partial class DocumentationTests : IDisposable
         Assert.Equal("Lists/Orders", (await Assert.ThrowsAsync<ListViewThresholdException>(() => SaveAsync("over the threshold"))).List);
     }
 
+    /// <summary>They are run as xUnit does it: each on an instance of its own, and with nothing but what the application has.</summary>
+    [Fact]
+    public async Task The_tests_in_the_guide_to_testing_pass_without_SharePoint()
+    {
+        var assembly = (await CompiledAsync(Guides.Scaffolding)).Assembly;
+        var tests = assembly.PublicTypes.SelectMany(name => assembly.Type(name).GetMethods()).Where(method => method.IsDefined(typeof(FactAttribute))).ToList();
+
+        Assert.Equal(
+            [
+                "An_order_is_closed",
+                "An_order_that_is_not_there_is_not_found",
+                "An_order_that_somebody_else_changed_is_not_closed",
+                "SharePoint_filters_the_orders_of_a_customer",
+            ],
+            tests.Select(test => test.Name).Order(StringComparer.Ordinal));
+        foreach (var test in tests)
+        {
+            await (Task)test.Invoke(Activator.CreateInstance(test.DeclaringType!), null)!;
+        }
+    }
+
+    /// <summary>What the tests have a class of their own for, the application has the List Context for.</summary>
+    [Fact]
+    public async Task The_service_in_the_guide_to_testing_does_with_the_List_Context_what_its_tests_say()
+    {
+        var assembly = (await CompiledAsync(Guides.Scaffolding)).Assembly;
+        await using var services = Services(assembly, out var factory, out var orders);
+        await using var context = factory.Create();
+        dynamic service = Activator.CreateInstance(assembly.Type("Contoso.Sales.OrderService"), context)!;
+        async Task<string> CloseAsync() => $"{await service.CloseAsync(5)}";
+
+        orders.Rows.Clear();
+        Assert.Equal("NotFound", await CloseAsync());
+
+        orders.Rows.Add(new SharePointRow(5, new Dictionary<string, object?> { ["Title"] = "Desks", ["Stage"] = "Planned", ["owshiddenversion"] = 1 }));
+        Assert.Equal("Closed", await CloseAsync());
+        Assert.Equal("Closed", Assert.Single(orders.Rows).Values["Stage"]);
+
+        // The save that is refused must not be sent again with the next one.
+        orders.RefusesChange = id =>
+        {
+            orders.RefusesChange = null;
+            orders.ChangeElsewhere(id, ("Stage", "In progress"));
+            return null;
+        };
+        Assert.Equal("ChangedBySomebodyElse", await CloseAsync());
+        Assert.Equal("In progress", Assert.Single(orders.Rows).Values["Stage"]);
+        Assert.Equal("Closed", await CloseAsync());
+        Assert.Equal("Closed", Assert.Single(orders.Rows).Values["Stage"]);
+    }
+
+    [Fact]
+    public async Task A_List_Context_scaffolded_without_its_Sites_can_be_created_in_a_test_once_each_Site_Role_has_an_address()
+    {
+        var (files, _) = await ScaffoldAsync(Guides.Commands(Guides.Scaffolding).First(), "--no-onconfiguring");
+        var sample = Assert.Single(Guides.Samples(Guides.Testing, "csharp"), s => s.StartsWith("var nowhere =", StringComparison.Ordinal));
+        const string plan = "\nvar plan = await unconnected.Orders.Where(o => o.Stage == \"Planned\").ToQueryPlanAsync();\nConsole.WriteLine(plan.Steps.Count);";
+        var assembly = GeneratedAssembly.Compile(files, GuideSamples.AsProgram($"{sample}{plan}\nreturn plan.Steps[0].Caml;"));
+
+        var error = Assert.Throws<TargetInvocationException>(() => assembly.CreateContext("Contoso.Sales.SalesContext", new ListContextOptions()));
+        Assert.Contains("Site Role", Assert.IsType<InvalidOperationException>(error.InnerException).Message);
+        Assert.Contains("Planned", (string)await assembly.RunAsync(null!));
+    }
+
     [Fact]
     public void The_command_for_making_an_app_registration_is_the_one_the_tool_gives()
     {
