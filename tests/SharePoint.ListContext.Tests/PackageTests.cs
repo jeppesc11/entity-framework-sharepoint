@@ -1,3 +1,5 @@
+using System.Text.Json;
+
 namespace SharePoint.Lists.Tests;
 
 public sealed class PackageTests
@@ -38,5 +40,29 @@ public sealed class PackageTests
                 "SharePoint.Lists.SharePointError",
             },
             exported);
+    }
+
+    /// <summary>
+    /// PnP.Core brings them along, but another version of it can bring older ones, or none (ADR 0001). An application would then end where the library first uses one.
+    /// </summary>
+    [Fact]
+    public void The_package_asks_for_every_package_whose_types_the_library_uses()
+    {
+        // An assembly that does not lie with .NET's own comes from a package, which is called the same.
+        var dotnet = Path.GetDirectoryName(typeof(object).Assembly.Location)!;
+        var used = typeof(ListContext).Assembly.GetReferencedAssemblies()
+            .Select(assembly => assembly.Name!)
+            .Where(name => !File.Exists(Path.Combine(dotnet, $"{name}.dll")));
+
+        Assert.Empty(used.Except(AskedFor()));
+    }
+
+    /// <summary>What the library's package asks for, for the framework that the tests run on. .NET lists it in a file next to them.</summary>
+    private static IReadOnlyList<string> AskedFor()
+    {
+        using var file = JsonDocument.Parse(File.ReadAllText(Path.ChangeExtension(typeof(PackageTests).Assembly.Location, "deps.json")));
+        var library = file.RootElement.GetProperty("targets").EnumerateObject().Single().Value.EnumerateObject()
+            .Single(package => package.Name.StartsWith("SharePoint.ListContext/", StringComparison.Ordinal));
+        return library.Value.GetProperty("dependencies").EnumerateObject().Select(package => package.Name).ToList();
     }
 }
