@@ -55,8 +55,9 @@ internal sealed class ListMetadataCache
         // A List that its user may not see is missing from another's.
         var resolved = await SharedTask.WaitAsync(
             () => ResolutionFor(gateway, model, entity, site, lifetime, now),
-            () => ResolveAloneAsync(gateway, model, entity, site, lifetime, now),
+            () => ResolveAloneAsync(gateway, model, entity, site, lifetime, now, cancellationToken),
             found => found.Any(l => l.Identity == entity.List),
+            gateway.LongestWait,
             cancellationToken).ConfigureAwait(false);
         return resolved.FirstOrDefault(l => l.Identity == entity.List);
     }
@@ -76,7 +77,7 @@ internal sealed class ListMetadataCache
             var resolution = new SharedTask<IReadOnlyList<ResolvedList>>(
                 async resolving =>
                 {
-                    var found = await gateway.ResolveListsAsync(site, lists, CancellationToken.None).ConfigureAwait(false);
+                    var found = await gateway.ResolveListsAsync(site, lists, resolving.NobodyWaits).ConfigureAwait(false);
 
                     // Lists absent from the Site, or refused, are not cached, so they are found once provisioned, or once the user has access.
                     EvictResolutions(resolving, l => !found.Any(f => f.Identity == l));
@@ -93,7 +94,7 @@ internal sealed class ListMetadataCache
     /// looking for: they may not see them.
     /// </summary>
     private async Task<IReadOnlyList<ResolvedList>> ResolveAloneAsync(
-        ISharePointGateway gateway, ListModel model, EntityModel entity, Uri site, TimeSpan lifetime, DateTimeOffset now)
+        ISharePointGateway gateway, ListModel model, EntityModel entity, Uri site, TimeSpan lifetime, DateTimeOffset now, CancellationToken cancellationToken)
     {
         List<ListIdentity> lists;
         lock (_sync)
@@ -101,7 +102,7 @@ internal sealed class ListMetadataCache
             lists = ListsWith(entity, model).Where(l => l == entity.List || !IsFound(l)).ToList();
         }
 
-        var found = await gateway.ResolveListsAsync(site, lists, CancellationToken.None).ConfigureAwait(false);
+        var found = await gateway.ResolveListsAsync(site, lists, cancellationToken).ConfigureAwait(false);
         lock (_sync)
         {
             Keep(site, found.Select(l => l.Identity).Where(l => !IsFound(l)).ToList(), new SharedTask<IReadOnlyList<ResolvedList>>(found), lifetime, now);
@@ -192,7 +193,7 @@ internal sealed class ListMetadataCache
     {
         var key = new ListOnSite(site, list.Identity);
         return SharedTask.WaitAsync(
-            FindOrKeep, () => ReloadSchemaAsync(gateway, site, list, lifetime, now, CancellationToken.None), schema => schema is not null, cancellationToken);
+            FindOrKeep, () => ReloadSchemaAsync(gateway, site, list, lifetime, now, cancellationToken), schema => schema is not null, gateway.LongestWait, cancellationToken);
 
         (SharedTask<ListSchema?> Work, bool IsOwn) FindOrKeep()
         {
@@ -210,7 +211,7 @@ internal sealed class ListMetadataCache
                 var load = new SharedTask<ListSchema?>(
                     async loading =>
                     {
-                        var schema = await gateway.LoadSchemaAsync(site, list, again: cameAlong is null, CancellationToken.None).ConfigureAwait(false);
+                        var schema = await gateway.LoadSchemaAsync(site, list, again: cameAlong is null, loading.NobodyWaits).ConfigureAwait(false);
                         if (schema is null)
                         {
                             EvictSchema(key, loading);

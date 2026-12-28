@@ -11,6 +11,24 @@ internal static class Cancellations
         token.IsCancellationRequested && error is OperationCanceledException cancelled && cancelled.CancellationToken == token;
 
     /// <summary>
+    /// What comes of work that may go on without its caller, who is let go at once when they cancel, and is told that they have cancelled, also if the work ends at the same moment: an error
+    /// would say that something is wrong, and an answer that nobody has cancelled.
+    /// </summary>
+    public static async Task<T> UnlessCancelled<T>(this Task<T> work, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var answer = await work.Observed().WaitAsync(cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            return answer;
+        }
+        catch (Exception) when (cancellationToken.IsCancellationRequested)
+        {
+            throw new OperationCanceledException(cancellationToken);
+        }
+    }
+
+    /// <summary>
     /// Looks at what goes wrong with work that may go on without its caller. If everybody has stopped waiting for it by then, it would be reported to the
     /// application as unobserved.
     /// </summary>

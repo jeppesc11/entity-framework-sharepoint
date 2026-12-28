@@ -5,11 +5,12 @@ namespace SharePoint.Lists.Gateway;
 /// <summary>
 /// The only place the library talks to SharePoint, and the single test seam.
 /// The production implementation wraps PnP.Core (ADR 0001).
-/// Every request ends, if only with an error, however long its answer takes: List Contexts share what some of them give, and nothing else limits how
-/// long they wait for it together (<see cref="Metadata.ListMetadataCache"/>). One that takes too long ends with a <see cref="ThrottledException"/> or a
+/// Every request ends, if only with an error, however long its answer takes. One that takes too long ends with a <see cref="ThrottledException"/> or a
 /// <see cref="TimeoutException"/>, and with an <see cref="OperationCanceledException"/> only if the application has cancelled it.
+/// A sign-in is no request, and may never end: nobody can tell whether a user has closed the window that they were to do it in. It ends the method when the token is cancelled. List Contexts
+/// share what some requests give, so none waits for another's for longer than <see cref="LongestWait"/> (<see cref="SharedTask{T}"/>).
 /// A token that is cancelled keeps what has not been sent from being sent, and no more: a request that has left goes on, and the method with it.
-/// <see cref="SiteConnections"/> lets the caller go all the same, and sends the Site nothing else until the method ends.
+/// <see cref="SiteConnections"/> lets the caller of a query go all the same, and sends the Site nothing else until the method ends.
 /// </summary>
 internal interface ISharePointGateway
 {
@@ -20,6 +21,9 @@ internal interface ISharePointGateway
     /// (not <c>IPnPContextFactory</c>, which PnP.Core registers as transient).
     /// </summary>
     object MetadataScope { get; }
+
+    /// <summary>How long a List Context waits for what another asks of SharePoint, before it asks for itself: as long as a request may take.</summary>
+    TimeSpan LongestWait { get; }
 
     /// <summary>
     /// Connects to a Site: the PnP.Core gateway creates the Site's <c>PnPContext</c> from <c>IPnPContextFactory</c>.

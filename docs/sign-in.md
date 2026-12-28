@@ -52,6 +52,9 @@ var signIn = new InteractiveAuthenticationProvider(
     redirectUri: new Uri("http://localhost"));
 ```
 
+If a user closes that window, nobody tells your application, and a query waits for them. So let them [cancel it](querying.md#cancelling-a-query), and the next one asks them again. Others who
+need the same Site at that moment wait for them no longer than [a request may take](querying.md#when-sharepoint-is-busy).
+
 ## With a certificate
 
 This is for a server or a nightly job. The app has access by itself, whoever starts it, so give it only the Sites that it needs. That takes two steps.
@@ -334,6 +337,8 @@ An Azure Function with a managed identity needs no certificate. PnP.Core's sampl
 
 With `ExternalAuthenticationProvider` or a provider of your own, look at the address that the token is for, which PnP.Core gives you each time. If its `Host` is not your
 tenant's, give none: throw an exception, and nothing is sent. The library sends a token to [whatever host a Site Role is bound to](sites.md#addresses-that-others-can-change).
+
+If a sign-in of your own waits for a token with `.Result`, it blocks the thread, and the query that it is for cannot be cancelled until it goes on. `await` the token instead.
 
 While the library sends a request, a sign-in of your own sees the invariant culture as `CultureInfo.CurrentCulture`, not the user's, and so do your HTTP handlers and loggers:
 under some cultures PnP.Core would send a batch to a wrong address. If one of them writes a number or a date for the user, give it the culture. `CurrentUICulture`, the language of

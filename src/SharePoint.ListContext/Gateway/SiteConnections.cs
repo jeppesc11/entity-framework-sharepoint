@@ -20,6 +20,8 @@ internal sealed class SiteConnections(ISharePointGateway gateway) : ISharePointG
 
     public object MetadataScope => gateway.MetadataScope;
 
+    public TimeSpan LongestWait => gateway.LongestWait;
+
     /// <summary>Connects to a Site unless already connected. The List Context, not the caller, owns the connection.</summary>
     public async Task<IDisposable> ConnectAsync(Uri site, CancellationToken cancellationToken)
     {
@@ -28,10 +30,10 @@ internal sealed class SiteConnections(ISharePointGateway gateway) : ISharePointG
     }
 
     public Task<IReadOnlyList<ResolvedList>> ResolveListsAsync(Uri site, IReadOnlyList<ListIdentity> lists, CancellationToken cancellationToken) =>
-        RequestAsync(site, () => gateway.ResolveListsAsync(site, lists, cancellationToken), cancellationToken);
+        MetadataAsync(site, () => gateway.ResolveListsAsync(site, lists, cancellationToken), cancellationToken);
 
     public Task<ListSchema?> LoadSchemaAsync(Uri site, ResolvedList list, bool again, CancellationToken cancellationToken) =>
-        RequestAsync(site, () => gateway.LoadSchemaAsync(site, list, again, cancellationToken), cancellationToken);
+        MetadataAsync(site, () => gateway.LoadSchemaAsync(site, list, again, cancellationToken), cancellationToken);
 
     public Task<IReadOnlyList<int?>> EnsureUsersAsync(Uri site, IReadOnlyList<string> names, CancellationToken cancellationToken) =>
         RequestAsync(site, () => gateway.EnsureUsersAsync(site, names, cancellationToken), cancellationToken);
@@ -99,23 +101,21 @@ internal sealed class SiteConnections(ISharePointGateway gateway) : ISharePointG
             },
             CancellationToken.None);
 
-    /// <summary>
-    /// Sends a request over the connection to its Site, opened if need be, when its turn comes. A caller that cancels does not wait for what comes of it, and is told that it has
-    /// cancelled, also if that comes at the same moment: an error would say that something is wrong, and an answer that nobody has cancelled.
-    /// </summary>
+    /// <summary>Sends a request over the connection to its Site, opened if need be, when its turn comes. A caller that cancels does not wait for what comes of it.</summary>
     private async Task<T> RequestAsync<T>(Uri site, Func<Task<T>> request, CancellationToken cancellationToken)
     {
         await EnsureConnectedAsync(site, cancellationToken).ConfigureAwait(false);
-        try
-        {
-            var answer = await InTurnAsync(site, request, cancellationToken).Observed().WaitAsync(cancellationToken).ConfigureAwait(false);
-            cancellationToken.ThrowIfCancellationRequested();
-            return answer;
-        }
-        catch (Exception) when (cancellationToken.IsCancellationRequested)
-        {
-            throw new OperationCanceledException(cancellationToken);
-        }
+        return await InTurnAsync(site, request, cancellationToken).UnlessCancelled(cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Sends a request for what the <see cref="Metadata.ListMetadataCache"/> keeps for every List Context. Once it has left, whoever asked waits for it although cancelled, so that the next
+    /// caller finds what came of it. The cache lets its own callers go.
+    /// </summary>
+    private async Task<T> MetadataAsync<T>(Uri site, Func<Task<T>> request, CancellationToken cancellationToken)
+    {
+        await EnsureConnectedAsync(site, cancellationToken).ConfigureAwait(false);
+        return await InTurnAsync(site, request, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -124,19 +124,36 @@ internal sealed class SiteConnections(ISharePointGateway gateway) : ISharePointG
     /// </summary>
     private async Task EnsureConnectedAsync(Uri site, CancellationToken cancellationToken)
     {
-        cancellationToken.ThrowIfCancellationRequested();
-        SharedTask<IDisposable>? connection;
+        while (true)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var connection = ConnectionTo(site);
+            try
+            {
+                await connection.WaitAsync(cancellationToken).ConfigureAwait(false);
+                return;
+            }
+            catch (Exception error) when (connection.WasGivenUpBefore(error, cancellationToken))
+            {
+                // It is opened once more, for this caller.
+            }
+        }
+    }
+
+    /// <summary>The connection to a Site, which is opened once somebody waits for it.</summary>
+    private SharedTask<IDisposable> ConnectionTo(Uri site)
+    {
         lock (_sync)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
-            if (!_connections.TryGetValue(site, out connection))
+            if (!_connections.TryGetValue(site, out var connection))
             {
-                connection = new SharedTask<IDisposable>(_ => gateway.ConnectAsync(site, CancellationToken.None), failed => Forget(site, failed));
+                connection = new SharedTask<IDisposable>(opening => gateway.ConnectAsync(site, opening.NobodyWaits), failed => Forget(site, failed));
                 _connections.Add(site, connection);
             }
-        }
 
-        await connection.WaitAsync(cancellationToken).ConfigureAwait(false);
+            return connection;
+        }
     }
 
     private void Forget(Uri site, SharedTask<IDisposable> failed)

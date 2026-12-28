@@ -6,7 +6,11 @@ namespace SharePoint.Lists.Gateway;
 /// factory cannot serve as the scope, or each List Context would get a cache of its own.
 /// </summary>
 /// <param name="clock">Tells how old the Site templates and the idle connections are, which are kept per scope as well.</param>
-internal sealed class PnPCoreMetadataScope(TimeProvider clock)
+/// <param name="limit">The time limit for PnP.Core's requests; its usual one if there is none.</param>
+internal sealed class PnPCoreMetadataScope(TimeProvider clock, TimeLimit? limit = null)
 {
     public TimeProvider Clock { get; } = clock;
+
+    /// <summary>How long a List Context waits for what another asks of SharePoint.</summary>
+    public TimeSpan LongestWait { get; } = (limit ?? new TimeLimit(TimeLimit.Usual)).ForAnothers;
 }

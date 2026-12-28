@@ -1,5 +1,8 @@
 using System.Diagnostics;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using PnP.Core;
+using PnP.Core.Services;
 using SharePoint.Lists.Tracing;
 
 namespace SharePoint.Lists.Gateway;
@@ -8,6 +11,15 @@ namespace SharePoint.Lists.Gateway;
 /// <param name="Seconds">The limit, as <c>options.HttpRequests.Timeout</c> sets it. PnP.Core takes <c>-1</c> for none.</param>
 internal sealed record TimeLimit(int Seconds)
 {
+    /// <summary>PnP.Core's own, unless the application sets another.</summary>
+    public const int Usual = 100;
+
+    /// <summary>How long to wait for a request of another's. Without a limit, that is as long as it is usually: whoever has waited in vain can send their own.</summary>
+    public TimeSpan ForAnothers => TimeSpan.FromSeconds(Seconds == Timeout.Infinite ? Usual : Seconds);
+
+    /// <summary>The limit that an application has set. It has none before it has registered PnP.Core.</summary>
+    public static TimeLimit Of(IServiceProvider services) => new(services.GetService<IOptions<PnPGlobalSettingsOptions>>()?.Value.HttpTimeout ?? Usual);
+
     /// <summary>
     /// Whether it can have been this limit that ended a request. There is a second to spare: <see cref="HttpClient"/> begins to count a moment before anybody else can, and no two
     /// clocks agree to the millisecond.
@@ -148,6 +160,7 @@ internal sealed class GivingUpHandler(ThrottleGate gate, TimeLimit limit) : Dele
             return await base.SendAsync(request, cancellationToken).ConfigureAwait(false);
         }
 
+        own.Sends();
         using var sent = SentRequest.Begin(own.Caller, limit: cancellationToken);
         try
         {
@@ -165,6 +178,10 @@ internal sealed class GivingUpHandler(ThrottleGate gate, TimeLimit limit) : Dele
             throw sent.WasThrottled
                 ? ThrottledException.Refused(address.Authority, reason, gate.StillAsked(address.Authority), replaced)
                 : new TimeoutException($"SharePoint did not answer a request to {address.GetLeftPart(UriPartial.Path)} in time: {reason}", replaced);
+        }
+        finally
+        {
+            own.HasSent();
         }
     }
 

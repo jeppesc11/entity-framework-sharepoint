@@ -10,7 +10,7 @@ namespace SharePoint.Lists.Gateway;
 /// <remarks>
 /// <list type="bullet">
 /// <item>Concurrent first use of a Site shares one open, as a <see cref="SharedTask{T}"/>: a cancelled caller only stops
-/// waiting, and an open that failed is not kept, so the next copy opens again. So does one that waited for another's.</item>
+/// waiting, and an open that failed is not kept, so the next copy opens again. So does one that waited for another's, or that has waited <c>longestWait</c> for it.</item>
 /// <item>A template is kept for <c>lifetime</c> from when it was opened, then the next copy opens a new one. Copies
 /// already made are unaffected.</item>
 /// <item>One that is too old is dropped when another is kept, whichever provider opened it, since an application may go through
@@ -20,7 +20,7 @@ namespace SharePoint.Lists.Gateway;
 /// </list>
 /// </remarks>
 /// <typeparam name="T">The template.</typeparam>
-internal sealed class SiteTemplates<T>(TimeSpan lifetime, TimeProvider clock)
+internal sealed class SiteTemplates<T>(TimeSpan lifetime, TimeSpan longestWait, TimeProvider clock)
     where T : class
 {
     private readonly object _sync = new();
@@ -32,15 +32,20 @@ internal sealed class SiteTemplates<T>(TimeSpan lifetime, TimeProvider clock)
     private readonly ConditionalWeakTable<IAuthenticationProvider, Dictionary<Uri, Entry>> _keptBy = new();
 
     /// <summary>Copies the provider's template of the Site, opening it first if there is none or its lifetime has ended.</summary>
+    /// <param name="site">The Site.</param>
+    /// <param name="provider">Who signs in.</param>
+    /// <param name="open">Opens a template. Its token is cancelled once nobody waits for it any more.</param>
+    /// <param name="copy">Copies one.</param>
+    /// <param name="cancellationToken">Ends the waiting.</param>
     public async Task<TCopy> CopyAsync<TCopy>(
         Uri site,
         IAuthenticationProvider provider,
-        Func<Task<T>> open,
+        Func<CancellationToken, Task<T>> open,
         Func<T, Task<TCopy>> copy,
         CancellationToken cancellationToken)
     {
         var (template, gate) = await SharedTask.WaitAsync(
-            () => FindOrKeep(site, provider, open), () => OpenAloneAsync(site, provider, open), cancellationToken).ConfigureAwait(false);
+            () => FindOrKeep(site, provider, open), () => OpenAloneAsync(site, provider, open, cancellationToken), longestWait, cancellationToken).ConfigureAwait(false);
         await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
@@ -52,7 +57,7 @@ internal sealed class SiteTemplates<T>(TimeSpan lifetime, TimeProvider clock)
         }
     }
 
-    private (SharedTask<Gated> Work, bool IsOwn) FindOrKeep(Uri site, IAuthenticationProvider provider, Func<Task<T>> open)
+    private (SharedTask<Gated> Work, bool IsOwn) FindOrKeep(Uri site, IAuthenticationProvider provider, Func<CancellationToken, Task<T>> open)
     {
         lock (_sync)
         {
@@ -64,7 +69,7 @@ internal sealed class SiteTemplates<T>(TimeSpan lifetime, TimeProvider clock)
             }
 
             DropOld(now);
-            var opening = new SharedTask<Gated>(_ => OpenAsync(open), failed => Forget(templates, site, failed));
+            var opening = new SharedTask<Gated>(work => OpenAsync(open, work.NobodyWaits), failed => Forget(templates, site, failed));
             templates[site] = new Entry(opening, now + lifetime);
             return (opening, IsOwn: true);
         }
@@ -73,7 +78,7 @@ internal sealed class SiteTemplates<T>(TimeSpan lifetime, TimeProvider clock)
     /// <summary>
     /// Opens a template for one caller, unless one is open. It is kept, in place of one that another is still opening: the Site may refuse that one.
     /// </summary>
-    private async Task<Gated> OpenAloneAsync(Uri site, IAuthenticationProvider provider, Func<Task<T>> open)
+    private async Task<Gated> OpenAloneAsync(Uri site, IAuthenticationProvider provider, Func<CancellationToken, Task<T>> open, CancellationToken cancellationToken)
     {
         if (FindOpen(site, provider) is { } template)
         {
@@ -81,7 +86,7 @@ internal sealed class SiteTemplates<T>(TimeSpan lifetime, TimeProvider clock)
         }
 
         var expiresAt = clock.GetUtcNow() + lifetime;
-        var opened = await OpenAsync(open).ConfigureAwait(false);
+        var opened = await OpenAsync(open, cancellationToken).ConfigureAwait(false);
         lock (_sync)
         {
             if (FindOpen(site, provider) is null)
@@ -106,7 +111,8 @@ internal sealed class SiteTemplates<T>(TimeSpan lifetime, TimeProvider clock)
         }
     }
 
-    private static async Task<Gated> OpenAsync(Func<Task<T>> open) => new(await open().ConfigureAwait(false), new SemaphoreSlim(1, 1));
+    private static async Task<Gated> OpenAsync(Func<CancellationToken, Task<T>> open, CancellationToken nobodyWaits) =>
+        new(await open(nobodyWaits).ConfigureAwait(false), new SemaphoreSlim(1, 1));
 
     private void DropOld(DateTimeOffset now)
     {

@@ -32,6 +32,8 @@ internal sealed class FakeSharePointGateway : ISharePointGateway
     /// <summary>Every instance over the same Lists shares one metadata cache, like gateways over one tenant.</summary>
     public object MetadataScope => _lists;
 
+    public TimeSpan LongestWait => TimeSpan.FromSeconds(100);
+
     public IReadOnlyList<object> Requests => _requests;
 
     /// <summary>

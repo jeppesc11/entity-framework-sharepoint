@@ -37,7 +37,7 @@ internal sealed class SharePointHandlers(ThrottleGate gate) : IPostConfigureOpti
                     builder.AdditionalHandlers.Remove(unwanted);
                 }
 
-                var limit = new TimeLimit(builder.Services.GetRequiredService<IOptions<PnPGlobalSettingsOptions>>().Value.HttpTimeout);
+                var limit = TimeLimit.Of(builder.Services);
                 builder.AdditionalHandlers.Insert(0, new GivingUpHandler(gate, limit));
 
                 // Asked for only now: a logger that sends its log over HTTP may itself need the HTTP clients to be made.

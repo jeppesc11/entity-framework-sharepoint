@@ -16,12 +16,26 @@ internal sealed class OwnRequestScope : IDisposable
 {
     private static readonly AsyncLocal<OwnRequestScope?> Latest = new();
 
+    /// <summary>
+    /// How long PnP.Core has after an answer to do something with it, before it is taken to have somebody sign in for another request. It takes milliseconds, and nobody who cares waits.
+    /// </summary>
+    private static readonly TimeSpan ToReadAnAnswer = TimeSpan.FromSeconds(1);
+
+    private readonly object _sync = new();
+    private readonly TaskCompletionSource _givenUp = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private Task? _unwanted;
+    private int _underWay;
+    private bool _hasSent;
+    private bool _isLeftBehind;
     private volatile bool _ended;
 
     private OwnRequestScope(CancellationToken caller) => Caller = caller;
 
     /// <summary>The scope that this async flow is in, if it is sending a request of the library's own.</summary>
     public static OwnRequestScope? Current => Latest.Value is { _ended: false } own ? own : null;
+
+    /// <summary>Whether PnP.Core was left while it had somebody sign in, and so may go on with what it was asked at any time, over the context it was asked over.</summary>
+    public bool IsGivenUp => _givenUp.Task.IsCompleted;
 
     /// <summary>The token of the only one who wants the answers. What has not been sent when it is cancelled is not sent any more.</summary>
     public CancellationToken Caller { get; }
@@ -40,10 +54,88 @@ internal sealed class OwnRequestScope : IDisposable
     }
 
     /// <summary>
-    /// Ends it wherever it has flowed to, and not only here: what the application starts in the meantime, such as a log that writes in the background, may go on
-    /// long after it.
+    /// Waits for what PnP.Core was asked in this scope, but gives it up when nobody wants it any more while no request of it is on its way. PnP.Core has somebody sign in before it sends a
+    /// request, and that may never end: no time limit holds for it, and nobody can tell whether a user has closed the window that they were to do it in. A request that is on its way is left to
+    /// end by itself.
     /// </summary>
-    public void Dispose() => _ended = true;
+    /// <param name="asked">What PnP.Core was asked.</param>
+    /// <param name="nobodyWaits">Cancelled when nobody wants it any more.</param>
+    /// <exception cref="OperationCanceledException">It was given up.</exception>
+    public async Task<T> UnlessGivenUpAsync<T>(Task<T> asked, CancellationToken nobodyWaits)
+    {
+        using var goes = nobodyWaits.Register(() =>
+        {
+            _unwanted = asked;
+            _ = GiveUpAsync();
+        });
+        if (await Task.WhenAny(asked, _givenUp.Task).ConfigureAwait(false) != asked)
+        {
+            _ = asked.Observed();
+            throw new OperationCanceledException(nobodyWaits);
+        }
+
+        return await asked.ConfigureAwait(false);
+    }
+
+    /// <summary>Gives up what nobody wants any more, if it goes on without a request on its way.</summary>
+    private async Task GiveUpAsync()
+    {
+        if (_hasSent)
+        {
+            await Task.Delay(ToReadAnAnswer).ConfigureAwait(false);
+        }
+
+        lock (_sync)
+        {
+            if (_unwanted is { IsCompleted: false } && _underWay == 0 && _givenUp.TrySetResult())
+            {
+                _isLeftBehind = true;
+            }
+        }
+    }
+
+    /// <summary>A request of the library's own has got through to the HTTP client, so whoever sends it has signed in.</summary>
+    /// <exception cref="OperationCanceledException">It was given up before that, so it is not sent.</exception>
+    public void Sends()
+    {
+        lock (_sync)
+        {
+            if (_isLeftBehind)
+            {
+                // The one that was left behind is turned back. After that, the scope is over.
+                (_isLeftBehind, _ended) = (false, true);
+                throw new OperationCanceledException("Nobody waits for the answer to this request any more.");
+            }
+
+            (_underWay, _hasSent) = (_underWay + 1, true);
+        }
+    }
+
+    /// <summary>What <see cref="Sends"/> told of has ended.</summary>
+    public void HasSent()
+    {
+        lock (_sync)
+        {
+            _underWay--;
+        }
+
+        if (_unwanted is not null)
+        {
+            _ = GiveUpAsync();
+        }
+    }
+
+    /// <summary>
+    /// Ends it wherever it has flowed to, and not only here: what the application starts in the meantime, such as a log that writes in the background, may go on
+    /// long after it. A scope that was given up lasts until PnP.Core comes with the request that it was left with.
+    /// </summary>
+    public void Dispose()
+    {
+        lock (_sync)
+        {
+            _ended = !_isLeftBehind;
+        }
+    }
 }
 
 /// <summary>

@@ -78,7 +78,7 @@ public static class ListContextServiceCollectionExtensions
         where TContext : ListContext
     {
         ArgumentNullException.ThrowIfNull(services);
-        services.TryAddSingleton(_ => new PnPCoreMetadataScope(TimeProvider.System));
+        services.TryAddSingleton(root => new PnPCoreMetadataScope(TimeProvider.System, TimeLimit.Of(root)));
         services.TryAddSingleton(root => new SignInGuard(root, services));
 
         // Among them the Throttle Gate: once SharePoint throttles one request, every PnP.Core request to that host waits it out.

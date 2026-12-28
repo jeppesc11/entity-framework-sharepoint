@@ -27,6 +27,8 @@ internal sealed class SimulatedSharePoint : ISharePointGateway
 
     public object MetadataScope => _lists;
 
+    public TimeSpan LongestWait => TimeSpan.FromSeconds(100);
+
     /// <summary>Makes a List for each Entity of a model, on the Site of its Site Role, that holds its random items.</summary>
     public void Hold(RandomItems items, ListModel model, Func<string, Uri> siteFor) =>
         Hold(model, siteFor, entity => items.Of(entity).Select(instance => ItemOf(entity, instance, items)));

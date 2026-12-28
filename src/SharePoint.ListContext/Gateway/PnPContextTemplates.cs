@@ -57,25 +57,26 @@ internal static class PnPContextTemplates
     /// <param name="provider">Its <see cref="ProviderOf"/>.</param>
     /// <param name="site">The Site.</param>
     /// <param name="scope">The singleton of that service provider: templates are never shared between providers.</param>
+    /// <param name="nobodyWaits">Cancelled once nobody wants the context any more. One that SharePoint is asked for by then is opened all the same, for whoever comes next.</param>
     /// <remarks>
-    /// It takes no token: PnP.Core keeps the token given to <c>CreateAsync</c> for every later request on the context
+    /// PnP.Core does not get the token: it keeps the one given to <c>CreateAsync</c> for every later request on the context
     /// (and a template's for its clones'), so one cancelled query would fail every later query on the Site.
     /// </remarks>
-    public static Task<PnPContext> CreateAsync(IPnPContextFactory factory, IAuthenticationProvider? provider, Uri site, PnPCoreMetadataScope scope)
+    public static Task<PnPContext> CreateAsync(
+        IPnPContextFactory factory, IAuthenticationProvider? provider, Uri site, PnPCoreMetadataScope scope, CancellationToken nobodyWaits)
     {
-        if (provider is null)
-        {
-            return factory.CreateAsync(site);
-        }
+        return provider is null
+            ? OpenAsync(() => factory.CreateAsync(site), nobodyWaits)
+            : Templates.GetValue(scope, _ => new SiteTemplates<PnPContext>(Lifetime, scope.LongestWait, scope.Clock))
+                .CopyAsync(site, provider, gone => OpenAsync(() => factory.CreateAsync(site, provider), gone), template => template.CloneAsync(), nobodyWaits);
 
-        return Templates.GetValue(scope, _ => new SiteTemplates<PnPContext>(Lifetime, scope.Clock))
-            .CopyAsync(site, provider, OpenAsync, template => template.CloneAsync(), CancellationToken.None);
-
-        async Task<PnPContext> OpenAsync()
+        static async Task<PnPContext> OpenAsync(Func<Task<PnPContext>> open, CancellationToken nobodyWaits)
         {
-            // Without the token of whoever needs it first: others may wait for it too.
+            nobodyWaits.ThrowIfCancellationRequested();
+
+            // Without the token, or the second of its two requests would not be sent once nobody waits for the first.
             using var own = OwnRequestScope.Begin(CancellationToken.None);
-            return await factory.CreateAsync(site, provider).ConfigureAwait(false);
+            return await own.UnlessGivenUpAsync(open(), nobodyWaits).ConfigureAwait(false);
         }
     }
 }
