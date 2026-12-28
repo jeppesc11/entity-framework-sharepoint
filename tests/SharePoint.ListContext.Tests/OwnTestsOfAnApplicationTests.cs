@@ -1,3 +1,5 @@
+using System.Text.Json;
+
 namespace SharePoint.Lists.Tests;
 
 /// <summary>
@@ -7,6 +9,9 @@ namespace SharePoint.Lists.Tests;
 public sealed class OwnTestsOfAnApplicationTests
 {
     private static readonly Uri Site = new(Notes.CustomerSiteUrl);
+
+    /// <summary>As ASP.NET Core writes JSON.</summary>
+    private static readonly JsonSerializerOptions OfTheWeb = new(JsonSerializerDefaults.Web);
 
     [Theory]
     [InlineData(ChangeOutcome.Failed, 412, true)]
@@ -83,12 +88,27 @@ public sealed class OwnTestsOfAnApplicationTests
     [Fact]
     public void A_deviation_is_what_it_was_made_of_and_one_without_a_column_stops_more_than_Adds()
     {
-        var column = new ModelDeviation(Site, "Lists/Notes", "Approver", "Nobody approves.", stopsOnlyAdds: true);
-        Assert.Equal((Site, "Lists/Notes", "Approver", true, "Nobody approves."), (column.Site, column.List, column.Column, column.StopsOnlyAdds, column.ToString()));
+        var column = new ModelDeviation("Lists/Notes", Site, "Approver", "Nobody approves.", stopsOnlyAdds: true);
+        Assert.Equal((Site, "Lists/Notes", "Approver", true, "Nobody approves."), (column.Site, column.List, column.Column, column.StopsOnlyAdds, column.Message));
 
-        var list = new ModelDeviation(Site, "Lists/Notes", column: null, "No notes.");
+        Assert.Equal(column.Message, column.ToString());
+
+        var list = new ModelDeviation("Lists/Notes", Site, column: null, "No notes.");
         Assert.Equal((null, false), (list.Column, list.StopsOnlyAdds));
-        Assert.Throws<ArgumentException>(() => new ModelDeviation(Site, "Lists/Notes", column: null, "No notes.", stopsOnlyAdds: true));
+        Assert.Throws<ArgumentException>(() => new ModelDeviation("Lists/Notes", Site, column: null, "No notes.", stopsOnlyAdds: true));
+    }
+
+    /// <summary>An overview of many Sites is mostly a web page, which gets it from an API.</summary>
+    [Theory]
+    [InlineData("Approver", true)]
+    [InlineData(null, false)]
+    public void A_deviation_that_is_sent_as_JSON_says_what_is_wrong_and_can_be_read_back(string? column, bool stopsOnlyAdds)
+    {
+        var sent = JsonSerializer.Serialize(new ModelDeviation("Lists/Notes", Site, column, "Nobody approves.", stopsOnlyAdds), OfTheWeb);
+
+        Assert.Contains("\"message\":\"Nobody approves.\"", sent, StringComparison.Ordinal);
+        var read = JsonSerializer.Deserialize<ModelDeviation>(sent, OfTheWeb)!;
+        Assert.Equal(("Lists/Notes", Site, column, "Nobody approves.", stopsOnlyAdds), (read.List, read.Site, read.Column, read.Message, read.StopsOnlyAdds));
     }
 
     [Fact]
