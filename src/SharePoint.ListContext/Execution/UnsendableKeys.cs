@@ -13,7 +13,7 @@ internal sealed class UnsendableKeys(ListContext context)
 {
     private static readonly Action<ILogger, int, string, Uri, string, string, Exception?> LeftOutKey = LoggerMessage.Define<int, string, Uri, string, string>(
         LogLevel.Warning,
-        new EventId(18, "LeftOutKey"),
+        new EventId(20, "LeftOutKey"),
         "Item {Item} of List {List} on Site {Site} counts as one without a key: the text in its column '{Column}' has the character {Character}, " +
         "which no request to SharePoint can carry. Take that character out of the item.");
 

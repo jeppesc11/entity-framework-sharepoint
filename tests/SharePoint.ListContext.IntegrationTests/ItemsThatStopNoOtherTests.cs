@@ -13,11 +13,11 @@ public sealed class ItMessage
     public string? Stage { get; set; }
     public DateTime? Due { get; set; }
     public string? PartNumber { get; set; }
-    public ItPart? Part { get; set; }
+    public ItSparePart? Part { get; set; }
 }
 
 /// <summary>What a message is about.</summary>
-public sealed class ItPart
+public sealed class ItSparePart
 {
     public int Id { get; set; }
     public string? Title { get; set; }
@@ -28,11 +28,11 @@ public sealed class ItPart
 public sealed class ItMessagesContext(ListContextOptions options) : ListContext(options)
 {
     public ListSet<ItMessage> Messages { get; set; } = null!;
-    public ListSet<ItPart> Parts { get; set; } = null!;
+    public ListSet<ItSparePart> Parts { get; set; } = null!;
 
     protected override void OnModelCreating(ListModelBuilder model)
     {
-        model.Entity<ItPart>().ToList("Lists/ItParts").InSiteRole("CustomerSite");
+        model.Entity<ItSparePart>().ToList("Lists/ItSpareParts").InSiteRole("CustomerSite");
         model.Entity<ItMessage>().ToList("Lists/ItMessages").InSiteRole("CustomerSite").HasOne(m => m.Part).ViaKey(m => m.PartNumber, p => p.Number);
     }
 }
@@ -54,7 +54,7 @@ public sealed class ItemsThatStopNoOtherTests(CrossSites sites, ITestOutputHelpe
             return;
         }
 
-        var parts = await site.Web.Lists.AddAsync("ItParts", ListTemplateType.GenericList);
+        var parts = await site.Web.Lists.AddAsync("ItSpareParts", ListTemplateType.GenericList);
         await parts.Fields.AddTextAsync("Number", new FieldTextOptions());
         await parts.Fields.AddNumberAsync("Price", new FieldNumberOptions());
         var messages = await site.Web.Lists.AddAsync("ItMessages", ListTemplateType.GenericList);
@@ -88,7 +88,7 @@ public sealed class ItemsThatStopNoOtherTests(CrossSites sites, ITestOutputHelpe
     {
         string[] numbers = ["P-1", "P-\u000B2", "P-3"];
         await using var context = Context();
-        context.Parts.AddRange(numbers.Select(number => new ItPart { Title = "a part", Number = number, Price = 5 }));
+        context.Parts.AddRange(numbers.Select(number => new ItSparePart { Title = "a part", Number = number, Price = 5 }));
         context.Messages.AddRange(numbers.Select(number => new ItMessage { Title = "about a part", PartNumber = number }));
         await context.SaveChangesAsync();
 
