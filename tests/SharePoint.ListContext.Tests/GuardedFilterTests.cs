@@ -60,6 +60,8 @@ public sealed class GuardedFilterTests
             filters.Add(isThere, c => skills == null || c.SkillIds.Any(id => skills.Contains(id)) || c.Rate < skills.Count);
             filters.Add(isThere, c => skills == null || c.SkillIds.Any(id => skills.Contains(id)) || c.Rate < skills.Count || c.Id == skills.Count);
             filters.Add(isThere, c => c.Active == true || skills == null || c.SkillIds.Any(id => skills.Contains(id)));
+            filters.Add(isThere, c => skills != null && skills.Any(id => c.Id == id || c.Rate > id) && c.Rate > skills.Count);
+            filters.Add(isThere, c => skills == null || skills.All(id => c.Id != id && c.Rate < id) || c.Rate < skills.Count);
         }
 
         return filters;

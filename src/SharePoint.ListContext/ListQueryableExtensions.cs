@@ -42,6 +42,7 @@ public static class ListQueryableExtensions
     /// A column that holds several values is asked whether it holds any, with <c>p => p.TopicIds.Any()</c>, one, with
     /// <c>p.TopicIds.Contains(id)</c>, or one of some, with <c>p.TopicIds.Any(id => ids.Contains(id))</c>. Through the navigation of a
     /// multi-value lookup, <c>p => p.Topics.Any(t => t.Title == "AI")</c> asks for an item that meets a condition.
+    /// Of a list known before the query runs, <c>p => words.Any(w => p.Title.Contains(w))</c> asks the condition of each value, joined by "or", and <c>All</c> joined by "and".
     /// </para>
     /// <para>
     /// A part that does not depend on the item, such as <c>form != null</c>, is decided before the query is sent. The condition is read from left to right,
