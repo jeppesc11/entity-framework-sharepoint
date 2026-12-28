@@ -6,12 +6,11 @@ namespace SharePoint.Lists.Querying;
 
 /// <summary>
 /// Has the List Context remember every Entity that a <c>Select</c> makes itself, as <c>o => new Order { Id = o.Id, Stage = o.Stage }</c> does, or
-/// <c>o => new Order(o.Id, o.Stage)</c>: as the item whose id it is given, and as read only partly. It holds what the selector gave it, and nothing
+/// <c>o => new Order(o.Id, o.Stage)</c>: as the item of its List whose id it is given, and as read only partly. It holds what the selector gave it, and nothing
 /// where the item has more, so an Update must not send it whole.
 /// </summary>
-/// <param name="model">The model, which tells an Entity from any other class.</param>
-/// <param name="versions">What the List Context remembers of the instances it gave.</param>
-internal sealed class EntitiesMade(ListModel model, ItemVersions versions) : ExpressionVisitor
+/// <param name="context">The List Context, whose model tells an Entity from any other class.</param>
+internal sealed class EntitiesMade(ListContext context) : ExpressionVisitor
 {
     private static readonly MethodInfo Remember = typeof(EntitiesMade).GetMethod(nameof(Remembered), BindingFlags.NonPublic | BindingFlags.Static)!;
 
@@ -31,14 +30,15 @@ internal sealed class EntitiesMade(ListModel model, ItemVersions versions) : Exp
 
     /// <summary>What makes an object, and has it remembered if that is an Entity.</summary>
     private Expression Remembering(Expression made) =>
-        model.Entities.FirstOrDefault(entity => entity.ClrType.IsAssignableFrom(made.Type)) is { } entity
-            ? Expression.Call(Remember.MakeGenericMethod(made.Type), Expression.Constant(versions), Expression.Constant(entity), made)
+        context.Model.Entities.FirstOrDefault(entity => entity.ClrType.IsAssignableFrom(made.Type)) is { } entity
+            ? Expression.Call(Remember.MakeGenericMethod(made.Type), Expression.Constant(context), Expression.Constant(entity), made)
             : made;
 
-    private static TEntity Remembered<TEntity>(ItemVersions versions, EntityModel entity, TEntity made)
+    private static TEntity Remembered<TEntity>(ListContext context, EntityModel entity, TEntity made)
         where TEntity : class
     {
-        versions.RecordMade(entity, made);
+        // The query has looked its Lists up by now, so this is the id of the one that it reads. It may be too old in the middle of a run, and is unknown then.
+        context.ItemVersions.RecordMade(entity, made, context.Metadata.KnownIdOf(entity));
         return made;
     }
 }

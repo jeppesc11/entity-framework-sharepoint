@@ -19,7 +19,7 @@ namespace SharePoint.Lists.Execution;
 /// <param name="metadata">The List ids and schemas, for the model the plan was made from.</param>
 /// <param name="gateway">The gateway to SharePoint.</param>
 /// <param name="versions">The List Context's Item Versions, where the version of every Entity the run materializes is recorded.</param>
-/// <param name="unsendable">Leaves out the keys that no request can carry.</param>
+/// <param name="unsendable">Leaves out the keys that no query can carry.</param>
 /// <param name="sentBefore">The number of item requests that an earlier attempt has sent, which count too.</param>
 /// <param name="cancellationToken">Cancels the run.</param>
 internal sealed class QueryRun(
@@ -117,7 +117,7 @@ internal sealed class QueryRun(
     /// <summary>
     /// Runs a Reverse Walk: every page of the filtered query on the Referenced List, collecting the distinct ids or key
     /// values of the items it finds, in the order found. Only the key column is read, so the items are never
-    /// materialized; an empty key references nothing, nor does one that no request can carry, and text keys that differ only in case are one key, as
+    /// materialized; an empty key references nothing, nor does one that no query can carry, and text keys that differ only in case are one key, as
     /// SharePoint compares them.
     /// </summary>
     private async Task<IReadOnlyList<object>> WalkAsync(ReverseWalkStep walk)

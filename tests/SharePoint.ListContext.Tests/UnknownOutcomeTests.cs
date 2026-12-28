@@ -237,6 +237,32 @@ public sealed class UnknownOutcomeTests
         Assert.DoesNotContain("Lost", error.Message);
     }
 
+    /// <summary>To read its items again, as the error says to, takes their ids. A new item has none.</summary>
+    [Fact]
+    public async Task The_error_that_no_save_goes_on_names_the_item_of_each_change()
+    {
+        var (gateway, list) = Notes.Fake();
+        list.Row(3, ("Title", "A"), ("owshiddenversion", 1)).Row(4, ("Title", "B"), ("owshiddenversion", 1));
+        await using var context = Notes.Context(gateway);
+        var notes = await context.Notes.ToListAsync();
+        context.Notes.Update(notes[0], n => n.Title);
+        context.Notes.Remove(notes[1]);
+        context.Notes.Add(new Note { Title = "C" });
+        gateway.OnWriteBatch = _ => throw new HttpRequestException("The connection was reset.");
+        var lost = await Assert.ThrowsAsync<SaveChangesException>(() => context.SaveChangesAsync());
+        Assert.Equal([3, 4, null], lost.Changes.Select(change => change.ItemId));
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+
+        Assert.Equal(
+            [
+                $"- Update of Note item 3 to List Lists/Notes on Site {Notes.CustomerSiteUrl}",
+                $"- Recycle of Note item 4 to List Lists/Notes on Site {Notes.CustomerSiteUrl}",
+                $"- Add of Note to List Lists/Notes on Site {Notes.CustomerSiteUrl}",
+            ],
+            error.Message.Split(Environment.NewLine).Skip(1));
+    }
+
     [Fact]
     public async Task Discarding_a_change_with_an_Unknown_Outcome_resolves_it_and_the_other_changes_are_sent()
     {

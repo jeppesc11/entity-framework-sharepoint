@@ -1,5 +1,6 @@
 using System.Text;
 using SharePoint.Lists.Gateway;
+using SharePoint.Lists.Writing;
 
 namespace SharePoint.Lists;
 
@@ -128,15 +129,18 @@ public sealed class ChangeResult
     /// </remarks>
     public bool IsVersionConflict => Outcome == ChangeOutcome.Failed && Kind != ChangeKind.Add && Error is { IsConflict: true };
 
-    /// <summary>The id of the item, for the text of the result; <c>null</c> if it has none, or if an application's own test made the result.</summary>
-    internal int? ItemId { get; init; }
+    /// <summary>
+    /// The id of the item that the change is of, by which to look up what became of it; <c>null</c> for an Add, unless it <see cref="ChangeOutcome.Succeeded"/>, and for an <see cref="Entity"/>
+    /// without an id. An application's own test may set it.
+    /// </summary>
+    public int? ItemId { get; init; }
 
     /// <summary>
     /// The change, the id of its item, if it has one, and what happened, with the status and code of its <see cref="Error"/>. It leaves out <see cref="SharePointError.Message"/>, which may
     /// quote the values sent.
     /// </summary>
     public override string ToString() =>
-        $"{Kind} of {Entity.GetType().Name}{(ItemId is { } id ? $" item {id}" : "")} to List {List} on Site {Site}: {Outcome}" +
+        $"{Kind.Line(Entity.GetType().Name, ItemId, List)} on Site {Site}: {Outcome}" +
         (IsVersionConflict ? ", Version Conflict: the item changed since it was read" : "") +
         (Error is null ? "" : $" ({Error})");
 }

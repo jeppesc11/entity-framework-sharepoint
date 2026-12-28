@@ -35,30 +35,87 @@ internal sealed class PendingChange(ChangeKind kind, object entity, EntityModel 
     /// </summary>
     public bool OutcomeUnknown { get; set; }
 
+    /// <summary>SharePoint refused it as a Version Conflict: what it writes was made of what the item held before somebody else changed it.</summary>
+    public bool IsOutdated { get; set; }
+
+    /// <summary>What the Entity's version property held when a save first tried the change; <c>null</c> if none has, or the Entity holds no version.</summary>
+    private int? TriedWith { get; set; }
+
+    private int? HeldVersion => Model.VersionProperty?.GetValue(Entity) is int held and > 0 ? held : null;
+
+    /// <summary>The id that the Entity had when the change was registered, or the later of two that are one; <c>null</c> if it had none.</summary>
+    private int? RegisteredId { get; init; } = model.IdOf(entity) is > 0 and var id ? id : null;
+
     /// <summary>
     /// This Update and a later one of the same Entity instance as one change, which writes the columns of both; <c>null</c> if they are two. They are if only one
-    /// overwrites, if they are for two Lists, since the instance is registered as two Entities, or if SharePoint may have carried out this one.
+    /// overwrites, if they are for two Lists, since the instance is registered as two Entities, if it named another item then, or if SharePoint may have carried out this one.
+    /// They also are if a save did not save this one, and the instance is outdated since: with the new version that it got for the later one, SharePoint would take the columns of
+    /// this one too, over what somebody else saved.
     /// </summary>
     public PendingChange? And(PendingChange later) =>
         Kind == ChangeKind.Update && later.Kind == ChangeKind.Update && !OutcomeUnknown && Model == later.Model && Overwrites == later.Overwrites
-            ? new PendingChange(Kind, Entity, Model, Columns.And(later.Columns)) { Overwrites = Overwrites }
+            && (RegisteredId is null || RegisteredId == later.RegisteredId) && WhyOutdated is null
+            ? new PendingChange(Kind, Entity, Model, Columns.And(later.Columns)) { Overwrites = Overwrites, RegisteredId = later.RegisteredId, TriedWith = TriedWith }
             : null;
 
+    /// <summary>A save begins that is to send the change.</summary>
+    public void Try() => TriedWith ??= HeldVersion;
+
+    /// <summary>Why the change may write what is outdated, over what somebody else saved; <c>null</c> if it does not, or is meant to, as an overwrite is.</summary>
+    private string? WhyOutdated
+    {
+        get
+        {
+            if (Overwrites)
+            {
+                return null;
+            }
+
+            if (IsOutdated)
+            {
+                return "The first was refused as a Version Conflict, so what the first writes may be outdated";
+            }
+
+            return TriedWith is { } version && version != HeldVersion
+                ? "A save has tried the first, and the object has got another Item Version since, so what the first writes may be outdated"
+                : null;
+        }
+    }
+
     /// <summary>
-    /// Whether this is a Remove that takes back an earlier Add of the same Entity instance: not if that is for another List, nor if SharePoint may have carried it out.
+    /// Whether this is a Remove that takes back an earlier Add of the same Entity instance: not if that is for another List, nor if SharePoint may have carried it out, nor if the
+    /// instance has got an id since, as the Remove is of the item with that.
     /// </summary>
     public bool TakesBack(PendingChange earlier) =>
-        Kind is ChangeKind.Recycle or ChangeKind.Delete && earlier.Kind == ChangeKind.Add && !earlier.OutcomeUnknown && Model == earlier.Model;
+        Kind is ChangeKind.Recycle or ChangeKind.Delete && earlier.Kind == ChangeKind.Add && !earlier.OutcomeUnknown && Model == earlier.Model && RegisteredId == earlier.RegisteredId;
+
+    /// <summary>Why this change and a later one of the same Entity instance are two, though they are of kinds that are one otherwise, and what to do; <c>null</c> for no such reason.</summary>
+    public string? WhyApart(PendingChange later)
+    {
+        return RegisteredId == later.RegisteredId
+            ? WhyOutdated
+            : $"It had {IdOf(this)} at the first and {IdOf(later)} at the second, and one object is one item, so make a new object for each item";
+
+        static string IdOf(PendingChange change) => change.RegisteredId is { } id ? $"the id {id}" : "no id";
+    }
 
     /// <summary>The id of the item the change is for; <c>null</c> for an Add, whose item has none before it is made.</summary>
     public int? ItemId => Kind != ChangeKind.Add && Model.IdOf(Entity) is > 0 and var id ? id : null;
 
-    /// <summary>The item the change is for, in a message: e.g. <c>Note item 3</c>, or <c>a new Note</c> for an Add.</summary>
+    /// <summary>The item the change is for, in a message: e.g. <c>Note item 3</c>, <c>a new Note</c> for an Add, or <c>Note</c> if it should have an id and has none.</summary>
     public string Item =>
-        ItemId is { } id ? $"{Model.Name} item {id}" : $"a new {Model.Name}";
+        (Kind, ItemId) switch
+        {
+            (_, { } id) => $"{Model.Name} item {id}",
+            (ChangeKind.Add, _) => $"a new {Model.Name}",
+            _ => Model.Name,
+        };
 
     /// <summary>What the change is, in a message about two of them: e.g. <c>Recycle of Note</c>, or <c>Update of Note with overwrite: true</c>.</summary>
     public string Noun => $"{Kind.Noun()} of {Model.Name}{(Overwrites ? " with overwrite: true" : "")}{(IsRecursive ? " with recursive: true" : "")}";
+
+    /// <summary>The change in a list of several: e.g. <c>Update of Note item 3 to List Lists/Notes</c>.</summary>
+    public string Line => Kind.Line(Model.Name, ItemId, Model.List.ToString());
 
     /// <summary>What happened to the change, as the developer is told.</summary>
     /// <param name="site">The Site its List is on.</param>
@@ -76,14 +133,14 @@ internal sealed class PendingChange(ChangeKind kind, object entity, EntityModel 
         Refused(new Refusal.OfChange(MessageOf(site, reason), propertyName));
 
     /// <summary>
-    /// The error refusing the change before anything is sent, given why, as its whole message. That may advise to register an Update in another way, such as with fewer
-    /// columns. The one refused is still registered, though, and would be one with it, so the error says how to register one in its place.
+    /// The error refusing the change before anything is sent, given why, as its whole message. That may advise to register another change of the object, or an Update with fewer
+    /// columns. The one refused is still registered, though: another Update would be one with it, and any other change would be refused beside it. So the error says how to register
+    /// one in its place.
     /// </summary>
     public InvalidOperationException Refused(Refusal refusal)
     {
-        var message = Kind == ChangeKind.Update
-            ? $"{refusal.Reason} The Update stays registered, and another Update of the object adds to it. To register one in its place, call DiscardPendingChange(entity) first."
-            : refusal.Reason;
+        var message = $"{refusal.Reason} The {Kind.Noun()} stays registered{(Kind == ChangeKind.Update ? ", and another Update of the object adds to it" : "")}. " +
+            "To register another change in its place, call DiscardPendingChange(entity) first.";
         return refusal is Refusal.OfChange { PropertyName: var property } ? new InvalidChangeException(Entity, property, message) : new InvalidOperationException(message);
     }
 

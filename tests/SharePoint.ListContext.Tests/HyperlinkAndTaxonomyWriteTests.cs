@@ -27,6 +27,20 @@ public sealed class HyperlinkAndTaxonomyWriteTests
     }
 
     [Fact]
+    public async Task A_hyperlink_with_half_an_emoji_in_its_description_is_refused_before_anything_is_sent()
+    {
+        var (gateway, _) = Fake();
+        await using var context = Context(gateway);
+        context.Items.Add(new TaggedItem { Title = "Contoso", Website = new StubUrlValue("https://contoso.com", "Contoso\uD83D") });
+
+        var error = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
+
+        Assert.Equal("Website", error.PropertyName);
+        Assert.Contains("it has half of a character such as an emoji (U+D83D)", error.Message);
+        Assert.Empty(gateway.WriteBatches);
+    }
+
+    [Fact]
     public async Task A_hyperlink_added_then_updated_then_emptied_reads_back_as_written_and_each_Update_raises_the_Item_Version_by_one()
     {
         var (gateway, _) = Fake();

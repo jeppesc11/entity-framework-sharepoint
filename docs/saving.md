@@ -151,6 +151,7 @@ do. That goes for:
 - a choice that the column does not have, in exactly those letters. If an order got its choice before that was taken off the column, name the columns to update, without that one
 - a `DateTime` that does not say whether it is UTC or local
 - a whole number of more than 15 digits, which SharePoint [does not keep](scaffolding.md#column-types), and `NaN` and infinity
+- a text with half an emoji in it, as one may have that was cut after 255 characters. That goes for a choice and a hyperlink too
 - an item whose [version is not known](#items-that-this-context-did-not-read)
 - an `Add` of an object that has an `Id`, and an update or a remove of one that has none
 - an update of an object whose `Id` you [changed after it was read](#items-that-this-context-did-not-read)
@@ -160,11 +161,12 @@ do. That goes for:
 - a folder or a document set that you delete for good, unless you [say that you mean it](#a-folder-or-a-document-set)
 - an object that belongs to another List: with `class SpecialOrder : Order` and a List for each, C# takes a special order in `context.Orders.Update` too, where its id is that of
   another item. Register it in the `ListSet` of its own class
+- an update or a remove of an object from a List that has been [replaced since](#items-that-this-context-did-not-read)
 - two changes to one item that are not [one change](#many-at-once): an update and a remove, for example, changes of two objects with the same `Id`, or two updates of which only
   one has `overwrite: true`
 - an `Update(order)` without columns, if a `Select` read only some of the order's
 
-`PropertyName` is `null` for the last three and for the folder, where no property is wrong. If the version is not known, it is the [property that you have for it](#an-edit-form), or
+`PropertyName` is `null` for the last four and for the folder, where no property is wrong. If the version is not known, it is the [property that you have for it](#an-edit-form), or
 `null` if you have none.
 
 **No message of the library quotes what an item holds**, since your application may log it: a key can be somebody's e-mail address. It names the property, the column and the id of the
@@ -203,7 +205,7 @@ catch (SaveChangesException failure)
 change, as `change.ToString()` gives it: they have the id of the item, and SharePoint's status and code. Print `Error.Message` on its own, as above, where such values may go.
 
 Either way, what was not saved stays registered, and the next save tries it again. Correct it, drop it with `context.DiscardPendingChange(entity)`, or go on with a new context.
-If you update the object again, that is one change with the update that is still registered. `DiscardPendingChange` drops all that is registered for the object: to keep one of
+If you update the object again, that is one change with the update that is still registered, unless [somebody else was faster](#when-somebody-else-was-faster). `DiscardPendingChange` drops all that is registered for the object: to keep one of
 two changes, register that one again.
 
 **If a Site cannot be opened, nothing is sent, also not to the other Sites of the save.** The first save on a Site opens it, unless a query has, and that fails when nobody can
@@ -276,6 +278,9 @@ catch (SaveChangesException failure) when (failure.Changes.Any(c => c.IsVersionC
     }
 }
 ```
+
+**Drop the update that was refused, also if you go on with the same object** and give it the [version](#an-edit-form) that the item has now. It may write what is outdated, over what somebody else
+saved, so a second update beside it is refused.
 
 ### An edit form
 
@@ -375,7 +380,11 @@ A context knows the version of every item that it read or added. For any other o
 has its version, as above, or you overwrite on purpose.
 
 An object stays the item that it was read or saved as. If you give it another `Id`, an update is refused, as Entity Framework refuses to change a key: make a new object for
-another item.
+another item. So it is with an overwrite or a remove if you use one object for several items, and give it another `Id` before each: only the last would be left.
+
+It also stays an item of the List that it was read from. If that List was deleted and made again since, or another List has the title that your model names, the same `Id` may be somebody
+else's item there. So an update or a remove is refused, also with `overwrite: true`: read the item again. **An object from a form cannot be told apart**: it is saved to the item that has its
+`Id` and its version in the new List, if there is one.
 
 To write a few columns without reading the item first, pass `overwrite: true`. There is no version check then: if somebody else changed those columns, their change is lost,
 without an error. The columns must be named:
@@ -411,7 +420,8 @@ What becomes of the items that point at the one you remove [depends on their loo
 If the connection breaks or goes silent while SharePoint works, nobody knows whether it made the changes of that batch. They get the outcome `Unknown`, are never sent again by
 themselves, and no save sends anything until you have dealt with them:
 
-1. Read the item again. One that you added has no id yet: look for it by something that only it has, such as [a key of its own](#changes-that-belong-together).
+1. Read the item again: `ItemId` of the change has its id. One that you added has no id yet: look for it by something that only it has, such as
+   [a key of its own](#changes-that-belong-together).
 2. Drop the change with `context.DiscardPendingChange(entity)`. Nothing else does: `Remove` does not take back an `Add` that SharePoint may have made.
 3. If it was not made, make it again, for an update on the object that you just read.
 
