@@ -336,8 +336,9 @@ With `ExternalAuthenticationProvider` or a provider of your own, look at the add
 tenant's, give none: throw an exception, and nothing is sent. The library sends a token to [whatever host a Site Role is bound to](sites.md#addresses-that-others-can-change).
 
 While the library sends a request, a sign-in of your own sees the invariant culture as `CultureInfo.CurrentCulture`, not the user's, and so do your HTTP handlers and loggers:
-under some cultures PnP.Core would send a batch to a wrong address. If one of them writes a number or a date for the user, give it the culture. `CurrentUICulture`, the language of
-texts, stays the user's, and the rest of your code keeps its culture.
+under some cultures PnP.Core would send a batch to a wrong address. If one of them writes a number or a date for the user, give it the culture. That goes for
+what they start too, such as a log that writes in the background: it goes on in the invariant culture for as long as it runs. `CurrentUICulture`, the language of texts, stays the user's,
+and the rest of your code keeps its culture.
 
 ## More settings
 

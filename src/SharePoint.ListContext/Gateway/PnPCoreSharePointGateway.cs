@@ -15,7 +15,7 @@ namespace SharePoint.Lists.Gateway;
 /// connected Site. Every item fetch runs through <see cref="IList.LoadItemsByCamlQueryViaCsomAsync"/>. Resolving Lists, writing
 /// and looking up users are modules of their own, <see cref="PnPCoreListResolution"/>, <see cref="PnPCoreWriteBatch"/> and
 /// <see cref="PnPCoreUsers"/>, given the context of the Site.
-/// Each method that has PnP.Core send something does so in an <see cref="OwnRequestScope"/>: without it, a request whose answer stalls would never end, and one that
+/// Whatever has PnP.Core send something does so in an <see cref="OwnRequestScope"/>: without it, a request whose answer stalls would never end, and one that
 /// waits since SharePoint throttles would still be sent for a caller who has gone. It also has PnP.Core do the same in every culture.
 /// </summary>
 /// <remarks>
@@ -50,7 +50,6 @@ internal sealed class PnPCoreSharePointGateway(Func<IPnPContextFactory> contextF
         // request has it instead. Opening does not stop for it: the List Context shares one connection per
         // Site among its concurrent queries. A Site that has been opened with the same provider before is idle or cloned,
         // sending no request.
-        using var own = OwnRequestScope.Begin(CancellationToken.None);
         var factory = contextFactory();
         var provider = PnPContextTemplates.ProviderOf(factory);
         var idle = IdleSites.GetValue(metadataScope, scope => new(PnPContextTemplates.Lifetime, MostIdle, scope.Clock));
@@ -89,7 +88,6 @@ internal sealed class PnPCoreSharePointGateway(Func<IPnPContextFactory> contextF
     /// </remarks>
     public async Task<IReadOnlyList<ResolvedList>> ResolveListsAsync(Uri site, IReadOnlyList<ListIdentity> lists, CancellationToken cancellationToken)
     {
-        using var own = OwnRequestScope.Begin(cancellationToken);
         var open = Connected(site).Site;
         var resolved = await PnPCoreListResolution.ResolveListsAsync(open.Context, lists, PnPCoreSite.ListProperties, cancellationToken)
             .ConfigureAwait(false);
@@ -103,7 +101,6 @@ internal sealed class PnPCoreSharePointGateway(Func<IPnPContextFactory> contextF
 
     public async Task<ListSchema?> LoadSchemaAsync(Uri site, ResolvedList list, bool again, CancellationToken cancellationToken)
     {
-        using var own = OwnRequestScope.Begin(cancellationToken);
         var connection = Connected(site);
         if (again || connection.Site.HasOutdated(list.Id))
         {
@@ -159,7 +156,6 @@ internal sealed class PnPCoreSharePointGateway(Func<IPnPContextFactory> contextF
 
     public async Task<IReadOnlyList<int?>> EnsureUsersAsync(Uri site, IReadOnlyList<string> names, CancellationToken cancellationToken)
     {
-        using var own = OwnRequestScope.Begin(cancellationToken);
         return await PnPCoreUsers.EnsureAsync(Connected(site).Site.Context, names, cancellationToken).ConfigureAwait(false);
     }
 
@@ -169,7 +165,6 @@ internal sealed class PnPCoreSharePointGateway(Func<IPnPContextFactory> contextF
 
     public async Task<CamlQueryPage> ExecuteCamlQueryAsync(CamlQueryRequest request, CancellationToken cancellationToken)
     {
-        using var own = OwnRequestScope.Begin(cancellationToken);
         var open = Connected(request.Site).Site;
         var list = await open.FindListAsync(request.ListId, cancellationToken).ConfigureAwait(false)
             ?? throw new SharePointListNotFoundException(request.ListId, request.Site);
@@ -182,6 +177,7 @@ internal sealed class PnPCoreSharePointGateway(Func<IPnPContextFactory> contextF
 
         // Without it PnP.Core loses the terms of a multi-value managed metadata column, and takes some texts for dates.
         var texts = list.Fields.AsRequested().Where(TypedTexts.IsIn).Select(column => column.InternalName).ToHashSet(StringComparer.Ordinal);
+        using var own = OwnRequestScope.Begin(OwnRequests.ToQuery(request), cancellationToken);
         using var answer = QueryAnswerScope.Begin(list.Fields.AsRequested().Any(f => f.TypeAsString == ColumnSchema.MultiTaxonomyType), texts);
         try
         {
@@ -198,13 +194,14 @@ internal sealed class PnPCoreSharePointGateway(Func<IPnPContextFactory> contextF
             list.Items.Clear();
             throw refusal;
         }
-        catch (Exception error) when (answer.LacksResult && error is not PnPException)
+        catch (Exception error) when (answer.HasResult is false && error is not PnPException)
         {
             // Such as a proxy's page. PnP.Core throws one of its own for what SharePoint refuses, which has no items either.
             throw new SharePointAnswerMissingException(error);
         }
 
-        if (answer.LacksResult)
+        // Also if none was seen: the answer has then been read without what this library changes in it, and might be wrong.
+        if (answer.HasResult is not true)
         {
             throw new SharePointAnswerMissingException();
         }
@@ -220,7 +217,7 @@ internal sealed class PnPCoreSharePointGateway(Func<IPnPContextFactory> contextF
         cancellationToken.ThrowIfCancellationRequested();
 
         // Without the token: a save that is cancelled waits for what comes of its batch all the same.
-        using var own = OwnRequestScope.Begin(CancellationToken.None);
+        using var own = OwnRequestScope.Begin(OwnRequests.ToSave, CancellationToken.None);
         return await PnPCoreWriteBatch.SendAsync(() => Connected(site).Site.Context, requests).ConfigureAwait(false);
     }
 

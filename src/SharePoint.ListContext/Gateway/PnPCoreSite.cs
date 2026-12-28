@@ -68,17 +68,18 @@ internal sealed class PnPCoreSite(PnPContext context, TimeProvider clock) : IDis
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        return await LoadAsync(id).ConfigureAwait(false) is { } list ? _lists.GetOrAdd(id, new LoadedList(list, clock.GetUtcNow())).List : null;
+        return await LoadAsync(id, cancellationToken).ConfigureAwait(false) is { } list ? _lists.GetOrAdd(id, new LoadedList(list, clock.GetUtcNow())).List : null;
     }
 
     /// <summary>Loads a list; <c>null</c> if the Site has none with this id.</summary>
-    private async Task<IList?> LoadAsync(Guid id)
+    private async Task<IList?> LoadAsync(Guid id, CancellationToken cancellationToken)
     {
+        using var own = OwnRequestScope.Begin(OwnRequests.ToLoad(id), cancellationToken);
         using var answer = ListAnswerScope.Begin();
         try
         {
             var list = await Context.Web.Lists.GetByIdAsync(id, ListProperties).ConfigureAwait(false);
-            return list is null && answer.LacksResult ? throw new SharePointAnswerMissingException() : list;
+            return list is null && answer.HasResult is not true ? throw new SharePointAnswerMissingException() : list;
         }
         catch (Exception error)
         {

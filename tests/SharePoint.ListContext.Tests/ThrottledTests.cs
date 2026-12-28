@@ -216,6 +216,25 @@ public sealed class ThrottledTests
         Assert.Equal("A", Assert.Single(await next.Notes.ToListAsync()).Title);
     }
 
+    /// <summary>The library knows its own requests by what they ask for, which PnP.Core writes in its own way.</summary>
+    [Fact]
+    public async Task Whatever_characters_a_List_or_a_filter_has_its_requests_throw_the_same()
+    {
+        const string odd = "A b's #1 & <æ> \"50%\"?\r\n\t\U0001F600";
+        await using var sharePoint = TimeLimitTests.WithALimitOf(seconds: 100);
+        await using var context = await TimeLimitTests.OpenAsync(sharePoint);
+        var gateway = sharePoint.CreateGateway();
+        using var connection = await gateway.ConnectAsync(HttpSharePoint.Site, CancellationToken.None);
+        sharePoint.Refuses = _ => (HttpStatusCode.TooManyRequests, null);
+
+        ListIdentity[] lists = [ListIdentity.Url(odd.Replace("%", "%25", StringComparison.Ordinal)), ListIdentity.Url("Lists/Notes"), ListIdentity.Title(odd), ListIdentity.Title("Notes")];
+        await Assert.ThrowsAsync<ThrottledException>(() => gateway.ResolveListsAsync(HttpSharePoint.Site, [lists[0]], CancellationToken.None));
+        await Assert.ThrowsAsync<ThrottledException>(() => gateway.ResolveListsAsync(HttpSharePoint.Site, lists[..2], CancellationToken.None));
+        await Assert.ThrowsAsync<ThrottledException>(() => gateway.ResolveListsAsync(HttpSharePoint.Site, [lists[2]], CancellationToken.None));
+        await Assert.ThrowsAsync<ThrottledException>(() => gateway.ResolveListsAsync(HttpSharePoint.Site, lists[2..], CancellationToken.None));
+        await Assert.ThrowsAsync<ThrottledException>(() => context.Notes.Where(note => note.Title == odd).ToListAsync());
+    }
+
     [Fact]
     public async Task Looking_up_users_throws_the_same_as_a_query()
     {

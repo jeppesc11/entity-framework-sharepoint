@@ -30,6 +30,7 @@ internal static class PnPCoreUsers
         {
             cancellationToken.ThrowIfCancellationRequested();
             var batch = new PnPCoreRestBatch(site);
+            using var own = OwnRequestScope.Begin(OwnRequests.ToSend(batch.Requests), cancellationToken);
             foreach (var name in chunk)
             {
                 await batch.AddAsync(HttpMethod.Post, "_api/web/ensureuser", JsonSerializer.Serialize(new { logonName = name })).ConfigureAwait(false);

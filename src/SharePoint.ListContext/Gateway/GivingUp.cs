@@ -26,16 +26,15 @@ internal sealed record TimeLimit(int Seconds)
 
 /// <summary>
 /// A request of the library's own on its way through PnP.Core, with all its tries and the waits between them. The <see cref="GivingUpHandler"/> begins it, outside PnP.Core's
-/// retry handler. The <see cref="ThrottleGateHandler"/> and the <see cref="WholeAnswerHandler"/>, inside that, see each try, and note here what becomes of it.
+/// retry handler. The <see cref="ThrottleGateHandler"/> and the <see cref="WholeAnswerHandler"/>, inside that, see each try, and note here what becomes of it. In a flow that has none, those
+/// and the <see cref="QueryAnswerHandler"/> leave a request alone: it is the application's.
 /// </summary>
 /// <remarks>
 /// When its caller goes, it is given up only while it waits: at the Throttle Gate, or in PnP.Core for its next try. A try that has left goes on until it is answered, or until a time
 /// limit ends it, which another handler may have too.
 /// </remarks>
-internal sealed class SentRequest : IDisposable
+internal sealed class SentRequest : FlowMark<SentRequest>, IDisposable
 {
-    private static readonly AsyncLocal<SentRequest?> Latest = new();
-
     private readonly long _begun = Stopwatch.GetTimestamp();
     private readonly ThrottledTime? _throttled = TracedOperation.ThrottledInFlow;
     private readonly CancellationToken _caller;
@@ -43,7 +42,6 @@ internal sealed class SentRequest : IDisposable
     private CancellationTokenRegistration _whenCallerGoes;
     private bool _hadToWait;
     private bool _hasLeft;
-    private volatile bool _isOver;
 
     private SentRequest(CancellationToken caller, CancellationToken limit)
     {
@@ -51,9 +49,6 @@ internal sealed class SentRequest : IDisposable
         _givenUp = CancellationTokenSource.CreateLinkedTokenSource(limit);
         _whenCallerGoes = caller.Register(_givenUp.Cancel);
     }
-
-    /// <summary>The request of the library's own being sent in this async flow, if any.</summary>
-    public static SentRequest? Current => Latest.Value is { _isOver: false } sent ? sent : null;
 
     /// <summary>What it is sent with: cancelled when its time is up, and when its caller goes while it waits.</summary>
     public CancellationToken GivenUp => _givenUp.Token;
@@ -76,16 +71,21 @@ internal sealed class SentRequest : IDisposable
     /// <summary>Marks the rest of the calling async flow as sending the request.</summary>
     /// <param name="caller">The token of the only one who wants the answer.</param>
     /// <param name="limit">Cancelled when the time of the request is up.</param>
-    public static SentRequest Begin(CancellationToken caller, CancellationToken limit) => Latest.Value = new SentRequest(caller, limit);
+    public static SentRequest Begin(CancellationToken caller, CancellationToken limit)
+    {
+        var sent = new SentRequest(caller, limit);
+        sent.Mark();
+        return sent;
+    }
 
     /// <summary>Marks the rest of the calling async flow as sending something else, which the application has begun while a request of the library's own is on its way.</summary>
-    public static void SendsAnother() => Latest.Value = null;
+    public static void SendsAnother() => MarkNone();
 
     /// <summary>SharePoint has it wait, at the Throttle Gate or after a refusal.</summary>
     public void Waits()
     {
         _hadToWait = true;
-        if (!_isOver)
+        if (!HasEnded)
         {
             _throttled?.Begins(this);
         }
@@ -108,7 +108,7 @@ internal sealed class SentRequest : IDisposable
         _whenCallerGoes.Dispose();
 
         // A handler of the application's may have given the request up by then, and left the try under way.
-        if (!_isOver)
+        if (!HasEnded)
         {
             _whenCallerGoes = _caller.Register(_givenUp.Cancel);
         }
@@ -116,7 +116,7 @@ internal sealed class SentRequest : IDisposable
 
     public void Dispose()
     {
-        _isOver = true;
+        End();
         _throttled?.Ends(this);
         _whenCallerGoes.Dispose();
         _givenUp.Dispose();
@@ -141,8 +141,7 @@ internal sealed class GivingUpHandler(ThrottleGate gate, TimeLimit limit) : Dele
 {
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
-        if (OwnRequestScope.Current is not { } own || request.RequestUri is not { } address ||
-            (WriteScope.Current is { } write && !await write.IsForAsync(request, cancellationToken).ConfigureAwait(false)))
+        if (OwnRequestScope.Current is not { } own || request.RequestUri is not { } address || !await own.IsForAsync(request, cancellationToken).ConfigureAwait(false))
         {
             SentRequest.SendsAnother();
             return await base.SendAsync(request, cancellationToken).ConfigureAwait(false);
