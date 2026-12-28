@@ -13,7 +13,7 @@ internal static class MemberPath
         while (expression is MemberExpression { Expression: { } inner } member)
         {
             members.Add(member.Member);
-            expression = inner;
+            expression = WithoutCasts(inner);
         }
 
         if (expression != parameter)
@@ -23,5 +23,21 @@ internal static class MemberPath
 
         members.Reverse();
         return members;
+    }
+
+    /// <summary>
+    /// An item without the casts to an interface that it has, or to a base class. C# adds one wherever a generic method reads an item, unless
+    /// <c>class</c> is in its constraint: <c>x.Id</c> is <c>((IHasId)x).Id</c>.
+    /// </summary>
+    public static Expression WithoutCasts(Expression item)
+    {
+        while (item is UnaryExpression { NodeType: ExpressionType.Convert, Method: null } cast
+            && !cast.Operand.Type.IsValueType
+            && cast.Type.IsAssignableFrom(cast.Operand.Type))
+        {
+            item = cast.Operand;
+        }
+
+        return item;
     }
 }
