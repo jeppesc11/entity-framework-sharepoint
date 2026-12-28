@@ -419,7 +419,7 @@ The gain is that of one query, whoever sends it. With PnP.Core alone, you can se
 `LoadItemsByCamlQueryViaCsomAsync`.
 
 The queries for each 500 ids are sent one after another. SharePoint can order only within one, so an ordered query is a single one, and slower (1.2 s for 1,000).
-It has answered one with 1,500, and refused one with 2,100. Without an order, up to 6,000 ids were tested. The items do not come in the order of the ids, and an id that no item has is
+It has answered one that names 1,500 ids of a lookup, and refused one with 2,100. Without an order, up to 6,000 ids were tested. The items do not come in the order of the ids, and an id that no item has is
 left out: compare the counts if that matters.
 
 `Contains` works on other columns too, such as `titles.Contains(o.Title)`. On [a large List](#large-lists), it is faster if the column is indexed.
