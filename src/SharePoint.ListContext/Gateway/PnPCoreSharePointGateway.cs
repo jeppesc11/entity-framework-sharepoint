@@ -117,7 +117,8 @@ internal sealed class PnPCoreSharePointGateway(Func<IPnPContextFactory> contextF
 
         try
         {
-            return await connection.AskAsync(open => open.FindListAsync(list.Id, cancellationToken), cancellationToken).ConfigureAwait(false) is { } found ? SchemaOf(found) : null;
+            return await connection.AskAsync(
+                async open => await open.FindListAsync(list.Id, cancellationToken).ConfigureAwait(false) is null ? null : open.SchemaOf(list.Id), cancellationToken).ConfigureAwait(false);
         }
         catch (SharePointAnswerMissingException missing)
         {
@@ -125,7 +126,10 @@ internal sealed class PnPCoreSharePointGateway(Func<IPnPContextFactory> contextF
         }
     }
 
-    private static ListSchema SchemaOf(IList list) =>
+    public ListSchema? FindSchemaAtHand(Uri site, ResolvedList list) => Connected(site).Site is var open && !open.HasOutdated(list.Id) ? open.SchemaOf(list.Id) : null;
+
+    /// <summary>The schema of a list that PnP.Core has loaded. Nobody else may use the list meanwhile.</summary>
+    internal static ListSchema SchemaOf(IList list) =>
         new(list.Fields.AsRequested()
             .Select(f => new ColumnSchema(f.InternalName, f.FieldTypeKind, AllowsMultipleValues(f.TypeAsString), f.TypeAsString)
             {

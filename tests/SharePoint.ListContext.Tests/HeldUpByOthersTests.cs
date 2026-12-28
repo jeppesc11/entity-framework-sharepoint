@@ -15,6 +15,8 @@ namespace SharePoint.Lists.Tests;
 /// </summary>
 public sealed class HeldUpByOthersTests
 {
+    private const string Query = "_vti_bin/client.svc/ProcessQuery";
+
     /// <summary>Less than PnP.Core's own time limit, which would let everybody go in the end.</summary>
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(60);
 
@@ -166,6 +168,58 @@ public sealed class HeldUpByOthersTests
         Assert.True(isLetGo);
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => his);
         Assert.Single(await hers);
+    }
+
+    /// <summary>A List Context sends a Site one request at a time, but nobody else is to wait for its queries.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task What_others_wait_for_does_not_queue_behind_the_first_ones_own_query(bool annLeaves)
+    {
+        await using var sharePoint = ReusedConnectionTests.Serving(HttpSharePoint.ForListContexts());
+        GiveEachListAlone(sharePoint);
+        await using var ann = sharePoint.CreateListContext();
+        await ann.Notes.ToListAsync(); // Nobody has read the columns of the comments yet.
+        var (isSlow, answered) = (new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously), new TaskCompletionSource());
+        sharePoint.AnswersAfter = url => url == Query && isSlow.TrySetResult() ? answered.Task : Task.CompletedTask;
+        using var leaves = new CancellationTokenSource();
+        var notes = ann.Notes.ToListAsync(leaves.Token);
+        await isSlow.Task.WaitAsync(Patience);
+        var comments = ann.Comments.ToListAsync(leaves.Token);
+        if (annLeaves)
+        {
+            await leaves.CancelAsync();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Task.WhenAll(notes, comments).WaitAsync(Patience));
+        }
+
+        await using var bo = sharePoint.CreateListContext();
+        Assert.Single(await bo.Comments.ToListAsync().WaitAsync(Patience));
+
+        answered.SetResult();
+        if (!annLeaves)
+        {
+            Assert.Single(await notes);
+            Assert.Single(await comments);
+        }
+    }
+
+    /// <summary>The columns came along when the Lists were looked up, so the others need not be sent for over a connection of their own.</summary>
+    [Fact]
+    public async Task Queries_on_several_Lists_at_once_take_no_request_more_than_one_after_another()
+    {
+        await using var sharePoint = ReusedConnectionTests.Serving(HttpSharePoint.ForListContexts());
+        var (isAsked, answered) = (new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously), new TaskCompletionSource());
+        sharePoint.AnswersAfter = url => url == Query && isAsked.TrySetResult() ? answered.Task : Task.CompletedTask;
+        await using var context = sharePoint.CreateListContext();
+        var notes = context.Notes.ToListAsync();
+        await isAsked.Task.WaitAsync(Patience);
+
+        var comments = context.Comments.ToListAsync();
+        answered.SetResult();
+        await notes;
+        await comments;
+
+        Assert.Equal(["_api/Web", "_api/Site", "_api/$batch", Query, Query], sharePoint.Sent);
     }
 
     /// <summary>PnP.Core keeps the properties of a Web where the first List that is loaded writes too, so whoever read the time zone at that moment could find that there was none.</summary>

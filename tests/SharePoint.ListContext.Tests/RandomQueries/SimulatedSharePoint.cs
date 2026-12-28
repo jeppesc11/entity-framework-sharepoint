@@ -66,6 +66,8 @@ internal sealed class SimulatedSharePoint : ISharePointGateway
     public Task<ListSchema?> LoadSchemaAsync(Uri site, ResolvedList list, bool again, CancellationToken cancellationToken) =>
         Task.FromResult<ListSchema?>(new ListSchema(ListWith(list.Id).Columns));
 
+    public ListSchema? FindSchemaAtHand(Uri site, ResolvedList list) => null;
+
     public Task<SiteTimeZone> GetTimeZoneAsync(Uri site, CancellationToken cancellationToken) =>
         Task.FromResult(new SiteTimeZone(site, TimeZone));
 

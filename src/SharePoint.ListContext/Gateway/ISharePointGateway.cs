@@ -54,6 +54,12 @@ internal interface ISharePointGateway
     Task<ListSchema?> LoadSchemaAsync(Uri site, ResolvedList list, bool again, CancellationToken cancellationToken);
 
     /// <summary>
+    /// The schema that <see cref="LoadSchemaAsync"/> would give without a request, if not asked to read it again: the connection has loaded the List in the last minutes. <c>null</c> if it would
+    /// send one. It may be asked for while a request is under way.
+    /// </summary>
+    ListSchema? FindSchemaAtHand(Uri site, ResolvedList list);
+
+    /// <summary>
     /// The ids of users on a Site, in the order of their names, adding those the Site does not know yet; <c>null</c> for one
     /// SharePoint does not find.
     /// </summary>

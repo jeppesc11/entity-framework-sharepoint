@@ -165,6 +165,9 @@ internal sealed class FakeSharePointGateway : ISharePointGateway
         return await Serve(site, () => LoadSchema(site, list, again));
     }
 
+    /// <summary>None: a test sees by <see cref="SchemaRequests"/> when the library asks for one.</summary>
+    public ListSchema? FindSchemaAtHand(Uri site, ResolvedList list) => null;
+
     private Task<ListSchema?> LoadSchema(Uri site, ResolvedList list, bool again)
     {
         EnsureConnected(site);

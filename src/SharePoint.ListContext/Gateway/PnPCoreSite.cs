@@ -52,12 +52,15 @@ internal sealed class PnPCoreSite(PnPContext context, TimeProvider clock) : IDis
         if (list.IsPropertyAvailable(l => l.Fields) && list.Fields.Requested &&
             list.IsPropertyAvailable(l => l.ContentTypes) && list.ContentTypes.Requested)
         {
-            _lists[list.Id] = new LoadedList(list, clock.GetUtcNow());
+            _lists[list.Id] = LoadedNow(list);
         }
     }
 
     /// <summary>Whether the list is loaded. The context then returns it as it was at the time, also if it is asked for again.</summary>
     public bool Has(Guid id) => _lists.ContainsKey(id);
+
+    /// <summary>The schema of the list as it was loaded; <c>null</c> if it is not. It may be asked for while a request is under way, since nothing of PnP.Core's is read for it.</summary>
+    public ListSchema? SchemaOf(Guid id) => _lists.TryGetValue(id, out var loaded) ? loaded.Schema : null;
 
     /// <summary>
     /// Whether the list was loaded so long ago that no other List Context would be handed it any more. One that stays open all day has it still, with the columns it had then.
@@ -74,8 +77,10 @@ internal sealed class PnPCoreSite(PnPContext context, TimeProvider clock) : IDis
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        return await LoadAsync(id).ConfigureAwait(false) is { } list ? _lists.GetOrAdd(id, new LoadedList(list, clock.GetUtcNow())).List : null;
+        return await LoadAsync(id).ConfigureAwait(false) is { } list ? _lists.GetOrAdd(id, LoadedNow(list)).List : null;
     }
+
+    private LoadedList LoadedNow(IList list) => new(list, PnPCoreSharePointGateway.SchemaOf(list), clock.GetUtcNow());
 
     /// <summary>Loads a list; <c>null</c> if the Site has none with this id.</summary>
     private async Task<IList?> LoadAsync(Guid id)
@@ -109,6 +114,6 @@ internal sealed class PnPCoreSite(PnPContext context, TimeProvider clock) : IDis
 
     public void Dispose() => Context.Dispose();
 
-    /// <summary>A list, and when it was loaded.</summary>
-    private sealed record LoadedList(IList List, DateTimeOffset At);
+    /// <summary>A list, its schema, and when it was loaded.</summary>
+    private sealed record LoadedList(IList List, ListSchema Schema, DateTimeOffset At);
 }
