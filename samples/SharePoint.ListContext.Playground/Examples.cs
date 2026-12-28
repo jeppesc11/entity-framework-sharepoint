@@ -219,7 +219,7 @@ internal sealed class Examples(IListContextFactory<SalesContext> factory, Uri sw
         {
             foreach (var change in failure.Changes)
             {
-                Console.WriteLine($"Order {Array.IndexOf(orders, change.Entity) + 1}: {change.Outcome} {change.Error}");
+                Console.WriteLine($"Order {Array.IndexOf(orders, change.Entity) + 1}: {change.Outcome} {change.Error?.StatusCode} {change.Error?.Message}");
             }
         }
 

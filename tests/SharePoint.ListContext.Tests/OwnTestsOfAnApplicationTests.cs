@@ -48,7 +48,7 @@ public sealed class OwnTestsOfAnApplicationTests
         Assert.Equal(changes, save.Changes);
         Assert.Same(cause, save.InnerException);
         Assert.StartsWith("1 of 1 changes were not saved.", save.Message);
-        Assert.EndsWith($"- Update of Note to List Lists/Notes on Site {Site}: Failed, Version Conflict: the item changed since it was read (412: Changed.)", save.Message);
+        Assert.EndsWith($"- Update of Note to List Lists/Notes on Site {Site}: Failed, Version Conflict: the item changed since it was read (412)", save.Message);
 
         var threshold = new ListViewThresholdException("Lists/Notes", Site, cause);
         Assert.Equal(("Lists/Notes", Site, cause), (threshold.List, threshold.Site, threshold.InnerException));

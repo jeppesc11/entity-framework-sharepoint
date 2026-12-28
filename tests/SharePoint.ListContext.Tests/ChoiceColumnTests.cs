@@ -108,7 +108,7 @@ public sealed class ChoiceColumnTests
     [InlineData(" High")]
     [InlineData("2")]
     [InlineData("Low, High")]
-    public async Task A_choice_value_matching_no_enum_member_exactly_throws_naming_the_Entity_property_List_and_value(string choice)
+    public async Task A_choice_value_matching_no_enum_member_exactly_throws_naming_the_Entity_property_List_and_item(string choice)
     {
         var (gateway, _) = Fake((7, choice));
         await using var context = new TicketsContext(Options(gateway));
@@ -117,7 +117,6 @@ public sealed class ChoiceColumnTests
 
         Assert.Contains("Ticket.Priority", error.Message);
         Assert.Contains("Lists/Tickets", error.Message);
-        Assert.Contains($"'{choice}'", error.Message);
         Assert.Contains("item 7", error.Message);
     }
 
@@ -233,7 +232,7 @@ public sealed class ChoiceColumnTests
         var error = await Assert.ThrowsAsync<NotSupportedException>(
             () => context.Tickets.Where(t => t.Priority == (Priority)42).ToListAsync());
 
-        Assert.Contains("'42' is not a member of enum Priority", error.Message);
+        Assert.Contains("a value that is not a member of enum Priority", error.Message);
         Assert.Empty(gateway.CamlRequests);
     }
 

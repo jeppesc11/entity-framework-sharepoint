@@ -9,7 +9,7 @@ namespace SharePoint.Lists.Execution;
 
 /// <summary>
 /// Reads the values PnP.Core gives for an Entity's columns as the values its properties hold. One that does not fit its property
-/// throws, naming both, the item, the List and the Site: the library never guesses at a value, nor loses part of one.
+/// throws, naming both, the item, the List and the Site, but not the value, which may be personal: the library never guesses at a value, nor loses part of one.
 /// </summary>
 /// <param name="entity">The Entity.</param>
 /// <param name="site">The Site its List is on.</param>
@@ -112,7 +112,7 @@ internal sealed class ColumnReader(EntityModel entity, Uri site, SiteTimeZone? z
 
         throw new InvalidOperationException(
             $"{Source(projected.Column, itemId)}, projected through a Server Join " +
-            $"as '{projected.FieldName}', holds the text '{text}', which is not a {projected.Type} value in the format SharePoint projects it as. " +
+            $"as '{projected.FieldName}', holds a text that is not a {projected.Type} value in the format SharePoint projects it as. " +
             "The library will not guess at it; please report this with the column's settings.");
     }
 
@@ -124,20 +124,23 @@ internal sealed class ColumnReader(EntityModel entity, Uri site, SiteTimeZone? z
             var converted = Convert.ChangeType(value, targetType, CultureInfo.InvariantCulture);
 
             // Convert rounds a fractional number into an integral type; losing the fraction silently is never right.
-            if (value is double or float or decimal && PropertyTypes.IsWholeNumber(targetType) && Convert.ToDecimal(value, CultureInfo.InvariantCulture) % 1 != 0)
-            {
-                throw new InvalidCastException("The value has a fractional part.");
-            }
-
-            return converted;
+            return value is double or float or decimal && PropertyTypes.IsWholeNumber(targetType) && Convert.ToDecimal(value, CultureInfo.InvariantCulture) % 1 != 0
+                ? throw Unfit(" It has a fraction, which would be lost.")
+                : converted;
         }
-        catch (Exception e) when (e is InvalidCastException or FormatException or OverflowException)
+        catch (OverflowException)
         {
-            throw new InvalidOperationException(
-                $"{Source(column, itemId)} holds the {value.GetType().Name} '{value}', " +
-                $"which cannot be converted to property '{entity.Name}.{column.Property.Name}' of type {column.Property.PropertyType.Name}.",
-                e);
+            throw Unfit(" It is too large or too small for that type.");
         }
+        catch (Exception e) when (e is InvalidCastException or FormatException)
+        {
+            throw Unfit("");
+        }
+
+        // The error of .NET is not the inner exception, since it quotes the value.
+        InvalidOperationException Unfit(string why) => new(
+            $"{Source(column, itemId)} holds a value of type {value.GetType().Name}, " +
+            $"which cannot be converted to property '{entity.Name}.{column.Property.Name}' of type {PropertyTypes.NameOf(column.Property.PropertyType)}.{why}");
     }
 
     /// <summary>
@@ -155,8 +158,8 @@ internal sealed class ColumnReader(EntityModel entity, Uri site, SiteTimeZone? z
         return members.TryGetValue(choice, out var member)
             ? member
             : throw new InvalidOperationException(
-                $"{Source(column, itemId)} holds the choice '{choice}', " +
-                $"which matches no member of enum {enumType.Name} of property '{entity.Name}.{column.Property.Name}'. " +
+                $"{Source(column, itemId)} holds a choice " +
+                $"that matches no member of enum {enumType.Name} of property '{entity.Name}.{column.Property.Name}'. " +
                 $"Choices match enum members by exact name; if the choices of the column changed in SharePoint, update the enum. " +
                 $"Known members: {string.Join(", ", members.Keys)}.");
     }

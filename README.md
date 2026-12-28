@@ -1,6 +1,6 @@
 # SharePoint.ListContext
 
-Work with SharePoint Online lists from C# the way you work with a database in Entity Framework Core.
+Work with SharePoint Online lists from C# the way you work with a database in Entity Framework Core. It is built on [PnP.Core](https://pnp.github.io/pnpcore/).
 
 This library is for you if your data is in SharePoint Lists because people work with it there, and you know the columns when you write the code. It saves you from writing CAML as
 text and joining Lists by hand. A database is better if only your application uses the data, if changes have to be saved together or not at all, or for reports over many rows.
@@ -36,7 +36,7 @@ await context.SaveChangesAsync();
 - **Past 5,000 items in a List**, filter by an indexed column to be fast, and order only by one, or by the id. [More on large Lists](docs/querying.md#large-lists).
 
 > [!NOTE]
-> This is version 0.1, and its API may still change. It runs on .NET 8 and .NET 10, on Windows, Linux and macOS, and is built on [PnP.Core](https://pnp.github.io/pnpcore/).
+> This is version 0.1: its API may still change. One person maintains it: [what you can count on](docs/maintenance.md). It runs on .NET 8 and .NET 10 on Windows, Linux and macOS.
 
 ## Get started
 

@@ -42,7 +42,7 @@ public sealed class ChoiceAndRequiredTests
         Assert.Contains($"a new {entity}", error.Message);
         Assert.Contains($"'{entity}.{property}'", error.Message);
         Assert.Contains(column, error.Message);
-        Assert.Contains(value == "enum" ? "'Closed'" : "'Bogus'", error.Message);
+        Assert.DoesNotContain("Bogus", error.Message);
         Assert.Contains(value == "enum" ? "Planned, Active" : value == "text" ? "Planned, Active, Closed" : "Red, Green, Blue", error.Message);
         Assert.Contains("Lists/Typed", error.Message);
         Assert.Contains(Typed.CustomerSiteUrl, error.Message);
@@ -73,7 +73,7 @@ public sealed class ChoiceAndRequiredTests
         context.Items.Update(read, i => i.Stage);
         var error = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
         Assert.Contains("LooseTypedItem item 4", error.Message);
-        Assert.Contains("'Stored elsewhere'", error.Message);
+        Assert.Contains("Choice column 'Stage'", error.Message);
         Assert.Empty(gateway.WriteBatches);
 
         Assert.True(context.DiscardPendingChange(read));

@@ -70,7 +70,7 @@ public sealed class AddEntitiesTests
         Assert.Same(duplicate, error.Changes[1].Error);
         Assert.Null(error.Changes[0].Error);
         Assert.Contains("1 of 3 changes were not saved", error.Message);
-        Assert.Contains("This value already exists in the list.", error.Message);
+        Assert.Contains("(409 -2130575169, Microsoft.SharePoint.SPDuplicateValuesFoundException)", error.Message);
         Assert.Equal([1, 0, 2], new[] { first, failing, third }.Select(n => n.Id));
     }
 

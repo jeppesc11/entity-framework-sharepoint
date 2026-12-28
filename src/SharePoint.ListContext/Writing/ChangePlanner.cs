@@ -14,7 +14,7 @@ internal sealed class PlannedChange(PendingChange change, Uri site, WriteRequest
     public IReadOnlyList<WrittenColumn> Written { get; } = written;
 
     /// <summary>What happened to the change, as the developer is told.</summary>
-    public ChangeResult Result(ChangeOutcome outcome, SharePointError? error = null) => Change.Result(Site, outcome, error);
+    public ChangeResult Result(ChangeOutcome outcome, SharePointError? error = null, int? itemId = null) => Change.Result(Site, outcome, error, itemId);
 }
 
 /// <summary>
