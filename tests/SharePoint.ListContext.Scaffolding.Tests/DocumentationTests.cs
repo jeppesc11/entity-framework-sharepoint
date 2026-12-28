@@ -431,6 +431,50 @@ public sealed partial class DocumentationTests : IDisposable
         Assert.Contains(Assert.Single(Guides.All.SelectMany(g => Guides.Samples(g, "text")), s => s.StartsWith("1. ", StringComparison.Ordinal)), printed);
     }
 
+    /// <summary>
+    /// Queries past the limits that the guide to querying says are refused, by words of their rows in its table. The model of the guides cannot pass those of <see cref="LimitsPastTheModel"/>.
+    /// </summary>
+    private static readonly IReadOnlyDictionary<string, string> PastTheLimits = new Dictionary<string, string>
+    {
+        ["some hundreds of conditions"] = """var words = Enumerable.Range(1, 501).Select(i => $"{i}").ToList(); await context.Orders.Where(o => words.Any(w => o.Title!.Contains(w))).ToListAsync();""",
+        ["500 values in one condition"] = "var ids = Enumerable.Range(1, 501).ToList(); await context.Shipments.Where(s => s.OrdersIds!.Any(id => ids.Contains(id))).OrderBy(s => s.Title).ToListAsync();",
+        ["No order by a related column"] = "await context.Orders.OrderBy(o => o.Customer!.City).ToListAsync();",
+        ["go before `Take`"] = """await context.Orders.Take(5).Where(o => o.Stage == "Planned").ToListAsync();""",
+        ["No `Join`"] = "await Queryable.Skip(context.Orders, 1).AsListQueryable().ToListAsync();",
+        ["compares a column as it is"] = """await context.Orders.Where(o => !o.Title!.Contains("a")).ToListAsync();""",
+        ["half an emoji"] = """await context.Orders.Where(o => o.Title == "\ud83d").ToListAsync();""",
+        ["the items without a related one"] = "await context.Orders.Where(o => o.Product == null).ToListAsync();",
+        ["One `Select`"] = "await context.Orders.Select(o => new { o.Title }).Select(o => o.Title).ToListAsync();",
+        ["More than one relationship away"] = """await context.Shipments.Where(s => s.Orders!.Any(o => o.Customer!.City == "Aarhus")).ToListAsync();""",
+        ["is joined by"] = """await context.Orders.Where(o => o.Product!.Price > 5 || o.Title == "Chairs").ToListAsync();""",
+        ["One `Any`"] = """await context.Shipments.Where(s => !s.Orders!.Any(o => o.Stage == "Planned")).ToListAsync();""",
+        ["500 related items found first"] = """await context.Shipments.Where(s => s.Orders!.Any(o => o.Stage == "Planned")).OrderBy(s => s.Title).ToListAsync();""",
+    };
+
+    /// <summary>What <c>LookupColumnThresholdTests</c>, <c>OwnValueTypeTests</c> and <c>ReverseWalkTests</c> hold.</summary>
+    private static readonly IReadOnlyList<string> LimitsPastTheModel = ["looks up 12 columns", "Of a hyperlink", "across one relationship"];
+
+    [Fact]
+    public async Task What_the_guide_says_is_refused_is_and_each_limit_is_said_to_be_SharePoints_or_the_librarys()
+    {
+        var limits = Guides.Text(Guides.Querying).Split("\n## ")[1].Split('\n').Where(line => line.StartsWith("| ", StringComparison.Ordinal)).Skip(1)
+            .Select(row => row.Replace("\\|", "", StringComparison.Ordinal).Split('|', StringSplitOptions.TrimEntries)).ToList();
+        var refused = limits.Where(limit => limit[3].Contains("efused", StringComparison.Ordinal)).Select(limit => limit[1]).ToList();
+        var samples = GuideSamples.Compile(
+            Guides.Scaffolding, (await ScaffoldAsync(Guides.Commands(Guides.Scaffolding).First())).Files, [.. Guides.SamplesUsing(Guides.Scaffolding), .. PastTheLimits.Values]);
+        await using var services = Services(samples.Assembly, out var factory, out var orders);
+        orders.Rows.AddRange(Enumerable.Range(100, 501).Select(id => new SharePointRow(id, new Dictionary<string, object?> { ["Stage"] = "Planned" })));
+
+        Assert.All(limits, limit => Assert.Contains(limit[2], new[] { "SharePoint", "Library" }));
+        Assert.All(refused, limit => Assert.Single(PastTheLimits.Keys.Concat(LimitsPastTheModel), words => limit.Contains(words, StringComparison.Ordinal)));
+        Assert.Equal(PastTheLimits.Count + LimitsPastTheModel.Count, refused.Count);
+        foreach (var (limit, query) in PastTheLimits)
+        {
+            var error = await Record.ExceptionAsync(() => samples.RunAsync(query, factory));
+            Assert.True(error is NotSupportedException, $"{limit}: {error}");
+        }
+    }
+
     /// <summary>One of the customers has no order, and one of the orders no customer.</summary>
     [Fact]
     public async Task The_right_join_the_guides_show_has_the_customers_without_orders_too() =>

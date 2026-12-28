@@ -88,9 +88,8 @@ internal sealed partial class QueryPlanner
         if (relationships.Count > 1 || far is not null || condition.Leaves.Any(leaf => leaf.Column.Via is null && !IsOnHeldId(leaf, relationships[0])))
         {
             throw new NotSupportedException(
-                $"The filter on Entity '{_query.Root.Name}' combines a condition on {Describe(related)}, which needs a Reverse Walk, " +
-                "with conditions on other columns or Relationships in one Or or negation. A Reverse Walk filters the " +
-                "Referenced List on its own, so its condition must stand alone, but for the id that a lookup to that List holds: " +
+                $"The filter on Entity '{_query.Root.Name}' combines a condition on {Describe(related)} with conditions on other columns or relationships, by || or in a negation. " +
+                "The library finds the related items first, in a query of their own, so what it asks of them must stand alone, but for the id that a lookup to that List holds: " +
                 $"join it to the rest of the filter with &&, or {SeveralRelationships.Instead(far?.Followed.First() ?? relationships[0])}.");
         }
 
@@ -98,9 +97,9 @@ internal sealed partial class QueryPlanner
         if (before is not null && before != crossed)
         {
             throw new NotSupportedException(
-                $"The filter on Entity '{_query.Root.Name}' needs Reverse Walks across both '{before}' and '{crossed}', " +
-                "but a query runs at most one Reverse Walk. Filter across one of them on a Text column of a Lookup " +
-                $"Relationship, or {SeveralRelationships.Instead(crossed)}.");
+                $"The filter on Entity '{_query.Root.Name}' has conditions across both '{before}' and '{crossed}' for which " +
+                "the library finds the related items first, but it does so across one relationship in a query. Filter across one of them on a line of text, if it is a lookup, " +
+                $"or {SeveralRelationships.Instead(crossed)}.");
         }
 
         return crossed is MultiLookupRelationship several && (before is not null || condition is not AnyItemFilter)
@@ -114,7 +113,7 @@ internal sealed partial class QueryPlanner
         var (navigation, id) = (lookup.Navigation.Name, lookup.Referenced.IdProperty.Name);
         return new(
             $"The filter on Entity '{_query.Root.Name}' asks more than once for an item of '{lookup}' that meets a condition. Another item may meet each, so " +
-            $"each needs a Reverse Walk of its own, but a query runs at most one. If one item is to meet them all, put them in one {navigation}.Any(...). " +
+            $"the library would have to find the items for each of them first, but it does so once in a query. If one item is to meet them all, put them in one {navigation}.Any(...). " +
             $"Otherwise find the ids of the items for one of them first, and ask for those with {navigation}.Any(i => ids.Contains(i.{id})).");
     }
 
@@ -221,7 +220,7 @@ internal sealed partial class QueryPlanner
         var referenced = relationship.Referenced;
         throw new NotSupportedException(
             $"The filter on {referenced.Name} across Logical Relationship '{relationship}' also matches {_query.Root.Name} items that " +
-            $"reference no {referenced.Name} item, since a missing item's columns are empty, but a Reverse Walk finds only the items " +
+            $"reference no {referenced.Name} item, since a missing item's columns are empty. But the library finds the related items first, and so only the items " +
             $"of List {referenced.List} that exist, and the items whose key no item holds cannot be asked for. " +
             "Rewrite the condition so a missing item does not match it, e.g. compare with a value rather than null, or use < and > rather than !=.");
     }

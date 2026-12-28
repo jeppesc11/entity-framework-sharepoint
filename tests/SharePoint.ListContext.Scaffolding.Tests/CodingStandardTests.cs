@@ -65,6 +65,17 @@ public sealed partial class CodingStandardTests
                 .SelectMany(same => same.Skip(1)),
             "gives a line of the log the event id of another. Take a number that none has.");
 
+    /// <summary>The guides say that the library finds the related items first, and so do the errors. A developer reads the other word in a Query Plan only, beside the query that it is.</summary>
+    [Fact]
+    public void Only_the_Query_Plan_says_Reverse_Walk() =>
+        AssertNone(
+            Files.SelectMany(file => file.GetRoot().DescendantTokens())
+                .Where(token => token.Parent is LiteralExpressionSyntax or InterpolatedStringTextSyntax)
+                .Where(token => token.Text.Contains("Reverse Walk", StringComparison.OrdinalIgnoreCase))
+                .Where(token => token.Parent!.FirstAncestorOrSelf<PropertyDeclarationSyntax>()?.Identifier.Text != "Description")
+                .Select(token => token.GetLocation()),
+            "says Reverse Walk, which no guide explains. Say that the library finds the related items first.");
+
     [Fact]
     public void No_comment_puts_work_off()
     {

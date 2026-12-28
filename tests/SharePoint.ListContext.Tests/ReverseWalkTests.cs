@@ -586,7 +586,7 @@ public sealed class ReverseWalkTests
 
         Assert.Contains("'Engagement.Client'", error.Message);
         Assert.Contains("'Engagement.Ledger'", error.Message);
-        Assert.Contains("at most one Reverse Walk", error.Message);
+        Assert.Contains("the library finds the related items first, but it does so across one relationship in a query", error.Message);
         Assert.Empty(gateway.Requests);
     }
 

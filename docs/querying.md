@@ -3,17 +3,44 @@
 A query is LINQ on one of the context's sets, such as `context.Orders`. The library translates it to CAML, and SharePoint runs it. The examples use
 [the model from Scaffolding](scaffolding.md).
 
+## The limits
+
+*Refused* means a `NotSupportedException` that says what to write instead: no filter is quietly evaluated in memory. SharePoint's limits hold for CAML too, and the library's own may
+be lifted one day.
+
+| Limit | Whose | What happens there | Instead |
+|---|---|---|---|
+| One request looks through at most 5,000 items | SharePoint | More requests. An order other than by the id or one indexed column throws a `ListViewThresholdException` | [A condition on an indexed column](#large-lists) |
+| A query has some hundreds of conditions | SharePoint | More than 500 are refused, and fewer if SharePoint does | [`Contains` on a list](#many-conditions) |
+| `Contains` takes 500 values in one condition | SharePoint | A request for each 500 ids. On a lookup with several values, an order is refused | [Order in memory](#items-by-id) |
+| A query looks up 12 columns | SharePoint | More requests for what is only read. Too many `Include`s are refused | [Fewer of them](#related-items) |
+| No order by a related column, several values, several lines of text, or the id of a lookup or a person | SharePoint | Refused | [Order in memory](#ordering) |
+| `Where` and `OrderBy` go before `Take` | SharePoint | Refused | Move them |
+| No `Join`, `GroupBy`, `Count`, `Skip` and the like | SharePoint | Does not compile, or is refused | [What does the same](#instead-of-the-linq-methods-join-groupby-count-and-skip) |
+| A filter compares a column as it is with a value: no `EndsWith`, `!` before `Contains` on text, other column, or number of values | SharePoint | Refused | [A condition that it takes](#filters) |
+| No request carries half an emoji, or a control character other than a tab or a line break | SharePoint | Refused | [Take it out](#filters) |
+| Across a relationship of your own, no filter finds the items without a related one | SharePoint | Refused | [Look for `null` in memory](#related-items) |
+| An application uses so many resource units a minute, and a day | SharePoint | Its requests wait | [Send less](#what-requests-cost) |
+| One `Select`, with `Where` and `OrderBy` before it | Library | Refused | [Make everything in one](#what-a-query-can-do) |
+| Queries are asynchronous | Library | `ToList()` and `foreach` throw | [`ToListAsync`](#what-a-query-can-do) |
+| Of a hyperlink, a term or a lookup that is a value, a filter asks only whether it is `null` | Library | Refused | [Compare in memory](#filters) |
+| More than one relationship away, a filter asks only about text, by lookups of one item | Library | Refused | [Find the ids first](#related-items) |
+| A filter has the library [find related items first](#related-items) across one relationship | Library | Refused | [Find the others' ids yourself](#in-order-with-more-than-500-related-items) |
+| Such a condition is joined by `\|\|` only to one on the same related item, or on the id that the lookup holds | Library | Refused | [`&&`, or the ids](#related-items) |
+| One `Any` with a condition on the items of a lookup with several values, without `!` | Library | Refused | [Find the ids first](#lookups-with-several-values) |
+| 500 related items found first, if the query is ordered | Library | Refused once there are more | [Find the ids first](#in-order-with-more-than-500-related-items) |
+| A relationship goes one way, and there is no lazy loading | Library | A customer has no `Orders`, and `Customer` is `null` | [Query the orders, or `Include`](#related-items) |
+| A context sends a Site one request at a time | Library | Queries wait for each other | [A context for each](#several-queries-at-once) |
+| A request gets 100 seconds, and 10 more tries | Library | A `ThrottledException` or a `TimeoutException` | [A longer limit](#when-sharepoint-is-busy) |
+
 ## What a query can do
 
-- Build it with `Where`, `OrderBy`, `OrderByDescending`, `ThenBy`, `ThenByDescending`, `Take`, `Select`, `Include` and `ThenInclude`. `Where` and `OrderBy` go before `Take` and
-  `Select`, and a query has one `Select`.
+- Build it with `Where`, `OrderBy`, `OrderByDescending`, `ThenBy`, `ThenByDescending`, `Take`, `Select`, `Include` and `ThenInclude`.
 - Run it with `ToListAsync`, `ToArrayAsync` or `ToDictionaryAsync(o => o.Id)`, which throws if two items share a key, with `First`, `FirstOrDefault`, `Single`, `SingleOrDefault` and
-  `Any` in their async forms, or with `AsAsyncEnumerable`, which reads a page at a time, however large the List is. Each takes a [`CancellationToken`](#cancelling-a-query),
-  `AsAsyncEnumerable` with `.WithCancellation(token)`. Queries are asynchronous only.
+  `Any` in their async forms, or with `AsAsyncEnumerable`, which [reads a page at a time](#large-lists). Each takes a [`CancellationToken`](#cancelling-a-query),
+  `AsAsyncEnumerable` with `.WithCancellation(token)`.
 - A `Select` can work anything out from the columns it reads, with your own methods too, since it runs in memory once they are there. A method that takes the whole order sees its
   `Customer` only if you `Include` it, or if the `Select` returns both. An empty column does not end the query: see [what it gives](#empty-values-in-a-select).
-
-A query that SharePoint cannot run throws a `NotSupportedException`, which says what to write instead. A filter is never quietly evaluated in memory.
 
 You can put a query together step by step, as for a search where every field may be left empty. It is an `IListQueryable<Order>`:
 
@@ -60,18 +87,14 @@ such a part may also stand to the right of what it protects, as in `o.Title!.Con
 You can order by the List's own columns that hold a line of text, a number, an amount, a date, yes/no or a choice, and by the id. Items where the column is empty come first, or
 last with `OrderByDescending`.
 
-You cannot order by a related column, by the id of a lookup or a person, by multiple lines of text, or by a column with several values. Order those in memory, after
-`ToListAsync`. A person or a lookup that your class holds as a value, an `IFieldUserValue?` or a `LookupItemValue?`, is an exception: SharePoint goes by the name, or by what the
-lookup shows.
+Anything else you order in memory, after `ToListAsync`. A person or a lookup that your class holds as a value, an `IFieldUserValue?` or a `LookupItemValue?`, you can order by:
+SharePoint goes by the name, or by what the lookup shows.
 
 ### Instead of the LINQ methods Join, GroupBy, Count and Skip
 
-These methods are not supported, nor are others that are not named above. The compiler says so of the common ones (CS0619), and what to write instead: `Join`, `GroupBy`, `Count`,
-`Sum`, `Max`, `Min`, `Average`, `Skip`, `Last` and `Distinct`, and Entity Framework Core's `AsNoTracking`, `AsSplitQuery`, `ExecuteDelete` and `Include("Customer")`. Their async
-forms are among them. After another, such as `SkipWhile`, `ToListAsync` does not compile either. The compiler puts that as not being able to infer its type arguments (CS0411), or as
-not finding it (CS1061), and on .NET 10 it may name `AsyncEnumerable.ToListAsync`. `ToList()` and `foreach` do compile, but throw when they run.
-
-What these methods are for can mostly be done.
+The compiler refuses the common ones (CS0619), and what to write instead: `Join`, `GroupBy`, `Count`,
+`Sum`, `Max`, `Min`, `Average`, `Skip`, `Last` and `Distinct`, and Entity Framework Core's `AsNoTracking`, `AsSplitQuery`, `ExecuteDelete` and `Include("Customer")`. After another, such as `SkipWhile`,
+`ToListAsync` does not compile: its type arguments cannot be inferred (CS0411), or it is not found (CS1061). On .NET 10, the error may name `AsyncEnumerable.ToListAsync`.
 
 **Join**: follow the relationship, with `Include`, `ThenInclude` or a related column. [Those are left joins](#related-items), and [others are possible](#inner-and-right-joins).
 
@@ -86,8 +109,8 @@ foreach (var stage in open.GroupBy(o => o.Stage))
 ```
 
 On .NET 10, you can also write `await query.AsAsyncEnumerable().CountAsync()`: after `AsAsyncEnumerable`, .NET has methods like these itself, and runs them in memory. If you only need
-to know whether there is one, use `AnyAsync`. It asks only that, whatever else the query says: it fetches nothing that you `Include`, runs no `Select`, and asks for no order. So it
-answers also where the order would be refused, as [on a large List](#large-lists) or [with more than 500 related items](#in-order-with-more-than-500-related-items).
+to know whether there is one, use `AnyAsync`. It fetches nothing that you `Include`, runs no `Select`, and asks for no order, so it answers also where [the order](#the-limits) would
+be refused.
 
 **Last**: order it the other way, and take the first: `context.Orders.OrderByDescending(o => o.Id).FirstOrDefaultAsync()`.
 
@@ -117,34 +140,29 @@ Orders without a due date are not among these: ask for them on their own. In the
 `using Microsoft.EntityFrameworkCore` brings methods for any `IQueryable<Order>`. On a set, and on an `IListQueryable<Order>`, the compiler takes this library's, as long as the file
 has `using SharePoint.Lists` too. On a query that you hold as an `IQueryable<Order>`, it takes Entity Framework's. They do not know the library:
 
-- `ToListAsync` throws an `InvalidOperationException`: "The source 'IQueryable' doesn't implement 'IAsyncEnumerable<Contoso.Sales.Order>'. Only sources that implement
-  'IAsyncEnumerable' can be used for Entity Framework asynchronous operations."
-- `FirstAsync`, `AnyAsync`, `CountAsync` and the like throw one too: "The provider for the source 'IQueryable' doesn't implement 'IAsyncQueryProvider'. Only providers that implement
-  'IAsyncQueryProvider' can be used for Entity Framework asynchronous operations."
+- `ToListAsync` throws an `InvalidOperationException`: "The source 'IQueryable' doesn't implement 'IAsyncEnumerable<Contoso.Sales.Order>'."
+- `FirstAsync`, `AnyAsync`, `CountAsync` and the like throw one too: "The provider for the source 'IQueryable' doesn't implement 'IAsyncQueryProvider'."
 - `Include("Customer")` does nothing, and says nothing: every `Customer` is `null`.
 
-There is nothing wrong with your `DbContext` then. Call `AsListQueryable()` on the query first, or declare it as an `IListQueryable<Order>`.
+Call `AsListQueryable()` on the query first, or declare it as an `IListQueryable<Order>`.
 
 ## Filters
 
-- Use `==`, `!=`, `<`, `<=`, `>`, `>=`, `&&`, `||`, `!` and `null`, `Contains` and `StartsWith` on text, and `Contains` on a list of values. Text `Contains` and
-  `StartsWith` cannot be negated.
-- What you compare has to be a column as it is. `EndsWith`, `ToLower`, `o.DueDate!.Value.Year == 2026` and one column compared with another are refused. For a year, use
-  `o.DueDate >= from && o.DueDate < to`.
+- Use `==`, `!=`, `<`, `<=`, `>`, `>=`, `&&`, `||`, `!` and `null`, `Contains` and `StartsWith` on text, and `Contains` on a list of values.
+- In place of `o.DueDate!.Value.Year == 2026`, use `o.DueDate >= from && o.DueDate < to`, and leave `ToLower` out.
 - A cast that keeps every value changes nothing: `(long)o.Id == 5` is `o.Id == 5`. One that does not is refused, as `(int)o.Amount == 5` is, which would find 5.5 too.
 - A filter, an order and an `Include` can come from a generic method of yours that reads the item by an interface, as with `where T : IHasId`. A property of the interface is
   the property of that name in the class.
-- Compare with a value of the column's own type, or one that C# makes into it. A type with an `==` of its own is refused, such as the `StringValues` that `Request.Query["city"]`
-  gives: only the type knows what it takes for equal. Put it in a `string?` first, which is `null` where the parameter is missing.
+- A value whose type has an `==` of its own is refused, such as the `StringValues` that `Request.Query["city"]` gives. Put it in a `string?` first, which is `null` where the
+  parameter is missing.
 - Text is compared as SharePoint does it, without regard to upper and lower case or to spaces at the end: `o.Title == "chairs"` finds `Chairs` too. Nor does it tell `æ` from
   `ae`, or `ß` from `ss`. In memory they differ, so group by a text with `StringComparer.OrdinalIgnoreCase`. An empty search text finds nothing: leave the `Where` out then.
-- A text with a character that no request can carry is refused: a control character other than a tab or a line break, or half an emoji, as a text has that was cut after
-  20 characters. The error names the property and the character, such as `U+000B`, and not the text. Take such characters out of what users search for.
-- A comparison with `NaN` or infinity, which no column holds, is refused. Leave the condition out where there is no limit.
+- A text that was cut after 20 characters may end in half an emoji. The error names the property and the character, such as
+  `U+000B`, and not the text.
+- `NaN` and infinity, which no column holds, are refused. Leave the condition out where there is no limit.
 - Any column can be compared with `null`, to find the items where it is empty, whatever its type. Otherwise an empty one counts as `null` does in C#: `o.Stage != "Closed"` finds
   the orders without a stage too, and `o.Customer!.City != "Aarhus"` those without a customer, while `o.DueDate < limit` leaves out those without a date.
-- Of a hyperlink, a term or a lookup that is a value, you can only ask whether it is `null`: `p.Link == null`, but not `p.Link!.Url == url`. Where the column takes
-  several, `p.Topics!.Any()` finds the items that have one.
+- Of a hyperlink, you can ask `p.Link == null`, but not `p.Link!.Url == url`. Where a column takes several terms, `p.Topics!.Any()` finds the items that have one.
 - **In a class that you write yourself, make every property but the id nullable.** [Any column can be empty](scaffolding.md#what-you-get), and a filter goes by the column,
   whatever the property says. So with `bool Done`, `!o.Done` finds the orders where `Done` is empty too, and the query throws at the first of them, since it cannot be
   read. With `bool? Done`, `o.Done != true` finds them, and `o.Done == false` leaves them out.
@@ -152,8 +170,8 @@ There is nothing wrong with your `DbContext` then. Call `AsListQueryable()` on t
 - For each of several values that are known before the query runs, such as the words in a search box, ask with `Any` or `All`, as in the first sample below. The condition can be
   any that a filter can have, and use several properties of each value: `pairs.Any(p => o.Stage == p.Stage && o.Customer!.City == p.City)`. For no values, `Any` finds nothing
   and `All` everything, as in C#. Each word [is a condition](#many-conditions). Leave empty words out: one finds nothing, and so `All` would not either.
-- For "none of these", write `!` before `Contains` on a list, as in the second. It finds the orders without a stage too, unless there is a `null` in the list. That is for a few
-  values, as [SharePoint takes only some hundreds of conditions](#many-conditions):
+- For "none of these", write `!` before `Contains` on a list, as in the second. It finds the orders without a stage too, unless there is a `null` in the list. Each value
+  [is a condition](#many-conditions) there:
 
 ```csharp
 var words = "chairs lamps".Split(' ', StringSplitOptions.RemoveEmptyEntries);
@@ -169,7 +187,7 @@ var untouched = await context.Orders.Where(o => !leftOut.Contains(o.Stage)).ToLi
 
 ### Many conditions
 
-SharePoint takes only some hundreds of conditions in one query. It has answered one with 150 times `!=` on a text, and refused one with 300. What counts is what is sent:
+SharePoint has answered a query with 150 times `!=` on a text, and refused one with 300. What counts is what is sent:
 
 - Each comparison is a condition. `!=` is two on most columns, as it asks for the items where the column is empty too. On the id it is one.
 - `!leftOut.Contains(o.Stage)` is `!=` for each value, so it is four conditions above.
@@ -179,8 +197,7 @@ SharePoint takes only some hundreds of conditions in one query. It has answered 
 - A [column with several values](#lookups-with-several-values) is asked for "none of these" with a condition for each value. So it is for "one of these" inside `||`, and always
   if it is a choice.
 
-A query of more than 500 conditions throws a `NotSupportedException`, and is not sent. If SharePoint refuses one of more than 100, that throws a `NotSupportedException` too,
-which says how many there are. SharePoint's own error is its inner exception.
+If SharePoint refuses a query of more than 100, the error says how many there are, and has SharePoint's own as its inner exception.
 
 So for "one of these", use `Contains`. For "none of these" with many values, read the columns that you need with a `Select`, and leave the items out in memory.
 
@@ -217,31 +234,25 @@ customer that you find on an order is always whole.
   has the key. The lookup keeps the id of a deleted item: `o.CustomerId` has it, and so does `o.Customer!.Id` in a `Select`.
 - Your class may keep the two in step itself, with a `Customer` whose setter writes `CustomerId`, or a `CustomerId` whose setter empties `Customer`. You get both all the
   same: a query does not set a property that already holds the value, so it does not empty the id where the customer is gone.
-- There is no lazy loading: use `Include` and `ThenInclude`, or read the related columns in a `Select`.
-- A relationship goes one way. For the orders of a customer, query the orders: `context.Orders.Where(o => o.CustomerId == customer.Id)`.
+- For the orders of a customer, query the orders: `context.Orders.Where(o => o.CustomerId == customer.Id)`.
 - A filter can follow several lookups, as a `Select` can. If a customer had a lookup to its country, `o.Customer!.Country!.Title == "Denmark"` would be one request too. Where one
-  of the lookups leads to no item, the column counts as empty. It has to be a line of text, or a calculated one that gives text and is compared as a whole. More than one
-  relationship away, you cannot filter by any other column, by whether there is an item, across a relationship of your own, or from a lookup with several values. That is the
-  library's limit, not SharePoint's. Find the customers' ids first then, and use `ids.Contains(o.CustomerId!.Value)`. The error says how.
+  of the lookups leads to no item, the column counts as empty. It has to be a line of text, or a calculated one that gives text and is compared as a whole. For anything else, such as
+  whether there is an item, find the customers' ids first, and use `ids.Contains(o.CustomerId!.Value)`. The error says how.
 - A filter on a related text column is part of the join, and so is `==` on a calculated one that gives text. For any other type, a choice among them, and across a relationship
-  of your own, the library finds the related items first, and then asks for the items that point at them. Such a condition can be combined with others by `&&`, but by `||` only
-  with one on the same related item, or on the id that the lookup holds. A query can have it across one relationship only. Such a query cannot be ordered
-  [once more than 500 related items match](#in-order-with-more-than-500-related-items). The comments in [the scaffolded classes](scaffolding.md#what-you-get) say which properties
+  of your own, the library finds the related items first, and then asks for the items that point at them. The comments in [the scaffolded classes](scaffolding.md#what-you-get) say which properties
   this is true of.
-- Across a relationship of your own, `o.Product == null` is refused, and so are `!=` and `== null` on the columns of `Product`: they would find the orders without a product, which
-  SharePoint cannot be asked for. `Include` the product, and look for `null` in memory.
+- Across a relationship of your own, `o.Product == null` would find the orders without a product, and so would `!=` and `== null` on the columns of `Product`. `Include` the
+  product, and look for `null` in memory.
 - A filter on `o.CustomerId`, or on `o.Customer!.Id`, goes by the id the lookup holds. `o.Customer == null` goes by the customer, as `Include` does: it finds the orders
   without one, and those whose customer is deleted or in the recycle bin. `o.CustomerId != null && o.Customer == null` finds only the latter.
 
-**SharePoint looks up at most 12 columns for one query.** These are the lookup that each `Include` follows (up to two for a `ThenInclude`), each lookup, person and managed
-metadata column that is read as a field value, and each that holds several values. The library fetches what is read past that in further requests, but a query with too
-many `Include`s is refused. Ids do not count: neither those that lookups hold, such as `o.CustomerId`, nor a person read as an `int?`.
+**The 12 columns that SharePoint looks up** are the lookup that each `Include` follows (up to two for a `ThenInclude`), each lookup, person and managed
+metadata column that is read as a field value, and each that holds several values. Ids do not count: neither those that lookups hold, such as `o.CustomerId`, nor a person read as an `int?`.
 
 ### In order, with more than 500 related items
 
 Where the library finds the related items first, it asks for the items of 500 of them in each request. SharePoint orders each answer by itself, so several have no common order.
-**A query with an `OrderBy` therefore throws a `NotSupportedException` from the day that more than 500 related items match**, though it worked until then. If there may come to be so many,
-find them yourself. What you name yourself goes in one request, which SharePoint orders. In place of `Where(o => o.Product!.Price > 1000)`, with the
+**A query with an `OrderBy` therefore works until the day that more than 500 related items match.** If there may come to be so many, find them yourself. What you name yourself goes in one request, which SharePoint orders. In place of `Where(o => o.Product!.Price > 1000)`, with the
 [relationship of your own](scaffolding.md#your-own-code) to the products:
 
 ```csharp
@@ -260,7 +271,7 @@ var dearest = await context.Orders
 - Leave out the `null`s, as here: they would find the orders without a product number.
 - Across a lookup, select the `Id` of the related items, and use `ids.Contains(o.CustomerId!.Value)`. If the condition is also met without a customer, as one with `!=` is, add
   `|| o.Customer == null`.
-- That does not help with [a lookup with several values](#lookups-with-several-values). Leave `OrderBy` out, and order the items in memory.
+- That does not help with [a lookup with several values](#lookups-with-several-values).
 - `ToQueryPlanAsync` says of an ordered query whether it has this limit.
 
 ### Empty values in a `Select`
@@ -302,7 +313,7 @@ var withCustomer = await context.Orders
     .ToListAsync();
 ```
 
-A filter that needs the customer does the same by itself, as `o.Customer!.City == "Aarhus"` does.
+A filter that needs the customer does so too, such as `o.Customer!.City == "Aarhus"`.
 
 SharePoint has no right join. For every customer with its orders, also those that have none, read both, and match them in memory:
 
@@ -347,12 +358,9 @@ var withNothing = await context.Shipments.Where(s => !s.Orders!.Any()).ToListAsy
 ```
 
 - For shipments that hold *all* of some orders, use `ids.All(id => s.OrdersIds!.Contains(id))`.
-- The planned orders are found first, and then the shipments that hold one of them. A query can have one such `Any`, joined to its other conditions by `&&`, and it cannot be
-  negated. For anything else, find the orders' ids yourself, and use `ids.Contains(id)`.
-- You cannot filter on how many there are, nor order by them.
-- More than 500 ids, or planned orders, take a request for each 500, so such a query cannot be ordered. Order the items in memory.
+- The planned orders are found first, and then the shipments that hold one of them. For more than one such `Any`, or one after `!` or beside `||`, find the orders' ids yourself,
+  and use `ids.Contains(id)`.
 - SharePoint answers for many ids as fast as for one, but not in "none of these", nor inside `||`: it takes some 50 ms for each there.
-- [On a large List](#large-lists), these are fast without an index, except for "none of these".
 - **The lookup can hide some.** SharePoint leaves an order out of it while that is in the recycle bin, and while the column that the lookup shows, mostly `Title`, is empty on it.
   Neither `OrdersIds` nor `Orders` has it then, though `Contains` finds it. [Saving](saving.md#which-columns-are-written) says when an `Update` keeps it.
 
@@ -393,11 +401,10 @@ items:
 | 500 | 0.2 s | 5 s | 7 s |
 | 1,000 | 0.4 s | 11 s | 15 s |
 
-The gain is that of one query, whoever sends it. The library sends `Contains` as an `In` in CAML, through PnP.Core's `LoadItemsByCamlQueryViaCsomAsync`. With PnP.Core alone, you
-can send the same `In`, written by hand with at most 500 ids in each.
+The gain is that of one query, whoever sends it. With PnP.Core alone, you can send the same `In`, written by hand, through
+`LoadItemsByCamlQueryViaCsomAsync`.
 
-With more than 500 ids, the library sends a query per 500, one after another, unless the query is ordered: SharePoint takes no more in one condition, and can order only
-within one query, so an ordered one is slower (1.2 s for 1,000). Up to 6,000 ids were tested. The items do not come in the order of the ids, and an id that no item has is
+The queries for each 500 ids are sent one after another. SharePoint can order only within one, so an ordered query is a single one, and slower (1.2 s for 1,000). Up to 6,000 ids were tested. The items do not come in the order of the ids, and an id that no item has is
 left out: compare the counts if that matters.
 
 `Contains` works on other columns too, such as `titles.Contains(o.Title)`. On [a large List](#large-lists), it is faster if the column is indexed.
@@ -471,7 +478,7 @@ public sealed class OrdersByTitle(IPnPContextFactory sites, SalesContext context
 }
 ```
 
-Register the class as you do any other, with `builder.Services.AddTransient<OrdersByTitle>()`. The first page needs no CAML: it is
+Register the class with `builder.Services.AddTransient<OrdersByTitle>()`. The first page needs no CAML: it is
 `context.Orders.OrderBy(o => o.Title).ThenBy(o => o.Id).Take(50)`.
 
 - **The Site** is the one that the context uses, which the [Query Plan](#seeing-what-is-sent) says. If your code [binds it](sites.md), you know the address already.
@@ -487,8 +494,8 @@ Register the class as you do any other, with `builder.Services.AddTransient<Orde
 
 ## Large Lists
 
-SharePoint looks through at most 5,000 items for one request. If a query takes more, the library asks for the answer in parts, with a request for every 5,000. So a filter
-works on a List of any size, but how long it takes depends on whether an index helps:
+If SharePoint has to look through more than 5,000 items, the library asks for the answer in parts. So a filter works on a List of any size, but how long it takes depends on
+whether an index helps:
 
 | On a List of 10,000 items | Requests | Time |
 |---|---|---|
@@ -506,13 +513,15 @@ works on a List of any size, but how long it takes depends on whether an index h
 - A lookup or person column with several values cannot be indexed, and need not be. To [ask for one of its values, for one of some, or for none at all](#lookups-with-several-values)
   takes one request, if at most 5,000 items match. "None of these" takes more, and so does any question to a choice with several values.
 
-You make a column indexed in SharePoint, in the List's settings, under *Indexed columns*. The library does not do it.
+You index a column in SharePoint, in the List's settings, under *Indexed columns*. The library does not.
 
-**If SharePoint has to look through more than 5,000 items, you can order only by the id, or by one indexed column** that is not a lookup or a person. With any other order the query
-throws a `ListViewThresholdException`, however few items it finds. If `Modified` is indexed, `OrderBy(o => o.Modified)` works, but not with `.ThenBy(o => o.Id)` after it. With a
+**The indexed column to order by past 5,000 items cannot be a lookup or a person.** Any other order throws, however few items the query finds. If `Modified` is indexed, `OrderBy(o => o.Modified)` works, but not with `.ThenBy(o => o.Id)` after it. With a
 condition as above in the filter, you can order by anything.
 
-To have a query refused rather than slow, end it with `WithoutIncrementalResults()`. It then throws the same exception if SharePoint has to look through more than 5,000 items.
+**`AsAsyncEnumerable` holds a page of up to 5,000 items in memory at a time.** Related items are kept until the query ends, since each is one object. With an `Include` that leads to
+the same List, so are all items. To hold less, [go on by the id](#instead-of-the-linq-methods-join-groupby-count-and-skip), with `Take(1000)`.
+
+To have a query refused rather than slow, end it with `WithoutIncrementalResults()`. It then throws the same exception.
 For every query of a context, call `options.AllowIncrementalResultsByDefault(false)` where you register it. *Incremental results* is SharePoint's name for an answer in parts.
 
 **If your application has many users, do that for every query.** SharePoint counts the requests of all of them [together](#what-requests-cost), and when it has the application wait, they all
@@ -529,8 +538,7 @@ Ran a query on List Lists/Orders on Site https://contoso.sharepoint.com/sites/sa
 Ran a query on List Lists/Shipments on Site https://contoso.sharepoint.com/sites/sales-denmark in 163 ms. Requests sent: 2. Items: 4. Joined by SharePoint: Orders.Customer. Fetched separately: Orders (SharePoint cannot join through a lookup with several values).
 ```
 
-A query that finds many items takes more requests: one for each page of 5,000, and for each page one for every 500 items that are fetched separately. So does one on
-[a large List](#large-lists) that no index helps.
+A query that finds many items takes more requests: one for each page of 5,000, and for each page one for every 500 items that are fetched separately.
 
 The level says how the query went:
 
@@ -553,7 +561,7 @@ A query on List Lists/Orders on Site https://contoso.sharepoint.com/sites/sales-
 - The List and the Site are those that the query starts from, also if it fails on another.
 - A line of its own, also a `Warning`, names each item whose [key](scaffolding.md#your-own-code) has a character that no request can carry. It leaves out the text.
 - No line has a value that you filter on. The message of an exception of PnP.Core may quote one, so it is not there.
-- A query that [SharePoint cannot run](#what-a-query-can-do) logs nothing, since it never ran.
+- A query that is [refused](#the-limits) logs nothing.
 
 To see only what failed or was costly, set the category to `Warning`. If your application reads much on purpose, as an export does, let a query take more requests before the log
 warns of it:
@@ -634,23 +642,22 @@ An activity is called `query` and the List, or `save` and your context, and has 
 - With `AsAsyncEnumerable`, the activity lasts until your code has had the last item, with what your code does in between. The time in the log leaves that out. What your code sends in
   between does not belong to the query.
 - No tag has a value that you filter on or save, and none has the message of an exception.
-- A query with an operator or a filter that [SharePoint cannot run](#what-a-query-can-do) has no activity, since it never ran.
+- A query with an operator or a filter that is [refused](#the-limits) has no activity.
 
 ## When SharePoint is busy
 
 If SharePoint throttles your application, it answers 429 or 503, and says how long to wait. All requests of the application to that
-tenant then wait that long, not only the one that got the answer, and are sent again. So a query that takes long need not hang: each wait is logged as a warning in the category `SharePoint.Lists.Throttling`,
-and [a trace](#in-a-trace) says how long each query waited.
+tenant then wait that long, and are sent again. So a query that takes long need not hang: each wait is logged as a warning in the category `SharePoint.Lists.Throttling`, and
+[a trace](#in-a-trace) says how long each query waited.
 
-**A request gets 100 seconds, for all its tries and the waits between them**, and is tried at most 10 times more. A query can take several requests. When one is given up, the error
-says why:
+**The 100 seconds are for a request with all its tries and waits**, and a query can take several. When one is given up, the error says why:
 
 - **SharePoint throttles your application**: a query throws a `ThrottledException`. Its `RetryAfter` is how long SharePoint still asks to wait, or `null` if it did not say. A save
   throws a `SaveChangesException` that has it as its `InnerException`, and the next save sends what was not saved.
 - **SharePoint is slow to answer**, or the connection has gone silent, as when a firewall drops it: a query throws a `TimeoutException`, and the next one asks again. A save has
   [an Unknown Outcome](saving.md#when-no-answer-arrives), or has sent nothing if it was still opening the Site.
 
-Neither is an `OperationCanceledException`. That one says that your application has cancelled, so code that ignores it misses neither. PnP.Core's `options.HttpRequests.Timeout`, in
+Neither is an `OperationCanceledException`, so code that ignores a cancelled query misses neither. PnP.Core's `options.HttpRequests.Timeout`, in
 `AddPnPCore`, sets the limit: [a job can wait longer](sign-in.md#more-settings).
 
 **`AddListContext` takes .NET's resilience handlers off the client that PnP.Core sends to SharePoint with.** Many applications have the standard one on all their HTTP clients,
@@ -691,8 +698,6 @@ To send less:
 - Keep a copy of what is read often and seldom changes, such as a List of countries. If your application signs in [as each of its users](sign-in.md#as-each-of-your-users), do not
   share the copy between them: some may not be allowed to see all of it.
 
-[The log](#seeing-what-is-sent) says how many requests each query took.
-
 ## Cancelling a query
 
 A query ends as soon as its `CancellationToken` is cancelled, with an `OperationCanceledException`, as in Entity Framework. It does not wait for SharePoint to answer, nor for
@@ -708,15 +713,15 @@ the time that SharePoint asks to wait. So pass on the token of a web request, an
 ## With little time
 
 Some hosts give your code little time. [An Azure Function with an HTTP trigger](https://learn.microsoft.com/azure/azure-functions/functions-scale#timeout) has 230 seconds to answer,
-whatever its own limit is. One request of the library can take 100, and a query or a save can take several.
+whatever its own limit is. A query or a save can take several requests, of up to [100 seconds](#when-sharepoint-is-busy) each.
 
-- **To limit a query, give it a token** [with a time limit](#cancelling-a-query). It holds for the whole query, however many requests that takes.
+- **To limit a query, give it a token** [with a time limit](#cancelling-a-query). It holds for all its requests.
 - **`options.HttpRequests.Timeout` limits each request**, with [its tries and waits](#when-sharepoint-is-busy), and those of saves too. So a short one has a price: a batch that is
   under way when it ends has [an Unknown Outcome](saving.md#when-no-answer-arrives), and 100 new items [take some 9 seconds](saving.md#many-at-once).
 - **Put a large save in a queue, and answer at once**, as
   [Microsoft advises](https://learn.microsoft.com/azure/azure-functions/performance-reliability#avoid-long-running-functions) for long work. If the save fails, do not just run it
   all again: [some of its changes](saving.md#what-is-refused) may have been made.
-- **Other instances of your application do not know that SharePoint has asked for a wait.** Only the process that got the answer waits. The others go on, until SharePoint refuses
+- **Other instances of your application do not know that SharePoint has asked for a wait.** They go on, until SharePoint refuses
   them too.
 
 ## Folders
@@ -736,11 +741,10 @@ An application that signs in as itself, with full control, may be among those.
 - To leave them out, filter by the status: `Where(o => o.ModerationStatus == 0)`. 0 is approved, 1 rejected, 2 pending, 3 a draft, and 4 scheduled.
 - The tool gives the property to the class of every List that requires approval, and warns about it. In a class that you write yourself, add an `int? ModerationStatus`, and map it with
   `HasColumnName(o => o.ModerationStatus, "_ModerationStatus")` and `HasReadOnlyColumn(o => o.ModerationStatus)`.
-- The filter is for the items that the query returns. `Include` does not look at the status of those it fills in, so check the property there.
-- **What SharePoint does here has not been tried yet**: which of the items an application gets, and whether SharePoint takes the filter. So try both on your List, with an item that is
-  pending. If it refuses the filter, leave that out, and check the property once the items are read.
+- `Include` does not look at the status of the items it fills in, so check the property there.
+- **What SharePoint does here has not been tried yet**: which of the items an application gets, and whether SharePoint takes the filter. So try both on your List, with a pending item. If it refuses the filter, check the property
+  once the items are read.
 
 ## Several queries at once
 
-Queries may be started at the same time on one context, e.g. with `Task.WhenAll`, but those on one Site run one after another. To run them in parallel, give each a
-context of its own.
+Queries may be started at the same time on one context, e.g. with `Task.WhenAll`. To run those on one Site in parallel, give each a context of its own.
