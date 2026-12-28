@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Reflection;
 using System.Text.Json.Nodes;
@@ -104,6 +105,24 @@ public sealed partial class PnPCoreSchemaReaderTests
         Assert.Equal(
             [$"_api/web/lists(guid'{Orders.Id}')/fields(guid'{title.Id}')/TitleResource/GetValueForUICulture('da-DK')"],
             sharePoint.Batched.Select(asked => asked.Url));
+    }
+
+    /// <summary>
+    /// The names of the columns come with a batch. By the rules of Thai, PnP.Core finds no <c>/_api</c> in its address, and would send it to a wrong one.
+    /// </summary>
+    [Theory]
+    [InlineData("sv-SE")]
+    [InlineData("ar-SA")]
+    [InlineData("th-TH")]
+    public async Task Lists_are_found_and_read_the_same_in_every_culture_which_the_caller_keeps(string name)
+    {
+        var culture = CultureInfo.CurrentCulture = new CultureInfo(name);
+        await using var sharePoint = Serving(new HttpSharePoint.Field("Title", FieldType.Text));
+
+        Assert.Equal([Orders], await ReaderOf(sharePoint).FindListsAsync(Site, CancellationToken.None));
+        Assert.Same(culture, CultureInfo.CurrentCulture);
+        Assert.Equal([new ColumnSchema("Title", "Title", "Text")], await ReadAsync(sharePoint));
+        Assert.Same(culture, CultureInfo.CurrentCulture);
     }
 
     [Fact]

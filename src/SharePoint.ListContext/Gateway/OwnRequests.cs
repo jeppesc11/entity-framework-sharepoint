@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace SharePoint.Lists.Gateway;
 
 /// <summary>
@@ -5,6 +7,11 @@ namespace SharePoint.Lists.Gateway;
 /// async flow, so it is told apart from what the application sends itself through PnP.Core, which uses the same HTTP client. It brings the caller's token along,
 /// which PnP.Core is not given (<see cref="PnPCoreSharePointGateway.ConnectAsync"/>).
 /// </summary>
+/// <remarks>
+/// It is sent, and its answer read, in the invariant culture. PnP.Core 1.18 and 1.19 write SharePoint's error numbers, which are negative, and find the address of the Site in that of a
+/// request, by the culture of the thread. In Swedish and Arabic a number then begins with something else than <c>-</c>, and in Thai a batch goes to a wrong address. Nothing else mends the
+/// address, so a sign-in, an HTTP handler and a logger of the application's see that culture too. The language of texts, <see cref="CultureInfo.CurrentUICulture"/>, stays.
+/// </remarks>
 internal sealed class OwnRequestScope : IDisposable
 {
     private static readonly AsyncLocal<OwnRequestScope?> Latest = new();
@@ -19,11 +26,18 @@ internal sealed class OwnRequestScope : IDisposable
     /// <summary>The token of the only one who wants the answers. What has not been sent when it is cancelled is not sent any more.</summary>
     public CancellationToken Caller { get; }
 
-    /// <summary>Marks the rest of the calling async flow as sending requests of the library's own.</summary>
+    /// <summary>
+    /// Marks the rest of the calling async flow as sending requests of the library's own. Only an async method may call it: .NET gives whoever called that their own culture back, also when
+    /// it fails.
+    /// </summary>
     /// <param name="caller">
     /// The caller's token, or none if the answers are wanted also without the caller: List Contexts share some, and a save has to tell what came of it.
     /// </param>
-    public static OwnRequestScope Begin(CancellationToken caller) => Latest.Value = new OwnRequestScope(caller);
+    public static OwnRequestScope Begin(CancellationToken caller)
+    {
+        CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
+        return Latest.Value = new OwnRequestScope(caller);
+    }
 
     /// <summary>
     /// Ends it wherever it has flowed to, and not only here: what the application starts in the meantime, such as a log that writes in the background, may go on
