@@ -16,7 +16,7 @@ says what to do.
 | `InvalidOperationException`: "does not exist on Site", or "has no such column" | Somebody changed the Lists, or the access to them. [`ValidateModelAsync`](sites.md#sites-that-are-not-quite-alike) names all that differs |
 | `InvalidOperationException`: "cannot hold null", or "more than one item with the same key" | An item is not as your classes expect. The message names it, or its List |
 | `InvalidOperationException`: "SharePoint's answer", and "is missing" | Something on the way [emptied the answer](#an-answer-without-the-result). Try again |
-| `SaveChangesException` | Its message has a line for each change, with [its outcome](saving.md#what-is-refused). If all are `NotSent`, its `InnerException` says why, and is mostly one of those above |
+| `SaveChangesException` | Its message has a line for each change, with [its outcome](saving.md#what-sharepoint-refuses). If all are `NotSent`, its `InnerException` says why, and is mostly one of those above |
 | `InvalidChangeException` | [The library refused a change](saving.md#what-is-refused) and sent nothing. The message says what to correct |
 
 Of the statuses, only the 404 has been tried on a tenant. The rest is tested with a simulated SharePoint.
@@ -119,7 +119,7 @@ An activity is called `query` and the List, or `save` and your context, and has 
 | `db.response.returned_rows` | How many items the query gave you |
 | `sharepoint.sites` | The Sites of a save |
 | `sharepoint.changes.add`, `sharepoint.changes.update`, `sharepoint.changes.recycle` and `sharepoint.changes.delete` | How many changes of each kind a save has |
-| `sharepoint.changes.succeeded`, `sharepoint.changes.failed`, `sharepoint.changes.not_sent` and `sharepoint.changes.unknown` | How many of them had [which outcome](saving.md#what-is-refused) |
+| `sharepoint.changes.succeeded`, `sharepoint.changes.failed`, `sharepoint.changes.not_sent` and `sharepoint.changes.unknown` | How many of them had [which outcome](saving.md#what-sharepoint-refuses) |
 | `sharepoint.changes.version_conflicts` | How many of those that failed did so because [somebody else was faster](saving.md#when-somebody-else-was-faster) |
 | `sharepoint.requests` | How many requests the query took, as the log counts them, or in how many batches the changes were sent |
 | `sharepoint.throttled_ms` | For how many milliseconds requests waited, because [SharePoint throttles your application](#when-sharepoint-is-busy) |
@@ -200,7 +200,7 @@ the time that SharePoint asks to wait. So pass on the token of a web request, an
 - A request that still waits, because SharePoint [throttles your application](#when-sharepoint-is-busy) or your user has not signed in yet, is not sent any more. One that other
   contexts wait for too still is, such as one that opens a Site or finds its Lists.
 - **A user who closes the window to sign in is not reported to anybody.** The query waits for them until you cancel it. The next query then asks them to sign in again.
-- `EnsureUsersAsync` and `ValidateModelAsync` end in the same way. A save does not: it [waits for the batch that is under way](saving.md#in-a-web-api).
+- `EnsureUsersAsync` and `ValidateModelAsync` end in the same way. A save does not: it [waits for the batch that is under way](saving.md#cancelling-a-save).
 
 ## With little time
 
@@ -212,7 +212,7 @@ answer, whatever its own limit is. A query or a save can take several requests, 
   under way when it ends has [an Unknown Outcome](saving.md#when-no-answer-arrives), and 100 new items [take some 9 seconds](saving.md#many-at-once).
 - **Put a large save in a queue, and answer at once**, as
   [Microsoft advises](https://learn.microsoft.com/azure/azure-functions/performance-reliability#avoid-long-running-functions) for long work. If the save fails, do not just run it
-  all again: [some of its changes](saving.md#what-is-refused) may have been made.
+  all again: [some of its changes](saving.md#what-sharepoint-refuses) may have been made.
 - **Other instances of your application do not know that SharePoint has asked for a wait.** They go on, until SharePoint refuses
   them too.
 
@@ -231,3 +231,8 @@ If you trim your application all the same, put these two settings in its project
 ```
 
 .NET warns at the constructor of your List Context and where you call `AddListContext`, with the settings too. Native AOT, `PublishAot`, is not supported.
+
+## The culture of your own code
+
+While the library sends a request, your sign-in, HTTP handlers and loggers see the invariant culture as `CultureInfo.CurrentCulture`. Give the user's culture to whatever
+of them writes a number or a date for the user.

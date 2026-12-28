@@ -37,10 +37,6 @@ public sealed class ItTracesContext(ListContextOptions options) : ListContext(op
 /// What the guides to saving and to files say that a change sets off on the item, and what PnP.Core does instead, on a List of customer Site 1 that keeps versions. No test sees what
 /// a change does to flows and alerts: for that the guides have Microsoft's word.
 /// </summary>
-/// <remarks>
-/// Not verified on a tenant yet, so what the tests expect of SharePoint is what PnP.Core writes of its methods, and a guess where it writes nothing: that a system update does give the
-/// item a new Item Version. Each writes what it saw before it compares. Until they have run, both guides say that this has not been tried.
-/// </remarks>
 [Collection(CrossSitesCollection.Name)]
 public sealed class WhatAChangeSetsOffTests(CrossSites sites, ITestOutputHelper output) : IAsyncLifetime
 {

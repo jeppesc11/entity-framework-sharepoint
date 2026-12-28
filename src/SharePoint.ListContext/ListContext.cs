@@ -203,8 +203,8 @@ public abstract class ListContext : IDisposable, IAsyncDisposable
     /// saved again.</description></item>
     /// </list>
     /// <para>
-    /// After an <see cref="ChangeOutcome.Unknown"/> outcome, that Site's later batches are not sent, and no save sends anything until those changes are resolved with
-    /// <see cref="DiscardPendingChange"/>.
+    /// After an <see cref="ChangeOutcome.Unknown"/> outcome, that Site's later batches are not sent, and no later save of this List Context sends anything until those changes are resolved with
+    /// <see cref="DiscardPendingChange"/>. Any other List Context saves as before.
     /// </para>
     /// <para>
     /// A save makes one change for each item. Two Updates of one object are one, made where the first was registered, which
@@ -242,7 +242,7 @@ public abstract class ListContext : IDisposable, IAsyncDisposable
     /// generic List requires <c>Title</c>, so an Entity added to it maps and sets it, unless the List's owner made
     /// <c>Title</c> optional. SharePoint does not check lookup or person ids either, and the library does not look them up: an
     /// unknown lookup or user id is stored as it is, and a multi-value lookup silently drops an unknown id. Only a lookup column set to
-    /// enforce its relationship has SharePoint refuse an unknown id, by Microsoft's documentation. Passing valid ids is the
+    /// enforce its relationship has SharePoint refuse an unknown id (verified on a tenant). Passing valid ids is the
     /// developer's responsibility (a user id is the user's on the item's Site, e.g. from <see cref="EnsureUsersAsync"/>). The library
     /// itself refuses an id of 0 or less, which no item and no person has: that of an Entity not saved yet, or of an <c>int</c> that
     /// was never set.

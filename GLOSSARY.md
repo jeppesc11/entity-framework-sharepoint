@@ -29,7 +29,7 @@ A List whose items exist only to connect items of two other Lists, forming a man
 _Avoid_: Relation list, mapping list, link list
 
 **Folder**:
-An item of a List that holds others: files in a document library, items in any other List. A document set is one too. A query returns document sets like files (verified against a live tenant), and other Folders only if the model asks for them. SharePoint's answer says of every item whether it is a Folder, and the content type of every Folder starts with `0x0120`. Removing one removes all that is in it. That is what Microsoft writes, and not verified against a live tenant yet. So a permanent delete of one is refused, unless the code says that it is meant.
+An item of a List that holds others: files in a document library, items in any other List. A document set is one too. A query returns document sets like files (verified against a live tenant), and other Folders only if the model asks for them. SharePoint's answer says of every item whether it is a Folder, and the content type of every Folder starts with `0x0120`. Removing one removes all that is in it (verified against a live tenant). So a permanent delete of one is refused, unless the code says that it is meant.
 _Avoid_: Directory, container
 
 ## Relationships
@@ -59,7 +59,7 @@ An item that a multi-value lookup points at and SharePoint leaves out of the col
 _Avoid_: Dangling reference (the item may well exist), broken lookup
 
 **Enforced Relationship**:
-A Lookup Relationship that SharePoint looks after, because its lookup column is set to *Enforce relationship behavior*. With Restrict delete, SharePoint refuses to remove an item that others point at; with Cascade delete, it removes those too. Either way it refuses an id that no item has. All of this is what Microsoft writes, and not verified against a live tenant yet. A lookup is not set so unless somebody does it, and one that holds several values cannot be. The library neither reads the setting nor changes it.
+A Lookup Relationship that SharePoint looks after, because its lookup column is set to *Enforce relationship behavior*. With Restrict delete, SharePoint refuses to remove an item that others point at; with Cascade delete, it removes those too, and restores them with it. Either way it refuses an id that no item has, or that of one in the recycle bin. All of this is verified against a live tenant. A lookup is not set so unless somebody does it, and one that holds several values cannot be. The library neither reads the setting nor changes it.
 _Avoid_: Foreign key, referential integrity, required lookup (whether the column may be empty is another matter)
 
 ## Querying
@@ -111,7 +111,7 @@ An Add, Update or Remove registered on a List Context and not yet sent. Two Upda
 _Avoid_: Tracked change, dirty entity
 
 **Item Version**:
-The version SharePoint keeps for a list item (`owshiddenversion`, also its REST ETag), raised by every change. A query reads it, also for an item it reads through a Server Join, which projects it like a Projectable Column (verified against a live tenant). A version property mapped with `HasVersion` carries it, and what that holds counts: if it is empty, the version is unknown. For an Entity without one, the List Context remembers it per instance it read. An Update or permanent delete sends it, and SharePoint refuses the change if the item has moved on since. It is that of one item: an Update or permanent delete is refused too if the List Context read, added or updated the instance as another. If it did so as an item of a List that has been replaced since, every change of the instance but an Add is refused.
+The version SharePoint keeps for a list item (`owshiddenversion`, also its REST ETag), raised by every change, also by one that adds no version to those that the List keeps (verified against a live tenant). A query reads it, also for an item it reads through a Server Join, which projects it like a Projectable Column (verified against a live tenant). A version property mapped with `HasVersion` carries it, and what that holds counts: if it is empty, the version is unknown. For an Entity without one, the List Context remembers it per instance it read. An Update or permanent delete sends it, and SharePoint refuses the change if the item has moved on since. It is that of one item: an Update or permanent delete is refused too if the List Context read, added or updated the instance as another. If it did so as an item of a List that has been replaced since, every change of the instance but an Add is refused.
 _Avoid_: ETag (when the concept, not the header, is meant), row version
 
 **Version Conflict**:
@@ -123,7 +123,7 @@ An Update sent without a version check because the code asks for it: the last wr
 _Avoid_: Force, blind update
 
 **Unknown Outcome**:
-A change sent to SharePoint of which nobody knows whether SharePoint carried it out: the response never arrived, or it does not tell. A `504` does not, nor does a `503` that does not say how long to wait. The library reports it as such and never sends it again by itself, since a resent Add can create a duplicate. While one is queued, no save sends anything until the developer resolves it: they read the item again, discard the change, and register it again if it should still be made. A whole batch can be partly carried out.
+A change sent to SharePoint of which nobody knows whether SharePoint carried it out: the response never arrived, or it does not tell. A `504` does not, nor does a `503` that does not say how long to wait. The library reports it as such and never sends it again by itself, since a resent Add can create a duplicate. While one is queued, no save of that List Context sends anything until the developer resolves it: they read the item again, discard the change, and register it again if it should still be made. A whole batch can be partly carried out.
 _Avoid_: Timeout, failed change
 
 **Recycle**:

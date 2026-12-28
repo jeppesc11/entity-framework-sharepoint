@@ -91,9 +91,13 @@ model.Entity<Order>()
     .HasOne(e => e.Customer).ViaLookup("Customer", e => e.CustomerId);
 ```
 
-You can write the same by hand: the library does not need the tool. Then make every property but `Id` nullable, as the tool does: `bool? Done`, not `bool Done`.
-In SharePoint, any column can be empty. One that is added to a List is empty on the items from before, and that a column is required holds only in SharePoint's own
-forms. A query that has to read such an item throws if the property cannot be `null`, and says which property it is.
+You can write the same by hand: the library does not need the tool. A lookup with several values, as that of a shipment, is
+`.HasMany(e => e.Orders).ViaLookup("Orders", e => e.OrdersIds)`. If you do not know the address of a List beforehand, `.ToListWithTitle("Support cases")` finds it by its
+title, which people can change.
+
+**Make every property but `Id` nullable**, as the tool does: `bool? Done`, not `bool Done`. In SharePoint, any column can be empty. One that is added to a List is empty on the items
+from before, and that a column is required holds only in SharePoint's own forms. A query that has to read such an item throws if the property cannot be `null`, and says which property
+it is.
 
 **The classes** have a property for each column. They are called Entities, as in Entity Framework. This is `Order.cs`:
 
@@ -126,12 +130,11 @@ public partial class Order
 }
 ```
 
-- Every property is nullable, required columns included: items from before a column became required can be empty.
 - A lookup between two scaffolded Lists of one Site becomes two properties: `CustomerId`, which is saved, and `Customer`, which `Include` fills. The second is called a
   *navigation*. Its comment says whether SharePoint joins the item, or the library [fetches it separately](querying.md#related-items).
-- Where a lookup leads to a class, as from an order to `Customer`, the comments of its properties say on which ones a filter such as `o.Customer!.City == "Aarhus"` takes one more
-  request, and so [cannot be combined with others as freely](querying.md#related-items). That is every type but a line of text, a choice among them. Of a calculated column that gives
-  text, only a filter with `Contains` or `StartsWith` does. For a lookup with several values it is every column, so there the navigation's own comment says it.
+- The comments also say what a filter on a related item costs. One on a line of text, such as `o.Customer!.City == "Aarhus"`, is part of the join. One on most other types, a
+  choice among them, takes one more request, and [cannot be combined with others as freely](querying.md#related-items). So does every filter on the items of a lookup with
+  several values.
 - A property is called what its column's internal name says: `Due_x0020_Date` is `DueDate`. If two would get the same name, one gets a number, and a warning says
   which column has the name without it.
 - An internal name that says nothing, such as the `field_7` an Excel import gives, leaves it to the display name: a column shown as "Order no." is `OrderNo`. It is
@@ -169,12 +172,14 @@ public partial class Order
   `null`, or a list without any if the column takes several.
 - To save a hyperlink or a term, make a new one: `new HyperlinkValue("https://contoso.com", "Contoso")` or `new TermValue(termId, "Furniture")`. SharePoint goes by the `TermId`,
   and puts the term's own label, whatever yours says. `null` empties the column. One without a `Url` or a `TermId` is refused.
-- **A person** is the id of a user, which [Saving](saving.md#people) shows how to find. To read the name (`LookupValue`) and the e-mail (`Email`) too, add an
-  `IFieldUserValue?` in [your own code](#your-own-code), and let it take the column over from the generated property. For a column `Seller`:
+- **A person** is the id of a user, which [Saving](saving.md#people) shows how to find. To read the name too, add a `LookupItemValue? SellerShown` in
+  [your own code](#your-own-code), or a list of them for several people, and map it to the same column: `model.Entity<Order>().HasColumnName(o => o.SellerShown, "Seller")`.
+  Its `LookupValue` is the name. Save the person through `Seller`, and [name the columns](#two-properties-on-one-column).
+- **For a person's e-mail (`Email`), add an `IFieldUserValue?`**, and let it take the column over:
   `model.Entity<Order>().Ignore(o => o.Seller).HasColumnName(o => o.SellerUser, "Seller")`. From then on, save the person through `SellerUser` too, as a
-  `new FieldUserValue(userId)`: `Seller` is ignored. Without the `Ignore`, both are read, but [saving the whole order is refused](#two-properties-on-one-column).
-- **That type is PnP.Core's**, from `PnP.Core.Model.SharePoint`, and an empty column is not `null` in it, but a value whose `LookupId` is -1. Check that first, since reading the
-  `LookupValue` or `Email` of an empty one throws. A filter finds the empty ones with `== null` all the same.
+  `new FieldUserValue(userId)`: `Seller` is ignored. Without the `Ignore`, both are read, but [saving the whole order is refused](#two-properties-on-one-column). That type is
+  PnP.Core's, from `PnP.Core.Model.SharePoint`, and an empty column is not `null` in it, but a value whose `LookupId` is -1. Check that first, since reading the `LookupValue`
+  or `Email` of an empty one throws. A filter finds the empty ones with `== null` all the same.
 
 ### As JSON
 
@@ -200,8 +205,8 @@ look for that first.
 **PnP.Core's types cannot be returned as JSON, nor received.** That goes for the `IFieldUserValue?` that you add for a person, and for those in
 [the files of 0.1.1](#files-that-011-or-an-earlier-version-wrote). Returning one fails, also where the column is empty, with an error such as
 `Property Principal was not yet loaded`. The value refers to its column, and through that to the List and the whole of PnP.Core's context, and the JSON serializer goes there too.
-To return a person, take the parts that you need in a `Select`: `p => new { p.Title, Seller = p.SellerUser!.LookupId > 0 ? p.SellerUser.LookupValue : null }`. To receive one, take
-a record of your own with the user id.
+To return a person with the name, read it as a [`LookupItemValue?`](#column-types). For the e-mail, take the parts that you need in a `Select`:
+`p => new { p.Title, Seller = p.SellerUser!.LookupId > 0 ? p.SellerUser.Email : null }`. To receive a person, take the user id.
 
 ## Your own code
 
@@ -322,6 +327,8 @@ folder of the manifest.
 - **One kind of class does lose its name**: one that 0.1.1 called `TermValue`, `HyperlinkValue` or `LookupItemValue`, which are types of the library's now. It gets a number, and a
   warning has you delete the old file. Do that: the old class hides the library's type, and the context throws when it is first used.
 - A generated file whose List is no longer scaffolded is reported, never deleted.
+- An application goes by the columns that a List had up to ten minutes ago, and reads them again before it refuses anything for them. In `AddListContext`,
+  `options.KeepListSchemasFor(...)` sets another time.
 - To learn at startup that a List no longer fits your classes, call `await context.ValidateModelAsync()`. It throws, and names every column that is gone or has another
   type. `GetModelDeviationsAsync` returns the same as a list, for [an overview of many Sites](sites.md#an-overview-of-many-sites).
 - Neither finds a line of text that somebody made a choice, or multiple lines, since a `string?` holds those too. But a filter on it
@@ -371,8 +378,7 @@ what to change:
   [writes several terms](files.md#what-the-library-does-not-do), so make new items with it where such a column is required.
 - A lookup or person column `X` cannot be written if its List also has a column `XId`: SharePoint would write that one instead. The library refuses to, and the tool warns
   about it.
-- The tool only signs in to Microsoft's worldwide cloud, and refuses a Site in [another one](sign-in.md#in-another-cloud).
-- The tool does not read your application's configuration or sign-in, does not merge with changes made in the generated files, and does not create or change Lists.
+- The tool does not read your application's configuration or sign-in.
 
 ## From a program of your own
 

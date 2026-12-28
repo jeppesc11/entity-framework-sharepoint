@@ -155,16 +155,18 @@ public sealed class OrderServiceTests
 ```
 
 The last test makes the version conflict itself: a change that `Failed` with the status 412 is one. With another status, such as 404 for an order that was deleted,
-`IsVersionConflict` is false. [What can happen to a change](saving.md#what-is-refused) has the other outcomes that are worth a test.
+`IsVersionConflict` is false. [What can happen to a change](saving.md#what-sharepoint-refuses) has the other outcomes that are worth a test.
 
 ## Try the queries on a test Site
 
-Whether a query finds the right items, only SharePoint can tell. Make a Site with the same Lists and some items that you know, and run the methods of `SalesContext` on it, such as
-`FindOrderAsync`. Register the context in the tests as your application does, sign in [with a certificate](sign-in.md#with-a-certificate), and
-[bind each Site Role](sites.md) to the test Site. **If you forget to, the Site you scaffolded from is read, and written to**, unless you left [the Sites out of the code](sites.md#without-sites-in-the-code).
+Whether a query finds the right items, only SharePoint can tell. Make a Site with the same Lists and some items that you know, and run the methods of `SalesContext` on it,
+such as `FindOrderAsync`. Register the context in the tests as your application does, sign in [with a certificate](sign-in.md#with-a-certificate), and
+[bind each Site Role](sites.md) to the test Site. **If you forget to, the Site you scaffolded from is read, and written to**, unless you left
+[the Sites out of the code](sites.md#without-sites-in-the-code).
 
 - **Do not imitate SharePoint's HTTP.** Your test then gets the items that you put in the answer, whatever the filter is, and passes with a wrong one too.
-- **Do not try a filter on a list in memory.** C# compares text in another way than SharePoint, which [ignores case](querying.md#filters), so the test can pass for a filter that finds other items.
+- **Do not try a filter on a list in memory.** C# compares text in another way than SharePoint, which [ignores case](querying.md#filters), so the test can pass for a filter
+  that finds other items.
 
 ## What a query sends, without a connection
 
@@ -192,7 +194,8 @@ public sealed class OrderQueryTests
 }
 ```
 
-This tells that the query can be translated, and into what, but not what it finds, nor whether SharePoint will [refuse its order](querying.md#large-lists) on a large List. Not every query has a plan without a connection. These are the most common:
+This tells that the query can be translated, and into what, but not what it finds, nor whether SharePoint will [refuse its order](querying.md#large-lists) on a large List. Not
+every query has a plan without a connection. These are the most common:
 
 | Query | Without a connection |
 |---|---|

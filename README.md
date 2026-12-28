@@ -58,7 +58,7 @@ To take only the Lists you need, and name their classes, add `--list Lists/Order
 dotnet listcontext scaffold --site Sales=https://contoso.sharepoint.com/sites/sales-denmark --namespace Contoso.Sales --output Model
 ```
 
-Register the context, and say how to sign in. On a server, that is [with a certificate](docs/sign-in.md#with-a-certificate). This opens the browser, and is for your own machine:
+Register the context. This opens the browser, and is for your own machine. On a server, and for a console application, take [this program](docs/sign-in.md#with-a-certificate):
 
 ```csharp
 using Contoso.Sales;

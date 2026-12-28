@@ -152,6 +152,26 @@ public sealed class AnswersInDoubtTests
         Assert.All(error.Changes, change => Assert.Equal(change.Outcome == ChangeOutcome.Failed ? (int)status : null, change.Error?.StatusCode));
     }
 
+    /// <summary>The guide to saving says so: a web application, whose requests have a List Context each, saves as before.</summary>
+    [Fact]
+    public async Task A_change_with_an_Unknown_Outcome_stops_the_saves_of_its_own_List_Context_and_of_no_other()
+    {
+        await using var sharePoint = TimeLimitTests.WithALimitOf(100);
+        await using var one = await TimeLimitTests.OpenAsync(sharePoint);
+        await using var other = await TimeLimitTests.OpenAsync(sharePoint);
+        sharePoint.RefusesBatches = HttpStatusCode.GatewayTimeout;
+        one.Notes.Add(new Note { Title = "Lost" });
+        var lost = await Assert.ThrowsAsync<SaveChangesException>(() => one.SaveChangesAsync());
+        Assert.Equal(ChangeOutcome.Unknown, Assert.Single(lost.Changes).Outcome);
+        sharePoint.RefusesBatches = null;
+        sharePoint.Answer = _ => (HttpStatusCode.Created, """{"Id":5,"owshiddenversion":1}""");
+
+        other.Notes.Add(new Note { Title = "Of another" });
+        Assert.Equal(1, await other.SaveChangesAsync());
+        one.Notes.Add(new Note { Title = "Later" });
+        await Assert.ThrowsAsync<InvalidOperationException>(() => one.SaveChangesAsync());
+    }
+
     /// <summary>The guide to saving says so. SharePoint refuses the version that is sent again, since the item has moved on from it.</summary>
     [Fact]
     public async Task An_Update_that_was_made_though_it_was_answered_with_504_is_a_Version_Conflict_when_the_next_save_sends_it_again()

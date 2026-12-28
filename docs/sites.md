@@ -10,7 +10,7 @@ A Site Role is bound to the first of these that names a Site for it:
 3. What it says in code when it registers it: `AddListContext<SalesContext>(sites => sites.BindSiteRole("Sales", sweden))`.
 4. What the context says itself, in `OnConfiguring`: the Site you scaffolded from.
 
-`AddListContext` also takes both a section and code, in that order, such as the hub in one and the sales Site in the other.
+You can give `AddListContext` both a section and code, such as the hub in the one and the sales Site in the other. If both name a Site Role, the section wins.
 
 ## One model, many Sites
 
@@ -82,8 +82,8 @@ Your application can name the Sites in its configuration, so that each environme
 Register the context with that section: `AddListContext<SalesContext>(builder.Configuration.GetSection("SalesContext"))`. As an environment variable, the last of them is
 `SalesContext__SiteRoles__Sales`. Name only Site Roles that your model has: with any other, creating the context fails.
 
-**A section that is missing, or misspelled, is not an error.** The context then uses the Sites you scaffolded from, which may be those of production. If you have more than one
-environment, leave the Sites out of the code.
+**A section that is missing, or misspelled, is not an error.** The context then uses the Sites you scaffolded from, which may be those of production.
+[Leave the Sites out of the code](#without-sites-in-the-code) if you have more than one environment.
 
 ## Without Sites in the code
 
@@ -108,14 +108,14 @@ Lists, whichever Site your application read before:
 
 - **Where a List is not there, a query or a save on it fails**, and the other Lists can be used. The error names the List and the Site, and says that whoever is signed in may have no
   access to it, since SharePoint may give the same answer for that. Nobody has tried it as a user who may not see a List.
-- **Where a List lacks a column, a query on it is refused**, and so is a save that would write the column. The error names the column and the Site.
+- **Where a List lacks a column, a query on it fails**, before anything is sent, and so does a save that would write the column. The error names the column and the Site.
 - **Where a List lacks a choice or a content type, or requires a column that the others do not, a save that goes against it is refused.** `ValidateModelAsync` does not tell you
   of these. If a List requires a column that your class does not have, [the overview](#an-overview-of-many-sites) does.
 - Where SharePoint calculates a column, or fills it in itself, `Add(order)` and `Update(order)` leave it out. On the other Sites they write it.
 
 Mark a column that only some Sites have in [`OnModelCreatingPartial`](scaffolding.md#your-own-code). If only some have a `Segment` on their customers, that is
 `model.Entity<Customer>().HasOptionalColumn(c => c.Segment)`. On a Site without it, a query then gives `null` for it, and a customer can still be added. Filtering on it, or saving a
-value in it, is refused before anything is sent: where it matters, ask `context.Customers.HasColumnAsync(c => c.Segment)` first. Every column that is not marked must be on every
+value in it, fails before anything is sent: where it matters, ask `context.Customers.HasColumnAsync(c => c.Segment)` first. Every column that is not marked must be on every
 Site.
 
 ### An overview of many Sites
@@ -150,12 +150,12 @@ foreach (var deviation in overview)
 
 When the Lists are to change on all the Sites, work in this order:
 
-1. **Change the Lists**, by applying the changed template to every Site. A column that is added does no harm to the application that runs already, unless it is required and has no default
-   value.
+1. **Change the Lists**, by applying the changed template to every Site. A column that is added does no harm to the application that runs already, unless it is required and
+   has no default value.
 2. **[Scaffold again](scaffolding.md#scaffolding-again)**, from a Site that has been changed.
 3. **Look at each Site** with the new classes, before you put them into use. Where a Site differs, the template did not get through: apply it there again, and look once more.
 
-The other way around, the new classes meet Sites without the new column, and every query on that List is refused there.
+The other way around, the new classes meet Sites without the new column, and every query on that List fails there.
 
 ## Lists that are called something else
 
@@ -227,5 +227,6 @@ How the text begins is not enough: `https://contoso.sharepoint.com@example.com/s
 
 An address without `https` is refused when you create the context, since the access token would go out unencrypted.
 
-An address that is not a Site's, or one that the app has no access to, gives PnP.Core's `SharePointRestServiceException` with the first query. Its `Error` has the status, such as
-404, but it does not name the Site: look at what you bound.
+An address that is not a Site's, or one that the app has no access to, fails the first query with PnP.Core's `SharePointRestServiceException`. That says only "SharePoint Rest service
+exception", but the line in [the log](querying.md#seeing-what-is-sent) has the Site and the status, such as 404. A save throws a `SaveChangesException` in which every change is
+`NotSent`, with that as its `InnerException`.

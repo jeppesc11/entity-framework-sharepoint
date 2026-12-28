@@ -30,6 +30,22 @@ public sealed class ItPeopleContext(ListContextOptions options) : ListContext(op
             .HasVersion(p => p.Version);
 }
 
+/// <summary>An item of the same List, with the names of the people: what the guide to scaffolding has you add beside the ids.</summary>
+public sealed class ItNamedPeople
+{
+    public int Id { get; set; }
+    public string? Title { get; set; }
+    public LookupItemValue? Owner { get; set; }
+    public IReadOnlyList<LookupItemValue>? Reviewers { get; set; }
+}
+
+public sealed class ItNamedPeopleContext(ListContextOptions options) : ListContext(options)
+{
+    public ListSet<ItNamedPeople> People { get; set; } = null!;
+
+    protected override void OnModelCreating(ListModelBuilder model) => model.Entity<ItNamedPeople>().ToList("Lists/ItPeople").InSiteRole("Hub");
+}
+
 /// <summary>
 /// Person columns mapped to user ids, on the hub's ItPeople List, which the run provisions empty: written by id
 /// as <c>&lt;Column&gt;Id</c>, read back as ids, and filtered by id.
@@ -37,7 +53,9 @@ public sealed class ItPeopleContext(ListContextOptions options) : ListContext(op
 [Collection(CrossSitesCollection.Name)]
 public sealed class PersonIdTests(CrossSites sites, ITestOutputHelper output) : IAsyncLifetime
 {
-    private readonly Tenant _tenant = new(output, services => services.AddListContext<ItPeopleContext>(options => options.BindSiteRole("Hub", sites.Hub)));
+    private readonly Tenant _tenant = new(output, services => services
+        .AddListContext<ItPeopleContext>(options => options.BindSiteRole("Hub", sites.Hub))
+        .AddListContext<ItNamedPeopleContext>(options => options.BindSiteRole("Hub", sites.Hub)));
 
     public Task InitializeAsync() => Task.CompletedTask;
 
@@ -82,6 +100,31 @@ public sealed class PersonIdTests(CrossSites sites, ITestOutputHelper output) : 
         Assert.Equal([added[0].Id], owned.Select(p => p.Id));
         var unowned = await reader.People.Where(p => p.Title!.StartsWith(run) && p.OwnerId == null).ToListAsync();
         Assert.Equal([added[1].Id], unowned.Select(p => p.Id));
+    }
+
+    /// <remarks>Not verified on a tenant yet. That a person is read as a lookup to the Site's users, which shows the name, is what PnP.Core makes of the answer.</remarks>
+    [TenantFact]
+    public async Task People_are_read_with_their_names_and_nobody_as_null_or_an_empty_list()
+    {
+        var (first, second) = (sites.People[0], sites.People[1]);
+        var run = Guid.NewGuid().ToString("N")[..8];
+        await using (var context = _tenant.Context<ItPeopleContext>())
+        {
+            context.People.AddRange([new ItPerson { Title = $"{run} both", OwnerId = first, Reviewers = [second, first] }, new ItPerson { Title = $"{run} nobody" }]);
+            await context.SaveChangesAsync();
+        }
+
+        string firstName, secondName;
+        using (var hub = await _tenant.PnPContextAsync(sites.Hub))
+        {
+            (firstName, secondName) = ((await hub.Web.GetUserByIdAsync(first)).Title, (await hub.Web.GetUserByIdAsync(second)).Title);
+        }
+
+        await using var reader = _tenant.Context<ItNamedPeopleContext>();
+        await reader.ValidateModelAsync();
+        var read = await reader.People.Where(p => p.Title!.StartsWith(run)).OrderBy(p => p.Id).ToListAsync();
+        Assert.Equal([new LookupItemValue(first, firstName), null], read.Select(p => p.Owner));
+        Assert.Equal([[new(second, secondName), new(first, firstName)], []], read.Select(p => p.Reviewers!.ToArray()));
     }
 
     [TenantFact]

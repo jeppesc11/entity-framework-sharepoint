@@ -45,10 +45,6 @@ public sealed class ItEnforcedContext(ListContextOptions options) : ListContext(
 /// Enforced Relationships: what docs/saving.md says of a customer that is removed, for a lookup with Restrict delete and one with Cascade delete. What it says of a lookup with
 /// neither is in <see cref="GoneItemTests"/> and <see cref="StatementTests"/>.
 /// </summary>
-/// <remarks>
-/// Not verified on a tenant yet. That SharePoint refuses a removal or an id, or removes the orders too, is what Microsoft writes. It does not write with which status a removal is
-/// refused, nor what is in the recycle bin after one, so what the tests expect of those is a guess. Until they have run, the guide says that all this has not been tried.
-/// </remarks>
 [Collection(CrossSitesCollection.Name)]
 public sealed class EnforcedLookupTests(CrossSites sites, ITestOutputHelper output) : IAsyncLifetime
 {
