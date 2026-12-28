@@ -177,8 +177,8 @@ internal static class ColumnWriters
     }
 
     /// <summary>
-    /// An address and its description, or <c>null</c> for no address, as PnP.Core reads an empty column. SharePoint takes the address for the description if it gets none
-    /// (verified on a tenant), so a <see cref="HyperlinkValue"/> without one goes with that, as a new value of PnP.Core's does.
+    /// An address and its description, or <c>null</c> for no address, as PnP.Core reads an empty column. Nobody has tried to send no description, so a
+    /// <see cref="HyperlinkValue"/> without one goes with its address for that, as a new value of PnP.Core's does.
     /// </summary>
     private static bool WriteHyperlink(Utf8JsonWriter json, object? value, Type propertyType)
     {

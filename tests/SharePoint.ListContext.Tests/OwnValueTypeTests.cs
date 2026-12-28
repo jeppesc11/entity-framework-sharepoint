@@ -115,7 +115,7 @@ public sealed class OwnValueTypeTests
 
     /// <summary>What a save sends for them was tried on a tenant: a hyperlink with its address for a description, and a term with a label that is not its own.</summary>
     [Fact]
-    public async Task A_hyperlink_without_a_description_and_a_term_without_a_label_are_saved_and_read_with_what_SharePoint_gives_them()
+    public async Task A_hyperlink_without_a_description_and_a_term_without_a_label_are_saved_and_read_with_the_address_and_the_term_s_own_label()
     {
         var (gateway, pages) = Fake();
         pages.Terms[Cloud] = "Cloud";

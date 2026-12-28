@@ -139,7 +139,7 @@ public sealed class HyperlinkAndTaxonomyWriteTests(CrossSites sites, ITestOutput
         Assert.Empty(read.Topics!);
         await FindsAsync(1, i => i.Title == run && i.Website != null && i.Department != null);
 
-        // Without a description and a label, they get SharePoint's.
+        // Without a description, a hyperlink gets its address for one, and without a label, a term gets its own.
         (item.Website, item.Department) = (new HyperlinkValue("https://contoso.com/y"), new TermValue(terms["AI"]));
         context.Tagged.Update(item);
         await context.SaveChangesAsync();
