@@ -83,7 +83,7 @@ internal sealed class QueryRun(
         query.Requests switch
         {
             QueryRequests.PerValues some => some.Camls,
-            QueryRequests.PerWalkedKeys walked => CamlsFor(await WalkAsync(walked.Walk).ConfigureAwait(false), walked, query),
+            QueryRequests.PerWalkedKeys walked => await CamlsForAsync(await WalkAsync(walked.Walk).ConfigureAwait(false), walked, query).ConfigureAwait(false),
             var one => [one.Caml],
         };
 
@@ -91,9 +91,14 @@ internal sealed class QueryRun(
     /// The CAML of the query for each chunk of the keys a Reverse Walk found, and of those that the filter names. No keys, no request, unless the first
     /// chunk also matches items that reference nothing.
     /// </summary>
-    private static List<string> CamlsFor(IReadOnlyList<object> found, QueryRequests.PerWalkedKeys walked, QueryStep query)
+    private async Task<IReadOnlyList<string>> CamlsForAsync(IReadOnlyList<object> found, QueryRequests.PerWalkedKeys walked, QueryStep query)
     {
         var keys = found.Union(walked.Known, KeyComparer.ButForCase).ToList();
+        if (keys.Count > 0)
+        {
+            walked = walked with { Fetch = walked.Fetch.From((await ListOfAsync(query.Entity).ConfigureAwait(false)).Schema) };
+        }
+
         var chunks = keys.Chunk(walked.Fetch.KeysPerRequest).ToList();
         if (chunks.Count == 0 && walked.Fetch.FirstChunkAlso is not null)
         {

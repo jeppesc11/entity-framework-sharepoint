@@ -35,6 +35,11 @@ public sealed class ItUse
     public ItResult? Result { get; set; }
     public string? Key { get; set; }
     public ItResult? ByKey { get; set; }
+    public double? Count { get; set; }
+
+    /// <summary>The count, or nothing, as a formula of text gives it.</summary>
+    public string? Own { get; set; }
+    public ItResult? ByOwn { get; set; }
 }
 
 public sealed class ItResultsContext(ListContextOptions options) : ListContext(options)
@@ -49,7 +54,9 @@ public sealed class ItResultsContext(ListContextOptions options) : ListContext(o
         model.Entity<ItCoded>().ToList("Lists/ItCoded").InSiteRole("CustomerSite").HasReadOnlyColumn(c => c.AsText).HasReadOnlyColumn(c => c.AsNumber);
         model.Entity<ItUse>().ToList("Lists/ItUses").InSiteRole("CustomerSite")
             .HasOne(u => u.Result).ViaLookup("Result", u => u.ResultId)
-            .HasOne(u => u.ByKey).ViaKey(u => u.Key, r => r.Given);
+            .HasOne(u => u.ByKey).ViaKey(u => u.Key, r => r.Given)
+            .HasOne(u => u.ByOwn).ViaKey(u => u.Own, r => r.Given)
+            .HasReadOnlyColumn(u => u.Own);
     }
 }
 
@@ -149,6 +156,10 @@ public sealed class CalculatedTextTests(CrossSites sites, ITestOutputHelper outp
 
         Assert.Equal([("red", 1), ("2026", 16)], uses.Select(u => (u.Key, u.ByKey?.Id ?? 0)));
         Assert.Equal([uses[1].Id], await context.Uses.Where(u => u.ByKey!.Number == 2026).Select(u => u.Id).ToListAsync());
+
+        // Here a formula gives the key on both Lists, as a number on both.
+        var own = Assert.Single(await context.Uses.Where(u => u.ByOwn!.Number == 2026).Include(u => u.ByOwn).ToListAsync());
+        Assert.Equal(("2026", 16), (own.Own, own.ByOwn!.Id));
     }
 
     [TenantFact]
@@ -176,6 +187,8 @@ public sealed class CalculatedTextTests(CrossSites sites, ITestOutputHelper outp
             await results.Fields.AddCalculatedAsync("Given", new FieldCalculatedOptions { Formula = Formula, OutputType = FieldType.Text });
             var uses = await site.Web.Lists.AddAsync("ItUses", ListTemplateType.GenericList);
             await uses.Fields.AddTextAsync("Key", new FieldTextOptions());
+            await uses.Fields.AddNumberAsync("Count", new FieldNumberOptions());
+            await uses.Fields.AddCalculatedAsync("Own", new FieldCalculatedOptions { Formula = "=IF(ISBLANK([Count]),\"\",[Count])", OutputType = FieldType.Text });
             await uses.Fields.AddLookupAsync("Result", new FieldLookupOptions { LookupListId = results.Id, LookupFieldName = "Title" });
             var coded = await site.Web.Lists.AddAsync("ItCoded", ListTemplateType.GenericList);
             await coded.Fields.AddTextAsync("Code", new FieldTextOptions());
@@ -188,7 +201,7 @@ public sealed class CalculatedTextTests(CrossSites sites, ITestOutputHelper outp
         context.Results.AddRange(added);
         context.Coded.Add(new ItCoded { Title = "Coded", Code = "2026-17" });
         await context.SaveChangesAsync();
-        context.Uses.AddRange(added.Select((result, i) => new ItUse { Title = $"Use {i + 1}", ResultId = result.Id, Key = Given[i].Read is "red" or "2026" ? Given[i].Read : null }));
+        context.Uses.AddRange(added.Select((result, i) => new ItUse { Title = $"Use {i + 1}", ResultId = result.Id, Key = Given[i].Read is "red" or "2026" ? Given[i].Read : null, Count = Given[i].Read is "2026" ? 2026 : null }));
         await context.SaveChangesAsync();
     }
 

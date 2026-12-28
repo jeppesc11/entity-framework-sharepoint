@@ -182,7 +182,7 @@ internal sealed class RandomQuery(ListModel model, RandomItems items, Random ran
             var property = random.Pick([.. ValuesOf(of).Where(property => !PropertyTypes.IsFieldValue(property.PropertyType))]);
             var value = Value(read, property);
             var held = forms.Select(_ => property.GetValue(random.Pick(items.Of(of)))).ToList();
-            var isPart = value.Type == typeof(string) && random.Next(2) == 0;
+            var isPart = value.Type == typeof(string) && random.Next(2) == 0 && !held.Exists(IsNumber);
             foreach (var (form, one) in forms.Zip(held))
             {
                 form.Values.Add(isPart ? ((string?)one ?? "a").Trim()[..1] : one);
@@ -480,9 +480,7 @@ internal sealed class RandomQuery(ListModel model, RandomItems items, Random ran
         return held[0] switch
         {
             null => WithNull(value),
-
-            // SharePoint looks for no part of a number that a formula gives, as the guide says.
-            string text when random.Next(2) == 0 && !double.TryParse(text, CultureInfo.InvariantCulture, out _) =>
+            string text when random.Next(2) == 0 && !IsNumber(text) =>
                 WithPart(value, Blank.Contains(text) || random.Next(12) == 0 ? " " : text),
 
             // C# compares enums by their numbers.
@@ -496,6 +494,9 @@ internal sealed class RandomQuery(ListModel model, RandomItems items, Random ran
             var one => Compared(random.Pick(isOrdered && random.Next(2) == 0 ? Inequalities : Equalities), value, Expression.Constant(one, value.Type)),
         };
     }
+
+    /// <summary>Whether a formula has given a number, which a property has as text. SharePoint does not look for a part of it, as the guide says.</summary>
+    private static bool IsNumber(object? held) => held is string text && double.TryParse(text, CultureInfo.InvariantCulture, out _);
 
     private BinaryExpression WithNull(Expression value) => Compared(random.Pick(Equalities), value, Expression.Constant(null, value.Type));
 

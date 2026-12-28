@@ -44,6 +44,27 @@ public sealed class QueryInSelectTests
         Assert.Empty(gateway.Requests);
     }
 
+    private sealed class Held
+    {
+        public IQueryable<string> Texts { get; } = new[] { "a" }.AsQueryable();
+        public Expression<Func<NoteComment, bool>> IsShort { get; } = c => c.Title!.Length < 3;
+        public HashSet<Note> Notes { get; } = [];
+    }
+
+    /// <summary>What a variable gives is looked at before the query runs, and a condition may keep the selector from ever coming to it.</summary>
+    [Fact]
+    public async Task What_a_condition_keeps_the_selector_from_is_no_query()
+    {
+        var (gateway, _) = Notes.Fake();
+        gateway.ListAt("Lists/NoteComments").Row(7, ("Title", "Four"), ("CommentNote", NoLookup()));
+        await using var context = Notes.Context(gateway);
+        Held? none = null;
+
+        Assert.Equal(0, Assert.Single(await context.Comments.Select(c => none != null ? none.Texts.Count() : 0).ToListAsync()));
+        Assert.False(Assert.Single(await context.Comments.Select(c => none != null && none.Notes.Contains(c.Note!)).ToListAsync()));
+        Assert.Equal(0, Assert.Single(await context.Comments.Select(c => none != null ? new[] { c }.AsQueryable().Count(none.IsShort) : 0).ToListAsync()));
+    }
+
     /// <summary>The caller waits for these, or runs them.</summary>
     [Fact]
     public async Task A_query_that_a_Select_only_starts_or_gives_is_not_run_in_it()

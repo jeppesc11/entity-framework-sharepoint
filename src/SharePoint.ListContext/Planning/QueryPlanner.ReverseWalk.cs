@@ -197,7 +197,7 @@ internal sealed partial class QueryPlanner
         {
             SingleLookupRelationship lookup => FilterColumn.LookupIdOf(lookup),
             MultiLookupRelationship lookup => FilterColumn.LookupIdsOf(lookup),
-            LogicalRelationship logical => await SchemaTypes.KeyColumnAsync(_query.Root, logical.ReferencingKey, _context, _isToRun, _cancellationToken).ConfigureAwait(false),
+            LogicalRelationship logical => await SchemaTypes.KeyColumnAsync(_query.Root, logical.ReferencingKey, _context, _cancellationToken).ConfigureAwait(false),
             _ => throw new InvalidOperationException($"Unknown Relationship {relationship}."),
         };
         var isOrdered = _query.Orderings.Count > 0;

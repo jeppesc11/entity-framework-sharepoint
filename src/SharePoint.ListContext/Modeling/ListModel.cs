@@ -452,6 +452,9 @@ internal sealed record KeyProperty(PropertyInfo Property, string ColumnName)
     /// <summary>The key value an Entity holds, or <c>null</c> if it holds none.</summary>
     public object? ValueOf(object entity) => ValueOrNone(Property.GetValue(entity));
 
+    /// <summary>The key value that SharePoint gives of the column, or <c>null</c> for none. A number that a formula gives is the text that the property has of it.</summary>
+    public object? ValueIn(object? value) => ValueOrNone(value is double number && Property.PropertyType == typeof(string) ? NumberColumns.TextOf(number) : value);
+
     /// <summary>
     /// A key value, or <c>null</c> for none: a text key that is empty, or of only spaces, references nothing. A Person column's is
     /// the user id, which an empty one has as -1.

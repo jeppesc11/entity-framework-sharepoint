@@ -116,6 +116,39 @@ public sealed class FailedFormulaTests
     }
 
     [Fact]
+    public async Task A_filter_across_a_key_that_a_formula_gives_on_both_Lists_goes_by_the_text_that_the_properties_have()
+    {
+        _parts.Row(4, ("Title", "Leg"), ("UnitPrice", 1d), ("Label", 12d));
+        _kits.Columns.RemoveAll(column => column.InternalName == "PartLabel");
+        _kits.Column("PartLabel", FieldType.Calculated).Row(7, ("Title", "Table"), ("PartLabel", "P-1")).Row(8, ("Title", "Desk"), ("PartLabel", 12d)).Row(9, ("Title", "Chair"), ("PartLabel", 13d));
+        await using var context = Open();
+
+        var found = await context.Kits.Where(k => k.Labelled!.Title == "Leg").ToListAsync();
+
+        Assert.Equal([("Table", "P-1"), ("Desk", "12")], found.Select(k => (k.Title, k.PartLabel)));
+    }
+
+    /// <summary>Each may be asked for as a text and as a number, and SharePoint takes some 1,500 values in one query.</summary>
+    [Fact]
+    public async Task An_ordered_query_takes_half_as_many_keys_that_a_formula_gives()
+    {
+        for (var i = 1; i <= 751; i++)
+        {
+            _parts.Row(1000 + i, ("Title", "Bolt"), ("UnitPrice", 1d), ("Label", (double)(1000 + i)));
+        }
+
+        _kits.Columns.RemoveAll(column => column.InternalName == "PartLabel");
+        _kits.Column("PartLabel", FieldType.Calculated);
+        await using var context = Open();
+
+        var error = await Assert.ThrowsAsync<NotSupportedException>(() => context.Kits.Where(k => k.Labelled!.UnitPrice == 1).OrderBy(k => k.Title).ToListAsync());
+
+        Assert.Contains("more than the 750 one request carries then", error.Message);
+        await context.Kits.Where(k => k.Labelled!.UnitPrice == 1).ToListAsync();
+        Assert.All(_gateway.CamlRequests, request => Assert.InRange(request.ViewXml.Split("<Value ").Length - 1, 0, 1500));
+    }
+
+    [Fact]
     public async Task A_property_that_cannot_hold_null_fails_as_for_an_empty_column_and_the_error_says_why()
     {
         await using var context = Open();

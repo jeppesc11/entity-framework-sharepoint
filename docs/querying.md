@@ -227,11 +227,12 @@ A query has at most 500 conditions, however they are joined. What counts is what
 
 - `Contains` on a list is one condition for each 500 values, or two for each [run of days](#dates).
 - `!=` is two, as it asks for the empty ones too, and so is each value of a `Contains` with `!` before it. On the id it is one.
+- Of [a calculated column](scaffolding.md#column-types), a text that a number reads as, such as `"2026"`, is asked for as both: that is two conditions, and four with `!=`.
 - `Any` and `All` ask their condition once for each value, but an `Any` with `==` counts as `Contains`. A [column with several values](#lookups-with-several-values) is asked
   once for each value too, for "none of these", inside `||`, and always if it is a choice. Of conditions on ids of such a column, SharePoint takes some 300.
 - Where `&&` and `||` stand inside each other by turns, SharePoint takes conditions 158 deep. A chain of either one may be as long as 500.
 
-What the lists name counts as well: SharePoint takes some 1,500 texts or 2,000 ids in one query. Without an order, the library asks for more in several requests, and gives you
+What the lists name counts as well: SharePoint takes some 1,500 texts or 2,000 ids in one query, and a text that is asked for as a number too counts twice. Without an order, the library asks for more in several requests, and gives you
 each item once. Where it cannot, SharePoint refuses the query, and the error says how many values it names. Ask for some of them in each of several queries then, and put together
 in memory what they find.
 

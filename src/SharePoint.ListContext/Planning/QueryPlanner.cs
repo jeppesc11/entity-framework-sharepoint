@@ -288,7 +288,7 @@ internal sealed partial class QueryPlanner
     /// Referenced List, on the Site bound to its own Site Role, is fetched in chunks by the keys they hold, and its items are matched to the
     /// referencing items by them. The Referenced List starts a Server Join segment of its own: the lookups of one item included from it in
     /// turn are joined by SharePoint in the same fetch. Its strategy needs no schema, so planning it sends no request unless such a join
-    /// needs the schema of a List it joins, or that List's schema tells how to ask for its key (<see cref="SchemaTypes.KeyColumnAsync"/>).
+    /// needs the schema of a List it joins, or its key is an <c>int</c>, which may be a user id (<see cref="SchemaTypes.KeyColumnAsync"/>).
     /// </summary>
     /// <remarks>SharePoint refuses a join through a lookup that holds several values (verified on a tenant), so that is never a Server Join.</remarks>
     private async Task InMemoryJoinAsync(IncludeNode include, Segment from, ServerJoin? parent)
@@ -311,7 +311,7 @@ internal sealed partial class QueryPlanner
         {
             LogicalRelationship logical => (
                 new LogicalJoin(from, include, logical, referencing, segment),
-                new KeyedFetch(await SchemaTypes.KeyColumnAsync(referenced, logical.ReferencedKey, _context, _isToRun, _cancellationToken).ConfigureAwait(false), fields)
+                new KeyedFetch(await SchemaTypes.KeyColumnAsync(referenced, logical.ReferencedKey, _context, _cancellationToken).ConfigureAwait(false), fields)
                 {
                     Scope = CamlScope.Of(referenced),
                 }),

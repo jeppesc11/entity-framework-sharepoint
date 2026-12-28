@@ -56,7 +56,7 @@ internal static class SchemaTypes
             filter = filter.MapLeaves(leaf => IsOwnDay(leaf.Column) ? ByInstant(leaf, zone) : leaf);
         }
 
-        return filter.MapLeaves(leaf => Typed(leaf.Column, schema.FindColumn(leaf.Column.ColumnName), entity, site) is var column && column.LookupId && !leaf.Column.LookupId
+        return filter.MapLeaves(leaf => Typed(TextOf(leaf.Column, schema), schema.FindColumn(leaf.Column.ColumnName), entity, site) is var column && column.LookupId && !leaf.Column.LookupId
             ? OnUserId(leaf, column)
             : leaf with { Column = column });
     }
@@ -73,12 +73,17 @@ internal static class SchemaTypes
             _ => condition with { Column = column },
         };
 
+    /// <summary>A column of a List as a condition on text asks for it: one whose formula gives the text may hold a number in its place (<see cref="ValueKind.Calculated"/>).</summary>
+    public static FilterColumn TextOf(FilterColumn column, ListSchema schema) =>
+        IsOwnText(column) && schema.FindColumn(column.ColumnName)?.Type is FieldType.Calculated ? column with { Kind = ValueKind.Calculated } : column;
+
     /// <summary>
     /// The column a key property of a Logical Relationship maps to, with the type of its values: as a filter on the property
     /// compares it, so an <c>int</c> on a Person column by user id: compared as a number, SharePoint finds nothing, without an
-    /// error (verified on a tenant).
+    /// error (verified on a tenant). Whether a formula gives a text is looked up only when there are keys to ask for (<see cref="KeyedFetch.From"/>): a query whose keys lead nowhere then
+    /// needs nothing of their Site.
     /// </summary>
-    public static async Task<FilterColumn> KeyColumnAsync(EntityModel entity, KeyProperty key, ListContext context, bool isToRun, CancellationToken cancellationToken)
+    public static async Task<FilterColumn> KeyColumnAsync(EntityModel entity, KeyProperty key, ListContext context, CancellationToken cancellationToken)
     {
         if (key.ColumnName == EntityModel.KeyColumnName)
         {
@@ -90,12 +95,12 @@ internal static class SchemaTypes
         {
             MayBeUserId = PropertyTypes.IsId(keyType),
         };
-        if (keyType == typeof(string) && !isToRun)
+        if (keyType == typeof(string))
         {
-            return column; // The plan shows no key, and so not how it is asked for.
+            return column;
         }
 
-        var typed = await TypeAsync(new NullFilter(column, IsNull: false), entity, context, isToRun, cancellationToken).ConfigureAwait(false);
+        var typed = await TypeAsync(new NullFilter(column, IsNull: false), entity, context, isToRun: true, cancellationToken).ConfigureAwait(false);
         return typed.Columns.Single();
     }
 
@@ -119,7 +124,6 @@ internal static class SchemaTypes
                     $"maps to {found.Type} column '{column.ColumnName}' of List {entity.List} on Site {site}, but an enum holds " +
                     "a choice by its name. Map the column to a number."),
             FieldType.Text or FieldType.Note when IsOwnChoice(column) => column with { Kind = ValueKind.Text },
-            FieldType.Calculated when IsOwnText(column) => column with { Kind = ValueKind.Calculated },
             FieldType.User when IsOwnInt(column) => column with { Kind = ValueKind.Lookup, LookupId = true },
             FieldType.Lookup when IsOwnValue(column) && !found.IsDependentLookup => column with { LookupId = true },
             _ => column,
