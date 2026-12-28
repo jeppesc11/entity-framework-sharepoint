@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Http;
@@ -11,6 +12,17 @@ namespace Microsoft.Extensions.DependencyInjection;
 /// <summary>Registers List Contexts in dependency injection.</summary>
 public static class ListContextServiceCollectionExtensions
 {
+    private const string Settings = "TrimMode to partial and JsonSerializerIsReflectionEnabledByDefault to true in its project";
+
+    private const string Trimmed =
+        "SharePoint.ListContext finds the List Context, the Entities and their properties while the application runs. Trimming can take them out, and a save then leaves out columns " +
+        "without an error. If the application is trimmed, set " + Settings + ".";
+
+    private const string NativeAot = "SharePoint.ListContext does not support native AOT. The application can be trimmed instead: set " + Settings + ".";
+
+    /// <summary>The part of the guide to signing in that says how to publish a trimmed application.</summary>
+    private const string TrimmedApplication = "https://github.com/jeppesc11/entity-framework-sharepoint/blob/main/docs/sign-in.md#in-a-trimmed-application";
+
     /// <summary>
     /// Registers a List Context. Inject <see cref="IListContextFactory{TContext}"/> to create one per unit of work,
     /// binding its varying Site Roles; a List Context whose Site Roles are all fixed can also be injected directly, scoped. Those that
@@ -24,6 +36,8 @@ public static class ListContextServiceCollectionExtensions
     /// </remarks>
     /// <param name="services">The services.</param>
     /// <param name="configure">Binds the fixed Site Roles in code, e.g. <c>options => options.BindSiteRole("Hub", hubUrl)</c>.</param>
+    [RequiresUnreferencedCode(Trimmed, Url = TrimmedApplication)]
+    [RequiresDynamicCode(NativeAot, Url = TrimmedApplication)]
     public static IServiceCollection AddListContext<TContext>(
         this IServiceCollection services,
         Action<ListContextOptions>? configure = null)
@@ -41,6 +55,8 @@ public static class ListContextServiceCollectionExtensions
     /// <param name="services">The services.</param>
     /// <param name="configuration">The List Context's configuration section, e.g. <c>configuration.GetSection("Portal")</c>.</param>
     /// <param name="configure">Further configuration in code, applied before the configuration section.</param>
+    [RequiresUnreferencedCode(Trimmed, Url = TrimmedApplication)]
+    [RequiresDynamicCode(NativeAot, Url = TrimmedApplication)]
     public static IServiceCollection AddListContext<TContext>(
         this IServiceCollection services,
         IConfiguration? configuration,
@@ -63,6 +79,8 @@ public static class ListContextServiceCollectionExtensions
     /// <param name="factoryLifetime">The lifetime of the factory. The List Contexts that it creates sign in as the scope that it was got from.</param>
     /// <param name="configuration">The List Context's configuration section, if it has one, e.g. <c>configuration.GetSection("Portal")</c>.</param>
     /// <param name="configure">Binds the fixed Site Roles in code. It is applied before the configuration section.</param>
+    [RequiresUnreferencedCode(Trimmed, Url = TrimmedApplication)]
+    [RequiresDynamicCode(NativeAot, Url = TrimmedApplication)]
     public static IServiceCollection AddListContext<TContext>(
         this IServiceCollection services,
         ServiceLifetime factoryLifetime,
