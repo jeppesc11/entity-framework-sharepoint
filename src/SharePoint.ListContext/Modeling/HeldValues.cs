@@ -4,8 +4,9 @@ using System.Reflection;
 namespace SharePoint.Lists.Modeling;
 
 /// <summary>
-/// Gives the properties of an Entity what a query has read. A class may keep an id and its navigation in step in their setters, so that setting the one writes or
-/// empties the other. A property that holds the value already is therefore left alone: setting it again would only take away what the query has read into the other.
+/// Gives a property of an Entity what a query has read, where the Entity may have been given the same before, or what goes with it. A class may keep an id and its navigation in
+/// step in their setters, so that setting the one writes or empties the other. A property that holds the value already is therefore left alone: setting it again would only take
+/// away what the query has read into the other.
 /// </summary>
 internal static class HeldValues
 {
