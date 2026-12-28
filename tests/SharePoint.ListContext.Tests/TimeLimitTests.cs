@@ -34,7 +34,7 @@ public sealed class TimeLimitTests
         Assert.Equal([Query], sharePoint.Sent);
     }
 
-    /// <summary>The guide to querying says so: what limits a whole query is its <see cref="CancellationToken"/>.</summary>
+    /// <summary>The guide to production says so: what limits a whole query is its <see cref="CancellationToken"/>.</summary>
     [Fact]
     public async Task The_limit_is_that_of_each_request_so_a_query_of_several_can_take_longer()
     {

@@ -8,7 +8,7 @@ Most of it is as you know it. This is what is not:
 | The number that `SaveChangesAsync` returns | How many changes were saved, one for each item. It is 0 if nothing was registered, and does not count an item that you changed without an `Update` |
 | `SaveChangesAsync` is a transaction | What SharePoint refuses fails by itself, and `SaveChangesException` says what happened to each change. [How to save changes that belong together](saving.md#changes-that-belong-together) |
 | Overriding `SaveChangesAsync` to fill in who changed what, and when | You can override it, but an override cannot read what is registered. SharePoint fills in `Created`, `Author`, `Modified` and `Editor` [itself](saving.md#which-columns-are-written) |
-| `EnableRetryOnFailure`, `RetryLimitExceededException` | The library always waits and tries again [when SharePoint asks it to](querying.md#when-sharepoint-is-busy), and a query throws a `ThrottledException` when it gives up. A save has it as the `InnerException` of its `SaveChangesException` |
+| `EnableRetryOnFailure`, `RetryLimitExceededException` | The library always waits and tries again [when SharePoint asks it to](production.md#when-sharepoint-is-busy), and a query throws a `ThrottledException` when it gives up. A save has it as the `InnerException` of its `SaveChangesException` |
 | `ToQueryString` | `await query.ToQueryPlanAsync()`, which [shows the CAML](querying.md#seeing-what-is-sent) of every request |
 | `LogTo`, `EnableSensitiveDataLogging` | The log's categories `SharePoint.Lists.Query` and `SharePoint.Lists.Save`. The values that you filter on are only there at `Debug` |
 | `DbUpdateConcurrencyException` | A `SaveChangesException`, with a change whose `IsVersionConflict` is true |
@@ -39,7 +39,7 @@ Most of it is as you know it. This is what is not:
 | `[Column]`, `[NotMapped]` | Not read. Use `HasColumnName` and `Ignore` in `OnModelCreating`, as in `model.Entity<Order>().HasColumnName(o => o.DueDate, "Due_x0020_Date").Ignore(o => o.Note)` |
 | `OnModelCreating` runs once for each class, unless you replace `IModelCacheKeyFactory` | It always runs once for each class, and nothing replaces that. Where some Sites have [other names for their Lists or columns](sites.md#lists-that-are-called-something-else), derive a class for them |
 | Lazy loading | `Include`, or the columns you need in a `Select` |
-| `FromSql` | None. Have [CAML of your own](querying.md#caml-of-your-own) find the ids, through PnP.Core, and the library read the items |
+| `FromSql` | None. Have [CAML of your own](files.md#caml-of-your-own) find the ids, through PnP.Core, and the library read the items |
 | The in-memory provider, or SQLite, in tests | None. [Put an interface of your own in between](testing.md), and try the queries on a test Site |
 | `AddDbContextFactory`, `IDbContextFactory<T>` | `AddListContext` registers both: the context, for each scope, and an `IListContextFactory<SalesContext>` |
 | Migrations | None: the library never creates or changes a List |

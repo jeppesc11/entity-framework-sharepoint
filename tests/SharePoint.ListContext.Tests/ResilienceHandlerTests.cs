@@ -79,13 +79,13 @@ public sealed class ResilienceHandlerTests
         Assert.True(Stopwatch.GetElapsedTime(started) > TimeSpan.FromSeconds(3.9));
     }
 
-    /// <summary>The guide to querying says so.</summary>
+    /// <summary>The guide to production says so.</summary>
     [Fact]
     public void The_standard_handler_ends_each_try_after_10_seconds_unless_the_application_sets_another_limit() =>
         Assert.Equal(TimeSpan.FromSeconds(10), new HttpStandardResilienceOptions().AttemptTimeout.Timeout);
 
     /// <summary>
-    /// The handler would send it again. That is all that the application loses, as the guide to querying says. A 500 may be SharePoint's own refusal, so the library looks whether the Lists are
+    /// The handler would send it again. That is all that the application loses, as the guide to production says. A 500 may be SharePoint's own refusal, so the library looks whether the Lists are
     /// still those that it knows.
     /// </summary>
     [Theory]

@@ -156,6 +156,11 @@ public sealed class EntityTypeBuilder<TEntity>
     /// <see cref="ReferenceNavigationBuilder{TEntity, TRelated}.ViaLookup(string)"/>, or by matching key values, also
     /// across Sites, with <see cref="ReferenceNavigationBuilder{TEntity, TRelated}.ViaKey{TReferencingKey, TReferencedKey}"/>.
     /// </summary>
+    /// <remarks>
+    /// The class may keep the navigation and its id in step itself, with a <c>Customer</c> whose setter writes <c>CustomerId</c>, or a <c>CustomerId</c> whose setter empties <c>Customer</c>. A
+    /// query gives both all the same: it leaves a navigation alone that already holds what it found, so it does not empty the id where the item is gone. It sets every id and column that it
+    /// reads, also where the class gives a default for one that is empty. A navigation whose getter throws while it is empty can be queried and saved too, and is <c>null</c> in a <c>Select</c>.
+    /// </remarks>
     /// <typeparam name="TRelated">The Entity of the Referenced List.</typeparam>
     /// <param name="navigation">The navigation property, e.g. <c>r => r.Customer</c>.</param>
     public ReferenceNavigationBuilder<TEntity, TRelated> HasOne<TRelated>(Expression<Func<TEntity, TRelated?>> navigation)

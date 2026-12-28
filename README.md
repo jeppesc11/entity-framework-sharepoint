@@ -33,7 +33,7 @@ await context.SaveChangesAsync();
 - **One model, many Sites**, such as one for each customer or project.
 - **No transactions.** A change that SharePoint refuses fails by itself, and the others are saved: [what to do about it](docs/saving.md#changes-that-belong-together).
 - **No `GroupBy`, `Count` or `Skip`**, but [there are other ways](docs/querying.md#instead-of-the-linq-methods-join-groupby-count-and-skip).
-- **Past 5,000 items in a List**, filter by an indexed column to be fast. Order by one, or by the id: any other order throws. [More on large Lists](docs/querying.md#large-lists).
+- **Past 5,000 items in a List**, filter by an indexed column. Without that, any order but the id or one indexed column throws: [large Lists](docs/querying.md#large-lists).
 
 > [!NOTE]
 > This is version 0.1: its API may still change. One person maintains it: [what you can count on](docs/maintenance.md). It runs on .NET 8 and .NET 10 on Windows, Linux and macOS.
@@ -80,10 +80,10 @@ With the same `using` lines, inject `SalesContext` or [an interface](docs/testin
 
 ## Documentation
 
-- [Signing in](docs/sign-in.md): in the browser, with a certificate, or as each of your users
-- [Scaffolding](docs/scaffolding.md): options, column types, and your own code
+- [Signing in](docs/sign-in.md) in the browser, with a certificate or as each of your users, and [scaffolding](docs/scaffolding.md): options, column types, and your own code
 - [Querying](docs/querying.md): filters, joins, large Lists, and seeing what is sent
 - [Saving](docs/saving.md): what is refused, conflicts, edit forms, and people
+- [In production](docs/production.md): what an error means, the log, traces, throttling, and time limits
 - [Several Sites](docs/sites.md) with one model, [testing](docs/testing.md) your own code, and [files and everything else](docs/files.md) in SharePoint
 - [If you know Entity Framework Core](docs/entity-framework.md): what is different
 

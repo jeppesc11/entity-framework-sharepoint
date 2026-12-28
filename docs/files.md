@@ -129,6 +129,89 @@ This is the rest, with the `list` and an `order` of the sample, and `using PnP.C
   [it sends no alerts, but does trigger events](https://learn.microsoft.com/en-us/previous-versions/office/developer/sharepoint-2010/ms461526%28v=office.14%29).
 - What the library leaves out of a save, such as the status of an approval, is in the [guide to saving](saving.md#which-columns-are-written).
 
+## CAML of your own
+
+CAML can ask for things that LINQ cannot say here, such as an order whose title comes after another in the alphabet (`Gt`), or the events of a month (`DateRangesOverlap`).
+Send such a query through PnP.Core, and have it find the ids only. Then ask the library for the items with those ids. They are Entities like any other: you can `Include` what
+they look up, and save them, and an update of one that somebody else has changed since [is refused](saving.md#when-somebody-else-was-faster).
+
+This finds the next 50 orders in the order of their titles, after the last one that you have:
+
+```csharp
+using System.Xml.Linq;
+using PnP.Core.Model.SharePoint;
+using PnP.Core.Services;
+using SharePoint.Lists;
+
+namespace Contoso.Sales;
+
+public sealed class OrdersByTitle(IPnPContextFactory sites, SalesContext context)
+{
+    public async Task<IReadOnlyList<Order>> AfterAsync(string title, int id)
+    {
+        var ids = await IdsAfterAsync(title, id);
+        return await context.Orders
+            .Include(o => o.Customer)
+            .Where(o => ids.Contains(o.Id))
+            .OrderBy(o => o.Title).ThenBy(o => o.Id)
+            .ToListAsync();
+    }
+
+    private async Task<IReadOnlyList<int>> IdsAfterAsync(string title, int id)
+    {
+        var last = new XElement("Value", new XAttribute("Type", "Text"), title); // Writes a title with & or < as XML has it.
+        var view = $"""
+            <View Scope="Recursive">
+              <Query>
+                <Where>
+                  <Or>
+                    <Gt><FieldRef Name="Title" />{last}</Gt>
+                    <And>
+                      <Eq><FieldRef Name="Title" />{last}</Eq>
+                      <Gt><FieldRef Name="ID" /><Value Type="Counter">{id}</Value></Gt>
+                    </And>
+                  </Or>
+                </Where>
+                <OrderBy><FieldRef Name="Title" /><FieldRef Name="ID" /></OrderBy>
+              </Query>
+              <ViewFields><FieldRef Name="ID" /></ViewFields>
+              <RowLimit Paged="TRUE">50</RowLimit>
+            </View>
+            """;
+
+        var url = (await context.Orders.ToQueryPlanAsync()).Steps[0].Site;
+        using var site = await sites.CreateAsync(url);
+        var list = await site.Web.Lists.GetByServerRelativeUrlAsync($"{url.AbsolutePath}/Lists/Orders", l => l.Id);
+
+        var ids = new List<int>();
+        string? next = null;
+        do
+        {
+            var page = await list.LoadItemsByCamlQueryViaCsomAsync(new CamlQueryOptions { ViewXml = view, AllowIncrementalResults = true, PagingInfo = next });
+            ids.AddRange(page.Items.Select(item => item.Id));
+            next = page.PagingInfo;
+        }
+        while (next is not null && ids.Count < 50);
+
+        return ids.Take(50).ToList();
+    }
+}
+```
+
+Register the class with `builder.Services.AddTransient<OrdersByTitle>()`. The first page needs no CAML: it is
+`context.Orders.OrderBy(o => o.Title).ThenBy(o => o.Id).Take(50)`.
+
+- **The Site** is the one that the context uses, which the [Query Plan](querying.md#seeing-what-is-sent) says. If your code [binds it](sites.md), you know the address already.
+- **The `Query` goes before the `ViewFields`.** Otherwise SharePoint ignores `AllowIncrementalResults`, and refuses to look through more than 5,000 items.
+  Even with both, it refuses the order of the title on [a large List](querying.md#large-lists), unless a condition on an indexed column leaves at most 5,000 items.
+- **The ids can come in several pages**, and a page can have fewer than you asked for, or none, though there are more. So go on until `PagingInfo` is `null`, or until you have
+  enough.
+- **The order of the ids is lost** on the way, so the second query needs an `OrderBy` of its own.
+- **An item can change between the two queries.** You get it as it is by then, also if your CAML would no longer find it, and one that has been deleted is not there.
+- **`Membership` and `<UserID />`** ask for what belongs to one of my groups, or to me. That is whoever PnP.Core is signed in as, which can be [the app itself](sign-in.md) and not
+  the user in front of the screen. Neither has been tried yet.
+- **You cannot get each date of a recurring event.** SharePoint gives one row for the series, with its id.
+
 ## Only what has changed
 
 A job that copies a List to another system needs to know what is new, changed or gone since last time. A filter on `Modified` never finds what is gone, and the library cannot tell.

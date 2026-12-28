@@ -107,7 +107,7 @@ Nothing to save in List Context SalesContext: no Add, Update or Remove is regist
 ```
 
 It is no warning, since code that saves at the end of every request often has nothing to save. To do without it, set the category to `Warning`. If anything else is registered,
-[another line](#what-the-log-says) comes in its place, which counts only what is registered.
+[another line](production.md#what-the-log-says) comes in its place, which counts only what is registered.
 
 ## Many at once
 
@@ -208,7 +208,7 @@ change, as `change.ToString()` gives it: they have the id of the item, and Share
 **If a Site cannot be opened, nothing is sent, also not to the other Sites of the save.** The first save on a Site opens it, unless a query has, and that fails when nobody can
 sign in, for example, or when SharePoint refuses. The `InnerException` says why. If a Site that is open already refuses, the changes on the other Sites are saved.
 
-If the `InnerException` is a `ThrottledException`, [SharePoint throttles your application](querying.md#when-sharepoint-is-busy). Its `RetryAfter` says how long to wait before you save again.
+If the `InnerException` is a `ThrottledException`, [SharePoint throttles your application](production.md#when-sharepoint-is-busy). Its `RetryAfter` says how long to wait before you save again.
 
 If the `InnerException` says that the library does not work with your version of PnP.Core, that version does not send the version of the item along, and SharePoint could overwrite what somebody else
 has saved. So the library holds back every batch with such an update or permanent delete. Go back to the version of PnP.Core that you had, or take a newer version of the library.
@@ -413,12 +413,12 @@ again by themselves. Any other context saves as before. The one that made them s
 3. If it was not made, make it again, for an update on the object that you just read.
 
 In a web application the context is gone once its request has ended, and nothing is registered any more. Only the first step is left then: look the item up, by the id that
-[the log](#what-the-log-says) has or by its key, and make the change again if it was not made.
+[the log](production.md#what-the-log-says) has or by its key, and make the change again if it was not made.
 
 If no connection could be made at all, as when the network is down, nothing has left. The changes are `NotSent` then, and the next save sends them.
 
-The `InnerException` of the `SaveChangesException` says why there was no answer, and after how many seconds if [a time limit](querying.md#when-sharepoint-is-busy) ended the request.
-Before you set a shorter one, read [what to do with little time](querying.md#with-little-time). It says so too if you cancelled the save, or if another Site of it failed for a
+The `InnerException` of the `SaveChangesException` says why there was no answer, and after how many seconds if [a time limit](production.md#when-sharepoint-is-busy) ended the request.
+Before you set a shorter one, read [what to do with little time](production.md#with-little-time). It says so too if you cancelled the save, or if another Site of it failed for a
 reason of its own: these changes are the ones that you have to look up.
 
 Some answers do not tell either, and the `InnerException` says what came:
@@ -434,42 +434,12 @@ Some answers do not tell either, and the `InnerException` says what came:
 
 ## Cancelling a save
 
-`SaveChangesAsync` takes a `CancellationToken`. [A query ends at once](querying.md#cancelling-a-query) when it is cancelled. A save waits for the batch that is under way,
+`SaveChangesAsync` takes a `CancellationToken`. [A query ends at once](production.md#cancelling-a-query) when it is cancelled. A save waits for the batch that is under way,
 since nobody would know otherwise what came of it, and stops before the next: what was sent by then is saved, and a `SaveChangesException` says which. If nothing was sent yet,
 it throws an `OperationCanceledException`, and nothing is saved.
 
-A batch that waits since [SharePoint throttles your application](querying.md#when-sharepoint-is-busy), or for your user to sign in, is not under way: SharePoint has done
+A batch that waits since [SharePoint throttles your application](production.md#when-sharepoint-is-busy), or for your user to sign in, is not under way: SharePoint has done
 nothing of it, so it is not sent any more.
-
-## What the log says
-
-Every save logs one line once it has ended, at `Information` in the category `SharePoint.Lists.Save`, also if it fails or is cancelled. It counts the changes by their outcome, and says how
-long the save took:
-
-```text
-A save of List Context SalesContext ended after 212 ms. Succeeded: 1. Failed: 1, of which Version Conflicts: 0. NotSent: 0. Unknown: 0.
-```
-
-Changes that need a look are named on lines of their own, at most one of each kind for a batch of 100. These are of a save in which SharePoint refused an order, and of one whose connection broke:
-
-```text
-SharePoint refused 1 of 2 changes in write batch 1 of 1 to Site https://contoso.sharepoint.com/sites/sales-denmark:
-Add of Order to List Lists/Orders: Failed, 400 -2130575169, Microsoft.SharePoint.SPDuplicateValuesFoundException, request id 5f3a81a1-40a5-9000-c5f2-2bd0a3a7f1c4
-1 of 1 changes in write batch 1 of 1 to Site https://contoso.sharepoint.com/sites/sales-denmark have an Unknown Outcome, since no answer tells whether SharePoint carried them out. They are not sent again:
-Update of Order item 1 to List Lists/Orders: Unknown, HttpRequestException
-```
-
-| Level | What it has |
-|---|---|
-| `Error` | The changes that [got no answer](#when-no-answer-arrives), which you have to look up |
-| `Warning` | The changes that SharePoint refused, and those that were not sent. Not those of a save that you cancelled, and no [version conflicts](#when-somebody-else-was-faster), which are only counted |
-| `Information` | The line of each save, or [the one that nothing was registered](#if-you-forget-an-update) |
-| `Debug` | Every batch, and every change with its outcome |
-
-- If SharePoint answered, its status, its code and the id of the request are there. The changes of one batch are sent in one request, so they have the same id.
-- SharePoint's message is not there, nor that of an exception of PnP.Core, since either may quote a value that you save. Of an exception, the log has the type.
-- A save that [the library refuses](#what-is-refused) logs nothing. The exception says why.
-- [A trace](querying.md#in-a-trace) can have an activity for each save, with the same figures and how long it waited.
 
 ## People
 

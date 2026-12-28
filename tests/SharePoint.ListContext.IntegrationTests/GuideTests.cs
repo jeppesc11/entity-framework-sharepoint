@@ -28,6 +28,7 @@ public sealed class GuideTests(CrossSites sites, ITestOutputHelper log) : IDispo
         ("var contracts =", "Print(contracts.Select(c => c.FileName));", "contract.txt"),
         ("string? stage = \"Planned\";", "Print(found.Select(o => o.Title));",
             "Cabinets, Chairs, Lamps, Shelves, Curtains, Chairs for the canteen, Tables for the meeting room"),
+        ("var planned =", "Print(planned.Select(o => o.Title));", "Cabinets, Chairs, Lamps, Shelves, Curtains, Chairs for the canteen, Tables for the meeting room"),
         ("var either =", "Print(either.Select(o => o.Id).Order());", "1, 2, 3, 4, 5, 8, 9, 11, 12"),
         ("open.GroupBy(", "", "Planned: 7\nIn progress: 4"),
         ("var lastId = 0;", "Print(page.Select(o => o.Id));", "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14"),

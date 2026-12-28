@@ -52,8 +52,8 @@ var signIn = new InteractiveAuthenticationProvider(
     redirectUri: new Uri("http://localhost"));
 ```
 
-If a user closes that window, nobody tells your application, and a query waits for them. So let them [cancel it](querying.md#cancelling-a-query), and the next one asks them
-again. Others who need the same Site at that moment wait for them no longer than [a request may take](querying.md#when-sharepoint-is-busy).
+If a user closes that window, nobody tells your application, and a query waits for them. So let them [cancel it](production.md#cancelling-a-query), and the next one asks them
+again. Others who need the same Site at that moment wait for them no longer than [a request may take](production.md#when-sharepoint-is-busy).
 
 ## With a certificate
 
@@ -208,7 +208,7 @@ These go in `AddPnPCore`, next to the default authentication provider:
 - `options.DisableTelemetry = true` stops PnP.Core from sending usage data to its makers, which it does otherwise. That is the tenant's id, the computer's name, the operating system,
   PnP.Core's version and the kind of each call, such as that it reads a List, but nothing from a List. This library sends nothing to anybody, and the tool has PnP.Core's turned off.
   From PnP.Core 1.20 on it does nothing, since that sends no usage data, and the compiler warns that it is obsolete: leave it out then.
-- `options.HttpRequests.Timeout = 600` gives each request 600 seconds instead of 100, for a job that is to wait longer [when SharePoint is busy](querying.md#when-sharepoint-is-busy).
+- `options.HttpRequests.Timeout = 600` gives each request 600 seconds instead of 100, for a job that is to wait longer [when SharePoint is busy](production.md#when-sharepoint-is-busy).
   Do not set it to `-1`, which is no limit at all: a request that hangs would never end.
 
 ## As each of your users
@@ -248,7 +248,7 @@ builder.Services.AddListContext<SalesContext>();
 - **When SharePoint throttles one user, all of them wait.**
   [By Microsoft's documentation](https://learn.microsoft.com/sharepoint/dev/general-development/how-to-avoid-getting-throttled-or-blocked-in-sharepoint-online#user-throttling),
   it has a limit for your application and one for each user, whatever programs they use. Its answer does not say which one it was, so the library has every request to the
-  tenant [wait](querying.md#when-sharepoint-is-busy).
+  tenant [wait](production.md#when-sharepoint-is-busy).
 - **This sample has not been tried on a tenant.** That each query and save has the token of its own user is tested with a simulated SharePoint, also with many users at the same time.
 
 Your application can also register a provider for each web request: an `IPnPContextFactory`, or the `IOptions<PnPContextFactoryOptions>` that PnP.Core's own is made with, as a scoped
@@ -317,7 +317,7 @@ Then [bind each context](sites.md#one-model-many-sites) to the Site of its custo
 - **This is for SharePoint, not for Microsoft Graph.** Graph has one address for all tenants, so there the host does not tell which tenant is meant, and `SignInByHost`
   refuses. The library asks nothing of Graph. If your application does through PnP.Core, open that context with the provider for its tenant: `IPnPContextFactory.CreateAsync`
   takes one.
-- **When SharePoint throttles your application in one tenant**, only the requests to that host [wait](querying.md#when-sharepoint-is-busy), and the others go on.
+- **When SharePoint throttles your application in one tenant**, only the requests to that host [wait](production.md#when-sharepoint-is-busy), and the others go on.
 
 **A real sign-in to two tenants has not been tried.** That each request has the token for its own host is tested with a simulated SharePoint, with many contexts on two hosts
 at the same time.

@@ -76,6 +76,9 @@ public sealed class RefusalTests
             { o => !(o.Title!.Contains("a") == false), "write !o.Title!.Contains(\"a\")", o => o.Title!.Contains("a") },
             { o => o.Title!.Contains("a") == false, $"CAML cannot negate Contains or BeginsWith; {InMemory}", null },
 
+            { o => !o.Title!.StartsWith("a"), $"CAML cannot negate Contains or BeginsWith; {InMemory}", null },
+            { o => string.Compare(o.Title, "m") > 0, "Compare(o.Title, ", null },
+
             { o => !o.Paid == true, "write o.Paid == false", o => o.Paid == false },
             { o => !o.Paid != true, "write o.Paid != false", o => o.Paid != false },
             { o => false == !o.Paid, "write o.Paid == true", o => o.Paid == true },

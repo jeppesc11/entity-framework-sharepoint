@@ -74,7 +74,7 @@ public sealed partial class CodingStandardTests
                 .Where(token => token.Text.Contains("Reverse Walk", StringComparison.OrdinalIgnoreCase))
                 .Where(token => token.Parent!.FirstAncestorOrSelf<PropertyDeclarationSyntax>()?.Identifier.Text != "Description")
                 .Select(token => token.GetLocation()),
-            "says Reverse Walk, which no guide explains. Say that the library finds the related items first.");
+            "says Reverse Walk, which the guide to querying explains as a word of the Query Plan alone. Say that the library finds the related items first.");
 
     [Fact]
     public void No_comment_puts_work_off()
