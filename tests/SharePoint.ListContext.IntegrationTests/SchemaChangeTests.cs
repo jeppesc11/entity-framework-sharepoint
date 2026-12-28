@@ -93,16 +93,37 @@ public sealed class SchemaChangeTests(CrossSites sites, ITestOutputHelper output
         context.Items.Add(new ItRemade { Title = "Newer" });
         var error = await Assert.ThrowsAsync<SaveChangesException>(() => context.SaveChangesAsync());
         var change = Assert.Single(error.Changes);
-        output.WriteLine($"SharePoint answers a change of a List that is gone with {change.Error}");
-        Assert.Equal(ChangeOutcome.Failed, change.Outcome);
+        AssertSaysThatTheListIsGone(change);
         Assert.Equal(1, await context.SaveChangesAsync());
-        Assert.Equal("Newer", Assert.Single(await context.Items.ToListAsync()).Title);
+        var item = Assert.Single(await context.Items.ToListAsync());
+        Assert.Equal("Newer", item.Title);
+
+        // The changes of an item find out as an Add does, each on its own.
+        foreach (var register in new Action<ItRemade>[] { old => context.Items.Update(old), old => context.Items.Remove(old), old => context.Items.Remove(old, permanently: true) })
+        {
+            await MakeAsync();
+            register(item);
+            AssertSaysThatTheListIsGone(Assert.Single((await Assert.ThrowsAsync<SaveChangesException>(() => context.SaveChangesAsync())).Changes));
+            context.DiscardPendingChange(item);
+
+            item = new ItRemade { Title = "Newest" };
+            context.Items.Add(item);
+            Assert.Equal(1, await context.SaveChangesAsync());
+            Assert.Equal("Newest", Assert.Single(await context.Items.ToListAsync()).Title);
+        }
 
         // Gone for good.
         await DeleteAsync();
         var gone = await Assert.ThrowsAsync<InvalidOperationException>(() => context.Items.ToListAsync());
         output.WriteLine($"SharePoint answers a query on a List that is gone with {gone.InnerException}");
         Assert.StartsWith($"List Lists/ItRemade of Entity 'ItRemade' (Site Role Hub) does not exist on Site {sites.Hub}", gone.Message);
+
+        void AssertSaysThatTheListIsGone(ChangeResult failed)
+        {
+            output.WriteLine($"SharePoint answers a change of a List that is gone with {failed.Error}");
+            Assert.Equal((ChangeOutcome.Failed, 404), (failed.Outcome, failed.Error?.StatusCode));
+            Assert.StartsWith("-2130575322", failed.Error?.Code, StringComparison.Ordinal);
+        }
 
         async Task MakeAsync()
         {

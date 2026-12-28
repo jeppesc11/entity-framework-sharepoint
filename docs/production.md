@@ -90,6 +90,7 @@ Update of Order item 1 to List Lists/Orders: Unknown, HttpRequestException
 
 - If SharePoint answered, its status, its code and the id of the request are there. The changes of one batch are sent in one request, so they have the same id.
 - A save that [the library refuses](saving.md#what-is-refused) logs nothing. The exception says why.
+- If a logger of your own throws at one of these lines, that line is lost, and the save goes on and tells you what was saved.
 - [A trace](#in-a-trace) can have an activity for each save, with the same figures and how long it waited.
 
 ## In a trace
@@ -142,7 +143,8 @@ If SharePoint throttles your application, it answers 429 or 503, and says how lo
 tenant then wait that long, and are sent again. So a query that takes long need not hang: each wait is logged as a warning in the category `SharePoint.Lists.Throttling`, and
 [a trace](#in-a-trace) says how long each query waited.
 
-**A request gets 100 seconds, with all its tries and waits**, and a query can take several requests. When one is given up, the error says why:
+**A request gets 100 seconds, with all its tries and waits**, and a query can take several requests. A batch of a save has all of it once more
+for its answer when it leaves, so that a wait never cuts off what SharePoint is working on. When a request is given up, the error says why:
 
 - **SharePoint throttles your application**: a query throws a `ThrottledException`. Its `RetryAfter` is how long SharePoint still asks to wait, or `null` if it did not say. A save
   throws a `SaveChangesException` that has it as its `InnerException`, and the next save sends what was not saved. Its batches have 100 seconds each, but once these are up for one,
@@ -209,8 +211,9 @@ Some hosts give your code little time. [An Azure Function with an HTTP trigger](
 answer, whatever its own limit is. A query or a save can take several requests, of up to [100 seconds](#when-sharepoint-is-busy) each.
 
 - **To limit a query, give it a token** [with a time limit](#cancelling-a-query). It holds for all its requests.
-- **`options.HttpRequests.Timeout` limits each request**, with [its tries and waits](#when-sharepoint-is-busy), and those of saves too. So a short one has a price: a batch that is
-  under way when it ends has [an Unknown Outcome](saving.md#when-no-answer-arrives), and 100 new items [take some 9 seconds](saving.md#many-at-once).
+- **`options.HttpRequests.Timeout` limits each request**, with [its tries and waits](#when-sharepoint-is-busy), and those of saves too, where a batch may wait that long and then
+  has as long again for its answer. So a short one has a price: a batch that is not answered by then has [an Unknown Outcome](saving.md#when-no-answer-arrives), and 100 new items
+  [take some 9 seconds](saving.md#many-at-once).
 - **Put a large save in a queue, and answer at once**, as
   [Microsoft advises](https://learn.microsoft.com/azure/azure-functions/performance-reliability#avoid-long-running-functions) for long work. If the save fails, do not just run it
   all again: [some of its changes](saving.md#what-sharepoint-refuses) may have been made.
