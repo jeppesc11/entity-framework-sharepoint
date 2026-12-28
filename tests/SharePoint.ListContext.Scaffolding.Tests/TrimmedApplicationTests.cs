@@ -14,15 +14,17 @@ public sealed class TrimmedApplicationTests
 {
     /// <summary>With them, .NET warns at the line of the application that calls it. Without, a save can leave out a column with no word of it.</summary>
     [Fact]
-    public void Every_overload_of_AddListContext_warns_an_application_that_is_trimmed_and_one_with_native_AOT()
+    public void The_constructor_of_a_List_Context_and_every_overload_of_AddListContext_warn_an_application_that_is_trimmed_and_one_with_native_AOT()
     {
         var overloads = typeof(ListContextServiceCollectionExtensions).GetMethods(BindingFlags.Public | BindingFlags.Static);
+        var constructors = typeof(ListContext).GetConstructors(BindingFlags.NonPublic | BindingFlags.Instance);
 
         Assert.NotEmpty(overloads);
-        Assert.All(overloads, overload =>
+        Assert.NotEmpty(constructors);
+        Assert.All([.. overloads, .. constructors], (MethodBase member) =>
         {
-            var trimmed = overload.GetCustomAttribute<RequiresUnreferencedCodeAttribute>();
-            var native = overload.GetCustomAttribute<RequiresDynamicCodeAttribute>();
+            var trimmed = member.GetCustomAttribute<RequiresUnreferencedCodeAttribute>();
+            var native = member.GetCustomAttribute<RequiresDynamicCodeAttribute>();
             AssertSaysWhatToDo(trimmed?.Message, trimmed?.Url);
             AssertSaysWhatToDo(native?.Message, native?.Url);
         });
@@ -101,7 +103,7 @@ public sealed class TrimmedApplicationTests
         """";
 
     [Fact]
-    public async Task A_trimmed_application_is_warned_where_it_calls_AddListContext_and_with_the_settings_of_the_guide_it_includes_and_saves()
+    public async Task A_trimmed_application_is_warned_at_its_List_Context_and_where_it_calls_AddListContext_and_with_the_settings_of_the_guide_it_includes_and_saves()
     {
         var folder = Directory.CreateTempSubdirectory("listcontext-").FullName;
         try
@@ -111,9 +113,12 @@ public sealed class TrimmedApplicationTests
 
             var published = await RunAsync("dotnet", "publish", Path.Combine(folder, "Trimmed.csproj"), "--output", Path.Combine(folder, "published"));
 
-            var calls = Application.Split('\n').Index().Where(line => line.Item.Contains(".AddListContext<", StringComparison.Ordinal)).Select(line => line.Index + 1).ToList();
+            var lines = Application.Split('\n');
+            var calls = lines.Index().Where(line => line.Item.Contains(".AddListContext<", StringComparison.Ordinal)).Select(line => line.Index + 1).ToList();
             Assert.Equal(3, calls.Count);
             Assert.All(calls, line => Assert.Matches($@"Program\.cs\({line}(,\d+)?\): .*warning IL2026: .*AddListContext.*TrimMode", published));
+            var listContext = Assert.Single(lines.Index(), line => line.Item.Contains(" : ListContext(options)", StringComparison.Ordinal)).Index + 1;
+            Assert.Matches($@"Program\.cs\({listContext}(,\d+)?\): .*warning IL2026: .*ListContext\.ListContext\(ListContextOptions\).*TrimMode", published);
 
             var printed = await RunAsync(Path.Combine(folder, "published", OperatingSystem.IsWindows() ? "SharePoint.ListContext.Tests.exe" : "SharePoint.ListContext.Tests"));
             Assert.Equal(["Read: A note", """Saved: {"Title":null,"Amount":2.5}"""], printed.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries));

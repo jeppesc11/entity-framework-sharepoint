@@ -367,7 +367,7 @@ If you trim your application all the same, put these two settings in its project
 </PropertyGroup>
 ```
 
-.NET warns where you call `AddListContext`, with the settings too. Native AOT, `PublishAot`, is not supported.
+.NET warns at the constructor of your List Context and where you call `AddListContext`, with the settings too. Native AOT, `PublishAot`, is not supported.
 
 ## Which permission
 

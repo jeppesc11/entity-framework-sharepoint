@@ -211,6 +211,17 @@ public sealed class PnPCoreGatewayReadingTests
         Assert.Equal("Cloud", Assert.IsAssignableFrom<IFieldTaxonomyValue>(Assert.Single(Assert.IsAssignableFrom<IFieldValueCollection>(values["Topics"]).Values)).Label);
     }
 
+    [Theory]
+    [InlineData("370734000012346000")]
+    [InlineData("3.70734000012346E+17")]
+    public async Task A_long_whole_number_is_the_double_that_is_nearest_to_it(string json)
+    {
+        await using var sharePoint = await ServingAsync(new HttpSharePoint.Field("Amount", FieldType.Number));
+        sharePoint.Items = $$"""{"_ObjectType_":"SP.ListItem","Id":1,"Amount":{{json}}}""";
+
+        Assert.Equal(370734000012345984d, Assert.Single((await QueryAsync(sharePoint)).Rows).Values["Amount"]);
+    }
+
     private static CamlQueryRequest Everything(bool allowsParts) => new(HttpSharePoint.Site, List.Id, "<View />", PagingInfo: null, allowsParts);
 
     private static Task<CamlQueryPage> QueryAsync(HttpSharePoint sharePoint, bool allowsParts = true) =>
