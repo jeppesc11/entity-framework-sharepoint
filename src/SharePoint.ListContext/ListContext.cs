@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -43,6 +44,8 @@ public abstract class ListContext : IDisposable, IAsyncDisposable
     private bool _disposed;
 
     /// <summary>Creates a List Context with its Site bindings.</summary>
+    [RequiresUnreferencedCode(TrimmingWarnings.Trimmed, Url = TrimmingWarnings.Guide)]
+    [RequiresDynamicCode(TrimmingWarnings.NativeAot, Url = TrimmingWarnings.Guide)]
     protected ListContext(ListContextOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
