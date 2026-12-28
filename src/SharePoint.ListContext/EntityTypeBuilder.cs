@@ -13,7 +13,10 @@ public sealed class EntityTypeBuilder<TEntity>
 
     internal EntityTypeBuilder(EntityDeclaration declaration) => _declaration = declaration;
 
-    /// <summary>Maps the Entity to the List with this web-relative URL, e.g. <c>Lists/ProjectRequests</c>.</summary>
+    /// <summary>
+    /// Maps the Entity to the List with this web-relative URL, e.g. <c>Lists/ProjectRequests</c>. Several Entities can map to one List, and each may name it in its own way: in upper or lower case,
+    /// as the browser encodes it, or by its title (<see cref="ToListWithTitle"/>).
+    /// </summary>
     public EntityTypeBuilder<TEntity> ToList(string webRelativeUrl)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(webRelativeUrl);

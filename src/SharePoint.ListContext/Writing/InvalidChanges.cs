@@ -16,7 +16,7 @@ internal static class InvalidChanges
     public static void ThrowIfAny(ListContext context, IReadOnlyList<PendingChange> queue)
     {
         // First, since what an error says to do about one of two changes leaves the other registered.
-        ThrowIfTwoForOneItem(context, queue);
+        ThrowIfTwoForOneItem(queue.Select(change => (change, context.SiteFor(change.Model.SiteRole), change.Model.List)));
         foreach (var change in queue)
         {
             var site = context.SiteFor(change.Model.SiteRole);
@@ -38,13 +38,15 @@ internal static class InvalidChanges
     /// the order, and the second would be refused as a Version Conflict or for an item that is gone. Those of one object that
     /// are one change are so already when a save begins (<see cref="PendingChanges"/>).
     /// </summary>
-    private static void ThrowIfTwoForOneItem(ListContext context, IReadOnlyList<PendingChange> queue)
+    /// <typeparam name="TList">What tells one List of a Site from another: its name in the model, and once the Lists are resolved, its id, since Entities may name one List in several ways.</typeparam>
+    /// <param name="changes">The changes, each with its Site and its List there.</param>
+    /// <exception cref="InvalidOperationException">Two are for one item; the message names it.</exception>
+    public static void ThrowIfTwoForOneItem<TList>(IEnumerable<(PendingChange Change, Uri Site, TList List)> changes)
     {
         var byInstance = new Dictionary<object, PendingChange>(ReferenceEqualityComparer.Instance);
-        var byItem = new Dictionary<(Uri Site, string List, int Id), PendingChange>();
-        foreach (var change in queue)
+        var byItem = new Dictionary<(Uri Site, TList List, int Id), PendingChange>();
+        foreach (var (change, site, list) in changes)
         {
-            var site = context.SiteFor(change.Model.SiteRole);
             if (!byInstance.TryAdd(change.Entity, change))
             {
                 throw TwoChanges(byInstance[change.Entity], change, site);
@@ -53,9 +55,9 @@ internal static class InvalidChanges
             // An item is named by its id in its List on its Site. An Add names no item yet; a change without an id is
             // refused when it is planned.
             var id = change.Model.IdOf(change.Entity);
-            if (change.Kind != ChangeKind.Add && id > 0 && !byItem.TryAdd((site, change.Model.List.ToString(), id), change))
+            if (change.Kind != ChangeKind.Add && id > 0 && !byItem.TryAdd((site, list, id), change))
             {
-                throw TwoChanges(byItem[(site, change.Model.List.ToString(), id)], change, site);
+                throw TwoChanges(byItem[(site, list, id)], change, site);
             }
         }
     }
