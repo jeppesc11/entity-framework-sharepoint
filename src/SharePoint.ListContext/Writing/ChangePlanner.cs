@@ -33,19 +33,19 @@ internal static class ChangePlanner
 
         // Asked for once per Entity, since a schema that lacks a mapped column is read again every time.
         var metadata = new Dictionary<EntityModel, ListMetadata>();
+        foreach (var model in queue.Select(change => change.Model).Distinct())
+        {
+            metadata.Add(model, await context.Metadata.GetAsync(model, cancellationToken).ConfigureAwait(false));
+        }
+
+        InvalidChanges.ThrowIfTwoForOneItem(queue.Select(change => (change, metadata[change.Model].Site, metadata[change.Model].List.Id)));
 
         // The Lists whose schema this save read again: at most once each, on each Site.
         var reread = new Dictionary<(Uri Site, ListIdentity List), ListSchema>();
         var planned = new List<PlannedChange>(queue.Count);
         foreach (var (change, requestFor) in drafts)
         {
-            if (!metadata.TryGetValue(change.Model, out var known))
-            {
-                known = await context.Metadata.GetAsync(change.Model, cancellationToken).ConfigureAwait(false);
-                metadata.Add(change.Model, known);
-            }
-
-            var (site, list, schema) = known;
+            var (site, list, schema) = metadata[change.Model];
 
             // A recycle or permanent delete writes no column, so an Entity mapping columns that cannot be written is removable.
             var (body, written) = change.WritesColumns
@@ -88,9 +88,15 @@ internal static class ChangePlanner
             return (list, body) => new WriteRequest.Update(list, itemId, version, body);
         }
 
-        return FilesLost(context, change) is { } reason
-            ? throw change.Refused(site, reason)
-            : (list, _) => new WriteRequest.Delete(list, itemId, version);
+        if (change.IsRecursive)
+        {
+            return (list, _) => new WriteRequest.Delete(list, itemId, version);
+        }
+
+        // The object may tell. If not, one that was read as another Entity on the List may have, which takes the id of the List to know.
+        return change.Model.HoldsFolderContentType(change.Entity)
+            ? throw FilesLost(change, site)
+            : (list, _) => context.ItemVersions.WasReadAsFolder(list, itemId) ? throw FilesLost(change, site) : new WriteRequest.Delete(list, itemId, version);
     }
 
     /// <summary>The item an Update, recycle or permanent delete writes to.</summary>
@@ -144,15 +150,14 @@ internal static class ChangePlanner
     }
 
     /// <summary>
-    /// Why a permanent delete is refused that would take the files in a folder or a document set along, unasked; <c>null</c> if it takes none, or if nothing tells that it would.
+    /// The refusal of a permanent delete that would take the files in a folder or a document set along, unasked.
     /// The Item Version it is sent with is that of the folder alone, so SharePoint would delete files that somebody has changed since.
     /// </summary>
-    private static string? FilesLost(ListContext context, PendingChange change) =>
-        !change.IsRecursive && context.ItemVersions.IsFolder(change.Model, change.Entity)
-            ? "it is a folder or a document set, so all its files would be lost with it, and none of them would be in the recycle bin. The change stays registered, so call " +
-              "DiscardPendingChange(entity) first. Then Remove(entity, permanently: true, recursive: true) deletes it with all that is in it, and Remove(entity) moves all of " +
-              "that to the recycle bin instead."
-            : null;
+    private static InvalidOperationException FilesLost(PendingChange change, Uri site) =>
+        change.Refused(site,
+            "it is a folder or a document set, so all its files would be lost with it, and none of them would be in the recycle bin. The change stays registered, so call " +
+            "DiscardPendingChange(entity) first. Then Remove(entity, permanently: true, recursive: true) deletes it with all that is in it, and Remove(entity) moves all of " +
+            "that to the recycle bin instead.");
 
     /// <summary>Why an Update or permanent delete is refused whose Item Version is unknown, and where it can have one from.</summary>
     private static string UnknownVersion(PendingChange change)

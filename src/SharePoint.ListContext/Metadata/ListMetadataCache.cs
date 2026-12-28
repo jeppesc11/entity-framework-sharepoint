@@ -16,7 +16,7 @@ internal sealed record ListMetadata(Uri Site, ResolvedList List, ListSchema Sche
 /// another Site in the same Site Role, since either may have been changed after they were made alike (ADR 0004). One that is
 /// too old for every List Context that has used it is dropped when another is kept, since an application may go through
 /// thousands of Sites (ADR 0011);</item>
-/// <item>the list id, resolved for all Lists of the Site's Site Role in one batched request the first
+/// <item>the list id, resolved for all Lists of the Site's Site Role at once the first
 /// time a query touches the Site (ADR 0003).</item>
 /// </list>
 /// </summary>

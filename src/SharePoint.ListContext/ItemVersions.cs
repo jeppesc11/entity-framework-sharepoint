@@ -3,7 +3,6 @@ using System.Globalization;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using PnP.Core.Model.SharePoint;
-using SharePoint.Lists.Gateway;
 using SharePoint.Lists.Modeling;
 
 namespace SharePoint.Lists;
@@ -26,8 +25,8 @@ internal sealed class ItemVersions
     private readonly ConditionalWeakTable<object, object> _readPartly = new();
     private readonly ConditionalWeakTable<object, ReadLookups> _readLookups = new();
 
-    /// <summary>The folders this List Context has read. They are kept by their List and id, and not by instance, since an item that is a folder is one whichever object names it, and stays one.</summary>
-    private readonly ConcurrentDictionary<(string SiteRole, ListIdentity List, int Id), bool> _folders = new();
+    /// <summary>The folders this List Context has read. They are kept by the ids of their List and themselves, and not by instance, since an item that is a folder is one whichever object names it, and stays one.</summary>
+    private readonly ConcurrentDictionary<(Guid List, int Id), bool> _folders = new();
 
     /// <summary>
     /// The Item Version of an instance: what its mapped version property holds, or, for an Entity without one, what this List
@@ -81,14 +80,16 @@ internal sealed class ItemVersions
     public bool WasReadPartly(object instance) => _readPartly.TryGetValue(instance, out _);
 
     /// <summary>Remembers that an item is a folder, as a document set is too.</summary>
-    public void RecordFolder(EntityModel entity, int itemId) => _folders[(entity.SiteRole, entity.List, itemId)] = true;
+    /// <param name="list">The id of its List.</param>
+    /// <param name="itemId">The item's id.</param>
+    public void RecordFolder(Guid list, int itemId) => _folders[(list, itemId)] = true;
 
     /// <summary>
-    /// Whether the item of an instance is known to be a folder, or a document set: this List Context has read it as one, or the instance holds the content type of one. If it is
-    /// neither, the item may still be one that this List Context has not read.
+    /// Whether this List Context has read an item as a folder, or a document set, by whichever Entity on its List. If not, the item may still be one that it has not read.
     /// </summary>
-    public bool IsFolder(EntityModel entity, object instance) =>
-        _folders.ContainsKey((entity.SiteRole, entity.List, entity.IdOf(instance))) || entity.HoldsFolderContentType(instance);
+    /// <param name="list">The id of its List.</param>
+    /// <param name="itemId">The item's id.</param>
+    public bool WasReadAsFolder(Guid list, int itemId) => _folders.ContainsKey((list, itemId));
 
     /// <summary>
     /// Remembers the item an instance was read, added or updated as, and its Item Version, and sets its mapped version property if

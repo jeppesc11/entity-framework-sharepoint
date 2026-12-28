@@ -68,7 +68,7 @@ internal sealed class PnPCoreSharePointGateway(Func<IPnPContextFactory> contextF
 
     /// <summary>
     /// Resolves the Lists in one batch that also loads each with its fields, and keeps them on the connection: a Site
-    /// new to the process costs one batched request for all its Lists, not one more per List for its schema and items.
+    /// new to the process costs one batched request for all its Lists, or two if the model names them in both ways, not one more per List for its schema and items.
     /// </summary>
     /// <remarks>
     /// A List Context that finds a Site's List ids and schemas already in the process-wide metadata cache never resolves
