@@ -619,8 +619,8 @@ public sealed class ListMadeAgainTests
             return answer;
         }
 
-        public Task<ListSchema?> LoadSchemaAsync(Uri site, ResolvedList list, bool again, CancellationToken cancellationToken) =>
-            inner.LoadSchemaAsync(site, list, again, cancellationToken);
+        public Task<ListSchema?> LoadSchemaAsync(Uri site, ResolvedList list, bool again, ListSchema? kept, CancellationToken cancellationToken) =>
+            inner.LoadSchemaAsync(site, list, again, kept, cancellationToken);
 
         public Task<IReadOnlyList<int?>> EnsureUsersAsync(Uri site, IReadOnlyList<string> names, CancellationToken cancellationToken) =>
             inner.EnsureUsersAsync(site, names, cancellationToken);

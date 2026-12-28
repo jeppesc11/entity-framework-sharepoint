@@ -122,11 +122,11 @@ internal sealed class QueryRun(
     /// </summary>
     private async Task<IReadOnlyList<object>> WalkAsync(ReverseWalkStep walk)
     {
-        var (_, list, schema) = await ListOfAsync(walk.Entity).ConfigureAwait(false);
-        walk.CheckColumns(schema);
+        var list = await ListOfAsync(walk.Entity).ConfigureAwait(false);
+        walk.CheckColumns(list.Schema);
         var keys = new List<object>();
         var seen = new HashSet<object>(KeyComparer.ButForCase);
-        await foreach (var page in new StepReader(gateway, walk, list.Id, _sent).PagesAsync(walk.Caml, cancellationToken).ConfigureAwait(false))
+        await foreach (var page in new StepReader(gateway, walk, list, _sent).PagesAsync(walk.Caml, cancellationToken).ConfigureAwait(false))
         {
             keys.AddRange(page.Rows.Select(KeyIn).OfType<object>().Where(seen.Add));
         }
@@ -230,7 +230,7 @@ internal sealed class QueryRun(
             joined.Add(join.Path, from.AddJoin(join, referenced));
         }
 
-        return (found.Schema, new StepReader(gateway, step, found.List.Id, _sent), materializer);
+        return (found.Schema, new StepReader(gateway, step, found, _sent), materializer);
     }
 
     private async Task<ListMetadata> ListOfAsync(EntityModel entity)

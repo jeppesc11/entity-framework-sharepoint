@@ -234,10 +234,11 @@ internal sealed class ListMetadataCache
                 // The schema came along with the List's id, for whoever reads it first, and is as old as that. After that, or if the List was known by the same id before,
                 // only one read from SharePoint again will do, not one that a connection still holds: a List Context may have been open since then.
                 var cameAlong = _resolutions.TryGetValue(key, out var found) && !found.IsSchemaRead && found.IdOf(key.List) == list.Id && found.Before != list.Id ? found : null;
+                var before = KeptSchemaOf(key, list.Id);
                 var load = new SharedTask<ListSchema?>(
                     async loading =>
                     {
-                        var schema = await gateway.LoadSchemaAsync(site, list, again: cameAlong is null, CancellationToken.None).ConfigureAwait(false);
+                        var schema = await gateway.LoadSchemaAsync(site, list, again: cameAlong is null, before, CancellationToken.None).ConfigureAwait(false);
                         if (schema is null)
                         {
                             EvictSchema(key, loading);
@@ -265,13 +266,19 @@ internal sealed class ListMetadataCache
         DateTimeOffset now,
         CancellationToken cancellationToken)
     {
-        var schema = await gateway.LoadSchemaAsync(site, list, again: true, cancellationToken).ConfigureAwait(false);
+        var key = new ListOnSite(site, list.Identity);
+        ListSchema? before;
+        lock (_sync)
+        {
+            before = KeptSchemaOf(key, list.Id);
+        }
+
+        var schema = await gateway.LoadSchemaAsync(site, list, again: true, before, cancellationToken).ConfigureAwait(false);
         if (schema is null)
         {
             return null;
         }
 
-        var key = new ListOnSite(site, list.Identity);
         lock (_sync)
         {
             if (!_schemas.TryGetValue(key, out var cached) || cached.List != list.Id || !IsAskedLater(cached.Load, cached.LoadedAt, now))
@@ -282,6 +289,10 @@ internal sealed class ListMetadataCache
 
         return schema;
     }
+
+    /// <summary>The schema that is kept of the List with this id, however old; <c>null</c> for none.</summary>
+    private ListSchema? KeptSchemaOf(ListOnSite key, Guid id) =>
+        _schemas.TryGetValue(key, out var kept) && kept.List == id && kept.Load.TryGetResult(out var schema) ? schema : null;
 
     /// <summary>
     /// Has the Lists that <paramref name="which"/> selects looked up again, if a resolution is still kept that did not find them. The id that one was known by before stays: whoever finds

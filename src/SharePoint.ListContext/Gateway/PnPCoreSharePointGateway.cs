@@ -89,33 +89,55 @@ internal sealed class PnPCoreSharePointGateway(Func<IPnPContextFactory> contextF
     public async Task<IReadOnlyList<ResolvedList>> ResolveListsAsync(Uri site, IReadOnlyList<ListIdentity> lists, CancellationToken cancellationToken)
     {
         var open = Connected(site).Site;
+        var askedAt = metadataScope.Clock.GetUtcNow();
         var resolved = await PnPCoreListResolution.ResolveListsAsync(open.Context, lists, PnPCoreSite.ListProperties, cancellationToken)
             .ConfigureAwait(false);
         foreach (var (_, list) in resolved)
         {
-            open.Loaded(list);
+            open.Loaded(list, askedAt);
         }
 
         return resolved.Select(r => r.Resolved).ToList();
     }
 
-    public async Task<ListSchema?> LoadSchemaAsync(Uri site, ResolvedList list, bool again, CancellationToken cancellationToken)
+    public async Task<ListSchema?> LoadSchemaAsync(Uri site, ResolvedList list, bool again, ListSchema? kept, CancellationToken cancellationToken)
     {
+        var begun = metadataScope.Clock.GetUtcNow();
         var connection = Connected(site);
         if (again || connection.Site.HasOutdated(list.Id))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            await connection.ForgetAsync(list.Id).ConfigureAwait(false);
+            await connection.LetGoOfAsync(list.Id).ConfigureAwait(false);
         }
 
+        IList? found;
         try
         {
-            return await connection.Site.FindListAsync(list.Id, cancellationToken).ConfigureAwait(false) is { } found ? SchemaOf(found) : null;
+            found = await connection.Site.FindListAsync(list.Id, cancellationToken).ConfigureAwait(false);
         }
         catch (SharePointAnswerMissingException missing)
         {
             throw new InvalidOperationException($"Reading List {list.Identity} on Site {site} failed: SharePoint's answer is missing: {SharePointAnswerMissingException.Explanation}", missing);
         }
+
+        if (found is null || connection.Site.LoadedAt(list.Id) is not { } askedAt)
+        {
+            return null;
+        }
+
+        var schema = SchemaOf(found);
+        if (kept?.HasSameColumnsAs(schema) == true)
+        {
+            return schema with { KnownSince = kept.KnownSince };
+        }
+
+        if (again)
+        {
+            // Only now, and not before it was asked for: a value that the library refuses has the schema read again, and so has a user who may not read it. Then nothing has changed for others.
+            connection.ForgetBefore(begun);
+        }
+
+        return schema with { KnownSince = askedAt };
     }
 
     private static ListSchema SchemaOf(IList list) =>
@@ -165,7 +187,14 @@ internal sealed class PnPCoreSharePointGateway(Func<IPnPContextFactory> contextF
 
     public async Task<CamlQueryPage> ExecuteCamlQueryAsync(CamlQueryRequest request, CancellationToken cancellationToken)
     {
-        var open = Connected(request.Site).Site;
+        var connection = Connected(request.Site);
+        if (connection.Site.LoadedAt(request.ListId) < request.ColumnsSince)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            await connection.LetGoOfAsync(request.ListId).ConfigureAwait(false);
+        }
+
+        var open = connection.Site;
         var list = await open.FindListAsync(request.ListId, cancellationToken).ConfigureAwait(false)
             ?? throw new SharePointListNotFoundException(request.ListId, request.Site);
         cancellationToken.ThrowIfCancellationRequested();
@@ -266,14 +295,15 @@ internal sealed class PnPCoreSharePointGateway(Func<IPnPContextFactory> contextF
 
         public PnPCoreSite Site => _opened.Connection;
 
+        /// <summary>Has no other List Context be handed a connection to the Site that was opened before then, whether it is idle by now or not.</summary>
+        public void ForgetBefore(DateTimeOffset then) => idle.Forget(_opened.Site, then);
+
         /// <summary>
-        /// Has the List loaded as it is now when it is next used, by this List Context and by those that come after it, and not as a connection loaded
-        /// it before. If this one has, it takes a new context, which is a clone of the Site's template.
+        /// Has this List Context load the List as it is now when it next uses it. If it has loaded it already, it takes a new context, which is a clone of the Site's template.
         /// </summary>
-        public async Task ForgetAsync(Guid list)
+        public async Task LetGoOfAsync(Guid list)
         {
-            idle.Forget(_opened.Site);
-            if (Site.Has(list))
+            if (Site.LoadedAt(list) is not null)
             {
                 var old = _opened;
                 _opened = await idle.OpenAsync(old.Site, old.Provider, open).ConfigureAwait(false);
