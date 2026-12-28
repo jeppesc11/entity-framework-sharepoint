@@ -161,7 +161,7 @@ internal static partial class ProjectionTranslator
         protected override Expression VisitMethodCall(MethodCallExpression node)
         {
             var isOperator = SelectorPaths.IsOperator(node.Method) || node.Method.DeclaringType == typeof(MemoryExtensions);
-            var needsAll = isOperator || (node.Object is not null && IsOfDotNet(node.Method));
+            var needsAll = isOperator || (node.Object is not null && SelectorPaths.IsOfDotNet(node.Method));
             if (!needsAll)
             {
                 // Such a method may run a quoted lambda, or read a name from it, as SortedBy(o => o.Title) does. It has to be rewritten only to follow what is not filled.
@@ -173,12 +173,12 @@ internal static partial class ProjectionTranslator
                 .Select((argument, i) => argument switch
                 {
                     _ when isOperator && i == 0 => Source(argument),
-                    _ when IsOfDotNet(node.Method) && SelectorPaths.LambdaIn(argument) is { } condition && TakesCondition(node.Method, i) =>
+                    _ when SelectorPaths.IsOfDotNet(node.Method) && SelectorPaths.LambdaIn(argument) is { } condition && TakesCondition(node.Method, i) =>
                         new Part(ConditionIn(argument, condition), MayBeMissing: false),
                     _ when isOperator && i == 1 && node.Method.Name == nameof(Enumerable.SelectMany) => new Part(OrNone(argument, node.Method), MayBeMissing: false),
                     _ when needsAll && IsOfQuery(argument) && TakesNoNull(node.Method, i) => Source(argument),
                     _ when needsAll => Operand(argument),
-                    _ when IsOfDotNet(node.Method) && PropertyTypes.CanBeNull(argument.Type) && IsOfQuery(argument) && TakesNoNull(node.Method, i) =>
+                    _ when SelectorPaths.IsOfDotNet(node.Method) && PropertyTypes.CanBeNull(argument.Type) && IsOfQuery(argument) && TakesNoNull(node.Method, i) =>
                         new Part(OrError(argument, base.Visit(argument), takenBy: node), MayBeMissing: false),
                     _ => new Part(Found(argument, base.Visit(argument), takenBy: node), MayBeMissing: false),
                 });
@@ -331,16 +331,13 @@ internal static partial class ProjectionTranslator
                 NewExpression made => made.Arguments.Any(IsOfQuery),
                 MemberInitExpression made => IsOfQuery(made.NewExpression) || made.Bindings.OfType<MemberAssignment>().Any(binding => IsOfQuery(binding.Expression)),
                 ListInitExpression made => made.Initializers.SelectMany(initializer => initializer.Arguments).Any(IsOfQuery),
-                MethodCallExpression call when IsOfDotNet(call.Method) =>
+                MethodCallExpression call when SelectorPaths.IsOfDotNet(call.Method) =>
                     call.Object is { } on
                         ? IsOfQuery(on) || call.Arguments.Any(IsOfQuery)
                         : SelectorPaths.SourcesOf(call).Any(IsOfQuery)
                             || (SelectorPaths.Projects(call) && SelectorPaths.LambdasOf(call).Any(lambda => IsOfQuery(lambda.Body))),
                 _ => false,
             };
-
-        private static bool IsOfDotNet(MethodInfo method) =>
-            method.DeclaringType?.Namespace is { } name && (name == nameof(System) || name.StartsWith("System.", StringComparison.Ordinal));
 
         /// <summary>Reads a member.</summary>
         /// <param name="from">What it is read of, as rewritten.</param>

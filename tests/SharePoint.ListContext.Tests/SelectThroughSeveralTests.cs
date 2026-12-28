@@ -158,6 +158,85 @@ public sealed class SelectThroughSeveralTests
         await AssertGivesAsync([null], p => new List<string?> { known[p.Jobs!.FirstOrDefault(j => j.Id > 9)!.Id].Owner!.Title });
     }
 
+    /// <summary>A query makes instances of its own, so none is ever the one that the application has: it would be false for the same person too, and nothing would say so.</summary>
+    [Theory]
+    [InlineData("==", "p.Owner.Id == id")]
+    [InlineData("!=", "p.Main.Id == id")]
+    [InlineData("the other way round", "p.Owner.Id == id")]
+    [InlineData("Equals", "p.Owner.Id == id")]
+    [InlineData("in a lambda", "j.Id == id")]
+    [InlineData("in a lambda on what is known", "p.Main.Id == id")]
+    [InlineData("after a let", "who.Id == id")]
+    [InlineData("either of two", "(p.Main ?? p.Jobs.First()).Id == id")]
+    [InlineData("one that is made", "p.Owner.Id == id")]
+    [InlineData("Contains", "p.Jobs.Any(x => x.Id == id)")]
+    [InlineData("Contains on a query", "p.Jobs.AsQueryable().Any(x => x.Id == id)")]
+    [InlineData("Contains of the known", "p.Main.Id == id")]
+    [InlineData("IndexOf", "p.Jobs.Any(x => x.Id == id)")]
+    [InlineData("Except", "p.Jobs.Any(x => x.Id == id)")]
+    public async Task An_Entity_of_the_query_cannot_be_compared_with_one_from_elsewhere(string how, string instead)
+    {
+        var sharePoint = new SimulatedSharePoint();
+        await using var context = Open(sharePoint);
+        var (ann, job, jobs) = (new Person { Id = 1 }, new Job { Id = 1 }, new List<Job> { new() { Id = 3 } });
+        Expression<Func<Plan, bool>> selector = how switch
+        {
+            "==" => p => p.Owner == ann,
+            "!=" => p => p.Main != job,
+            "the other way round" => p => ann == p.Owner,
+            "Equals" => p => p.Owner!.Equals(ann),
+            "in a lambda" => p => p.Jobs!.Any(j => j == job),
+            "in a lambda on what is known" => p => jobs.Any(j => j == p.Main),
+            "after a let" => p => (from j in p.Jobs! let who = j.Owner where who == ann select j).Any(),
+            "either of two" => p => (p.Main ?? p.Jobs!.First()) == job,
+            "one that is made" => p => p.Owner == new Person { Id = 1 },
+            "Contains" => p => p.Jobs!.Contains(job),
+            "Contains on a query" => p => p.Jobs!.AsQueryable().Contains(job),
+            "Contains of the known" => p => jobs.Contains(p.Main!),
+            "IndexOf" => p => p.Jobs!.IndexOf(job) > 0,
+            _ => p => p.Jobs!.Except(jobs).Any(),
+        };
+
+        var error = await Assert.ThrowsAsync<NotSupportedException>(() => context.Plans.Select(selector).ToListAsync());
+
+        Assert.Contains("which is not of the query", error.Message);
+        Assert.Contains($"Compare the ids, as in {instead}", error.Message);
+        Assert.Equal(0, sharePoint.Requests);
+    }
+
+    [Fact]
+    public async Task Entities_of_the_query_are_compared_with_each_other_and_with_null()
+    {
+        await using var context = Open();
+        Person? nobody = null;
+        var none = new Person { Title = "nobody" };
+
+        Assert.Equal([true], await context.Plans.Select(p => p.Owner == p.Jobs!.First().Owner).ToListAsync());
+        Assert.Equal([false], await context.Plans.Select(p => p.Owner == p.Main!.Owner).ToListAsync());
+        Assert.Equal([false], await context.Plans.Select(p => p.Jobs!.Contains(p.Main!)).ToListAsync());
+        Assert.Equal([true], await context.Plans.Select(p => p.Jobs!.Any(j => j.Owner == p.Owner)).ToListAsync());
+        Assert.Equal([false], await context.Plans.Select(p => p.Owner == nobody).ToListAsync());
+        Assert.Equal([false], await context.Plans.Select(p => p.Owner == null || p.Jobs!.Contains(null!)).ToListAsync());
+
+        // One that is put in the place of what is not there is found again.
+        Assert.Equal([true], await context.Plans.Select(p => (p.Jobs!.Where(j => j.Id > 9).Select(j => j.Owner).FirstOrDefault() ?? none) == none).ToListAsync());
+    }
+
+    /// <summary>A class that says itself when two are the same is asked.</summary>
+    [Fact]
+    public async Task An_Entity_whose_class_compares_by_what_it_holds_can_be_compared_with_one_from_elsewhere()
+    {
+        var gateway = new FakeSharePointGateway();
+        gateway.AddList(Site.AbsoluteUri, "Lists/Marks").Column("Title", PnP.Core.Model.SharePoint.FieldType.Text).Row(1, ("Title", "New")).Row(2, ("Title", "Old"));
+        gateway.AddList(Site.AbsoluteUri, "Lists/Boxes").Column("Marks", PnP.Core.Model.SharePoint.FieldType.Lookup, allowsMultipleValues: true).Row(1, ("Marks", Catalog.Lookups(1, 2)));
+        await using var context = new BoxesContext(new ListContextOptions().BindSiteRole("Plans", Site).UseGateway(gateway));
+        var (isNew, other) = (new Mark { Id = 1, Title = "New" }, new Mark { Id = 1, Title = "Other" });
+
+        var found = await context.Boxes.Select(b => new[] { b.Marks!.Contains(isNew), b.Marks!.Contains(other), b.Marks!.Any(m => m == isNew), b.Marks!.First().Equals(isNew) }).ToListAsync();
+
+        Assert.Equal([true, false, true, true], Assert.Single(found));
+    }
+
     private static Job? Find(List<Job> jobs, string? title) => title == "Move in" ? jobs[0] : null;
 
     private static List<Job> FindAll(List<Job> jobs, string? title) => title == "Move in" ? jobs : [];
@@ -214,6 +293,29 @@ public sealed class SelectThroughSeveralTests
         public Job? Main { get; set; }
         public Person? Owner { get; set; }
         public List<Job>? Jobs { get; set; }
+    }
+
+    public sealed record Mark
+    {
+        public int Id { get; init; }
+        public string? Title { get; init; }
+    }
+
+    public sealed class Box
+    {
+        public int Id { get; set; }
+        public List<Mark>? Marks { get; set; }
+    }
+
+    private sealed class BoxesContext(ListContextOptions options) : ListContext(options)
+    {
+        public ListSet<Box> Boxes { get; set; } = null!;
+
+        protected override void OnModelCreating(ListModelBuilder model)
+        {
+            model.Entity<Mark>().ToList("Lists/Marks").InSiteRole("Plans");
+            model.Entity<Box>().ToList("Lists/Boxes").InSiteRole("Plans").HasMany(b => b.Marks).ViaLookup("Marks");
+        }
     }
 
     private sealed class PlansContext(ListContextOptions options) : ListContext(options)

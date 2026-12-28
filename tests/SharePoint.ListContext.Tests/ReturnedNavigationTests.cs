@@ -29,7 +29,7 @@ public sealed class ReturnedNavigationTests
         ["something of what it is part of"] = (o => new Row<Order>(o, o.Customer!.Parent!.Title), ["Fabrikam", null, null]),
         ["what a method makes of it"] = (o => new Row<Order>(o, NameOf(o.Customer)), ["Contoso", "Fabrikam", "nobody"]),
         ["what a conversion makes of it"] = (o => new Row<Order>(o, (string?)o.Customer), ["Contoso", "Fabrikam", "nobody"]),
-        ["whether it is another"] = (o => new Row<Order>(o, o.Customer == Nobody), [false, false, false]),
+        ["whether it is what it is part of"] = (o => new Row<Order>(o, o.Customer == o.Customer!.Parent), [false, false, true]),
         ["something across a key"] = (o => new Row<Order>(o, o.Product!.Title), ["Desk", "Chair", null]),
         ["a column that could hold anything"] = (o => new Row<Order>(o, o.Customer!.Mark), ["VIP", null, null]),
     };

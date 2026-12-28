@@ -90,20 +90,27 @@ internal sealed class SelectorPaths(EntityModel root, ParameterExpression parame
     /// </summary>
     public bool TellsWhatIsRead(MethodCallExpression call) =>
         !Looking.Contains(call.Method.Name)
-        && !(Distinguishing.Contains(call.Method.Name) && SourcesOf(call).Any(source => To(source) is { } path && ComparesByValue(EntityAt(path).ClrType)))
+        && !(Distinguishing.Contains(call.Method.Name) && SourcesOf(call).Any(source => To(source) is { } path && IsEqualByValue(EntityAt(path).ClrType)))
         && !SourcesOf(call).Any(argument => To(argument) is null && MayHoldEntities(argument.Type))
         && LambdasOf(call).SelectMany(lambda => lambda.Parameters).All(one => _items.GetValueOrDefault(one) is not null || !MayHoldEntities(one.Type));
 
+    /// <summary>The Entity that a type says it is, or holds, as <c>List&lt;Topic&gt;</c> does; <c>null</c> for one that does not say, as <c>object</c>.</summary>
+    public EntityModel? EntityIn(Type type) =>
+        HeldIn(type).Where(held => held != typeof(object)).SelectMany(held => _reachable.Values.Where(entity => held.IsAssignableFrom(entity.ClrType))).FirstOrDefault();
+
+    /// <summary>Whether a value of a type may hold Entities of a class whose instances are equal by what they hold.</summary>
+    public bool ComparesByValue(Type type) => _reachable.Keys.Any(entity => Holds(type, entity) && IsEqualByValue(entity));
+
     /// <summary>Whether a value of a type can be an instance of a class, or hold some: as a sequence, or as anything else made with it as a type argument.</summary>
-    public static bool Holds(Type type, Type entity)
+    public static bool Holds(Type type, Type entity) => HeldIn(type).Any(held => held.IsAssignableFrom(entity));
+
+    /// <summary>A type, and what it holds as its type arguments say.</summary>
+    private static IEnumerable<Type> HeldIn(Type type)
     {
         var (seen, next) = (new HashSet<Type>(), new Stack<Type>([type]));
         while (next.TryPop(out var held))
         {
-            if (held.IsAssignableFrom(entity))
-            {
-                return true;
-            }
+            yield return held;
 
             // A type may be a sequence of itself.
             var inside = held.GetInterfaces().Prepend(held).SelectMany(one => one.GetGenericArguments());
@@ -112,8 +119,6 @@ internal sealed class SelectorPaths(EntityModel root, ParameterExpression parame
                 next.Push(argument);
             }
         }
-
-        return false;
     }
 
     /// <summary>What a call takes its Entities from: the object it is called on and its arguments, but for lambdas.</summary>
@@ -125,6 +130,9 @@ internal sealed class SelectorPaths(EntityModel root, ParameterExpression parame
 
     /// <summary>Whether a method is one of LINQ's operators, on items in memory or, after <c>AsQueryable</c>, on a query over them.</summary>
     public static bool IsOperator(MethodInfo method) => method.DeclaringType == typeof(Enumerable) || method.DeclaringType == typeof(Queryable);
+
+    public static bool IsOfDotNet(MethodInfo method) =>
+        method.DeclaringType?.Namespace is { } name && (name == nameof(System) || name.StartsWith("System.", StringComparison.Ordinal));
 
     /// <summary>Whether a call is of a method whose lambda says what its result holds, as in <c>p.Topics.Select(t => t.Area)</c>.</summary>
     public static bool Projects(MethodCallExpression call) =>
@@ -166,10 +174,10 @@ internal sealed class SelectorPaths(EntityModel root, ParameterExpression parame
     /// Whether an Entity that an expression yields may be one of the query. A number or a text brings none along, such as the key by which something is looked up in a
     /// dictionary of the application's.
     /// </summary>
-    private bool BringsEntity(Expression expression) => QueryFinder.IsIn(expression, this, isForEntities: true);
+    public bool BringsEntity(Expression expression) => QueryFinder.IsIn(expression, this, isForEntities: true);
 
     /// <summary>Whether the instances of a class are equal by what they hold, as those of a record are, and not only if they are the same one.</summary>
-    private static bool ComparesByValue(Type entity) =>
+    private static bool IsEqualByValue(Type entity) =>
         entity.GetMethod(nameof(Equals), [typeof(object)])!.DeclaringType != typeof(object) || entity.IsAssignableTo(typeof(IEquatable<>).MakeGenericType(entity));
 
     private static Dictionary<Type, EntityModel> Reachable(EntityModel root)

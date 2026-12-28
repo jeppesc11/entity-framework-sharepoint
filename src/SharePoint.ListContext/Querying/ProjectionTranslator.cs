@@ -180,6 +180,8 @@ internal static partial class ProjectionTranslator
     /// <summary>Collects what a selector reads.</summary>
     private sealed class Usage(EntityModel root, SelectorPaths paths) : ExpressionVisitor
     {
+        private readonly ComparedEntities _compared = new(paths);
+
         /// <summary>What it reads of the query's own Entity.</summary>
         public Read Own { get; } = new(root);
 
@@ -266,6 +268,11 @@ internal static partial class ProjectionTranslator
 
         protected override Expression VisitMethodCall(MethodCallExpression node)
         {
+            if (_compared.RefusalOf(node) is { } reason)
+            {
+                throw new NotSupportedException(reason);
+            }
+
             // What gives something else than Entities, such as Count, has read what its lambda does. A method of the application's may read anything of them,
             // and so may whoever is given a result that holds them.
             VisitSources(node, areUsedWhole: !SelectorPaths.IsOperator(node.Method) || paths.MayHoldEntities(node.Type) || !paths.TellsWhatIsRead(node));
@@ -318,6 +325,11 @@ internal static partial class ProjectionTranslator
 
         protected override Expression VisitBinary(BinaryExpression node)
         {
+            if (_compared.RefusalOf(node) is { } reason)
+            {
+                throw new NotSupportedException(reason);
+            }
+
             // r.Customer == null only needs to know whether there is one.
             if (ComparedWithNull(node) is { } other && paths.ToOne(other) is not null)
             {
