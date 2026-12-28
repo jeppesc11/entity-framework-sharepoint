@@ -130,6 +130,7 @@ do. That goes for:
 - a required column that is left empty
 - a choice that the column does not have, in exactly those letters. If an order got its choice before that was taken off the column, name the columns to update, without that one
 - a `DateTime` that does not say whether it is UTC or local
+- a whole number of more than 15 digits, which SharePoint [does not keep](scaffolding.md#column-types), and `NaN` and infinity
 - an item whose [version is not known](#items-that-this-context-did-not-read)
 - an `Add` of an object that has an `Id`, and an update or a remove of one that has none
 - an update of an object whose `Id` you [changed after it was read](#items-that-this-context-did-not-read)
