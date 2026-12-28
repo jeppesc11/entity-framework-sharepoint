@@ -120,17 +120,49 @@ public sealed class ThrowingOrder
 {
     public static readonly DateTime FirstDue = new(2027, 1, 1);
 
-    private WritingCustomer? _customer;
+    private ThrowingCustomer? _customer;
 
     public int Id { get; set; }
     public DateTime Due { get; set; } = FirstDue;
     public int? CustomerId { get; set; }
 
-    public WritingCustomer Customer
+    public ThrowingCustomer Customer
     {
         get => _customer ?? throw new InvalidOperationException("Include the customer.");
         set => _customer = value;
     }
+}
+
+public sealed class ThrowingCustomer
+{
+    private ThrowingCustomer? _parent;
+
+    public int Id { get; set; }
+    public string? City { get; set; }
+    public int? ParentId { get; set; }
+
+    public ThrowingCustomer Parent
+    {
+        get => _parent ?? throw new InvalidOperationException("Include the parent.");
+        set => _parent = value;
+    }
+}
+
+/// <summary>An order that makes itself a customer when it is asked for one that it does not have.</summary>
+public sealed class MakingOrder
+{
+    private StockItem? _item;
+
+    public int Id { get; set; }
+    public int? ItemNumber { get; set; }
+
+    public StockItem Item
+    {
+        get => _item ??= new StockItem();
+        set => _item = value;
+    }
+
+    public bool HasItem() => _item is not null;
 }
 
 public sealed class StockItem
@@ -181,15 +213,18 @@ public sealed class EmptyingContext(ListContextOptions options) : ListContext(op
     }
 }
 
-/// <summary>The same Lists, read by the class whose navigation throws while it is empty.</summary>
+/// <summary>The same Lists, read by the classes whose navigations throw, or make something, while they are empty.</summary>
 public sealed class ThrowingContext(ListContextOptions options) : ListContext(options)
 {
     public ListSet<ThrowingOrder> Orders { get; set; } = null!;
+    public ListSet<MakingOrder> Made { get; set; } = null!;
 
     protected override void OnModelCreating(ListModelBuilder model)
     {
-        model.Entity<WritingCustomer>().ToList("Lists/Customers").InSiteRole("CustomerSite").HasOne(c => c.Parent).ViaLookup("CustomerParent");
+        model.Entity<StockItem>().ToList("Lists/Stock").InSiteRole("CustomerSite");
+        model.Entity<ThrowingCustomer>().ToList("Lists/Customers").InSiteRole("CustomerSite").HasOne(c => c.Parent).ViaLookup("CustomerParent");
         model.Entity<ThrowingOrder>().ToList("Lists/Orders").InSiteRole("CustomerSite").HasOne(o => o.Customer).ViaLookup("OrderCustomer");
+        model.Entity<MakingOrder>().ToList("Lists/Orders").InSiteRole("CustomerSite").HasOne(o => o.Item).ViaKey(o => o.ItemNumber, i => i.Number);
     }
 }
 

@@ -165,6 +165,78 @@ public sealed class SettersInStepTests
     }
 
     [Fact]
+    public async Task A_Select_reads_through_a_navigation_whose_getter_throws_while_it_is_empty()
+    {
+        var (gateway, lists) = Setters.Fake();
+        lists.Orders
+            .Row(1, ("OrderCustomer", Lookup(5)), ("Customer_City", new Projected(5, "Odense")), ("Due", ThrowingOrder.FirstDue))
+            .Row(2, ("OrderCustomer", NoLookup()), ("Due", ThrowingOrder.FirstDue));
+        lists.Customers.Row(5, ("City", "Odense"), ("CustomerParent", NoLookup()));
+        await using var context = new ThrowingContext(Setters.Options(gateway));
+
+        Assert.Equal(["Odense", null], await context.Orders.Select(o => o.Customer.City).ToListAsync());
+        Assert.Equal(["Odense", null], (await context.Orders.Select(o => o.Customer).ToListAsync()).Select(customer => customer?.City));
+        Assert.Equal([true, false], await context.Orders.Select(o => o.Customer != null).ToListAsync());
+        Assert.Equal(["Odense", null], await context.Orders.Include(o => o.Customer).Select(o => o.Customer.City).ToListAsync());
+
+        var beside = await context.Orders.Select(o => new { Order = o, o.Customer.City }).ToListAsync();
+        Assert.Equal(["Odense", null], beside.Select(one => one.City));
+        Assert.Throws<InvalidOperationException>(() => beside[0].Order.Customer);
+
+        var included = await context.Orders.Include(o => o.Customer).Select(o => new { Order = o, o.Customer.City }).ToListAsync();
+        Assert.Equal(["Odense", null], included.Select(one => one.City));
+        Assert.Equal("Odense", included[0].Order.Customer.City);
+    }
+
+    [Fact]
+    public async Task A_Select_leaves_nothing_on_an_order_whose_getter_makes_an_item_where_there_is_none()
+    {
+        var (gateway, lists) = Setters.Fake();
+        lists.Orders.Row(1, ("ItemNumber", 100d)).Row(2, ("ItemNumber", 200d));
+        lists.Stock.Row(7, ("Name", "Chair"), ("Number", 100d));
+        await using var context = new ThrowingContext(Setters.Options(gateway));
+
+        var orders = await context.Made.Select(o => new { Order = o, o.Item.Name }).ToListAsync();
+
+        Assert.Equal([("Chair", false), (null, false)], orders.Select(one => (one.Name, one.Order.HasItem())));
+    }
+
+    [Fact]
+    public async Task A_customer_whose_navigation_throws_while_it_is_empty_may_come_on_a_later_page_again()
+    {
+        var (gateway, lists) = Setters.Fake();
+        lists.Orders.PageSize = 1;
+        lists.Orders
+            .Row(1, ("OrderCustomer", Lookup(5)), ("Customer_City", new Projected(5, "Odense")), ("Customer_Parent_ID", null), ("Due", ThrowingOrder.FirstDue))
+            .Row(2, ("OrderCustomer", Lookup(5)), ("Customer_City", new Projected(5, "Odense")), ("Customer_Parent_ID", null), ("Due", ThrowingOrder.FirstDue));
+        lists.Customers.Row(5, ("City", "Odense"), ("CustomerParent", NoLookup()));
+        await using var context = new ThrowingContext(Setters.Options(gateway));
+
+        var orders = await context.Orders.Include(o => o.Customer).ThenInclude(c => c.Parent).ToListAsync();
+
+        Assert.Same(orders[0].Customer, orders[1].Customer);
+        Assert.Throws<InvalidOperationException>(() => orders[1].Customer.Parent);
+    }
+
+    [Fact]
+    public async Task An_order_whose_navigation_throws_while_it_is_empty_is_saved()
+    {
+        var (gateway, lists) = Setters.Fake();
+        lists.Orders.Row(1, ("owshiddenversion", 3), ("OrderCustomer", Lookup(5)), ("Due", DateTime.SpecifyKind(ThrowingOrder.FirstDue, DateTimeKind.Utc)));
+        await using var context = new ThrowingContext(Setters.Options(gateway));
+        var order = await context.Orders.FirstAsync();
+        order.CustomerId = 6;
+
+        context.Orders.Update(order);
+        context.Orders.Add(new ThrowingOrder { CustomerId = 7, Due = order.Due });
+        await context.SaveChangesAsync();
+
+        var bodies = Assert.Single(gateway.WriteBatches).Requests.Select(request => request.Body).ToList();
+        Assert.Contains("\"OrderCustomerId\":6", bodies[0]);
+        Assert.Contains("\"OrderCustomerId\":7", bodies[1]);
+    }
+
+    [Fact]
     public async Task A_date_is_read_as_the_moment_in_UTC_that_it_is_also_over_one_that_only_looks_the_same()
     {
         var (gateway, lists) = Setters.Fake();
