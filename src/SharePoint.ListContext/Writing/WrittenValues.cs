@@ -1,6 +1,7 @@
 using PnP.Core.Model.SharePoint;
 using SharePoint.Lists.Gateway;
 using SharePoint.Lists.Modeling;
+using SharePoint.Lists.Querying;
 
 namespace SharePoint.Lists.Writing;
 
@@ -199,7 +200,7 @@ internal static class WrittenValues
     /// <summary>
     /// A value that cannot be written as the value it is meant to be: a <see cref="DateTime"/> of
     /// <see cref="DateTimeKind.Unspecified"/> kind, which could be any of several instants; a number that is not finite;
-    /// an enum value that names no member; a hyperlink without its address, or a term without its id, as one from JSON that says too little.
+    /// an enum value that names no member; a text with half of a surrogate pair, for which .NET would send another character; a hyperlink without its address, or a term without its id, as one from JSON that says too little.
     /// </summary>
     private static string? Unsendable(PendingChange change, WrittenColumn column)
     {
@@ -211,11 +212,28 @@ internal static class WrittenValues
                 "Give it Kind Utc or Local, e.g. with DateTime.SpecifyKind, or read it from a ListContext, which gives Utc",
             { } number when NumberColumns.IsNotFinite(number) => "it is not a finite number, which no column holds",
             Enum choice when !Enum.IsDefined(choice.GetType(), choice) => $"it is a number that names no member of {choice.GetType().Name}, so it is no choice",
+            { } value when TextsOf(value).Select(UnsendableText.HalfIn).FirstOrDefault(half => half is not null) is { } half =>
+                $"it has half of a character such as an emoji ({UnsendableText.NameOf(half)}), as a text has that was cut in the middle of one. Take it out" +
+                (change.Kind == ChangeKind.Update ? ", or name the columns that the Update writes, without this one" : ""),
             HyperlinkValue link when string.IsNullOrWhiteSpace(link.Url) => $"it is a hyperlink without an address. {setToNull}",
             TermValue term when term.TermId == Guid.Empty => $"it is a term without an id, by which a term is saved. {setToNull}",
             _ => null,
         };
         return reason is null ? null : $"property '{change.Model.Name}.{column.Property.Name}', written to column '{column.ColumnName}', {reason}.";
+    }
+
+    /// <summary>The texts that SharePoint is to keep of a value. It looks the label of a term up by its id.</summary>
+    private static IEnumerable<string> TextsOf(object value)
+    {
+        IEnumerable<string?> texts = value switch
+        {
+            string text => [text],
+            IEnumerable<string?> several => several,
+            HyperlinkValue link => [link.Url, link.Description],
+            IFieldUrlValue link => [link.Url, link.Description],
+            _ => [],
+        };
+        return texts.OfType<string>();
     }
 
     /// <summary>

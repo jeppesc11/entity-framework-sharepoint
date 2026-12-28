@@ -283,7 +283,7 @@ public abstract class ListContext : IDisposable, IAsyncDisposable
     /// <c>recursive: true</c>; a navigation that points at another item than the id or key property the change writes (navigations are never saved; one that agrees, or is null, is
     /// ignored); an Add whose lookup navigation has no id property to be written from; or an Update naming a system column. The List's schema tells of the others: a required column left
     /// empty, a value not among a Choice column's choices, a content type that the List does not have, an id of 0 or less for a lookup or a person, a value that no column holds or
-    /// that could be meant in several ways, a value for an Optional Column that the Site lacks, or an Update naming a read-only column. The exception has the Entity and the property. Rules SharePoint owns,
+    /// that could be meant in several ways, a text with half of a character such as an emoji, a value for an Optional Column that the Site lacks, or an Update naming a read-only column. The exception has the Entity and the property. Rules SharePoint owns,
     /// such as unique columns, lengths and column validation, are left to it: a change it refuses is reported on its own in a <see cref="SaveChangesException"/>.
     /// </exception>
     /// <exception cref="InvalidOperationException">

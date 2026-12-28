@@ -234,7 +234,7 @@ number that differs from its own in any other way, the query fails too, and says
 **That last error may be missing if the query also reads an order with the product's own number.** That order gets the product, but the one with the other number gets `null`, as if
 there were no such product. So it is safest to write a number alike in both Lists.
 
-A number may have a character that no request to SharePoint can carry, such as the line break `U+000B` that Word makes. An order or a product with such a number counts as one
+A number may have a character that no query can carry, such as the line break `U+000B` that Word makes. An order or a product with such a number counts as one
 without: `Product` is `null`, a filter on the product leaves the order out, and the log has a warning that names the List, the item and the column.
 
 - `OnModelCreatingPartial` runs last, so what it says wins. A class can have only one, so everything you add to the model goes in there, one statement after the other. The

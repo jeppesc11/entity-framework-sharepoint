@@ -18,7 +18,7 @@ be lifted one day.
 | `Where` and `OrderBy` go before `Take` | SharePoint | Refused | Move them |
 | No `Join`, `GroupBy`, `Count`, `Skip` and the like | SharePoint | Does not compile, or is refused | [What does the same](#instead-of-the-linq-methods-join-groupby-count-and-skip) |
 | A filter compares a column as it is with a value: no `EndsWith`, `!` before `Contains` on text, other column, or number of values | SharePoint | Refused | [A condition that it takes](#filters) |
-| No request carries half an emoji, or a control character other than a tab or a line break | SharePoint | Refused | [Take it out](#filters) |
+| No query carries half an emoji, or a control character other than a tab or a line break | SharePoint | Refused | [Take it out](#filters) |
 | Across a relationship of your own, no filter finds the items without a related one | SharePoint | Refused | [Look for `null` in memory](#related-items) |
 | An application uses so many resource units a minute, and a day | SharePoint | Its requests wait | [Send less](#what-requests-cost) |
 | One `Select`, with `Where` and `OrderBy` before it | Library | Refused | [Make everything in one](#what-a-query-can-do) |
@@ -161,7 +161,7 @@ Call `AsListQueryable()` on the query first, or declare it as an `IListQueryable
 - Text is compared as SharePoint does it, without regard to upper and lower case or to spaces at the end: `o.Title == "chairs"` finds `Chairs` too. Nor does it tell `æ` from
   `ae`, or `ß` from `ss`. In memory they differ, so group by a text with `StringComparer.OrdinalIgnoreCase`. An empty search text finds nothing: leave the `Where` out then.
 - A text that was cut after 20 characters may end in half an emoji. The error names the property and the character, such as
-  `U+000B`, and not the text.
+  `U+D83D`, and not the text. So it is with other characters that no query can carry, such as the line break `U+000B` that Word makes. A save carries that one, but no half emoji.
 - `NaN` and infinity, which no column holds, are refused. Leave the condition out where there is no limit.
 - Any column can be compared with `null`, to find the items where it is empty, whatever its type. Otherwise an empty one counts as `null` does in C#: `o.Stage != "Closed"` finds
   the orders without a stage too, and `o.Customer!.City != "Aarhus"` those without a customer, while `o.DueDate < limit` leaves out those without a date.
@@ -573,7 +573,7 @@ A query on List Lists/Orders on Site https://contoso.sharepoint.com/sites/sales-
 - **The time is how long your code waited**, also for the Site to open, and [while SharePoint was busy](#when-sharepoint-is-busy). What your code does between two items of
   `AsAsyncEnumerable` is not in it.
 - The List and the Site are those that the query starts from, also if it fails on another.
-- A line of its own, also a `Warning`, names each item whose [key](scaffolding.md#your-own-code) has a character that no request can carry. It leaves out the text.
+- A line of its own, also a `Warning`, names each item whose [key](scaffolding.md#your-own-code) has a character that no query can carry. It leaves out the text.
 - No line has a value that you filter on. The message of an exception of PnP.Core may quote one, so it is not there.
 - One more `Warning` tells of an order that [SharePoint will refuse](#large-lists) once the List has grown.
 - A query that is [refused](#the-limits) logs nothing.

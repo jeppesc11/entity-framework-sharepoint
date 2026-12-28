@@ -4,7 +4,7 @@ using static SharePoint.Lists.Tests.Engagements;
 namespace SharePoint.Lists.Tests;
 
 /// <summary>
-/// Keys of a Logical Relationship that no request can carry, such as a number with the line break U+000B that Word makes. One item with such a key does not stop the others: it leads
+/// Keys of a Logical Relationship that no query can carry, such as a number with the line break U+000B that Word makes. One item with such a key does not stop the others: it leads
 /// to nothing, as an empty key does, and the log says so.
 /// </summary>
 public sealed class UnsendableKeyTests
@@ -120,7 +120,7 @@ public sealed class UnsendableKeyTests
 
     private static string WarningOf(int item, string list, string site) =>
         $"Item {item} of List {list} on Site {new Uri(site)} counts as one without a key: the text in its column 'ClientNumber' has the character U+000B, " +
-        "which no request to SharePoint can carry. Take that character out of the item.";
+        "which no query can carry. Take that character out of the item.";
 
     private EngagementsContext Create() => Context(_gateway, new ListContextOptions().UseLoggerFactory(CreateLoggerFactory()));
 
