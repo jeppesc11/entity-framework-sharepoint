@@ -28,7 +28,8 @@ internal sealed partial class QueryPlanner
     /// Referencing List, and those that need a Reverse Walk, which must all cross one Relationship and are joined into one
     /// filter on its Referenced List. Over a Lookup Relationship, a condition runs inside the Server Join when all that it asks of
     /// related columns does (<see cref="FiltersThroughJoin"/>), told apart by the Referenced List's schema, and
-    /// so does one on whether there is a related item, unless a Reverse Walk is needed anyway.
+    /// so does one on whether there is a related item, unless a Reverse Walk is needed anyway. One on a column more than one Relationship
+    /// away runs inside the Server Joins, or is refused.
     /// </summary>
     private async Task<(Filter? Remaining, ReverseWalkFilter? Walk)> SplitOffReverseWalkAsync()
     {
@@ -83,13 +84,14 @@ internal sealed partial class QueryPlanner
     {
         var related = condition.Columns.Where(c => c.Via is not null).ToList();
         var relationships = related.Select(c => c.Via!).Distinct().ToList();
-        if (relationships.Count > 1 || condition.Leaves.Any(leaf => leaf.Column.Via is null && !IsOnHeldId(leaf, relationships[0])))
+        var far = related.Find(c => c.Before is not null);
+        if (relationships.Count > 1 || far is not null || condition.Leaves.Any(leaf => leaf.Column.Via is null && !IsOnHeldId(leaf, relationships[0])))
         {
             throw new NotSupportedException(
                 $"The filter on Entity '{_query.Root.Name}' combines a condition on {Describe(related)}, which needs a Reverse Walk, " +
                 "with conditions on other columns or Relationships in one Or or negation. A Reverse Walk filters the " +
                 "Referenced List on its own, so its condition must stand alone, but for the id that a lookup to that List holds: " +
-                "join it to the rest of the filter with &&.");
+                $"join it to the rest of the filter with &&{(far is null ? "" : $", or {SeveralRelationships.Instead(far.Followed.First())}")}.");
         }
 
         var crossed = relationships[0];
@@ -132,17 +134,26 @@ internal sealed partial class QueryPlanner
                 continue;
             }
 
-            if (column.RelatedColumn is null || !FiltersThroughJoin(leaf, (await ReferencedColumnsAsync(lookup).ConfigureAwait(false))[column.RelatedColumn]))
+            if (column.RelatedColumn is { } related && FiltersThroughJoin(leaf, (await ReferencedColumnsAsync(lookup).ConfigureAwait(false))[related]))
             {
-                return true;
+                continue;
             }
+
+            if (column.Before is not null)
+            {
+                throw new NotSupportedException(
+                    $"The filter on Entity '{_query.Root.Name}' has a condition on {Describe([column])}, but {SeveralRelationships.Limit}. " +
+                    $"Instead, {SeveralRelationships.Instead(column.Followed.First())}.");
+            }
+
+            return true;
         }
 
         return false;
     }
 
     private static string Describe(IEnumerable<FilterColumn> related) =>
-        string.Join(", ", related.Select(c => $"column '{c.ColumnName}' of List {c.Via!.Referenced.List} across '{c.Via}'").Distinct());
+        string.Join(", ", related.Select(c => $"column '{c.ColumnName}' of List {c.Via!.Referenced.List} across '{string.Join("' and '", c.Followed)}'").Distinct());
 
     /// <summary>
     /// The requests of a query after a Reverse Walk on the Referenced List: each keeps the items of the Referencing List whose
