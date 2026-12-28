@@ -1,7 +1,6 @@
 using System.Net;
 using PnP.Core;
 using PnP.Core.Model.SharePoint;
-using SharePoint.Lists.Gateway;
 
 namespace SharePoint.Lists.Tests;
 
@@ -143,7 +142,7 @@ public sealed class RefusedListTests
     public async Task Validating_the_model_names_the_refused_List_and_what_is_wrong_with_the_others(HttpStatusCode refusal)
     {
         await using var sharePoint = ReusedConnectionTests.Serving(HttpSharePoint.ForListContexts());
-        ReusedConnectionTests.GiveNotes(sharePoint, new ColumnSchema("Title", FieldType.Text));
+        ReusedConnectionTests.GiveNotes(sharePoint, new HttpSharePoint.Field("Title", FieldType.Text));
         RefuseTheComments(sharePoint, refusal);
         await using var context = sharePoint.CreateListContext();
 

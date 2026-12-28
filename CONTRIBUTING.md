@@ -43,6 +43,8 @@ Once NuGet has the new version, and unless it is a prerelease, bring `dev` up to
 
 - In [`src/Directory.Build.props`](src/Directory.Build.props), `PackageValidationBaselineVersion` becomes the version that you released. It is the one to compare with.
   `VersionPrefix`, next to it, becomes a higher one.
+- In [`src/SharePoint.ListContext.Analyzers`](src/SharePoint.ListContext.Analyzers), move the rules in `AnalyzerReleases.Unshipped.md`, if there are any, to
+  `AnalyzerReleases.Shipped.md`, below a line with the version, such as `## Release 0.2.0`.
 - Delete each `CompatibilitySuppressions.xml`. What it names is no break any more, and the build fails as long as it is there.
 
 ## Using your own build
