@@ -1,4 +1,5 @@
 #if !ANOTHER_PNP_CORE // From 1.20 on PnP.Core sends none, and does not bring along what this reads it with.
+using System.Diagnostics;
 using System.Net;
 using System.Reflection;
 using System.Text;
@@ -36,6 +37,8 @@ public sealed class UsageDataTests
         }));
         sharePoint.Answer = _ => (HttpStatusCode.OK, HttpSharePoint.ListOf(Guid.NewGuid(), new("Title", FieldType.Text), new("Amount", FieldType.Number)));
 
+        // As in an application that traces. Another test that does so at the same moment then makes no difference.
+        using var trace = new Activity("a web request").Start();
         await using var context = sharePoint.CreateListContext();
         await context.Notes.Where(note => note.Title == "Nobody else's business").ToListAsync();
 
@@ -44,7 +47,8 @@ public sealed class UsageDataTests
         Assert.All(sent, item =>
         {
             Assert.Equal(["data", "name", "tags", "time"], NamesIn(item.AsObject()));
-            Assert.Equal(["ai.cloud.roleInstance", "ai.internal.sdkVersion"], NamesIn(item["tags"]!.AsObject()));
+            Assert.Equal(["ai.cloud.roleInstance", "ai.internal.sdkVersion", "ai.operation.id", "ai.operation.parentId"], NamesIn(item["tags"]!.AsObject()));
+            Assert.Equal(trace.TraceId.ToHexString(), item["tags"]!["ai.operation.id"]!.GetValue<string>());
             Assert.Matches($@"(?i)^{Regex.Escape(Environment.MachineName)}(\..+)?$", item["tags"]!["ai.cloud.roleInstance"]!.GetValue<string>()); // On macOS the domain is "local".
             Assert.Equal(Tenant.ToString(), Data(item)["AADTenantId"]!.GetValue<string>());
         });
@@ -58,8 +62,8 @@ public sealed class UsageDataTests
 
         var guide = Assert.Single(Guides.Prose(Guides.SigningIn).Split("\n- "), part => part.StartsWith("`options.DisableTelemetry = true`", StringComparison.Ordinal));
         Assert.All(
-            ["the tenant's id", "the computer's name and network domain", "the operating system", "PnP.Core's version", "the kind of each call", "nothing from a List"],
-            words => Assert.Contains(words, guide.ReplaceLineEndings(" ")));
+            ["the tenant's id", "the computer's name and network domain", "the operating system", "PnP.Core's version", "the kind of each call", "the id of [the trace]", "nothing from a List"],
+            words => Assert.Contains(words, Regex.Replace(guide, @"\s+", " ")));
 
         static JsonObject Data(JsonNode item) => item["data"]!["baseData"]!["properties"]!.AsObject();
         static IEnumerable<string> NamesIn(JsonObject json) => json.Select(property => property.Key).Order(StringComparer.Ordinal);
