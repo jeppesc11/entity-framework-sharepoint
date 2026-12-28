@@ -130,6 +130,10 @@ internal static class CamlWhere
             }
             : comparison.Operator;
 
+    /// <summary>The condition that a column holds one of some keys: one <c>In</c>, or for more than one takes, several joined by <c>Or</c>.</summary>
+    public static XElement OneOf(FilterColumn column, IReadOnlyCollection<object> keys) =>
+        keys.Count <= MaxInValues ? In(column, keys) : ConditionInOr(new InFilter(column, [.. keys]));
+
     /// <summary>
     /// One <c>In</c> of at most <see cref="MaxInValues"/> values; the caller chunks longer sets. On content types it is an
     /// <c>Eq</c> for each instead: SharePoint finds nothing for an <c>In</c> on them, without an error (verified on a tenant).

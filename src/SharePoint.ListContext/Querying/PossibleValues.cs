@@ -39,9 +39,7 @@ internal static class PossibleValues
 
     /// <summary>Those of some values that an item can hold in a column.</summary>
     public static List<object> Among(FilterColumn column, IEnumerable<object> values) =>
-        HoldsId(column)
-            ? [.. values.Select(value => Nearest(value) is not var (floor, beyond) ? value : beyond == 0 ? floor : null).OfType<object>()]
-            : [.. values.Where(value => value is not "")];
+        [.. values.Select(value => Compared(ComparisonOperator.Eq, column, value)).OfType<ComparisonFilter>().Select(held => held.Value)];
 
     private static bool HoldsId(FilterColumn column) => column.LookupId || column.Kind is ValueKind.Counter;
 

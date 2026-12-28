@@ -78,10 +78,15 @@ internal static class ConditionLimit
     private static int ConditionsIn(string caml) => XElement.Parse(caml).Descendants("Where").Descendants("FieldRef").Count();
 
     /// <summary>What to write instead of a request with many conditions, by what most of them are.</summary>
-    private static string InsteadOf(EntityModel entity, string caml, int conditions) =>
-        2 * RangesIn(caml) > conditions / 2 ? InsteadOfDays
-        : SeveralAskedForOneOf(entity, caml, conditions) is { } column ? InsteadOfSeveral(column)
-        : Instead;
+    private static string InsteadOf(EntityModel entity, string caml, int conditions)
+    {
+        if (2 * RangesIn(caml) > conditions / 2)
+        {
+            return InsteadOfDays;
+        }
+
+        return SeveralAskedForOneOf(entity, caml, conditions) is { } column ? InsteadOfSeveral(column) : Instead;
+    }
 
     /// <summary>The column with several values that more than half of the conditions ask for one; <c>null</c> for none.</summary>
     private static string? SeveralAskedForOneOf(EntityModel entity, string caml, int conditions) =>

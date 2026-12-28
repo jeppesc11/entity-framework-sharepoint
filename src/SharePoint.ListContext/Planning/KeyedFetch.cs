@@ -47,7 +47,7 @@ internal sealed record KeyedFetch(FilterColumn Key, IReadOnlyList<ViewField> Vie
     /// <summary>The CAML of the request for one chunk of keys; <paramref name="first"/> for the first chunk.</summary>
     public string Caml(IReadOnlyCollection<object> chunk, bool first = false)
     {
-        var keys = chunk.Count == 0 ? null : chunk.Count <= CamlWhere.MaxInValues ? CamlWhere.In(Key, chunk) : CamlWhere.ConditionInOr(new InFilter(Key, [.. chunk]));
+        var keys = chunk.Count == 0 ? null : CamlWhere.OneOf(Key, chunk);
         var also = first && FirstChunkAlso is not null ? CamlWhere.ConditionInOr(FirstChunkAlso) : null;
         var condition = keys is not null && also is not null
             ? new XElement("Or", keys, also)
