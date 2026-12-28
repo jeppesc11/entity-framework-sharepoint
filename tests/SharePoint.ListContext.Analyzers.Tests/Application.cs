@@ -23,7 +23,7 @@ internal static class Application
 
         namespace Contoso.Sales;
 
-        public class Order
+        public partial class Order
         {
             public int Id { get; set; }
             public string? Title { get; set; }
@@ -49,7 +49,7 @@ internal static class Application
             public void Close() => Stage = "Closed";
         }
 
-        public class Customer
+        public partial class Customer
         {
             public int Id { get; set; }
             public string? Title { get; set; }

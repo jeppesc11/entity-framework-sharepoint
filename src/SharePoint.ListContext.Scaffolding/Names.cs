@@ -50,7 +50,10 @@ internal static partial class Names
     public static IReadOnlyList<string> Entities(IReadOnlyList<SelectedList> lists, ScaffoldOptions options, EarlierNames earlier, List<string> warnings)
     {
         var wanted = lists.Select(WantedBy).ToList();
-        var reserved = earlier.Elsewhere.Select(e => new TakenName(e.Name, $"the Entity of {Of(e)} in {e.ContextName}")).ToList();
+        var reserved = earlier.Elsewhere
+            .Select(e => new TakenName(e.Name, $"the Entity of {Of(e)} in {e.ContextName}"))
+            .Concat(earlier.DevelopersTypes[options.Namespace])
+            .ToList();
         if (wanted.Exists(n => n.Wanted == Key))
         {
             reserved.Add(new TakenName(Key, "a property every Entity has"));

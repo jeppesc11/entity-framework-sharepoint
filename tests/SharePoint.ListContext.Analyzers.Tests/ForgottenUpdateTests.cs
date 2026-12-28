@@ -676,6 +676,7 @@ public sealed class ForgottenUpdateTests
     [Theory]
     [InlineData("employee.C# = row[\"C#\"] ?? \"\"; ", 1)]
     [InlineData("employee.C# = row[\"C#\"] ?? \"\"; manager.C# = employee.C# ?? manager.C#; ", 0)]
+    [InlineData("employee.C# = row[\"C#\"] ?? \"\"; row[\"C#\"] = employee.C#; ", 1)]
     public async Task An_import_of_many_columns_takes_no_long_build(string column, int warnings)
     {
         var columns = Enumerable.Range(1, 300).Select(number => $"C{number}").ToList();
@@ -792,6 +793,148 @@ public sealed class ForgottenUpdateTests
                 }
             }
             """)).Message, StringComparison.Ordinal);
+
+    /// <summary>A value that goes where the analyzer does not see what becomes of it may be saved there.</summary>
+    [Theory]
+    [InlineData("context.Orders.Update(new Order(order.Id, order.Stage), o => o.Stage);")]
+    [InlineData("context.Orders.Update(Order.ForStage(order.Id, order.Stage), o => o.Stage);")]
+    [InlineData("Register(order.Id, order.Stage);")]
+    [InlineData("var change = new Change(order.Id, order.Stage); context.Orders.Update(change.ToEntity(), o => o.Stage);")]
+    [InlineData("var stage = order.Stage = \"x\"; context.Customers.Add(new Customer { City = stage });")]
+    [InlineData("var (title, stage) = (order.Title, order.Stage); context.Customers.Add(new Customer { City = stage });")]
+    [InlineData("string? title, stage; (title, stage) = (order.Title, order.Stage); context.Customers.Add(new Customer { Title = title, City = stage });")]
+    [InlineData("var customer = new Customer(); context.Customers.Add(customer); (customer.Title, customer.City) = (order.Title, order.Stage);")]
+    [InlineData("var text = \"Was: \"; text += order.Stage; context.Customers.Add(new Customer { City = text });")]
+    [InlineData("_stage = order.Stage; Flush();")]
+    [InlineData("Stage = order.Stage; Flush();")]
+    [InlineData("_changes.Add(new Change(order.Id, order.Stage)); Flush();")]
+    [InlineData("_changes.Add(new Change { Id = order.Id, Stage = order.Stage }); Flush();")]
+    [InlineData("_stages[order.Id] = order.Stage; Flush();")]
+    [InlineData("var stages = new Dictionary<int, string?>(); stages[order.Id] = order.Stage; Register(stages);")]
+    [InlineData("var stages = new Dictionary<int, string?> { [order.Id] = order.Stage }; Register(stages);")]
+    [InlineData("var stages = new Dictionary<int, string?>(); stages.TryAdd(order.Id, order.Stage); Register(stages);")]
+    [InlineData("var changes = new List<Change> { new(order.Id, order.Stage) }; foreach (var one in changes) { Register(one); }")]
+    [InlineData("var stages = new string?[1]; stages[0] = order.Stage; context.Customers.Add(new Customer { City = stages[0] });")]
+    [InlineData("var text = new System.Text.StringBuilder(); text.Append(\"Was: \").Append(order.Stage); context.Customers.Add(new Customer { City = text.ToString() });")]
+    [InlineData("var text = new System.Text.StringBuilder(); text.Append($\"Was: {order.Stage}\"); context.Customers.Add(new Customer { City = text.ToString() });")]
+    [InlineData("var change = new Change { Id = order.Id, Stage = order.Stage }; context.Orders.Update(change.ToEntity(), o => o.Stage);")]
+    [InlineData("var change = new Change(); change.Stage = order.Stage; Register(change);")]
+    [InlineData("var change = new Change() with { Stage = order.Stage }; Register(change);")]
+    [InlineData("var change = new Change(); var same = change; change.Stage = order.Stage; Register(same);")]
+    [InlineData("var change = new Change(); _changes.Add(change); change.Stage = order.Stage; Flush();")]
+    [InlineData("var changes = new List<Change>(); var change = new Change(); changes.Add(change); change.Stage = order.Stage; foreach (var one in changes) { Register(one); }")]
+    [InlineData("var changes = new List<Change>(); var change = new Change(); changes.Add(change); change.Stage = order.Stage; context.Customers.AddRange(changes.Select(one => new Customer { City = one.Stage }));")]
+    [InlineData("Action<int, string?> register = Register; register(order.Id, order.Stage);")]
+    [InlineData("var change = new Change(order.Id, order.Stage); Action flush = change.Register; flush();")]
+    [InlineData("Add(); void Add() => context.Customers.Add(new Customer { City = order.Stage });")]
+    [InlineData("Action add = () => context.Customers.Add(new Customer { City = order.Stage }); add();")]
+    [InlineData("var stage = order.Stage; Add(); void Add() => context.Customers.Add(new Customer { City = stage });")]
+    [InlineData("context.Customers.AddRange(new[] { 1, 2 }.Select(_ => new Customer { City = order.Stage }));")]
+    [InlineData("var customer = await context.Customers.FirstAsync(); customer.City = order.Stage; RegisterCustomer(customer);")]
+    [InlineData("var customer = new Customer { Orders = [] }; context.Customers.Add(customer); customer.Tags.Add(order.Stage);")]
+    [InlineData("if (Enum.TryParse(order.Stage, out DayOfWeek day)) { context.Customers.Add(new Customer { City = day.ToString() }); }")]
+    [InlineData("dynamic registrar = this; registrar.Register(order.Id, order.Stage);")]
+    public async Task Nothing_is_reported_if_what_was_set_goes_where_it_may_be_saved(string gives) => Assert.Empty(await WarningsOfClosingAsync(gives));
+
+    /// <summary>A log, a comparison and a text that is only written out save nothing.</summary>
+    [Theory]
+    [InlineData("logger.LogInformation(\"{Stage}\", order.Stage);")]
+    [InlineData("Log.Closed(logger, order.Stage);")]
+    [InlineData("Console.WriteLine(\"{0} is {1}\", order.Id, order.Stage);")]
+    [InlineData("Console.WriteLine(order.Stage.ToString(System.Globalization.CultureInfo.InvariantCulture));")]
+    [InlineData("Console.WriteLine(string.Format(System.Globalization.CultureInfo.InvariantCulture, \"{0}\", order.Stage));")]
+    [InlineData("var text = \"Now: \"; text += order.Stage; Console.WriteLine(text);")]
+    [InlineData("var text = new System.Text.StringBuilder(); text.Append(order.Stage); Console.WriteLine(text.ToString());")]
+    [InlineData("var (title, stage) = (order.Title, order.Stage); Console.WriteLine(title + stage);")]
+    [InlineData("Console.WriteLine(string.Join(\", \", orders.Select(o => o.Stage).ToList()));")]
+    [InlineData("orders.Select(o => o.Stage).ToList().ForEach(s => Console.WriteLine(s));")]
+    [InlineData("if (order.Stage == \"Planned\" || string.IsNullOrEmpty(order.Stage) || allowed.Contains(order.Stage)) { Console.WriteLine(id); }")]
+    [InlineData("if (allowed.Any(one => one == order.Stage)) { Console.WriteLine(id); }")]
+    [InlineData("var customer = await context.Customers.FirstOrDefaultAsync(c => c.City == order.Stage); Console.WriteLine(customer?.Id);")]
+    [InlineData("var row = new Change(order.Id, order.Stage); Console.WriteLine(row);")]
+    [InlineData("var row = new Change { Stage = order.Stage }; Console.WriteLine(row.Stage);")]
+    [InlineData("var rows = new List<Change>(); rows.Add(new Change(order.Id, order.Stage)); Console.WriteLine(rows.Count);")]
+    [InlineData("_ = order.Stage;")]
+    public async Task An_item_is_reported_if_what_was_set_on_it_is_only_shown_or_compared(string shows) =>
+        Assert.Equal(["order.Stage"], (await WarningsOfClosingAsync(shows)).Select(warning => warning.At));
+
+    private static Task<IReadOnlyList<BuildWarning>> WarningsOfClosingAsync(string andThen, string change = "order.Stage = \"Closed\";") =>
+        Application.WarningsOfAsync($$"""
+            using Microsoft.Extensions.Logging;
+
+            namespace Contoso.Sales
+            {
+                public partial class Order
+                {
+                    public Order() { }
+
+                    public Order(int id, string? stage) => (Id, Stage) = (id, stage);
+
+                    public static Order ForStage(int id, string? stage) => new(id, stage);
+                }
+
+                public partial class Customer
+                {
+                    public List<string?> Tags { get; set; } = [];
+                }
+            }
+
+            namespace Contoso.Sales.Closing
+            {
+                internal record Change(int Id = 0, string? Stage = null)
+                {
+                    public string? Stage { get; set; } = Stage;
+
+                    public Order ToEntity() => new() { Id = Id, Stage = Stage };
+
+                    public void Register() { }
+                }
+
+                internal static class Log
+                {
+                    [LoggerMessage(1, LogLevel.Information, "{Stage}")]
+                    public static void Closed(ILogger logger, string? stage) => logger.LogInformation(1, "{Stage}", stage);
+                }
+
+                internal class OrderService(SalesContext context, ILogger<OrderService> logger, HashSet<string?> allowed)
+                {
+                    private readonly Dictionary<int, string?> _stages = [];
+                    private readonly List<Change> _changes = [];
+                    private string? _stage;
+
+                    public string? Stage { get; set; }
+
+                    public async Task RunAsync(int id)
+                    {
+                        var order = await context.Orders.SingleAsync(o => o.Id == id);
+                        var orders = await context.Orders.ToListAsync();
+                        {{change}}
+                        {{andThen}}
+                        await context.SaveChangesAsync();
+                    }
+
+                    private void Register(int id, string? stage) => context.Orders.Update(new Order { Id = id, Stage = stage }, o => o.Stage);
+
+                    private void Register(Change change) => context.Orders.Update(change.ToEntity(), o => o.Stage);
+
+                    private void Register(Dictionary<int, string?> stages) { foreach (var (id, stage) in stages) { Register(id, stage); } }
+
+                    private void RegisterCustomer(Customer customer) => context.Customers.Update(customer);
+
+                    private void Flush() => Register(_stages.Count + _changes.Count, _stage ?? Stage);
+                }
+            }
+            """);
+
+    /// <summary>The same, of what was set on all the items of a list.</summary>
+    [Theory]
+    [InlineData("var all = orders.Select(o => o.Stage).ToList(); context.Customers.Add(new Customer { City = all[0] });")]
+    [InlineData("var stages = orders.Select(o => o.Stage).ToList(); context.Customers.AddRange(stages.Select(s => new Customer { City = s }));")]
+    [InlineData("orders.Select(o => o.Stage).ToList().ForEach(s => context.Customers.Add(new Customer { City = s }));")]
+    [InlineData("foreach (var change in orders.Select(o => new Change(o.Id, o.Stage))) { context.Orders.Update(change.ToEntity(), o => o.Stage); }")]
+    [InlineData("orders.Select(o => new Change(o.Id, o.Stage)).ToList().ForEach(Register);")]
+    public async Task Nothing_is_reported_if_what_was_set_on_the_items_of_a_list_goes_where_it_may_be_saved(string gives) =>
+        Assert.Empty(await WarningsOfClosingAsync(gives, "foreach (var one in orders) { one.Stage = \"Closed\"; }"));
 
     /// <summary>What the guide to saving says is missed. The rest of it is in the tests above.</summary>
     [Theory]
