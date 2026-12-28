@@ -182,7 +182,7 @@ internal sealed class ItemVersions
         if (entity.VersionProperty is { } property)
         {
             int? unknown = property.PropertyType == typeof(int) ? 0 : null;
-            property.SetValue(instance, version?.Value ?? unknown);
+            property.SetUnlessHeld(instance, version?.Value ?? unknown);
         }
     }
 

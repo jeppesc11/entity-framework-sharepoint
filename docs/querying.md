@@ -203,6 +203,8 @@ customer that you find on an order is always whole.
 
 - `Include` keeps every item, like a left join: the navigation is `null` if the lookup is empty, if the item it points at is deleted or in the recycle bin, or if no item
   has the key. The lookup keeps the id of a deleted item: `o.CustomerId` has it, and so does `o.Customer!.Id` in a `Select`.
+- Your class may keep the two in step itself, with a `Customer` whose setter writes `CustomerId`, or a `CustomerId` whose setter empties `Customer`. You get both all the
+  same: a query does not set a property that already holds the value, so it does not empty the id where the customer is gone.
 - There is no lazy loading: use `Include` and `ThenInclude`, or read the related columns in a `Select`.
 - A relationship goes one way. For the orders of a customer, query the orders: `context.Orders.Where(o => o.CustomerId == customer.Id)`.
 - A filter can follow several lookups, as a `Select` can. If a customer had a lookup to its country, `o.Customer!.Country!.Title == "Denmark"` would be one request too. Where one
