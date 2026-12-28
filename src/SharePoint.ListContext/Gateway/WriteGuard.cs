@@ -18,9 +18,9 @@ internal sealed partial class WriteScope : IDisposable
     private int _unrefused;
     private volatile bool _ended;
 
-    private WriteScope()
-    {
-    }
+    private readonly IReadOnlyList<string?> _ifMatch;
+
+    private WriteScope(IReadOnlyList<string?> ifMatch) => _ifMatch = ifMatch;
 
     /// <summary>The write being sent in this async flow, if any.</summary>
     public static WriteScope? Current => Latest.Value is { _ended: false } write ? write : null;
@@ -30,6 +30,9 @@ internal sealed partial class WriteScope : IDisposable
 
     /// <summary>How many times the batch was sent: more than once only after refusals.</summary>
     public int Attempts { get; private set; }
+
+    /// <summary>Whether the latest attempt was kept from leaving, since it did not have the versions that PnP.Core was given.</summary>
+    public bool IsHeldBack { get; private set; }
 
     /// <summary>
     /// Whether SharePoint may have carried out the batch: an attempt left and was not refused. When an error follows, the
@@ -53,11 +56,13 @@ internal sealed partial class WriteScope : IDisposable
     public bool IsComplete { get; private set; }
 
     /// <summary>Marks the rest of the calling async flow as sending a write batch.</summary>
-    public static WriteScope Begin() => Latest.Value = new WriteScope();
+    /// <param name="ifMatch">The <c>If-Match</c> header that PnP.Core was given for each request of the batch, in their order; <c>null</c> for one without.</param>
+    public static WriteScope Begin(IReadOnlyList<string?> ifMatch) => Latest.Value = new WriteScope(ifMatch);
 
     /// <summary>An attempt is about to leave.</summary>
     /// <exception cref="WriteOutcomeUnknownException">The batch was sent before and not refused: it must not be resent.</exception>
-    internal void Sending(HttpRequestMessage request)
+    /// <exception cref="InvalidOperationException">The batch does not have the versions that PnP.Core was given: it must not be sent.</exception>
+    internal async Task SendingAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
         if (Attempts > 0 && Refusal is null)
         {
@@ -66,11 +71,21 @@ internal sealed partial class WriteScope : IDisposable
                 "SharePoint carried it out is unknown, and it is not resent.");
         }
 
+        if (_ifMatch.Any(VersionsSent.IsVersion) && !VersionsSent.AreIn(await BodyOfAsync(request, cancellationToken).ConfigureAwait(false), _ifMatch))
+        {
+            IsHeldBack = true;
+            throw VersionsSent.Missing(request.RequestUri);
+        }
+
         Attempts++;
         Refusal = null;
         RequestId = null;
         _unrefused++;
     }
+
+    /// <summary>The body, which stays buffered, so it is sent as it was read.</summary>
+    private static async Task<string> BodyOfAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+        request.Content is { } content ? await content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false) : "";
 
     /// <summary>SharePoint refused the attempt before doing anything: it may be resent.</summary>
     internal void Refused(HttpStatusCode status)
@@ -108,8 +123,8 @@ internal sealed partial class WriteScope : IDisposable
 }
 
 /// <summary>
-/// Keeps PnP.Core's retry handler from resending a write batch that SharePoint may have carried out (ADR 0005): a resent Add can
-/// create a duplicate. It sits inside the retry handler, so it sees every attempt. Inside a <see cref="WriteScope"/>, a failed send
+/// Keeps a write batch from leaving without the Item Versions that PnP.Core was given for it (<see cref="VersionsSent"/>), and
+/// PnP.Core's retry handler from resending one that SharePoint may have carried out (ADR 0005): a resent Add can create a duplicate. It sits inside the retry handler, so it sees every attempt. Inside a <see cref="WriteScope"/>, a failed send
 /// and an answer that does not tell what SharePoint did, such as a <c>504</c>, become a <see cref="WriteOutcomeUnknownException"/>, and a
 /// send that a time limit ended a <see cref="TimeoutException"/>, neither of which the retry handler retries; a refusal passes through, so
 /// the retry handler resends it after the Throttle Gate. Outside a write scope, requests pass untouched: reads keep PnP.Core's retries.
@@ -124,7 +139,7 @@ internal sealed class WriteGuardHandler(TimeLimit limit) : DelegatingHandler
             return await base.SendAsync(request, cancellationToken).ConfigureAwait(false);
         }
 
-        scope.Sending(request);
+        await scope.SendingAsync(request, cancellationToken).ConfigureAwait(false);
         HttpResponseMessage response;
         try
         {
@@ -217,7 +232,7 @@ internal sealed class WriteOutcomeUnknownException(string message, Exception? ca
 }
 
 /// <summary>
-/// A write batch never left, e.g. no access token could be acquired: SharePoint carried out none of it, so its changes
+/// A write batch never left, e.g. no access token could be acquired, or it was held back (<see cref="WriteScope.IsHeldBack"/>): SharePoint carried out none of it, so its changes
 /// were not sent and can be sent again.
 /// </summary>
 internal sealed class WriteBatchNotSentException(Exception cause) : Exception($"The write batch was not sent: {cause.Message}", cause)

@@ -84,7 +84,7 @@ internal interface ISharePointGateway
     /// throttled after every retry. The batch is sent once, resent only after a refusal made before doing anything (<c>429</c>, or <c>503</c>
     /// with <c>Retry-After</c>).
     /// </summary>
-    /// <exception cref="WriteBatchNotSentException">The batch never left, e.g. no access token could be acquired.</exception>
+    /// <exception cref="WriteBatchNotSentException">The batch never left, e.g. no access token could be acquired, or PnP.Core did not put in the versions it was given.</exception>
     /// <exception cref="Exception">
     /// Any other exception, except a cancellation through <paramref name="cancellationToken"/> before sending, means that the
     /// batch's response never arrived (a timeout, a lost connection), or does not tell what SharePoint did (a <c>500</c>, a <c>504</c>, a <c>503</c>

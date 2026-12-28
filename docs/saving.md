@@ -190,7 +190,7 @@ catch (SaveChangesException failure)
 |---|---|
 | `Succeeded` | SharePoint made the change. |
 | `Failed` | SharePoint refused it. `Error` has its `StatusCode`, `Code` and `Message`, and the `RequestId` by which Microsoft's support can find it. `IsVersionConflict` tells whether it was because someone else changed the item. |
-| `NotSent` | It was never sent: a Site of the save could not be opened, a batch before it got no answer, SharePoint throttles your application, or the save was cancelled. |
+| `NotSent` | It was never sent: a Site of the save could not be opened, a batch before it got no answer, SharePoint throttles your application, the library does not work with your version of PnP.Core, or the save was cancelled. |
 | `Unknown` | [SharePoint's answer never arrived, or does not tell](#when-no-answer-arrives), so nobody knows whether it made the change. |
 
 **`Error.Message` has SharePoint's own words, which may quote the values that you save.** So the message of the `SaveChangesException` does not have them, nor does the text of a
@@ -204,6 +204,9 @@ two changes, register that one again.
 sign in, for example, or when SharePoint refuses. The `InnerException` says why. If a Site that is open already refuses, the changes on the other Sites are saved.
 
 If the `InnerException` is a `ThrottledException`, [SharePoint throttles your application](querying.md#when-sharepoint-is-busy). Its `RetryAfter` says how long to wait before you save again.
+
+If the `InnerException` says that the library does not work with your version of PnP.Core, that version does not send the version of the item along, and SharePoint could overwrite what somebody else
+has saved. So the library holds back every batch with such an update or permanent delete. Go back to the version of PnP.Core that you had, or take a newer version of the library.
 
 **Nobody checks** that a customer or a person with the id you set exists, unless the lookup [is set to do so](#when-a-customer-is-removed). Otherwise SharePoint saves the id as it
 is, or leaves it out of a column with several values, without an error. The library itself refuses only an id of 0 or less.
