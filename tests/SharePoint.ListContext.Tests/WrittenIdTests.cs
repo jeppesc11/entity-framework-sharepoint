@@ -24,7 +24,7 @@ public sealed class WrittenIdTests
         context.Customers.Add(customer);
         context.Orders.Add(order);
 
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+        var error = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
 
         Assert.Contains("Cannot add a new Order in List Lists/Orders", error.Message);
         Assert.Contains("'Order.CustomerId', written to lookup column 'Customer', holds the id 0, which no item has", error.Message);
@@ -70,7 +70,7 @@ public sealed class WrittenIdTests
         context.Orders.Add(Valid());
         context.Orders.Add(order);
 
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+        var error = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
 
         var (kind, holder) = column is "Customer" or "Products" ? ("lookup", "item") : ("Person", "person");
         Assert.Contains("Cannot add a new Order in List Lists/Orders", error.Message);
@@ -113,7 +113,7 @@ public sealed class WrittenIdTests
             default: context.Orders.Update(order, o => new { o.CustomerId, o.ProductIds, o.Seller, o.Helpers }, overwrite: true); break;
         }
 
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+        var error = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
 
         Assert.Contains($"'Order.{property}'", error.Message);
         Assert.Contains("holds the id 0", error.Message);
@@ -137,7 +137,7 @@ public sealed class WrittenIdTests
         Give(order, column, 0);
         context.Orders.Add(order);
 
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+        var error = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
 
         Assert.EndsWith(whatToDo, error.Message);
     }
@@ -151,7 +151,7 @@ public sealed class WrittenIdTests
         await using var context = Context(gateway);
         context.PlainOrders.Add(neverSet == nameof(PlainOrder.Seller) ? new PlainOrder { CustomerId = 1 } : new PlainOrder { Seller = 3 });
 
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+        var error = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
 
         Assert.Contains($"'PlainOrder.{neverSet}'", error.Message);
         Assert.EndsWith(", or set null for none. Make the property an int?: an int cannot be null, and is 0 until it is set. Nothing was sent.", error.Message);
@@ -168,7 +168,7 @@ public sealed class WrittenIdTests
         {
             context.PersonValueOrders.Add(order);
 
-            var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+            var error = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
 
             Assert.Contains($"'PersonValueOrder.{(order.Seller is null ? "Helpers" : "Seller")}'", error.Message);
             Assert.Contains("holds a person without a user id", error.Message);

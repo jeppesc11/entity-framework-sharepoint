@@ -97,7 +97,7 @@ public sealed class ContentTypeTests
         await using var _1 = context;
 
         context.Cases.Add(new Case { Title = "a", ContentTypeId = id });
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+        var error = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
 
         Assert.Contains($"holds '{id}', which is no content type of the List", error.Message);
         Assert.Contains($"Incident ({Incident})", error.Message);
@@ -130,7 +130,7 @@ public sealed class ContentTypeTests
         read.ContentTypeId = null;
         context.Cases.Update(read, c => c.ContentTypeId!);
 
-        Assert.Contains("an item always has one", (await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync())).Message);
+        Assert.Contains("an item always has one", (await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync())).Message);
     }
 
     [Fact]

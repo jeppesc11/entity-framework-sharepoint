@@ -12,7 +12,7 @@ namespace SharePoint.Lists.Writing;
 /// </summary>
 internal static class InvalidChanges
 {
-    /// <exception cref="InvalidOperationException">A change is invalid; the message names its Entity, item and property.</exception>
+    /// <exception cref="InvalidChangeException">A change is invalid; the message names its Entity, item and property.</exception>
     public static void ThrowIfAny(ListContext context, IReadOnlyList<PendingChange> queue)
     {
         // First, since what an error says to do about one of two changes leaves the other registered.
@@ -68,7 +68,7 @@ internal static class InvalidChanges
     {
         foreach (var written in change.Columns.Of(change.Model).Where(c => WrittenColumns.IsSystemColumn(c.ColumnName)))
         {
-            throw change.Refused(site,
+            throw change.Refused(site, written.Property.Name,
                 $"property '{change.Model.Name}.{written.Property.Name}' maps the system column '{written.ColumnName}', which SharePoint sets " +
                 $"itself and the library never writes. Leave it out of the columns the {change.Kind} names; an {change.Kind} naming no columns leaves it out.");
         }
@@ -176,7 +176,7 @@ internal static class InvalidChanges
         PendingChange change, Uri site, Relationship relationship, PropertyInfo written, string writes, string points)
     {
         var model = change.Model;
-        return change.Refused(site,
+        return change.Refused(site, relationship.Navigation.Name,
             $"navigation '{relationship}' points at {points}, but '{model.Name}.{written.Name}', which the change writes, names {writes}. " +
             $"Navigations are never saved: the Relationship is written from '{model.Name}.{written.Name}' alone, so the change would not " +
             $"point where the navigation does. Set '{model.Name}.{written.Name}' to the item meant, and the navigation to null or to that " +
@@ -201,7 +201,7 @@ internal static class InvalidChanges
         var (points, declaration) = lookup.HoldsSeveral
             ? ($"{lookup.Referenced.Name} items", $"HasMany(e => e.{name}).ViaLookup(\"{column}\", e => e.{name}Ids)")
             : ($"a {lookup.Referenced.Name}", $"HasOne(e => e.{name}).ViaLookup(\"{column}\", e => e.{name}Id)");
-        return change.Refused(site,
+        return change.Refused(site, name,
             $"navigation '{lookup}' points at {points}, but navigations are never saved, and the Relationship " +
             $"has no id property to write lookup column '{column}' from, so the item would be added without it. Map the id property, " +
             $"e.g. {declaration}, and set it; or set the navigation to null to add the item without it.");
@@ -221,7 +221,7 @@ internal static class InvalidChanges
                "DiscardPendingChange(entity) drops all that is registered for the object: call it, and then register the one change that should be made")
             : ("two objects",
                "Keep the one that should be made, and drop the other: call DiscardPendingChange(entity) with the object it is registered for");
-        return new InvalidOperationException(
+        return new InvalidChangeException(second.Entity, propertyName: null,
             $"Cannot save two changes for {item} in List {model.List} on Site {site} in one SaveChangesAsync: {first.Noun} and {second.Noun}, " +
             $"registered for {registeredFor}. One save makes one change per item. {whatToDo}. Nothing was sent.");
     }
@@ -233,7 +233,7 @@ internal static class InvalidChanges
         var id = model.IdOf(change.Entity);
         if (id != 0)
         {
-            throw new InvalidOperationException(
+            throw new InvalidChangeException(change.Entity, model.IdProperty.Name,
                 $"Cannot add {model.Name} to List {model.List} on Site {site}: its '{model.Name}.{model.IdProperty.Name}' is {id}, but SharePoint " +
                 $"gives a new item its id. To change item {id}, Update the Entity instead; to add a copy of it, set {model.IdProperty.Name} to 0. " +
                 "Nothing was sent.");

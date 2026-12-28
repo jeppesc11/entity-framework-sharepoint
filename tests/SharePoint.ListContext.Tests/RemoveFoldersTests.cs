@@ -24,7 +24,7 @@ public sealed class RemoveFoldersTests
         var contracts = await context.Contracts.ToListAsync();
 
         context.Contracts.RemoveRange(contracts.Where(c => amongFiles || c.Id == 5), permanently: true);
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+        var error = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
 
         Assert.StartsWith($"Cannot permanently delete Contract item 5 in List Shared Documents on Site {SiteUrl}: it is a folder or a document set", error.Message);
         Assert.Contains("all its files would be lost", error.Message);
@@ -80,7 +80,7 @@ public sealed class RemoveFoldersTests
         await using var _1 = context;
         var set = (await context.Contracts.ToListAsync())[1];
         context.Contracts.Remove(set, permanently: true);
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+        var error = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
 
         Assert.EndsWith(
             "call DiscardPendingChange(entity) first. Then Remove(entity, permanently: true, recursive: true) deletes it with all that is in it, " +
@@ -110,7 +110,7 @@ public sealed class RemoveFoldersTests
 
         context.Contracts.Remove(set, permanently: true);
         context.Contracts.Remove(set, permanently: true, recursive: true);
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+        var error = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
 
         Assert.Contains("permanent Delete of Contract and permanent Delete of Contract with recursive: true, registered for one object", error.Message);
         Assert.Empty(gateway.WriteBatches);
@@ -304,7 +304,7 @@ public sealed class RemoveFoldersTests
 
     private static async Task AssertRefusedAsync(ListContext context, string item)
     {
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+        var error = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
         Assert.Contains($"{item} in List", error.Message);
         Assert.Contains("it is a folder or a document set, so all its files would be lost", error.Message);
     }

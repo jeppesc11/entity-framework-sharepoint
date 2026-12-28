@@ -103,7 +103,7 @@ public sealed class EntitiesMadeBySelectTests
         order.Title = "Chairs";
         context.Orders.Update(order);
 
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+        var error = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
 
         Assert.Contains("knows it only partly, from a Select", error.Message);
         Assert.Empty(gateway.WriteBatches);

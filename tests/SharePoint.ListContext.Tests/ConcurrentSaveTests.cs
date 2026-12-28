@@ -75,7 +75,7 @@ public sealed class ConcurrentSaveTests
         await using var context = Notes.Context(gateway);
         var invalid = new Note { Id = 3, Title = "Has an id" };
         context.Notes.Add(invalid);
-        await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+        await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
 
         context.DiscardPendingChange(invalid);
         var refused = new Note { Title = "Refused" };

@@ -63,22 +63,29 @@ internal sealed class PendingChange(ChangeKind kind, object entity, EntityModel 
     /// <summary>What happened to the change, as the developer is told.</summary>
     public ChangeResult Result(Uri site, ChangeOutcome outcome, SharePointError? error = null) => new(Entity, Kind, Model.List.ToString(), site, outcome, error);
 
-    /// <summary>The error refusing the change before anything is sent.</summary>
-    public InvalidOperationException Refused(Uri site, string reason) => Refused(Refusal(site, reason));
+    /// <summary>The error refusing the change before anything is sent, for what the application can correct.</summary>
+    /// <param name="site">The Site its List is written on.</param>
+    /// <param name="propertyName">The property that is wrong; <c>null</c> if it is none.</param>
+    /// <param name="reason">What is wrong, and what to do about it.</param>
+    public InvalidOperationException Refused(Uri site, string? propertyName, string reason) =>
+        Refused(new Refusal.OfChange(MessageOf(site, reason), propertyName));
 
     /// <summary>
-    /// The error refusing the change before anything is sent, given its message. That may advise to register an Update in another way, such as with fewer
+    /// The error refusing the change before anything is sent, given why, as its whole message. That may advise to register an Update in another way, such as with fewer
     /// columns. The one refused is still registered, though, and would be one with it, so the error says how to register one in its place.
     /// </summary>
-    public InvalidOperationException Refused(string refusal) =>
-        new(Kind == ChangeKind.Update
-            ? $"{refusal} The Update stays registered, and another Update of the object adds to it. To register one in its place, call DiscardPendingChange(entity) first."
-            : refusal);
+    public InvalidOperationException Refused(Refusal refusal)
+    {
+        var message = Kind == ChangeKind.Update
+            ? $"{refusal.Reason} The Update stays registered, and another Update of the object adds to it. To register one in its place, call DiscardPendingChange(entity) first."
+            : refusal.Reason;
+        return refusal is Refusal.OfChange { PropertyName: var property } ? new InvalidChangeException(Entity, property, message) : new InvalidOperationException(message);
+    }
 
     /// <summary>
     /// The message refusing the change before anything is sent, naming the change, its item, List and Site, e.g.
     /// <c>Cannot update Note item 3 in List Lists/Notes on Site …: {reason} Nothing was sent.</c>
     /// </summary>
-    public string Refusal(Uri site, string reason) =>
+    public string MessageOf(Uri site, string reason) =>
         $"Cannot {Kind.Verb()} {Item} in List {Model.List} on Site {site}: {reason} Nothing was sent.";
 }
