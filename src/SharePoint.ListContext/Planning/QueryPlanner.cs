@@ -144,8 +144,11 @@ internal sealed partial class QueryPlanner
 
     private Task<Filter> TypeAsync(Filter filter, EntityModel entity) => SchemaTypes.TypeAsync(filter, entity, _context, _cancellationToken);
 
-    /// <summary>The <c>Select</c> selector as a delegate over the materialized root item and the ids its lookups hold, or <c>null</c> without one.</summary>
-    private Func<object, IReadOnlyList<int?>, object?>? Compile(LogicalQuery query)
+    /// <summary>
+    /// The <c>Select</c> selector as a delegate over the materialized root item, the ids its lookups hold and where the navigations lead that only the
+    /// selector goes by, or <c>null</c> without one.
+    /// </summary>
+    private Func<object, IReadOnlyList<int?>, UnfilledNavigations, object?>? Compile(LogicalQuery query)
     {
         if (query.Projection is not { } projection)
         {
@@ -153,9 +156,10 @@ internal sealed partial class QueryPlanner
         }
 
         var selector = new EntitiesMade(_context.Model, _context.ItemVersions).Visit(projection);
-        var (item, lookupIds) = (Expression.Parameter(typeof(object), "item"), Expression.Parameter(typeof(IReadOnlyList<int?>), "lookupIds"));
-        var body = Expression.Invoke(selector, Expression.Convert(item, query.Root.ClrType), lookupIds);
-        return Expression.Lambda<Func<object, IReadOnlyList<int?>, object?>>(Expression.Convert(body, typeof(object)), item, lookupIds).Compile();
+        var item = Expression.Parameter(typeof(object), "item");
+        var (lookupIds, unfilled) = (Expression.Parameter(typeof(IReadOnlyList<int?>), "lookupIds"), Expression.Parameter(typeof(UnfilledNavigations), "unfilled"));
+        var body = Expression.Invoke(selector, Expression.Convert(item, query.Root.ClrType), lookupIds, unfilled);
+        return Expression.Lambda<Func<object, IReadOnlyList<int?>, UnfilledNavigations, object?>>(Expression.Convert(body, typeof(object)), item, lookupIds, unfilled).Compile();
     }
 
     /// <summary>
@@ -213,7 +217,7 @@ internal sealed partial class QueryPlanner
         var columns = await ReferencedColumnsAsync(lookup).ConfigureAwait(false);
         var read = columns.Where(c => include.Selection.Columns.Contains(c.Key)).ToList();
         var projected = read.Where(c => ProjectedAs(c.Value) is not null).Select(c => (c.Key, ProjectedAs(c.Value)!.Value));
-        var join = ServerJoinOver(segment, lookup, projected, await NamesAsync(segment).ConfigureAwait(false), parent) with { Selection = include.Selection };
+        var join = ServerJoinOver(segment, lookup, projected, await NamesAsync(segment).ConfigureAwait(false), parent) with { Include = include };
         segment.Joins.Add(join);
 
         var followUp = new FollowUp(
@@ -265,13 +269,13 @@ internal sealed partial class QueryPlanner
         (InMemoryJoin Fills, KeyedFetch Fetch) join = relationship switch
         {
             LogicalRelationship logical => (
-                new LogicalJoin(from, logical, referencing, segment),
+                new LogicalJoin(from, include, logical, referencing, segment),
                 new KeyedFetch(await SchemaTypes.KeyColumnAsync(referenced, logical.ReferencedKey, _context, _cancellationToken).ConfigureAwait(false), fields)
                 {
                     Scope = CamlScope.Of(referenced),
                 }),
             MultiLookupRelationship multiLookup => (
-                new MultiLookupJoin(from, multiLookup, referencing, segment) { LeadsOn = include.Children.Count > 0 },
+                new MultiLookupJoin(from, include, multiLookup, referencing, segment),
                 new KeyedFetch(FilterColumn.Id, fields)),
             _ => throw new InvalidOperationException($"Unknown Relationship {relationship}."),
         };

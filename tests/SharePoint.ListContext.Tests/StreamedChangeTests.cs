@@ -128,6 +128,23 @@ public sealed class StreamedChangeTests
         Assert.Equal(("Odense", 31), (expenses[2].Employee!.Office!.Title, expenses[2].Employee!.Office!.CountryId));
     }
 
+    /// <summary>Between the pages, item 5 is moved from office 20 to 22. It is one instance, as the first page read it, and leads where it did then.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Where_an_item_led_when_a_Select_first_met_it_no_later_page_changes(bool isReturned)
+    {
+        var (gateway, lists) = Fake();
+        ExpensesOfOneEmployee(lists, offices: [20, 22]);
+        await using var context = Context(gateway);
+
+        var offices = isReturned
+            ? (await context.Expenses.Select(e => new { e.Employee, Office = e.Employee!.Office!.Title }).ToListAsync()).Select(r => (r.Employee!.OfficeId, r.Office))
+            : (await context.Expenses.Select(e => new { e.Employee!.OfficeId, Office = e.Employee.Office!.Title }).ToListAsync()).Select(r => (r.OfficeId, r.Office));
+
+        Assert.Equal([(20, "Aarhus"), (20, "Aarhus")], offices);
+    }
+
     [Fact]
     public async Task A_navigation_no_earlier_page_went_on_by_is_filled_when_a_later_one_does()
     {

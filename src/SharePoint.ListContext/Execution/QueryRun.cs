@@ -25,6 +25,9 @@ internal sealed class QueryRun(
     private readonly QueryItems _items = new(versions);
     private readonly Sent _sent = new();
 
+    /// <summary>Where the navigations lead that it follows for the <c>Select</c> alone.</summary>
+    public UnfilledNavigations Unfilled => _items.Unfilled;
+
     /// <summary>The plan as it has run so far: each keyed step with the chunks it sent, and the number of item requests sent.</summary>
     public QueryPlan Executed() => plan.Executed(_sent.Chunks, _sent.FetchedApart, _sent.Requests);
 
@@ -136,7 +139,7 @@ internal sealed class QueryRun(
     /// </summary>
     private bool ReachesItsOwnItems(QueryStep query) =>
         plan.Keyed.Select(step => step.Selection)
-            .Concat(plan.Keyed.Prepend<QueryPlanStep>(query).SelectMany(step => step.Joins).Select(join => join.Selection))
+            .Concat(plan.Keyed.Prepend<QueryPlanStep>(query).SelectMany(step => step.Joins).Select(join => join.Include?.Selection))
             .Any(selection => ReferenceEquals(selection, query.Selection));
 
     /// <summary>The query's rows, page by page, up to its row limit, which spans every request.</summary>
