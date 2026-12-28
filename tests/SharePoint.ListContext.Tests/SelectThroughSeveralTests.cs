@@ -175,11 +175,27 @@ public sealed class SelectThroughSeveralTests
     [InlineData("Contains of the known", "p.Main.Id == id")]
     [InlineData("IndexOf", "p.Jobs.Any(x => x.Id == id)")]
     [InlineData("Except", "p.Jobs.Any(x => x.Id == id)")]
+    [InlineData("Contains of an array", "p.Main.Id == id")]
+    [InlineData("Contains without a comparer", "p.Main.Id == id")]
+    [InlineData("Contains with .NET's own comparer", "p.Main.Id == id")]
+    [InlineData("ReferenceEquals", "p.Owner.Id == id")]
+    [InlineData("ContainsKey", "p.Owner.Id == id")]
+    [InlineData("TryGetValue", "p.Owner.Id == id")]
+    [InlineData("GetValueOrDefault", "p.Owner.Id == id")]
+    [InlineData("the value of a key", "p.Owner.Id == id")]
+    [InlineData("Overlaps", "p.Jobs.Any(x => x.Id == id)")]
+    [InlineData("SetEquals", "p.Jobs.Any(x => x.Id == id)")]
+    [InlineData("IsSubsetOf", "p.Jobs.Any(x => x.Id == id)")]
+    [InlineData("IsSupersetOf", "p.Jobs.Any(x => x.Id == id)")]
+    [InlineData("Union", "p.Jobs.Any(x => x.Id == id)")]
+    [InlineData("join", "j.Owner.Id == id")]
+    [InlineData("join into", "j.Owner.Id == id")]
     public async Task An_Entity_of_the_query_cannot_be_compared_with_one_from_elsewhere(string how, string instead)
     {
         var sharePoint = new SimulatedSharePoint();
         await using var context = Open(sharePoint);
         var (ann, job, jobs) = (new Person { Id = 1 }, new Job { Id = 1 }, new List<Job> { new() { Id = 3 } });
+        var (array, set, people, names, name) = (jobs.ToArray(), jobs.ToHashSet(), new List<Person> { ann }, new Dictionary<Person, string> { [ann] = "Ann" }, "");
         Expression<Func<Plan, bool>> selector = how switch
         {
             "==" => p => p.Owner == ann,
@@ -195,13 +211,29 @@ public sealed class SelectThroughSeveralTests
             "Contains on a query" => p => p.Jobs!.AsQueryable().Contains(job),
             "Contains of the known" => p => jobs.Contains(p.Main!),
             "IndexOf" => p => p.Jobs!.IndexOf(job) > 0,
-            _ => p => p.Jobs!.Except(jobs).Any(),
+            "Except" => p => p.Jobs!.Except(jobs).Any(),
+            "Contains of an array" => p => array.Contains(p.Main!),
+            "Contains without a comparer" => p => jobs.Contains(p.Main!, null),
+            "Contains with .NET's own comparer" => p => jobs.Contains(p.Main!, EqualityComparer<Job>.Default),
+            "ReferenceEquals" => p => ReferenceEquals(p.Owner, ann),
+            "ContainsKey" => p => names.ContainsKey(p.Owner!),
+            "TryGetValue" => p => names.TryGetValue(p.Owner!, out name),
+            "GetValueOrDefault" => p => names.GetValueOrDefault(p.Owner!, "") == "Ann",
+            "the value of a key" => p => names[p.Owner!] == "Ann",
+            "Overlaps" => p => set.Overlaps(p.Jobs!),
+            "SetEquals" => p => set.SetEquals(p.Jobs!),
+            "IsSubsetOf" => p => set.IsSubsetOf(p.Jobs!),
+            "IsSupersetOf" => p => set.IsSupersetOf(p.Jobs!),
+            "Union" => p => p.Jobs!.Union(jobs).Any(),
+            "join" => p => (from j in p.Jobs! join who in people on j.Owner equals who select j).Any(),
+            _ => p => (from j in p.Jobs! join who in people on j.Owner equals who into all select all.Count()).Any(),
         };
 
         var error = await Assert.ThrowsAsync<NotSupportedException>(() => context.Plans.Select(selector).ToListAsync());
 
         Assert.Contains("which is not of the query", error.Message);
         Assert.Contains($"Compare the ids, as in {instead}", error.Message);
+        Assert.DoesNotContain("op_Implicit", error.Message);
         Assert.Equal(0, sharePoint.Requests);
     }
 
@@ -221,6 +253,34 @@ public sealed class SelectThroughSeveralTests
 
         // One that is put in the place of what is not there is found again.
         Assert.Equal([true], await context.Plans.Select(p => (p.Jobs!.Where(j => j.Id > 9).Select(j => j.Owner).FirstOrDefault() ?? none) == none).ToListAsync());
+    }
+
+    /// <summary>A comparer of the application's tells which are the same, also one that a set or a dictionary was made with.</summary>
+    [Fact]
+    public async Task An_Entity_of_the_query_is_looked_for_among_others_by_a_comparer_of_the_applications()
+    {
+        await using var context = Open();
+        var byId = EqualityComparer<Person>.Create((x, y) => x?.Id == y?.Id, person => person.Id);
+        var people = new List<Person> { new() { Id = 1, Title = "Ann" } };
+        var (set, names) = (people.ToHashSet(byId), people.ToDictionary(person => person, person => person.Title, byId));
+
+        Assert.Equal([true], await context.Plans.Select(p => people.Contains(p.Owner!, byId)).ToListAsync());
+        Assert.Equal([true], await context.Plans.Select(p => set.Contains(p.Owner!)).ToListAsync());
+        Assert.Equal([true], await context.Plans.Select(p => names.ContainsKey(p.Owner!)).ToListAsync());
+        Assert.Equal(["Ann"], await context.Plans.Select(p => names[p.Owner!]).ToListAsync());
+        Assert.Equal([true], await context.Plans.Select(p => set.Overlaps(p.Jobs!.Select(j => j.Owner!))).ToListAsync());
+        Assert.Equal([true], await context.Plans.Select(p => p.Jobs!.Select(j => j.Owner!).ToHashSet(byId).Contains(people[0])).ToListAsync());
+        Assert.Equal([1], await context.Plans.Select(p => p.Jobs!.Join(people, j => j.Owner!, who => who, (j, who) => who.Title, byId).Count()).ToListAsync());
+    }
+
+    /// <summary>What is looked up by a number or a text may give an Entity instead of none, whoever's it is.</summary>
+    [Fact]
+    public async Task An_Entity_of_the_query_can_be_given_where_a_dictionary_has_none()
+    {
+        await using var context = Open();
+        var people = new Dictionary<int, Person> { [9] = new() { Title = "Cy" } };
+
+        Assert.Equal(["Ann"], await context.Plans.Select(p => people.GetValueOrDefault(p.Id, p.Owner!).Title).ToListAsync());
     }
 
     /// <summary>A class that says itself when two are the same is asked.</summary>

@@ -73,6 +73,12 @@ internal sealed class SelectorCode : ExpressionVisitor
             return Written(node, $"{Text(Enclosed(on)!)}[{string.Join(", ", node.Arguments.Select(Text))}]");
         }
 
+        // C# writes it where it takes an array as a span.
+        if (node is { Object: null, Method: { Name: "op_Implicit", IsSpecialName: true }, Arguments: [var taken] })
+        {
+            return Written(node, Text(Enclosed(taken)!));
+        }
+
         var isExtension = node.Method.IsDefined(typeof(ExtensionAttribute), inherit: false);
         var arguments = node.Arguments.Select((argument, i) => isExtension && i == 0 ? Enclosed(argument)! : Visit(argument));
         var call = node.Update(Enclosed(node.Object), arguments);
