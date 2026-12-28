@@ -65,7 +65,7 @@ internal sealed class LogicalJoinFiller(KeyedStep step, LogicalJoin join, StepRe
 
             if (!holders.TryAdd(key, row) && holders[key].Id != row.Id)
             {
-                throw SharedKey(key, holders[key], row);
+                throw SharedKey(holders[key], row);
             }
         }
 
@@ -86,11 +86,11 @@ internal sealed class LogicalJoinFiller(KeyedStep step, LogicalJoin join, StepRe
             $"So it cannot be told which {join.Relationship.Referencing.Name} items point at this one. Write the key the same way in both Lists.");
     }
 
-    private InvalidOperationException SharedKey(object key, SharePointRow first, SharePointRow second)
+    private InvalidOperationException SharedKey(SharePointRow first, SharePointRow second)
     {
         var (related, referencedKey) = (Step.Entity, join.Relationship.ReferencedKey);
         return new InvalidOperationException(
-            $"Logical Relationship '{join.Relationship}' found more than one item with key '{key}' in List {related.List} on Site {Step.Site} " +
+            $"Logical Relationship '{join.Relationship}' found more than one item with the same key in List {related.List} on Site {Step.Site} " +
             $"(Site Role {related.SiteRole}): items {first.Id} and {second.Id} both hold it in column '{referencedKey.ColumnName}'. " +
             $"The referenced key '{related.Name}.{referencedKey.Property.Name}' must be unique on the Referenced List, and texts that differ only in " +
             $"{KeyComparer.Disregarded} are one key, as they are to SharePoint; " +

@@ -43,6 +43,22 @@ public sealed class ThrottledTests
         Assert.Equal([Query], sharePoint.Sent);
     }
 
+    /// <summary>As two instances of one application are, which the guide to querying warns of.</summary>
+    [Fact]
+    public async Task Another_application_does_not_know_of_the_wait_and_sends_its_query()
+    {
+        await using var throttled = TimeLimitTests.WithALimitOf(seconds: 1);
+        await using var other = TimeLimitTests.WithALimitOf(seconds: 1);
+        await using var first = await TimeLimitTests.OpenAsync(throttled);
+        await using var second = await TimeLimitTests.OpenAsync(other);
+        throttled.Refuses = _ => (HttpStatusCode.TooManyRequests, TimeSpan.FromSeconds(30));
+        await Assert.ThrowsAsync<ThrottledException>(() => first.Notes.ToListAsync());
+
+        await second.Notes.ToListAsync();
+
+        Assert.Equal([Query], other.Sent);
+    }
+
     [Fact]
     public async Task A_query_that_is_refused_again_after_each_wait_throws_with_what_is_left_of_the_last_one()
     {

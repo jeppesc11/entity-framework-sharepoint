@@ -157,18 +157,24 @@ internal static class InvalidChanges
 
         var key = logical.ReferencingKey.ValueOf(change.Entity);
         var referenced = logical.ReferencedKey.ValueOf(navigation);
-        var names = key is null ? "no key (null)" : $"'{key}'";
+        var points = Points(logical.Referenced, logical.Referenced.IdOf(navigation));
 
         // A key onto the item id: the referenced item has none until it is added, whatever the key says.
-        if (referencedKey == logical.Referenced.IdProperty && referenced is int id and <= 0)
+        if (referencedKey == logical.Referenced.IdProperty)
         {
-            return Disagrees(change, site, logical, written, names, Points(logical.Referenced, id));
+            return referenced is int and > 0 && Equals(key, referenced) ? null : Disagrees(change, site, logical, written, key is null ? "no item (null)" : $"item {key}", points);
         }
 
-        return KeyComparer.AsSharePoint.Equals(key, referenced)
-            ? null
-            : Disagrees(change, site, logical, written, names,
-                $"the {logical.Referenced.Name} whose '{logical.Referenced.Name}.{referencedKey.Name}' is {(referenced is null ? "null" : $"'{referenced}'")}");
+        if (KeyComparer.AsSharePoint.Equals(key, referenced))
+        {
+            return null;
+        }
+
+        // A key may be personal, such as an e-mail address. So the two are not told, but how they differ.
+        var keyName = $"'{logical.Referenced.Name}.{referencedKey.Name}'";
+        return referenced is null
+            ? Disagrees(change, site, logical, written, "a key", $"{points}, whose {keyName} is null")
+            : Disagrees(change, site, logical, written, key is null ? "no key (null)" : $"another key than its {keyName}", points);
     }
 
     private static string Points(EntityModel referenced, int id) =>

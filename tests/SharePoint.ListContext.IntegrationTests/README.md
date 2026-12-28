@@ -103,6 +103,16 @@ LISTCONTEXT_TENANT_TESTS=1 LISTCONTEXT_TWO_USERS=ann@contoso.onmicrosoft.com,bo@
 Beside its certificate, the app registration in `SignIn` needs the platform **Mobile and desktop applications** with the redirect URI `http://localhost`, a scope of its own under
 **Expose an API**, and SharePoint's delegated permission `AllSites.Write`, to which an administrator has consented. The run makes the two members of the hub that it has made.
 
+`OneSiteAppTests` try [the commands of the guide](../../docs/sign-in.md#with-a-certificate) that give an app one Site. They cannot run the commands, which an administrator does in
+the browser: `Register-PnPEntraIDApp` with `Sites.Selected`, and `Grant-PnPEntraIDAppSitePermission` for a Site that has a List and is not Project Charlie. Then name the app's client id,
+the thumbprint of its certificate, and that Site. The test only reads, and expects to be let in there and refused on Project Charlie:
+
+```sh
+LISTCONTEXT_TENANT_TESTS=1 \
+LISTCONTEXT_ONE_SITE_APP=00000000-0000-0000-0000-000000000000,0000000000000000000000000000000000000000,https://contoso.sharepoint.com/sites/sales-denmark \
+  dotnet test tests/SharePoint.ListContext.IntegrationTests --filter OneSiteAppTests
+```
+
 `TimeZoneTests` hold the rules that the library has for SharePoint's time zones against what SharePoint answers, and only read. When they fail,
 SharePoint has changed a time zone or got another, and `TimeZones.txt` has to follow ([ADR 0012](../../docs/adr/0012-the-library-has-sharepoints-time-zones.md)).
 

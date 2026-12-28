@@ -24,6 +24,8 @@ internal static partial class Guides
 
     public const string Alternatives = "docs/alternatives.md";
 
+    public const string Testing = "docs/testing.md";
+
     /// <summary>Who maintains the library, and what those who use it can count on.</summary>
     public const string Maintenance = "docs/maintenance.md";
 

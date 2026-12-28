@@ -414,8 +414,8 @@ condition as above in the filter, you can order by anything.
 To have a query refused rather than slow, end it with `WithoutIncrementalResults()`. It then throws the same exception if SharePoint has to look through more than 5,000 items.
 For every query of a context, call `options.AllowIncrementalResultsByDefault(false)` where you register it. *Incremental results* is SharePoint's name for an answer in parts.
 
-**If your application has many users, do that for every query.** SharePoint counts the requests of all of them together, and when it has the application wait, they all wait: one
-search without an index, on a List of a million items, takes 200 requests. [The log](#seeing-what-is-sent) warns of a query that takes more than 20.
+**If your application has many users, do that for every query.** SharePoint counts the requests of all of them [together](#what-requests-cost), and when it has the application wait, they all
+wait: one search without an index, on a List of a million items, takes 200 requests. [The log](#seeing-what-is-sent) warns of a query that takes more than 20.
 
 ## Seeing what is sent
 
@@ -451,7 +451,7 @@ A query on List Lists/Orders on Site https://contoso.sharepoint.com/sites/sales-
   `AsAsyncEnumerable` is not in it.
 - The List and the Site are those that the query starts from, also if it fails on another.
 - A line of its own, also a `Warning`, names each item whose [key](scaffolding.md#your-own-code) has a character that no request can carry. It leaves out the text.
-- No line has a value that you filter on. The message of an exception may quote one, so it is not there.
+- No line has a value that you filter on. The message of an exception of PnP.Core may quote one, so it is not there.
 - A query that [SharePoint cannot run](#what-a-query-can-do) logs nothing, since it never ran.
 
 To see only what failed or was costly, set the category to `Warning`. If your application reads much on purpose, as an export does, let a query take more requests before the log
@@ -461,7 +461,9 @@ warns of it:
 builder.Services.AddListContext<SalesContext>(options => options.WarnOfMoreRequestsThan(100));
 ```
 
-`ToQueryPlanAsync` shows all that a query sends to SharePoint, without fetching any items:
+`ToQueryPlanAsync` shows all that a query sends to SharePoint, without fetching any items. It needs a connection where the CAML goes by the columns
+that a List has: if SharePoint joins another List, or for a filter on an enum or a `DateOnly`, for example. For many other queries,
+[it needs none](testing.md#what-a-query-sends-without-a-connection).
 
 ```csharp
 var limit = new DateTime(2026, 12, 31, 0, 0, 0, DateTimeKind.Utc);
@@ -517,6 +519,31 @@ The client is called `SharePointRestClient`. Do not put any other handler on it 
 [Name your application](sign-in.md#more-settings) to be served first. [The Playground](../samples/SharePoint.ListContext.Playground/README.md#when-sharepoint-is-busy-slow-or-fails)
 lets you see it happen, with Dev Proxy.
 
+## What requests cost
+
+SharePoint throttles an application that uses too much. It counts that in *resource units*, not in requests. These are
+[Microsoft's figures](https://learn.microsoft.com/sharepoint/dev/general-development/how-to-avoid-getting-throttled-or-blocked-in-sharepoint-online#application-throttling) of
+December 2026, and they change:
+
+- In a tenant with up to 1,000 licences, an application has 1,250 units a minute and 1,200,000 a day, for all its users together. In a larger tenant it has more.
+- Microsoft's estimate is 2 units for a request, which makes some 600 requests a minute. **Expect fewer with this library.** It uses CSOM and REST, which have no fixed cost, and
+  usually cost more than Microsoft Graph.
+
+Nobody has measured what the library's requests cost. A save sends up to 100 changes in one request, as a batch. In
+[a batch of Microsoft Graph](https://learn.microsoft.com/graph/json-batching), each request counts by itself, but Microsoft does not say whether that goes for REST too.
+
+Microsoft highly recommends Graph over CSOM and REST where it is possible. The library does not use it, since it has SharePoint join Lists, and
+[Microsoft's page on reading list items with Graph](https://learn.microsoft.com/graph/api/listitem-list) names no join. For some tasks, [Graph is the better choice](alternatives.md).
+
+To send less:
+
+- Get related items with [`Include`](#related-items), and many items by their ids with [`Contains`](#items-by-id), not with a query for each.
+- Filter a large List on [an indexed column](#large-lists).
+- Keep a copy of what is read often and seldom changes, such as a List of countries. If your application signs in [as each of its users](sign-in.md#as-each-of-your-users), do not
+  share the copy between them: some may not be allowed to see all of it.
+
+[The log](#seeing-what-is-sent) says how many requests each query took.
+
 ## Cancelling a query
 
 A query ends as soon as its `CancellationToken` is cancelled, with an `OperationCanceledException`, as in Entity Framework. It does not wait for SharePoint to answer, nor for
@@ -528,6 +555,20 @@ the time that SharePoint asks to wait. So pass on the token of a web request, an
 - A request that still waits, because SharePoint [throttles your application](#when-sharepoint-is-busy), is not sent any more. Those that other contexts need too still are,
   such as the ones that open a Site and find its Lists.
 - `EnsureUsersAsync` and `ValidateModelAsync` end in the same way. A save does not: it [waits for the batch that is under way](saving.md#in-a-web-api).
+
+## With little time
+
+Some hosts give your code little time. [An Azure Function with an HTTP trigger](https://learn.microsoft.com/azure/azure-functions/functions-scale#timeout) has 230 seconds to answer,
+whatever its own limit is. One request of the library can take 100, and a query or a save can take several.
+
+- **To limit a query, give it a token** [with a time limit](#cancelling-a-query). It holds for the whole query, however many requests that takes.
+- **`options.HttpRequests.Timeout` limits each request**, with [its tries and waits](#when-sharepoint-is-busy), and those of saves too. So a short one has a price: a batch that is
+  under way when it ends has [an Unknown Outcome](saving.md#when-no-answer-arrives), and 100 new items [take some 9 seconds](saving.md#many-at-once).
+- **Put a large save in a queue, and answer at once**, as
+  [Microsoft advises](https://learn.microsoft.com/azure/azure-functions/performance-reliability#avoid-long-running-functions) for long work. If the save fails, do not just run it
+  all again: [some of its changes](saving.md#what-is-refused) may have been made.
+- **Other instances of your application do not know that SharePoint has asked for a wait.** Only the process that got the answer waits. The others go on, until SharePoint refuses
+  them too.
 
 ## Folders
 
