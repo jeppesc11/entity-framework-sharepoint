@@ -210,6 +210,32 @@ public sealed class RefuseInvalidChangesTests
         Assert.Equal(requests, gateway.Requests.Count);
     }
 
+    /// <summary>The two agree on the id 0 then, which no item has.</summary>
+    [Theory]
+    [InlineData("lookup")]
+    [InlineData("multi-value lookup")]
+    public async Task A_lookup_navigation_to_an_Entity_not_yet_added_fails_the_save_before_any_request_also_if_the_id_property_was_given_its_id(string lookup)
+    {
+        var (gateway, _, _) = Catalog.Fake();
+        await using var context = Catalog.Context(gateway);
+        var (supplier, category) = (new Supplier { Title = "New" }, new ProductCategory { Title = "New" });
+        context.Suppliers.Add(supplier);
+        context.Categories.Add(category);
+        context.Products.Add(lookup == "lookup"
+            ? new Product { Title = "Desk", SupplierId = supplier.Id, Supplier = supplier }
+            : new Product { Title = "Desk", CategoryIds = [1, category.Id], Categories = [new ProductCategory { Id = 1 }, category] });
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+
+        Assert.Contains(
+            lookup == "lookup"
+                ? "navigation 'Product.Supplier' points at a Supplier not yet added (its Id is 0)"
+                : "navigation 'Product.Categories' points at ProductCategory items, one of them not yet added (its Id is 0)",
+            error.Message);
+        Assert.Contains("must be saved first", error.Message);
+        Assert.Empty(gateway.Requests);
+    }
+
     public static TheoryData<string> LookupsWithoutAnIdProperty => ["lookup", "multi-value lookup"];
 
     [Theory]

@@ -183,7 +183,9 @@ public abstract class ListContext : IDisposable, IAsyncDisposable
     /// not check lookup or person ids either, and the library does not look them up: an unknown lookup or user id is
     /// stored as it is, and a multi-value lookup silently drops an unknown id. Only a lookup column set to enforce its
     /// relationship has SharePoint refuse an unknown id, by Microsoft's documentation. Passing valid ids is the developer's
-    /// responsibility (a user id is the user's on the item's Site, e.g. from <see cref="EnsureUsersAsync"/>).
+    /// responsibility (a user id is the user's on the item's Site, e.g. from <see cref="EnsureUsersAsync"/>). The library itself
+    /// refuses an id of 0 or less, which no item and no person has: that of an Entity not saved yet, or of an <c>int</c> that
+    /// was never set.
     /// </para>
     /// </summary>
     /// <param name="cancellationToken">
@@ -198,15 +200,15 @@ public abstract class ListContext : IDisposable, IAsyncDisposable
     /// </exception>
     /// <exception cref="InvalidOperationException">
     /// A save of this List Context is already running; or a change cannot be written, e.g. its Entity maps a column type the
-    /// library does not write, an Update's or permanent delete's Item Version is unknown, or a queued change has an Unknown
+    /// library does not write, an Update's or permanent delete's Item Version is unknown, its Entity's <c>Id</c> was changed after it was read or saved, or a queued change has an Unknown
     /// Outcome not yet resolved; or the model alone tells it is wrong: an Add of an Entity whose <c>Id</c> is set, two
     /// changes for one item (or one instance) in one save, a navigation that points at another item than the id or key
     /// property the change writes (navigations are never saved; one that agrees, or is null, is ignored), an Add whose
     /// lookup navigation has no id property to be written from, or an Update naming a system column; or, once the List's
-    /// schema is read, an Update naming a read-only column, a value not among a Choice column's choices, or a required
-    /// column left empty. The message names the Entity, the item and the property, and the column where there is one;
-    /// nothing was sent. Rules SharePoint owns, such as unique columns, lengths and column validation, are left to it: a
-    /// change it refuses is reported on its own in a <see cref="SaveChangesException"/>.
+    /// schema is read, an Update naming a read-only column, a value not among a Choice column's choices, an id of 0 or less
+    /// for a lookup or a person, or a required column left empty. The message names the Entity, the item and the property, and
+    /// the column where there is one; nothing was sent. Rules SharePoint owns, such as unique columns, lengths and column
+    /// validation, are left to it: a change it refuses is reported on its own in a <see cref="SaveChangesException"/>.
     /// </exception>
     public async Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
     {

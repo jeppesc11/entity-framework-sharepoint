@@ -96,7 +96,9 @@ saved, the good changes neither. That goes for:
 - a choice that the column does not have, in exactly those letters
 - a `DateTime` that does not say whether it is UTC or local
 - an item whose [version is not known](#items-that-this-context-did-not-read)
+- an update of an object whose `Id` you [changed after it was read](#items-that-this-context-did-not-read)
 - a `Customer` that is not the one `CustomerId` names
+- an id of 0 or less for a customer or a person: a new customer's `Id` is 0 until [it is saved](#related-items), and an `int` of your own is 0 until you set it
 - a content type that the List does not have
 - two changes to one item
 
@@ -128,7 +130,7 @@ catch (SaveChangesException failure)
 Either way, what was not saved stays registered, and the next save tries it again. Correct it, drop it with `context.DiscardPendingChange(entity)`, or go on with a new context.
 
 **Nobody checks** that a customer or a person with the id you set exists, unless the lookup [is set to do so](#when-a-customer-is-removed). Otherwise SharePoint saves the id as it
-is, or leaves it out of a column with several values, without an error.
+is, or leaves it out of a column with several values, without an error. The library itself refuses only an id of 0 or less.
 
 ## When somebody else was faster
 
@@ -219,6 +221,8 @@ public sealed class OrderEditor(IListContextFactory<SalesContext> contexts)
 
 - Check `IsVersionConflict`, not just that the change failed: it also fails if, for example, the order was deleted. That is not a conflict, and the exception goes on.
 - After a save, `order.Version` is the new version. Give it back to the form if that stays open, or the next save from it is refused.
+- You can also read the order again, and change that object. Then set its `Version` to the form's: that is what counts, not the version it was just read with. If the form
+  comes back without one, the save is refused either way.
 - A date from a form mostly does not say which time zone it is in, and is refused. Convert it from your user's to UTC first.
 
 ### In a web API
@@ -249,6 +253,9 @@ nor read them, and that goes for an empty hyperlink, term, lookup or person too.
 
 A context knows the version of every item that it read or added. For any other object, such as one from a form or from another context, an update is refused, unless the object
 has its version, as above, or you overwrite on purpose.
+
+An object stays the item that it was read or saved as. If you give it another `Id`, an update is refused, as Entity Framework refuses to change a key: make a new object for
+another item.
 
 To write a few columns without reading the item first, pass `overwrite: true`. There is no version check then: if somebody else changed those columns, their change is lost,
 without an error. The columns must be named:

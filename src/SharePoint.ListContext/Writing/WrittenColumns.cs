@@ -22,17 +22,24 @@ internal enum WrittenAs
 internal sealed record WrittenColumn(PropertyInfo Property, string ColumnName, WrittenAs As)
 {
     /// <summary>
+    /// Whether it is written by the id of an item or a person, or by several, under <c>&lt;Column&gt;Id</c>: a lookup, or a Person column
+    /// whose property holds user ids or person values.
+    /// </summary>
+    /// <param name="found">The column as the List's schema has it; <c>null</c> if the List lacks it.</param>
+    public bool IsWrittenById(ColumnSchema? found)
+    {
+        var type = Property.PropertyType;
+        return As is WrittenAs.LookupId or WrittenAs.LookupIds ||
+               (found is { Type: FieldType.User } && (PropertyTypes.IsId(type) || PropertyTypes.IsIdList(type) ||
+                 typeof(IFieldUserValue).IsAssignableFrom(type) || typeof(IFieldValueCollection).IsAssignableFrom(type)));
+    }
+
+    /// <summary>
     /// The other column of the List that has the name this one is written under, <c>&lt;Column&gt;Id</c>, if it is written by id
     /// and there is one; otherwise <c>null</c>.
     /// </summary>
-    public string? ColumnWithItsName(ListSchema schema)
-    {
-        var type = Property.PropertyType;
-        var byId = As is WrittenAs.LookupId or WrittenAs.LookupIds ||
-                   (schema.FindColumn(ColumnName)?.Type is FieldType.User && (PropertyTypes.IsId(type) || PropertyTypes.IsIdList(type) ||
-                     typeof(IFieldUserValue).IsAssignableFrom(type) || typeof(IFieldValueCollection).IsAssignableFrom(type)));
-        return byId ? schema.FindColumn($"{ColumnName}Id")?.InternalName : null;
-    }
+    public string? ColumnWithItsName(ListSchema schema) =>
+        IsWrittenById(schema.FindColumn(ColumnName)) ? schema.FindColumn($"{ColumnName}Id")?.InternalName : null;
 }
 
 /// <summary>
