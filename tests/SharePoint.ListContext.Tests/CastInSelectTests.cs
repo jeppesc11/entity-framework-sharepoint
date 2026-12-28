@@ -1,9 +1,10 @@
 using System.Linq.Expressions;
+using System.Reflection;
 using PnP.Core.Model.SharePoint;
 
 namespace SharePoint.Lists.Tests;
 
-/// <summary>Selects that take items as a base class or an interface of theirs.</summary>
+/// <summary>Selects that take items as a base class or an interface of theirs, or as a query.</summary>
 public sealed class CastInSelectTests
 {
     [Theory]
@@ -13,6 +14,9 @@ public sealed class CastInSelectTests
     [InlineData("OfType to the class")]
     [InlineData("OfType to an interface and back")]
     [InlineData("a cast of the whole collection")]
+    [InlineData("AsQueryable")]
+    [InlineData("AsQueryable after a cast")]
+    [InlineData("AsQueryable before a cast")]
     public async Task Items_taken_as_something_else_lead_on_as_they_do_without(string taken)
     {
         Expression<Func<Shipment, List<Customer?>>> customers = taken switch
@@ -22,6 +26,9 @@ public sealed class CastInSelectTests
             "Cast to the class" => s => s.Orders!.Cast<Order>().Select(o => o.Customer).ToList(),
             "OfType to the class" => s => s.Orders!.OfType<Order>().Select(o => o.Customer).ToList(),
             "OfType to an interface and back" => s => s.Orders!.OfType<IHasCustomer>().Cast<Order>().Select(o => o.Customer).ToList(),
+            "AsQueryable" => s => s.Orders!.AsQueryable().Select(o => o.Customer).ToList(),
+            "AsQueryable after a cast" => s => s.Orders!.Cast<Billed>().AsQueryable().Select(o => o.Customer).ToList(),
+            "AsQueryable before a cast" => s => s.Orders!.AsQueryable().OfType<IHasCustomer>().Select(o => o.Customer).ToList(),
             _ => s => ((IEnumerable<IHasCustomer>)s.Orders!).Select(o => o.Customer).ToList(),
         };
         Expression<Func<Shipment, List<string?>>> cities = taken switch
@@ -31,6 +38,9 @@ public sealed class CastInSelectTests
             "Cast to the class" => s => s.Orders!.Cast<Order>().Select(o => o.Customer!.City).ToList(),
             "OfType to the class" => s => s.Orders!.OfType<Order>().Select(o => o.Customer!.City).ToList(),
             "OfType to an interface and back" => s => s.Orders!.OfType<IHasCustomer>().Cast<Order>().Select(o => o.Customer!.City).ToList(),
+            "AsQueryable" => s => s.Orders!.AsQueryable().Select(o => o.Customer!.City).ToList(),
+            "AsQueryable after a cast" => s => s.Orders!.Cast<Billed>().AsQueryable().Select(o => o.Customer!.City).ToList(),
+            "AsQueryable before a cast" => s => s.Orders!.AsQueryable().OfType<IHasCustomer>().Select(o => o.Customer!.City).ToList(),
             _ => s => ((IEnumerable<IHasCustomer>)s.Orders!).Select(o => o.Customer!.City).ToList(),
         };
 
@@ -64,6 +74,71 @@ public sealed class CastInSelectTests
         Assert.Equal([0, 1, 0], found.Select(one => one.Without));
         Assert.Equal([["Aarhus"], ["Aarhus"], []], found.Select(one => one.Cities));
         Assert.Equal(without, asked);
+    }
+
+    /// <summary>.NET runs them on the items in memory too, and gets their lambdas quoted.</summary>
+    [Fact]
+    public async Task Any_operator_can_follow_an_AsQueryable()
+    {
+        var (found, asked) = await RunAsync(s => new
+        {
+            First = s.Orders!.AsQueryable().OrderByDescending(o => o.Title).ThenBy(o => o.Id).FirstOrDefault()!.Customer!.City,
+            Without = s.Orders!.AsQueryable().Count(o => o.Customer == null),
+            InAarhus = s.Orders!.AsQueryable().Any(o => o.Customer!.City!.StartsWith("Aar")),
+            Regions = s.Orders!.AsQueryable().Where(o => o.Customer != null).Select(o => o.Customer).Select(c => c!.Region!.Title).ToList(),
+            Several = s.Orders!.AsQueryable().SelectMany(o => new[] { o.Customer!.City, s.Title }).ToList(),
+            ByTitle = s.Orders!.AsQueryable().GroupBy(o => o.Title).Select(g => g.First().Customer!.City).ToList(),
+        });
+        var (without, askedWithout) = await RunAsync(s => new
+        {
+            First = s.Orders!.OrderByDescending(o => o.Title).ThenBy(o => o.Id).FirstOrDefault()!.Customer!.City,
+            Without = s.Orders!.Count(o => o.Customer == null),
+            InAarhus = s.Orders!.Any(o => o.Customer!.City!.StartsWith("Aar")),
+            Regions = s.Orders!.Where(o => o.Customer != null).Select(o => o.Customer).Select(c => c!.Region!.Title).ToList(),
+            Several = s.Orders!.SelectMany(o => new[] { o.Customer!.City, s.Title }).ToList(),
+            ByTitle = s.Orders!.GroupBy(o => o.Title).Select(g => g.First().Customer!.City).ToList(),
+        });
+
+        Assert.Equal(["Aarhus", null, null], found.Select(one => one.First));
+        Assert.Equal([0, 1, 0], found.Select(one => one.Without));
+        Assert.Equal([true, true, false], found.Select(one => one.InAarhus));
+        Assert.Equal([["Aarhus", "Spring"], [null, "Summer", "Aarhus", "Summer"], []], found.Select(one => one.Several));
+        Assert.Equal(without.Select(one => one.Regions), found.Select(one => one.Regions));
+        Assert.Equal(without.Select(one => one.ByTitle), found.Select(one => one.ByTitle));
+        Assert.Equal(askedWithout, asked);
+    }
+
+    /// <summary>What it is for: an operator on a query takes a condition that the application keeps as an expression.</summary>
+    [Fact]
+    public async Task A_condition_that_a_variable_holds_is_read_as_one_that_is_written_there()
+    {
+        Expression<Func<Order, bool>> isInAarhus = o => o.Customer!.City == "Aarhus";
+        Expression<Func<Shipment, List<string?>>> written = s => s.Orders!.Where(o => o.Customer!.City == "Aarhus").Select(o => o.Title).ToList();
+
+        var (ofVariable, asked) = await RunAsync(s => s.Orders!.AsQueryable().Where(isInAarhus).Select(o => o.Title).ToList());
+        var (ofProperty, askedByProperty) = await RunAsync(s => s.Orders!.AsQueryable().Where(IsInAarhus).Select(o => o.Title).ToList());
+
+        Assert.Equal([["Chairs"], ["Chairs"], []], ofVariable);
+        Assert.Equal(ofVariable, ofProperty);
+        var expected = (await RunAsync(written)).Asked;
+        Assert.Equal(expected, asked);
+        Assert.Equal(expected, askedByProperty);
+    }
+
+    /// <summary>One that runs what it is given gets it with the customers, and one that reads a name from it finds that.</summary>
+    [Fact]
+    public async Task An_operator_of_the_applications_own_on_a_query_can_go_by_a_navigation()
+    {
+        Expression<Func<Order, bool>> isInAarhus = o => o.Customer!.City == "Aarhus";
+
+        var (found, asked) = await RunAsync(s => s.Orders!.AsQueryable().WhereIf(true, o => o.Customer!.City == "Aarhus").Select(o => o.Title).ToList());
+        var (ofVariable, askedByVariable) = await RunAsync(s => s.Orders!.AsQueryable().WhereIf(true, isInAarhus).Select(o => o.Title).ToList());
+        var (sorted, _) = await RunAsync(s => s.Orders!.AsQueryable().SortedBy(o => o.Title).Select(o => o.Title).ToList());
+
+        Assert.Equal([["Chairs"], ["Chairs"], []], found);
+        Assert.Equal(found, ofVariable);
+        Assert.Equal(asked, askedByVariable);
+        Assert.Equal([["Chairs"], ["Chairs", "Tables"], []], sorted);
     }
 
     [Fact]
@@ -100,6 +175,7 @@ public sealed class CastInSelectTests
     [InlineData("the class")]
     [InlineData("a cast of each")]
     [InlineData("items of two collections")]
+    [InlineData("items of two collections as a query")]
     [InlineData("a customer")]
     public async Task A_navigation_of_what_comes_by_no_one_navigation_throws_before_any_item_is_read(string read)
     {
@@ -113,6 +189,8 @@ public sealed class CastInSelectTests
             "a cast of each" => () => context.Shipments.Select(s => (s.Title == "Summer" ? (IHasCustomer)s.MainOrder! : (IHasCustomer)s.Orders![0]).Customer).ToListAsync(),
             "items of two collections" => () => context.Shipments
                 .Select(s => s.Orders!.Cast<IHasCustomer>().Append(s.MainOrder!).Select(o => o.Customer!.City).ToList()).ToListAsync(),
+            "items of two collections as a query" => () => context.Shipments
+                .Select(s => s.Orders!.AsQueryable().Append(s.MainOrder!).Select(o => o.Customer!.City).ToList()).ToListAsync(),
             _ => () => context.Shipments
                 .Select(s => ((ICustomer)(s.Title == "Summer" ? s.MainOrder!.Customer! : s.Orders![0].Customer!)).Region!.Title).ToListAsync(),
         };
@@ -159,6 +237,8 @@ public sealed class CastInSelectTests
 
         Assert.Equal([["Odense"], [], []], found);
     }
+
+    private static Expression<Func<Order, bool>> IsInAarhus => o => o.Customer!.City == "Aarhus";
 
     private static async Task<(List<T> Found, List<string> Asked)> RunAsync<T>(Expression<Func<Shipment, T>> selector)
     {
@@ -254,5 +334,16 @@ public sealed class CastInSelectTests
                 .HasMany(s => s.Orders).ViaLookup("Orders")
                 .HasOne(s => s.MainOrder).ViaLookup("MainOrder");
         }
+    }
+}
+
+file static class OwnOperators
+{
+    public static IQueryable<T> WhereIf<T>(this IQueryable<T> items, bool isAsked, Expression<Func<T, bool>> condition) => isAsked ? items.Where(condition) : items;
+
+    public static IEnumerable<T> SortedBy<T>(this IQueryable<T> items, Expression<Func<T, string?>> property)
+    {
+        var sorted = (PropertyInfo)((MemberExpression)property.Body).Member;
+        return items.AsEnumerable().OrderBy(item => (string?)sorted.GetValue(item), StringComparer.Ordinal);
     }
 }

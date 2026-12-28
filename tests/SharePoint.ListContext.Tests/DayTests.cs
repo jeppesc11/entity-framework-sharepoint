@@ -1,3 +1,4 @@
+using System.Linq.Expressions;
 using System.Text.Json.Nodes;
 using PnP.Core.Model.SharePoint;
 using SharePoint.Lists.Gateway;
@@ -80,7 +81,7 @@ public sealed class DayTests
         Assert.Equal([day, null], (await context.Jobs.ToListAsync()).Select(j => j.Due));
     }
 
-    public static TheoryData<System.Linq.Expressions.Expression<Func<Job, bool>>, string> Conditions()
+    public static TheoryData<Expression<Func<Job, bool>>, string> Conditions()
     {
         var day = new DateOnly(2026, 6, 15);
         DateOnly[] days = [day, new DateOnly(2026, 1, 15)];
@@ -104,7 +105,7 @@ public sealed class DayTests
 
     [Theory]
     [MemberData(nameof(Conditions))]
-    public async Task A_filter_compares_whole_days(System.Linq.Expressions.Expression<Func<Job, bool>> condition, string where)
+    public async Task A_filter_compares_whole_days(Expression<Func<Job, bool>> condition, string where)
     {
         var (_, _, context) = Fake();
         await using var _1 = context;
@@ -177,6 +178,41 @@ public sealed class DayTests
         Assert.Equal([1, 2, 3], await FoundAsync(second, DateOnly.MaxValue, new DateOnly(2026, 6, 17), DateOnly.MinValue, first));
 
         async Task<IEnumerable<int>> FoundAsync(params DateOnly?[] days) => (await context.Jobs.Where(j => days.Contains(j.Due)).ToListAsync()).Select(j => j.Id);
+    }
+
+    /// <summary>Such a filter has a Contains already, so to use one is no advice.</summary>
+    [Fact]
+    public async Task Too_many_runs_of_days_are_refused_with_what_helps_for_days()
+    {
+        var (gateway, _, context) = Fake();
+        await using var _1 = context;
+        DateOnly[] days = [.. Enumerable.Range(0, 251).Select(number => new DateOnly(2026, 1, 1).AddDays(2 * number))];
+
+        async Task<string> RefusalOfAsync(Expression<Func<Job, bool>> filter) =>
+            (await Assert.ThrowsAsync<NotSupportedException>(() => context.Jobs.Where(filter).ToListAsync())).Message;
+
+        var many = await RefusalOfAsync(j => days.Contains(j.Due!.Value));
+        Assert.Contains("has 502 conditions", many);
+        Assert.Contains("Days that follow each other are two conditions together, also in a Contains", many);
+        Assert.Contains("from the first day to the last, as in o.Due >= first && o.Due <= last, and leave out in memory", many);
+        Assert.DoesNotContain("use Contains", many);
+
+        Assert.Contains("read the columns you need, and leave the items out in memory", await RefusalOfAsync(j => !days.Contains(j.Due!.Value)));
+        Assert.Contains("use Contains", await RefusalOfAsync(TitlesOneByOne()));
+        Assert.Empty(gateway.CamlRequests);
+
+        // Days there are among them, but not too many.
+        Expression<Func<Job, bool>> TitlesOneByOne()
+        {
+            var job = Expression.Parameter(typeof(Job), "j");
+            var title = Expression.Property(job, nameof(Job.Title));
+            Expression day = Expression.Equal(
+                Expression.Property(job, nameof(Job.Due)), Expression.Constant(days[0], typeof(DateOnly?)));
+            return Expression.Lambda<Func<Job, bool>>(
+                Enumerable.Range(1, 499).Aggregate(day, (all, number) => Expression.OrElse(
+                    all, Expression.Equal(title, Expression.Constant($"No {number}")))),
+                job);
+        }
     }
 
     /// <summary>The clocks change on the third of the five days, also at midnight, so that a day lacks its first hour or has an hour twice.</summary>

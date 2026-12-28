@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Linq.Expressions;
 using System.Xml.Linq;
 using Microsoft.Extensions.Logging;
 using PnP.Core.Model.SharePoint;
@@ -21,6 +22,28 @@ public sealed class SelectByNavigationTests
 
     /// <summary>Whom each deal is with, whom it is for, and who takes part.</summary>
     private static readonly (int Id, int Customer, int EndCustomer, int[] Partners)[] Deals = [(1, 1, 2, [2, 3]), (2, 2, 1, []), (3, 1, 1, [3, 1])];
+
+    /// <summary>The partner has its parent, since both are returned. The parent has not got its own, though the condition finds that.</summary>
+    [Fact]
+    public async Task A_condition_that_a_variable_holds_reads_by_each_navigation_that_it_is_used_on()
+    {
+        Expression<Func<Buyer?, bool>> isOfGroup = b => b!.Parent!.Title == "Group";
+        var (gateway, _, context) = Fake();
+        await using var __ = context;
+        var deals = gateway.ListAt("Lists/Deals");
+        deals.Rows.Clear();
+        deals.Row(4, ("Partners", Catalog.Lookups(1)));
+
+        var result = await context.Deals.Select(d => new
+        {
+            OfParents = d.Partners!.Select(p => p.Parent).AsQueryable().Count(isOfGroup),
+            OfPartners = d.Partners!.AsQueryable().Count(isOfGroup),
+            d.Partners,
+            Parents = d.Partners!.Select(p => p.Parent).ToList(),
+        }).ToListAsync();
+
+        Assert.Equal([(1, 1)], result.Select(r => (r.OfParents, r.OfPartners)));
+    }
 
     [Fact]
     public async Task A_choice_read_by_one_of_two_lookups_to_a_List_is_fetched_for_that_one_alone()
@@ -385,7 +408,7 @@ public sealed class SelectByNavigationTests
             .Column("Title", FieldType.Text).Column("Status", FieldType.Choice).Column("Parent", FieldType.Lookup).Column("Seller", FieldType.Lookup);
         foreach (var (id, title, status, parent) in Buyers)
         {
-            buyers.Row(id, [("Title", title), ("Status", status), ("Seller", LookupTo(7)), ("Parent", LookupTo(parent)), .. Joined("Parent", parent, levels: 1)]);
+            buyers.Row(id, [("Title", title), ("Status", status), ("Seller", LookupTo(7)), ("Parent", LookupTo(parent)), .. Joined("Parent", parent, levels: 2)]);
         }
 
         var deals = gateway.AddList(Projects.CustomerSiteUrl, "Lists/Deals")

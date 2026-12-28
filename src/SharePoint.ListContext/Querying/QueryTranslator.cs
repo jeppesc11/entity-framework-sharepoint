@@ -91,7 +91,7 @@ internal static class QueryTranslator
             MethodCallExpression call when IsInclude(call) => TranslateInclude(model, call).Query,
             MethodCallExpression call => throw Untranslatable(call),
             _ => throw new NotSupportedException(
-                $"The expression '{expression}' cannot be translated to a SharePoint query."),
+                $"The expression '{ExpressionText.Of(expression)}' cannot be translated to a SharePoint query."),
         };
 
     private static LogicalQuery TranslateOperator(ListModel model, MethodCallExpression call)
@@ -204,7 +204,7 @@ internal static class QueryTranslator
         var entity = parentPath.Count == 0 ? source.Root : parentPath[^1].Referenced;
         var relationship = NavigationOf(entity, selector)
             ?? throw new NotSupportedException(
-                $"'{selector}' in '{call.Method.Name}' on Entity '{entity.Name}' is not a navigation property of '{entity.Name}'. " +
+                $"'{ExpressionText.Of(selector)}' in '{call.Method.Name}' on Entity '{entity.Name}' is not a navigation property of '{entity.Name}'. " +
                 (InsteadOfIncluding(entity, call.Method.Name, selector) ??
                 $"{call.Method.Name} a navigation declared with HasOne(...).ViaLookup(...), HasOne(...).ViaKey(...) or HasMany(...).ViaLookup(...), " +
                 "e.g. Include(e => e.Customer)."));
@@ -262,7 +262,7 @@ internal static class QueryTranslator
 
         return call.Arguments[0] is MethodCallExpression previous && IsInclude(previous)
             ? TranslateInclude(model, previous)
-            : throw new NotSupportedException($"'ThenInclude' must directly follow 'Include' or 'ThenInclude', not '{call.Arguments[0]}'.");
+            : throw new NotSupportedException($"'ThenInclude' must directly follow 'Include' or 'ThenInclude', not '{ExpressionText.Of(call.Arguments[0])}'.");
     }
 
     private static bool IsInclude(MethodCallExpression call) =>
@@ -323,7 +323,7 @@ internal static class QueryTranslator
         var keySelector = (LambdaExpression)StripQuotes(call.Arguments[1]);
         var column = ColumnOf(source.Root, keySelector)
             ?? throw new NotSupportedException(
-                $"The key '{keySelector}' of '{call.Method.Name}' on Entity '{source.Root.Name}' cannot be translated to a SharePoint query, " +
+                $"The key '{ExpressionText.Of(keySelector)}' of '{call.Method.Name}' on Entity '{source.Root.Name}' cannot be translated to a SharePoint query, " +
                 $"which orders only by columns of the List itself, and not by the id that a lookup holds. {InMemory}");
 
         var descending = call.Method.Name is nameof(Queryable.OrderByDescending) or nameof(Queryable.ThenByDescending);

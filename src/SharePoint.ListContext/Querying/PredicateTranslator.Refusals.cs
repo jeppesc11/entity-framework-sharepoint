@@ -203,7 +203,7 @@ internal sealed partial class PredicateTranslator
             MemberExpression { Expression: { } of } member => $"{Written(of)}{Dot(of, member.Member.Name)}{member.Member.Name}",
             MethodCallExpression { Object: { } of } call =>
                 $"{Written(of)}{Dot(of, call.Method.Name)}{call.Method.Name}({string.Join(", ", call.Arguments.Where(a => a.Type != typeof(StringComparison)).Select(Written))})",
-            _ => expression.ToString(),
+            _ => ExpressionText.Of(expression),
         };
 
         string Dot(Expression of, string member) =>

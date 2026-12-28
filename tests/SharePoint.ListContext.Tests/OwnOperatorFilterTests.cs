@@ -1,4 +1,5 @@
 using System.Linq.Expressions;
+using System.Numerics;
 using Microsoft.Extensions.Primitives;
 
 namespace SharePoint.Lists.Tests;
@@ -111,6 +112,7 @@ public sealed class OwnOperatorFilterTests
         Name? noName = null;
         var number = new Number(5);
         Number? noNumber = null;
+        BigInteger large = 5;
         var limit = DateTimeOffset.UtcNow;
         return new()
         {
@@ -119,6 +121,9 @@ public sealed class OwnOperatorFilterTests
             { r => r.Title != noName, "Name", "String?" },
             { r => r.Budget == number, "Number", "Int32?" },
             { r => noNumber != r.Id, "Number", "Int32?" },
+            { r => r.Budget == large, "BigInteger", "Int32?" },
+            { r => large != r.Id, "BigInteger", "Int32?" },
+            { r => r.Budget < large, "BigInteger", "Int32?" },
             { r => r.Deadline < limit, "DateTimeOffset", "DateTime?" },
         };
     }

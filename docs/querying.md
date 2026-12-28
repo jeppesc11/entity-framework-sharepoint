@@ -93,7 +93,8 @@ SharePoint goes by the name, or by what the lookup shows.
 ### Instead of the LINQ methods Join, GroupBy, Count and Skip
 
 The compiler refuses the common ones (CS0619), and what to write instead: `Join`, `GroupBy`, `Count`,
-`Sum`, `Max`, `Min`, `Average`, `Skip`, `Last` and `Distinct`, and Entity Framework Core's `AsNoTracking`, `AsSplitQuery`, `ExecuteDelete` and `Include("Customer")`. After another, such as `SkipWhile`,
+`Sum`, `Max`, `Min`, `Average`, `Skip`, `ElementAt`, `Last`, `All`, `Contains` and `Distinct`, and Entity Framework Core's own, such as `AsNoTracking`, `TagWith`, `ForEachAsync`,
+`ExecuteUpdate`, `ExecuteDelete` and `Include("Customer")`. After another, such as `SkipWhile`,
 `ToListAsync` does not compile: its type arguments cannot be inferred (CS0411), or it is not found (CS1061). On .NET 10, the error may name `AsyncEnumerable.ToListAsync`.
 
 **Join**: follow the relationship, with `Include`, `ThenInclude` or a related column. [Those are left joins](#related-items), and [others are possible](#inner-and-right-joins).
@@ -142,13 +143,15 @@ has `using SharePoint.Lists` too. On a query that you hold as an `IQueryable<Ord
 
 - `ToListAsync` throws an `InvalidOperationException`: "The source 'IQueryable' doesn't implement 'IAsyncEnumerable<Contoso.Sales.Order>'."
 - `FirstAsync`, `AnyAsync`, `CountAsync` and the like throw one too: "The provider for the source 'IQueryable' doesn't implement 'IAsyncQueryProvider'."
-- `Include("Customer")` does nothing, and says nothing: every `Customer` is `null`.
+- `Include("Customer")` does nothing, and says nothing: every `Customer` is `null`. `Include(o => o.Customer)` is lost in the same way
+  if a `Where` or the like comes after it. If none does, `AsListQueryable()` throws.
 
 Call `AsListQueryable()` on the query first, or declare it as an `IListQueryable<Order>`.
 
 ## Filters
 
 - Use `==`, `!=`, `<`, `<=`, `>`, `>=`, `&&`, `||`, `!` and `null`, `Contains` and `StartsWith` on text, and `Contains` on a list of values.
+  `&` and `|` between two conditions mean the same as `&&` and `||`. `^` is refused.
 - In place of `o.DueDate!.Value.Year == 2026`, use `o.DueDate >= from && o.DueDate < to`, and leave `ToLower` out.
 - A cast that keeps every value changes nothing: `(long)o.Id == 5` is `o.Id == 5`. One that does not is refused, as `(int)o.Amount == 5` is, which would find 5.5 too.
 - A filter, an order and an `Include` can come from a generic method of yours that reads the item by an interface, as with `where T : IHasId`. A property of the interface is
@@ -200,6 +203,7 @@ SharePoint has answered a query with 150 times `!=` on a text, and refused one w
 If SharePoint refuses a query of more than 100, the error says how many there are, and has SharePoint's own as its inner exception.
 
 So for "one of these", use `Contains`. For "none of these" with many values, read the columns that you need with a `Select`, and leave the items out in memory.
+For many days that do not follow each other, ask for all from the first to the last, and pick them in memory.
 
 ## Related items
 
@@ -299,6 +303,7 @@ var cards = await context.Orders
 
 - The same goes for the items of a lookup with several values, and for one that `FirstOrDefault`, `DefaultIfEmpty`, `??` or `let` does not find.
 - A method of yours is called with the `null`, and what it throws reaches you as it is. A variable of yours that is `null`, and a `null` that your method returns, throw as they do in C#.
+- An empty value that .NET's own method takes no `null` for counts as one before the `.`: `o.Title!.Contains(o.Stage!)` is `false` for an order without a stage.
 - A static method that takes no `null`, such as `Math.Round`, throws for an empty value, also after `(double?)`. Check first: `o.Count == null ? null : (double?)Math.Round(o.Count.Value)`.
 
 ### Inner and right joins

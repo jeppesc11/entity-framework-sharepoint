@@ -214,6 +214,8 @@ public sealed class TooManyConditionsTests
         { "behind the others with &&", (all, part, _) => Expression.AndAlso(all, part) },
         { "in front of the others with ||", (all, part, _) => Expression.OrElse(part, all) },
         { "in front of the others with &&", (all, part, _) => Expression.AndAlso(part, all) },
+        { "behind the others with |", (all, part, _) => Expression.Or(all, part) },
+        { "in front of the others with &", (all, part, _) => Expression.And(part, all) },
         { "with || and && by turns", (all, part, number) => number % 2 == 0 ? Expression.OrElse(all, part) : Expression.AndAlso(all, part) },
         { "in front with || and && by turns", (all, part, number) => number % 2 == 0 ? Expression.OrElse(part, all) : Expression.AndAlso(part, all) },
     };

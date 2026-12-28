@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -43,6 +44,8 @@ public abstract class ListContext : IDisposable, IAsyncDisposable
     private bool _disposed;
 
     /// <summary>Creates a List Context with its Site bindings.</summary>
+    [RequiresUnreferencedCode(TrimmingWarnings.Trimmed, Url = TrimmingWarnings.Guide)]
+    [RequiresDynamicCode(TrimmingWarnings.NativeAot, Url = TrimmingWarnings.Guide)]
     protected ListContext(ListContextOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
@@ -468,5 +471,6 @@ public abstract class ListContext : IDisposable, IAsyncDisposable
 
     private static IEnumerable<PropertyInfo> SetProperties(Type contextType) =>
         contextType.GetProperties(BindingFlags.Public | BindingFlags.Instance)
-            .Where(p => p.PropertyType.IsGenericType && p.PropertyType.GetGenericTypeDefinition() == typeof(ListSet<>));
+            .Where(p => p.PropertyType.IsGenericType && p.PropertyType.GetGenericTypeDefinition() == typeof(ListSet<>) && p.GetIndexParameters().Length == 0)
+            .Select(p => p.WithItsAccessors());
 }
