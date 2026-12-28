@@ -133,6 +133,35 @@ public sealed class SelectThroughSeveralTests
         Assert.Equal<int?>([1], await context.Plans.Select(p => (int?)p.Jobs!.Select(j => p.Owner).FirstOrDefault()!.Id).ToListAsync());
     }
 
+    /// <summary>What was read before is looked up by a value of the item, which brings no item along.</summary>
+    [Fact]
+    public async Task What_the_application_looks_up_for_an_item_holds_its_navigations_itself()
+    {
+        var known = new Dictionary<int, Job> { [3] = new() { Id = 3, Title = "Known", Owner = new Person { Title = "Cy" } } };
+        List<Job> listed = [.. known.Values];
+
+        await AssertGivesAsync(["Cy"], p => new List<string?> { known[p.Main!.Id].Owner!.Title });
+        await AssertGivesAsync(["Cy"], p => new List<string?> { Find(listed, p.Main!.Title)!.Owner!.Title });
+        await AssertGivesAsync(["Cy"], p => FindAll(listed, p.Main!.Title).Select(k => k.Owner!.Title).ToList());
+        await AssertGivesAsync(["Cy", null], p => new[] { p.Main!.Id, 9 }.Select(id => known.GetValueOrDefault(id)).Select(k => k == null ? null : k.Owner!.Title).ToList());
+
+        // A text of the query is still one that may be missing.
+        await AssertGivesAsync([null, "KITCHEN"], p => new[] { p.Jobs!.FirstOrDefault(j => j.Id > 9)!.Title, p.Title }.Select(title => title!.ToUpperInvariant()).ToList());
+    }
+
+    [Fact]
+    public async Task What_the_application_looks_up_for_an_item_that_has_no_key_is_nothing()
+    {
+        var known = new Dictionary<int, Job> { [3] = new() { Id = 3, Title = "Known", Owner = new Person { Title = "Cy" } } };
+
+        await AssertGivesAsync([null], p => new List<string?> { known[p.Jobs!.FirstOrDefault(j => j.Id > 9)!.Id].Title });
+        await AssertGivesAsync([null], p => new List<string?> { known[p.Jobs!.FirstOrDefault(j => j.Id > 9)!.Id].Owner!.Title });
+    }
+
+    private static Job? Find(List<Job> jobs, string? title) => title == "Move in" ? jobs[0] : null;
+
+    private static List<Job> FindAll(List<Job> jobs, string? title) => title == "Move in" ? jobs : [];
+
     private static readonly Job NoJob = new() { Title = "nothing", Owner = new Person { Title = "nobody" } };
 
     private static async Task AssertGivesAsync(string?[] expected, Expression<Func<Plan, IEnumerable<string?>>> selector)

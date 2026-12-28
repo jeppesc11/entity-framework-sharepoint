@@ -315,8 +315,8 @@ internal static partial class ProjectionTranslator
             && IsOfQuery(node.Operand);
 
         /// <summary>
-        /// Whether what an expression yields comes from the query, so that it is <c>null</c> only where a column is empty or an item is not found. What a method of the
-        /// application's returns does not, whatever it was given.
+        /// Whether what an expression yields comes from the query, so that it is <c>null</c> where a column is empty or an item is not found. So does what is looked up by a
+        /// value of an item, as in a dictionary. What a method of the application's returns does not, whatever it was given.
         /// </summary>
         private bool IsOfQuery(Expression node) =>
             node switch
@@ -333,7 +333,7 @@ internal static partial class ProjectionTranslator
                 ListInitExpression made => made.Initializers.SelectMany(initializer => initializer.Arguments).Any(IsOfQuery),
                 MethodCallExpression call when IsOfDotNet(call.Method) =>
                     call.Object is { } on
-                        ? IsOfQuery(on)
+                        ? IsOfQuery(on) || call.Arguments.Any(IsOfQuery)
                         : SelectorPaths.SourcesOf(call).Any(IsOfQuery)
                             || (SelectorPaths.Projects(call) && SelectorPaths.LambdasOf(call).Any(lambda => IsOfQuery(lambda.Body))),
                 _ => false,

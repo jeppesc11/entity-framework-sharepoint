@@ -68,7 +68,7 @@ internal sealed class SelectorPaths(EntityModel root, ParameterExpression parame
     public Relationship? FollowedFromUnknown(MemberExpression member) =>
         member.Expression is { } entity && To(entity) is null &&
         _reachable.Values.Where(model => entity.Type.IsAssignableFrom(model.ClrType)).Select(model => model.FindRelationship(member.Member.Name))
-            .FirstOrDefault(relationship => relationship is not null) is { } followed && IsOfQuery(entity)
+            .FirstOrDefault(relationship => relationship is not null) is { } followed && BringsEntity(entity)
             ? followed
             : null;
 
@@ -154,18 +154,19 @@ internal sealed class SelectorPaths(EntityModel root, ParameterExpression parame
     /// <summary>Whether a call gives an Entity of the query where it finds none, as <c>p.Topics.FirstOrDefault(p.MainTopic)</c> does, which came by another path.</summary>
     private bool HasDefaultOfQuery(MethodCallExpression call) =>
         call.Method.Name is nameof(Enumerable.FirstOrDefault) or nameof(Enumerable.LastOrDefault) or nameof(Enumerable.SingleOrDefault)
-        && call.Arguments.Skip(1).Any(argument => argument.Type == call.Type && IsOfQuery(argument));
+        && call.Arguments.Skip(1).Any(argument => argument.Type == call.Type && BringsEntity(argument));
 
     /// <summary>Whether no Entity that a path leads to fits the type of the expression, as after an <c>OfType</c> of another class, so that it yields none.</summary>
     private bool HoldsNone(Expression expression) => To(expression) is { } path && !Holds(expression.Type, EntityAt(path).ClrType);
 
     /// <summary>Whether what an expression yields comes from the query, whatever the way.</summary>
-    private bool IsOfQuery(Expression expression)
-    {
-        var finder = new QueryFinder(this);
-        finder.Visit(expression);
-        return finder.IsFound;
-    }
+    private bool IsOfQuery(Expression expression) => QueryFinder.IsIn(expression, this, isForEntities: false);
+
+    /// <summary>
+    /// Whether an Entity that an expression yields may be one of the query. A number or a text brings none along, such as the key by which something is looked up in a
+    /// dictionary of the application's.
+    /// </summary>
+    private bool BringsEntity(Expression expression) => QueryFinder.IsIn(expression, this, isForEntities: true);
 
     /// <summary>Whether the instances of a class are equal by what they hold, as those of a record are, and not only if they are the same one.</summary>
     private static bool ComparesByValue(Type entity) =>
@@ -254,7 +255,7 @@ internal sealed class SelectorPaths(EntityModel root, ParameterExpression parame
             {
                 paths._items[one] = null;
             }
-            else if (paths.IsOfQuery(given))
+            else if (IsEntity(one.Type) ? paths.BringsEntity(given) : paths.IsOfQuery(given))
             {
                 var path = paths.To(given);
 
@@ -262,21 +263,31 @@ internal sealed class SelectorPaths(EntityModel root, ParameterExpression parame
                 paths._items[one] = path is not null && (Holds(one.Type, paths.EntityAt(path).ClrType) || paths.HoldsNone(given)) ? path : null;
             }
         }
+
+        private bool IsEntity(Type type) => type != typeof(object) && paths._reachable.Keys.Any(type.IsAssignableFrom);
     }
 
     /// <summary>
     /// Finds the selector's parameter, or an item of the query, in what an expression is made from. A lambda that yields no Entity, such as a
     /// condition, only chooses among those that are there.
     /// </summary>
-    private sealed class QueryFinder(SelectorPaths paths) : ExpressionVisitor
+    private sealed class QueryFinder(SelectorPaths paths, bool isForEntities) : ExpressionVisitor
     {
-        public bool IsFound { get; private set; }
+        private bool _isFound;
 
-        public override Expression? Visit(Expression? node) => node is null || paths.HoldsNone(node) ? node : base.Visit(node);
+        public static bool IsIn(Expression expression, SelectorPaths paths, bool isForEntities)
+        {
+            var finder = new QueryFinder(paths, isForEntities);
+            finder.Visit(expression);
+            return finder._isFound;
+        }
+
+        public override Expression? Visit(Expression? node) =>
+            node is null || _isFound || paths.HoldsNone(node) || (isForEntities && IsPlain(node.Type)) ? node : base.Visit(node);
 
         protected override Expression VisitParameter(ParameterExpression node)
         {
-            IsFound |= paths._items.ContainsKey(node) || paths.To(node) is not null;
+            _isFound |= paths._items.ContainsKey(node) || paths.To(node) is not null;
             return node;
         }
 
@@ -289,5 +300,7 @@ internal sealed class SelectorPaths(EntityModel root, ParameterExpression parame
 
             return node;
         }
+
+        private bool IsPlain(Type type) => (type.IsValueType || type == typeof(string)) && !paths.MayHoldEntities(type);
     }
 }
