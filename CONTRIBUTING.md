@@ -27,7 +27,8 @@ You need the .NET 10 SDK and the runtimes of .NET 8 and ASP.NET Core 8, but no S
 5. [`Materializer`](src/SharePoint.ListContext/Execution/Materializer.cs) makes Entities of the rows, and a
    [`NavigationFiller`](src/SharePoint.ListContext/Execution/NavigationFiller.cs) fills in what was fetched separately.
 
-For a save, [`ChangePlanner`](src/SharePoint.ListContext/Writing/ChangePlanner.cs) makes the requests, and [`ChangeSaver`](src/SharePoint.ListContext/Writing/ChangeSaver.cs) sends them through the same gateway.
+For a save, [`ChangePlanner`](src/SharePoint.ListContext/Writing/ChangePlanner.cs) makes the requests, and [`ChangeSaver`](src/SharePoint.ListContext/Writing/ChangeSaver.cs)
+sends them through the same gateway.
 
 Most tests ask the public API over [a fake gateway](tests/SharePoint.ListContext.Tests/FakeSharePointGateway.cs), and see what is sent and what comes back.
 [Random queries](tests/SharePoint.ListContext.Tests/RandomQueries/RandomQueryTests.cs) against a simulated SharePoint have to return what the same query does in memory, and
@@ -55,8 +56,9 @@ dotnet test "-p:PnPCoreVersion=1.19.0"
 
 `*` instead of the number is the newest stable version, and `*-*` the newest of all, nightly ones included.
 
-- **`NU1605`, a package downgrade,** stops the build when that version asks for newer `Microsoft.Extensions` packages than a project names. The message names the package and both versions.
-  Raise it in [the library's project file](src/SharePoint.ListContext/SharePoint.ListContext.csproj), for that version of .NET, or in the project that the message is about.
+- **`NU1605`, a package downgrade,** stops the build when that version asks for newer `Microsoft.Extensions` packages than a project names. The message names the package and
+  both versions. Raise it in [the library's project file](src/SharePoint.ListContext/SharePoint.ListContext.csproj), for that version of .NET, or in the project that the
+  message is about.
 - GitHub runs the workflow on its schedule only as `main` has it, and stops that after 60 days without activity in the repository. The Actions page turns it on again.
 
 ## Changing the public API

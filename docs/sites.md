@@ -150,8 +150,8 @@ foreach (var deviation in overview)
 
 When the Lists are to change on all the Sites, work in this order:
 
-1. **Change the Lists**, by applying the changed template to every Site. A column that is added does no harm to the application that runs already, unless it is required and has no default
-   value.
+1. **Change the Lists**, by applying the changed template to every Site. A column that is added does no harm to the application that runs already, unless it is required and
+   has no default value.
 2. **[Scaffold again](scaffolding.md#scaffolding-again)**, from a Site that has been changed.
 3. **Look at each Site** with the new classes, before you put them into use. Where a Site differs, the template did not get through: apply it there again, and look once more.
 

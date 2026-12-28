@@ -46,5 +46,5 @@ Most of it is as you know it. This is what is not:
 
 ## Both in the same file
 
-You can use this library and your `DbContext` in one file. Only do not hold a query of this library as an `IQueryable<Order>` there, or the compiler takes Entity Framework's methods, which
-do not know it. [What happens then, and what to do](querying.md#with-entity-framework-core-in-the-same-file).
+You can use this library and your `DbContext` in one file. Only do not hold a query of this library as an `IQueryable<Order>` there, or the compiler takes Entity Framework's
+methods, which do not know it. [What happens then, and what to do](querying.md#with-entity-framework-core-in-the-same-file).

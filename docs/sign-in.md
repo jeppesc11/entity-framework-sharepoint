@@ -52,8 +52,8 @@ var signIn = new InteractiveAuthenticationProvider(
     redirectUri: new Uri("http://localhost"));
 ```
 
-If a user closes that window, nobody tells your application, and a query waits for them. So let them [cancel it](querying.md#cancelling-a-query), and the next one asks them again. Others who
-need the same Site at that moment wait for them no longer than [a request may take](querying.md#when-sharepoint-is-busy).
+If a user closes that window, nobody tells your application, and a query waits for them. So let them [cancel it](querying.md#cancelling-a-query), and the next one asks them
+again. Others who need the same Site at that moment wait for them no longer than [a request may take](querying.md#when-sharepoint-is-busy).
 
 ## With a certificate
 
@@ -192,10 +192,10 @@ These are SharePoint's own permissions, not Microsoft Graph's:
 
 With a delegated permission, the user who signs in needs access to the Site as well. With `Sites.Selected`, [give the app each Site](#with-a-certificate).
 
-**Not all of this is tested.** The table goes by [PnP PowerShell's guide to permissions](https://pnp.github.io/powershell/articles/determinepermissions.html), which says what PnP PowerShell needs for the same. What has been tried here, on a real tenant and from
-Windows, is signing in to the tool in the browser, and signing in with a certificate for an app that has full control of every Site. The commands that give an app
-`Sites.Selected` and a Site go by PnP PowerShell's documentation too. If a smaller permission turns out not
-to be enough, [please say so](https://github.com/jeppesc11/entity-framework-sharepoint/issues).
+**Not all of this is tested.** The table goes by [PnP PowerShell's guide to permissions](https://pnp.github.io/powershell/articles/determinepermissions.html), which says what
+PnP PowerShell needs for the same. What has been tried here, on a real tenant and from Windows, is signing in to the tool in the browser, and signing in with a certificate for
+an app that has full control of every Site. The commands that give an app `Sites.Selected` and a Site go by PnP PowerShell's documentation too. If a smaller permission turns
+out not to be enough, [please say so](https://github.com/jeppesc11/entity-framework-sharepoint/issues).
 
 ## More settings
 
@@ -215,8 +215,8 @@ These go in `AddPnPCore`, next to the default authentication provider:
 
 A web application can read and save as whoever uses it. They then see only what they have access to, and what they save has their name.
 
-**One provider signs in all of them. So for every request it has to find out which user it is for.** PnP.Core has one default provider for the whole application, and the library hands a connection
-on from one web request to the next, whoever that is from. Never make the default provider for one user: it would sign in everybody as them.
+**One provider signs in all of them. So for every request it has to find out which user it is for.** PnP.Core has one default provider for the whole application, and the
+library hands a connection on from one web request to the next, whoever that is from. Never make the default provider for one user: it would sign in everybody as them.
 
 This one is for a web API that gets a token of the user's with each call, and exchanges it for one to SharePoint:
 
@@ -245,9 +245,10 @@ builder.Services.AddListContext<SalesContext>();
   save fails, and nothing is sent.
 - What this takes in Microsoft Entra ID is in [Microsoft's guide to the on-behalf-of flow](https://learn.microsoft.com/entra/identity-platform/v2-oauth2-on-behalf-of-flow).
   For SharePoint, the app needs [a delegated permission](#which-permission).
-- **When SharePoint throttles one user, all of them wait.** [By Microsoft's documentation](https://learn.microsoft.com/sharepoint/dev/general-development/how-to-avoid-getting-throttled-or-blocked-in-sharepoint-online#user-throttling),
-  it has a limit for your application and one for each user, whatever programs they use. Its answer does not say which one it was, so the library has every request to the tenant
-  [wait](querying.md#when-sharepoint-is-busy).
+- **When SharePoint throttles one user, all of them wait.**
+  [By Microsoft's documentation](https://learn.microsoft.com/sharepoint/dev/general-development/how-to-avoid-getting-throttled-or-blocked-in-sharepoint-online#user-throttling),
+  it has a limit for your application and one for each user, whatever programs they use. Its answer does not say which one it was, so the library has every request to the
+  tenant [wait](querying.md#when-sharepoint-is-busy).
 - **This sample has not been tried on a tenant.** That each query and save has the token of its own user is tested with a simulated SharePoint, also with many users at the same time.
 
 Your application can also register a provider for each web request: an `IPnPContextFactory`, or the `IOptions<PnPContextFactoryOptions>` that PnP.Core's own is made with, as a scoped
@@ -307,25 +308,27 @@ builder.Services.AddPnPCore(options =>
 
 Then [bind each context](sites.md#one-model-many-sites) to the Site of its customer. The contexts can run at the same time.
 
-- **A Site on a host that is not there is refused.** The first query or save on it fails, the error names the host, and nothing is sent. So an address that somebody else has changed gets
-  no token either.
+- **A Site on a host that is not there is refused.** The first query or save on it fails, the error names the host, and nothing is sent. So an address that somebody else has
+  changed gets no token either.
 - **In Microsoft Entra ID**, either make the app registration one that other tenants can use, which is the account type *Accounts in any organizational directory*, or make one in each
   tenant, and give each provider its own client id. Both ways, an administrator of each tenant consents, since these are application permissions.
   [Microsoft's guide](https://learn.microsoft.com/entra/identity-platform/howto-convert-app-to-be-multi-tenant) has the first way. With `Sites.Selected`, the app is also to be
   [given its Sites](#with-a-certificate) in each tenant.
-- **This is for SharePoint, not for Microsoft Graph.** Graph has one address for all tenants, so there the host does not tell which tenant is meant, and `SignInByHost` refuses. The library
-  asks nothing of Graph. If your application does through PnP.Core, open that context with the provider for its tenant: `IPnPContextFactory.CreateAsync` takes one.
+- **This is for SharePoint, not for Microsoft Graph.** Graph has one address for all tenants, so there the host does not tell which tenant is meant, and `SignInByHost`
+  refuses. The library asks nothing of Graph. If your application does through PnP.Core, open that context with the provider for its tenant: `IPnPContextFactory.CreateAsync`
+  takes one.
 - **When SharePoint throttles your application in one tenant**, only the requests to that host [wait](querying.md#when-sharepoint-is-busy), and the others go on.
 
-**A real sign-in to two tenants has not been tried.** That each request has the token for its own host is tested with a simulated SharePoint, with many contexts on two hosts at the same time.
+**A real sign-in to two tenants has not been tried.** That each request has the token for its own host is tested with a simulated SharePoint, with many contexts on two hosts
+at the same time.
 
 ## In another cloud
 
 Microsoft 365 for the US government (GCC High and DoD) and in China is in clouds of its own. Their Sites are on `sharepoint.us`, `sharepoint-mil.us` and `sharepoint.cn`, and they
 have other addresses to sign in at. Plain GCC is on `sharepoint.com`, and signs in as everybody else does.
 
-**Signing in to another cloud has not been tried, nor has the library been used there.** Only the worldwide cloud has. What is tested is that a provider made as below goes to the address
-that it is given.
+**Signing in to another cloud has not been tried, nor has the library been used there.** Only the worldwide cloud has. What is tested is that a provider made as below goes to
+the address that it is given.
 
 **The tool** only signs in to the worldwide cloud, and refuses a Site in another one. [Write the classes by hand](scaffolding.md#what-you-get), or call `Scaffolder`
 [from a program of your own](scaffolding.md#from-a-program-of-your-own), which signs in as below.
@@ -354,7 +357,8 @@ builder.Services.AddPnPCore(options =>
 
 - By [Microsoft's list](https://learn.microsoft.com/entra/identity-platform/authentication-national-cloud), the address is `https://login.microsoftonline.us` for the US government, and
   `https://login.partner.microsoftonline.cn` for China. The app registration has to be made in the same cloud, in the portal that the list names.
-- In the browser, it is `PnPCoreAuthenticationInteractiveOptions`, with a `RedirectUri` besides, and [for each of your users](#as-each-of-your-users) `PnPCoreAuthenticationOnBehalfOfOptions`.
+- In the browser, it is `PnPCoreAuthenticationInteractiveOptions`, with a `RedirectUri` besides, and [for each of your users](#as-each-of-your-users)
+  `PnPCoreAuthenticationOnBehalfOfOptions`.
 
 If you have a tenant in one of these clouds, [please say how it went](https://github.com/jeppesc11/entity-framework-sharepoint/issues).
 

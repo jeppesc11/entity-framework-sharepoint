@@ -91,8 +91,9 @@ model.Entity<Order>()
     .HasOne(e => e.Customer).ViaLookup("Customer", e => e.CustomerId);
 ```
 
-You can write the same by hand: the library does not need the tool. A lookup with several values, as that of a shipment, is `.HasMany(e => e.Orders).ViaLookup("Orders", e => e.OrdersIds)`.
-If you do not know the address of a List beforehand, `.ToListWithTitle("Support cases")` finds it by its title, which people can change.
+You can write the same by hand: the library does not need the tool. A lookup with several values, as that of a shipment, is
+`.HasMany(e => e.Orders).ViaLookup("Orders", e => e.OrdersIds)`. If you do not know the address of a List beforehand, `.ToListWithTitle("Support cases")` finds it by its
+title, which people can change.
 
 **Make every property but `Id` nullable**, as the tool does: `bool? Done`, not `bool Done`. In SharePoint, any column can be empty. One that is added to a List is empty on the items
 from before, and that a column is required holds only in SharePoint's own forms. A query that has to read such an item throws if the property cannot be `null`, and says which property
@@ -131,8 +132,9 @@ public partial class Order
 
 - A lookup between two scaffolded Lists of one Site becomes two properties: `CustomerId`, which is saved, and `Customer`, which `Include` fills. The second is called a
   *navigation*. Its comment says whether SharePoint joins the item, or the library [fetches it separately](querying.md#related-items).
-- The comments also say what a filter on a related item costs. One on a line of text, such as `o.Customer!.City == "Aarhus"`, is part of the join. One on most other types, a choice among
-  them, takes one more request, and [cannot be combined with others as freely](querying.md#related-items). So does every filter on the items of a lookup with several values.
+- The comments also say what a filter on a related item costs. One on a line of text, such as `o.Customer!.City == "Aarhus"`, is part of the join. One on most other types, a
+  choice among them, takes one more request, and [cannot be combined with others as freely](querying.md#related-items). So does every filter on the items of a lookup with
+  several values.
 - A property is called what its column's internal name says: `Due_x0020_Date` is `DueDate`. If two would get the same name, one gets a number, and a warning says
   which column has the name without it.
 - An internal name that says nothing, such as the `field_7` an Excel import gives, leaves it to the display name: a column shown as "Order no." is `OrderNo`. It is
