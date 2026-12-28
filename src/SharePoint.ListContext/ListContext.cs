@@ -123,9 +123,13 @@ public abstract class ListContext : IDisposable, IAsyncDisposable
     /// <summary>
     /// Validates the model against the Sites bound to this List Context, e.g. in CI or right after provisioning a Site:
     /// every mapped List must exist on the Site bound to its Site Role, and every mapped column must exist in it with a
-    /// type compatible with its property. Each List's schema is read from the Site itself, never from the schema cached
-    /// for its Site Role, so a Site that drifted from its Site Role is caught.
+    /// type compatible with its property. Each List's schema is read from SharePoint, never the one that is kept, so a change
+    /// just made to the List is seen.
     /// </summary>
+    /// <remarks>
+    /// It says nothing of what only a save goes by, though that may differ between the Sites of a Site Role too: a column's
+    /// choices, whether it is required or read-only, and the List's content types. See <see cref="SaveChangesAsync"/>.
+    /// </remarks>
     /// <param name="cancellationToken">Cancels the validation.</param>
     /// <exception cref="InvalidOperationException">
     /// The Sites deviate from the model. The message lists every deviation found, each naming the Site, List and column.
@@ -175,17 +179,19 @@ public abstract class ListContext : IDisposable, IAsyncDisposable
     /// empty (an unmapped one only if it has no default value, which SharePoint would fill in), or an Update emptying a
     /// required column it writes. Whether a column is required is read from the List itself, <c>Title</c> included: a new
     /// generic List requires <c>Title</c>, so an Entity added to it maps and sets it, unless the List's owner made
-    /// <c>Title</c> optional.
-    /// A schema is read once per Site Role, from the first Site of the role, and kept for 10 minutes, or as long as
-    /// <see cref="ListContextOptions.KeepListSchemasFor"/> says. Before a change is refused because of it, the List's schema
-    /// is read again from the change's own Site, so a choice just added, or a column just made optional, is never refused;
-    /// a choice just removed, or a column just made required, is enforced once the kept schema is read again. SharePoint does
-    /// not check lookup or person ids either, and the library does not look them up: an unknown lookup or user id is
-    /// stored as it is, and a multi-value lookup silently drops an unknown id. Only a lookup column set to enforce its
-    /// relationship has SharePoint refuse an unknown id, by Microsoft's documentation. Passing valid ids is the developer's
-    /// responsibility (a user id is the user's on the item's Site, e.g. from <see cref="EnsureUsersAsync"/>). The library itself
-    /// refuses an id of 0 or less, which no item and no person has: that of an Entity not saved yet, or of an <c>int</c> that
+    /// <c>Title</c> optional. SharePoint does not check lookup or person ids either, and the library does not look them up: an
+    /// unknown lookup or user id is stored as it is, and a multi-value lookup silently drops an unknown id. Only a lookup column set to
+    /// enforce its relationship has SharePoint refuse an unknown id, by Microsoft's documentation. Passing valid ids is the
+    /// developer's responsibility (a user id is the user's on the item's Site, e.g. from <see cref="EnsureUsersAsync"/>). The library
+    /// itself refuses an id of 0 or less, which no item and no person has: that of an Entity not saved yet, or of an <c>int</c> that
     /// was never set.
+    /// </para>
+    /// <para>
+    /// What is left out and what is refused goes by the List on the Site the change is saved to, whatever the same List is like on
+    /// other Sites of the Site Role. Its schema is kept for 10 minutes, or as long as
+    /// <see cref="ListContextOptions.KeepListSchemasFor"/> says. Before a change is refused because of it, it is read again, so a
+    /// choice just added, or a column just made optional, is never refused; a choice just removed, or a column just made required,
+    /// is enforced once the kept schema is read again.
     /// </para>
     /// </summary>
     /// <param name="cancellationToken">
@@ -205,10 +211,10 @@ public abstract class ListContext : IDisposable, IAsyncDisposable
     /// changes for one item (or one instance) in one save, a navigation that points at another item than the id or key
     /// property the change writes (navigations are never saved; one that agrees, or is null, is ignored), an Add whose
     /// lookup navigation has no id property to be written from, or an Update naming a system column; or, once the List's
-    /// schema is read, an Update naming a read-only column, a value not among a Choice column's choices, an id of 0 or less
-    /// for a lookup or a person, or a required column left empty. The message names the Entity, the item and the property, and
-    /// the column where there is one; nothing was sent. Rules SharePoint owns, such as unique columns, lengths and column
-    /// validation, are left to it: a change it refuses is reported on its own in a <see cref="SaveChangesException"/>.
+    /// schema is read, a column that the List lacks, an Update naming a read-only column, a value not among a Choice column's
+    /// choices, an id of 0 or less for a lookup or a person, or a required column left empty. The message names the Entity, the item
+    /// and the property, and the column where there is one; nothing was sent. Rules SharePoint owns, such as unique columns, lengths and
+    /// column validation, are left to it: a change it refuses is reported on its own in a <see cref="SaveChangesException"/>.
     /// </exception>
     public async Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
     {

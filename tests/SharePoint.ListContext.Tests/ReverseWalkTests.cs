@@ -177,6 +177,37 @@ public sealed class ReverseWalkTests
         Assert.Empty(gateway.CamlRequests);
     }
 
+    /// <summary>SharePoint would refuse it with an error that names no column.</summary>
+    [Fact]
+    public async Task A_walk_of_a_List_that_lacks_a_column_it_filters_on_fails_before_it_is_queried_and_one_that_does_not_need_the_column_runs()
+    {
+        var (gateway, _, clients, _) = Fake();
+        clients.Columns.RemoveAll(c => c.InternalName == "Revenue");
+        await using var context = Context(gateway);
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => context.Engagements.Where(e => e.Client!.Title == "Contoso" && e.Client.Revenue > 1000).ToListAsync());
+
+        Assert.Contains($"'HubClient.Revenue' maps to column 'Revenue', but List Lists/Clients on Site {new Uri(HubUrl)}", error.Message);
+        Assert.Empty(gateway.CamlRequests);
+
+        await context.Engagements.Where(e => e.Client!.Title == "Contoso").ToListAsync();
+        Assert.Equal(clients.Id, Assert.Single(gateway.CamlRequests).ListId);
+    }
+
+    [Fact]
+    public async Task So_does_a_walk_that_filters_on_the_id_of_a_lookup_its_List_lacks()
+    {
+        var (gateway, _, accounts) = Accounts.Fake();
+        accounts.Columns.RemoveAll(c => c.InternalName == "AccountRegion");
+        await using var context = Accounts.Context(gateway);
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.Orders.Where(o => o.Account!.RegionId == 2).ToListAsync());
+
+        Assert.Contains($"'Account.Region' follows lookup column 'AccountRegion', but List Lists/Accounts on Site {new Uri(Accounts.CustomerSiteUrl)}", error.Message);
+        Assert.Empty(gateway.CamlRequests);
+    }
+
     [Fact]
     public async Task Empty_and_case_variant_keys_found_by_the_walk_are_passed_once()
     {

@@ -109,12 +109,7 @@ internal sealed class QueryRun(
     private async Task<IReadOnlyList<object>> WalkAsync(ReverseWalkStep walk)
     {
         var (_, list, schema) = await metadata.GetAsync(walk.Entity, cancellationToken).ConfigureAwait(false);
-        if (walk.Relationship is LogicalRelationship { ReferencedKey: var key } &&
-            key.ColumnName != EntityModel.KeyColumnName && schema.FindColumn(key.ColumnName) is null)
-        {
-            throw walk.Entity.NoSuchColumn(key.Mapping, walk.Site);
-        }
-
+        walk.CheckColumns(schema);
         var keys = new List<object>();
         var seen = new HashSet<object>(KeyComparer.ButForCase);
         await foreach (var page in new StepReader(gateway, walk, list.Id, _sent).PagesAsync(walk.Caml, cancellationToken).ConfigureAwait(false))

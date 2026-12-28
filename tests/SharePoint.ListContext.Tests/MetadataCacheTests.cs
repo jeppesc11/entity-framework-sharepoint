@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Time.Testing;
 using PnP.Core.Model.SharePoint;
 
 namespace SharePoint.Lists.Tests;
@@ -7,24 +8,34 @@ public sealed class MetadataCacheTests
     private const string HubUrl = "https://contoso.sharepoint.com/sites/hub";
 
     [Fact]
-    public async Task Querying_one_List_on_many_Sites_of_a_Site_Role_costs_one_schema_request()
+    public async Task Querying_one_List_on_many_Sites_of_a_Site_Role_costs_one_schema_request_for_each_Site()
     {
         var gateway = new FakeSharePointGateway();
+        var clock = new FakeTimeProvider();
         var sites = Enumerable.Range(1, 10).Select(CustomerSiteUrl).ToList();
         foreach (var site in sites)
         {
             AddCustomerSiteLists(gateway, site);
         }
 
-        foreach (var site in sites)
-        {
-            await using var context = Context(gateway, site);
-            await context.ProjectRequests.ToListAsync();
-        }
+        await QueryEachTwiceAsync();
+        Assert.Equal(sites, gateway.SchemaRequests.Select(r => r.Site.ToString()));
 
-        var schema = Assert.Single(gateway.SchemaRequests);
-        Assert.Equal("Lists/ProjectRequests", schema.List.Identity.Value);
-        Assert.Equal(10, gateway.CamlRequests.Count());
+        // One more for each, once what is kept is too old.
+        clock.Advance(ListContextOptions.DefaultSchemaLifetime);
+        await QueryEachTwiceAsync();
+        Assert.Equal([.. sites, .. sites], gateway.SchemaRequests.Select(r => r.Site.ToString()));
+        Assert.All(gateway.SchemaRequests, r => Assert.Equal("Lists/ProjectRequests", r.List.Identity.Value));
+        Assert.Equal(40, gateway.CamlRequests.Count());
+
+        async Task QueryEachTwiceAsync()
+        {
+            foreach (var site in sites.Concat(sites))
+            {
+                await using var context = Context(gateway, site, clock);
+                await context.ProjectRequests.ToListAsync();
+            }
+        }
     }
 
     [Fact]
@@ -98,7 +109,21 @@ public sealed class MetadataCacheTests
         }
 
         Assert.Equal([CustomerSiteUrl(1), CustomerSiteUrl(2)], gateway.ResolveRequests.Select(r => r.Site.ToString()));
+        Assert.Equal([CustomerSiteUrl(1), CustomerSiteUrl(2)], gateway.SchemaRequests.Select(r => r.Site.ToString()));
+    }
+
+    [Fact]
+    public async Task List_Contexts_of_different_classes_share_the_cache()
+    {
+        var gateway = Portal.Fake(1);
+        await using var portal = Portal.Context(gateway);
+        await using var portfolio = Context(gateway.ForAnotherListContext(), CustomerSiteUrl(1));
+
+        await portal.ProjectRequests.ToListAsync();
+        await portfolio.ProjectRequests.ToListAsync();
+
         Assert.Single(gateway.SchemaRequests);
+        Assert.Equal(2, gateway.CamlRequests.Count());
     }
 
     [Fact]
@@ -159,24 +184,48 @@ public sealed class MetadataCacheTests
         Assert.Equal("Contoso", Assert.Single(await next.Customers.ToListAsync()).Title);
     }
 
-    /// <summary>One schema serves every Site of its Site Role, so another query may be reading it from a Site this one never touches.</summary>
-    [Fact]
-    public async Task A_query_does_not_fail_because_the_Site_another_one_reads_the_shared_schema_from_refuses_it()
+    /// <summary>On the other Site one after the other is refused, whether both Sites are new or what was kept of them has just become too old.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_query_and_a_save_neither_fail_nor_wait_because_others_are_refused_on_another_Site(bool wereReadBefore)
     {
         var gateway = Portal.Fake(1, 2);
-        var answer = new TaskCompletionSource();
-        var refused = gateway.ForAnotherListContext();
-        refused.LoadsSchemaAfter = answer.Task;
-        await using var onSite1 = Portal.Context(refused, customerSite: 1);
-        await using var onSite2 = Portal.Context(gateway.ForAnotherListContext(), customerSite: 2);
-        var failing = onSite1.ProjectRequests.ToListAsync();
-        var waiting = onSite2.ProjectRequests.ToListAsync();
+        var clock = new FakeTimeProvider();
+        if (wereReadBefore)
+        {
+            await ReadAsync(1);
+            await ReadAsync(2);
+            clock.Advance(ListContextOptions.DefaultSchemaLifetime);
+        }
 
-        answer.SetException(new HttpRequestException("Access denied to Site 1."));
+        var (first, second) = (new TaskCompletionSource(), new TaskCompletionSource());
+        Task[] refused = [ReadAsync(1, first.Task), ReadAsync(1, second.Task)];
+        var query = ReadAsync(2);
+        var save = SaveAsync();
+        first.SetException(new HttpRequestException("Access denied to Site 1."));
 
-        await Assert.ThrowsAsync<HttpRequestException>(() => failing);
-        Assert.Single(await waiting);
-        Assert.Equal(new Uri(Portal.CustomerSiteUrl(2)), Assert.Single(gateway.SchemaRequests).Site);
+        Assert.Equal("Request 2", Assert.Single(await query.WaitAsync(TimeSpan.FromSeconds(10))).Title);
+        Assert.Equal(1, await save.WaitAsync(TimeSpan.FromSeconds(10)));
+
+        second.SetException(new HttpRequestException("Access denied to Site 1."));
+        await Assert.ThrowsAsync<HttpRequestException>(() => refused[0]);
+        await Assert.ThrowsAsync<HttpRequestException>(() => refused[1]);
+
+        async Task<List<ProjectRequest>> ReadAsync(int customerSite, Task? schemaAfter = null)
+        {
+            var own = gateway.ForAnotherListContext();
+            own.LoadsSchemaAfter = schemaAfter;
+            await using var context = Portal.Context(own, customerSite, clock);
+            return await context.ProjectRequests.ToListAsync();
+        }
+
+        async Task<int> SaveAsync()
+        {
+            await using var context = Portal.Context(gateway.ForAnotherListContext(), customerSite: 2, clock);
+            context.ProjectRequests.Add(new ProjectRequest { Title = "Added" }, r => r.Title);
+            return await context.SaveChangesAsync();
+        }
     }
 
     /// <summary>To a user who may not see a List, SharePoint says that there is none.</summary>
@@ -247,11 +296,12 @@ public sealed class MetadataCacheTests
             .Row(1, ("Title", "B"));
     }
 
-    private static PortfolioContext Context(FakeSharePointGateway gateway, string customerSiteUrl) =>
+    private static PortfolioContext Context(FakeSharePointGateway gateway, string customerSiteUrl, TimeProvider? clock = null) =>
         new(new ListContextOptions()
             .BindSiteRole("Hub", new Uri(HubUrl))
             .BindSiteRole("CustomerSite", new Uri(customerSiteUrl))
-            .UseGateway(gateway));
+            .UseGateway(gateway)
+            .UseClock(clock ?? TimeProvider.System));
 
     public sealed class Request
     {

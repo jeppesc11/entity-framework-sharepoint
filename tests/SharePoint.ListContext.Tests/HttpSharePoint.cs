@@ -124,7 +124,8 @@ internal sealed partial class HttpSharePoint : HttpMessageHandler, IAsyncDisposa
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
         var path = request.RequestUri!.AbsolutePath;
-        Sent.Enqueue(Uri.UnescapeDataString(path)[(Site.AbsolutePath.Length + 1)..]);
+        var site = new Uri(request.RequestUri, path[..path.IndexOf("/_", StringComparison.Ordinal)]); // Site, unless a test binds another.
+        Sent.Enqueue(Uri.UnescapeDataString(path)[(site.AbsolutePath.Length + 1)..]);
         SentAs.Enqueue((
             request.Headers.Authorization?.Parameter,
             request.RequestUri.Host,
@@ -144,7 +145,7 @@ internal sealed partial class HttpSharePoint : HttpMessageHandler, IAsyncDisposa
             }
 
             return Json(path.EndsWith("/_api/Web", StringComparison.Ordinal)
-                ? $$$$"""{"Id":"22222222-2222-2222-2222-222222222222","Url":"{{{{Site}}}}","RegionalSettings":{"AM":"AM","TimeZone":{"Id":93}}}"""
+                ? $$$$"""{"Id":"22222222-2222-2222-2222-222222222222","Url":"{{{{site}}}}","RegionalSettings":{"AM":"AM","TimeZone":{"Id":93}}}"""
                 : """{"Id":"33333333-3333-3333-3333-333333333333","GroupId":"00000000-0000-0000-0000-000000000000"}""");
         }
 
