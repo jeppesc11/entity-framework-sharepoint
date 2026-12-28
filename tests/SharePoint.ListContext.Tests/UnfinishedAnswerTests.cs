@@ -91,6 +91,31 @@ public sealed class UnfinishedAnswerTests
         Assert.Equal([Batch], sharePoint.Sent);
     }
 
+    /// <summary>
+    /// SharePoint refuses some of the changes to one item that it gets at the very same moment, and says to try again (verified on a tenant). What the library then
+    /// sends once more may get no answer either.
+    /// </summary>
+    [Fact]
+    public async Task A_change_that_SharePoint_says_to_try_again_and_then_takes_too_long_for_has_an_Unknown_Outcome_and_the_error_says_why()
+    {
+        await using var sharePoint = WithALimitOfASecond();
+        await using var context = sharePoint.CreateListContext();
+        await context.Notes.ToListAsync();
+        sharePoint.Sent.Clear();
+        sharePoint.Answer = _ =>
+        {
+            sharePoint.Takes = _ => ForEver;
+            return (HttpStatusCode.InternalServerError, PnPCoreGatewayTests.TryAgain);
+        };
+        context.Notes.Update(new Note { Id = 1, Title = "B" }, note => note.Title, overwrite: true);
+
+        var error = await Assert.ThrowsAsync<SaveChangesException>(() => context.SaveChangesAsync().WaitAsync(ForEver));
+
+        Assert.Equal(ChangeOutcome.Unknown, Assert.Single(error.Changes).Outcome);
+        Assert.Equal([Batch, Batch], sharePoint.Sent);
+        Assert.Contains("a time limit ended the request after", Assert.IsType<TimeoutException>(error.InnerException).Message);
+    }
+
     /// <summary>As PnP.Core does with a request that gets no answer at all. Nothing that a query sends changes anything.</summary>
     [Theory]
     [InlineData("_api/Web")]

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Net;
 using System.Text.RegularExpressions;
@@ -13,6 +14,7 @@ internal sealed partial class WriteScope : IDisposable
 {
     private static readonly AsyncLocal<WriteScope?> Active = new();
 
+    private readonly long _begun = Stopwatch.GetTimestamp();
     private int _unrefused;
 
     private WriteScope()
@@ -21,6 +23,9 @@ internal sealed partial class WriteScope : IDisposable
 
     /// <summary>The write being sent in this async flow, if any.</summary>
     public static WriteScope? Current => Active.Value;
+
+    /// <summary>How long ago sending the batch began, with every attempt and the waits between them.</summary>
+    public TimeSpan Elapsed => Stopwatch.GetElapsedTime(_begun);
 
     /// <summary>How many times the batch was sent: more than once only after refusals (429, 503).</summary>
     public int Attempts { get; private set; }
@@ -88,11 +93,12 @@ internal sealed partial class WriteScope : IDisposable
 /// <summary>
 /// Keeps PnP.Core's retry handler from resending a write batch whose response never arrived (ADR 0005): a resent Add can
 /// create a duplicate. It sits inside the retry handler, so it sees every attempt. Inside a <see cref="WriteScope"/>, a
-/// <c>504</c> or a failed send becomes a <see cref="WriteOutcomeUnknownException"/>, which the retry handler does not
-/// retry; a 429 or 503 passes through, so the retry handler resends it after the Throttle Gate. Outside a write scope,
-/// requests pass untouched: reads keep PnP.Core's retries.
+/// <c>504</c> or a failed send becomes a <see cref="WriteOutcomeUnknownException"/>, and one that a time limit ended a
+/// <see cref="TimeoutException"/>, neither of which the retry handler retries; a 429 or 503 passes through, so the retry handler
+/// resends it after the Throttle Gate. Outside a write scope, requests pass untouched: reads keep PnP.Core's retries.
 /// </summary>
-internal sealed class WriteGuardHandler : DelegatingHandler
+/// <param name="limit">PnP.Core's own time limit for a request, in seconds: another handler may have a shorter one, so the error names both.</param>
+internal sealed class WriteGuardHandler(int limit) : DelegatingHandler
 {
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
@@ -115,11 +121,7 @@ internal sealed class WriteGuardHandler : DelegatingHandler
         }
         catch (Exception lost)
         {
-            // Not as the inner exception: the retry handler resends when the innermost exception is a SocketException.
-            throw new WriteOutcomeUnknownException(
-                $"The write batch to {request.RequestUri} got no response ({Describe(lost)}): whether SharePoint carried it out " +
-                "is unknown, and it is not resent.",
-                lost);
+            throw NoResponse(request, scope, lost, cancellationToken);
         }
 
         if (response.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable)
@@ -137,6 +139,27 @@ internal sealed class WriteGuardHandler : DelegatingHandler
         }
 
         return response;
+    }
+
+    /// <summary>
+    /// What to throw for a batch that got no response. The error that lost it is not the inner exception: the retry handler resends when the innermost one is a
+    /// <c>SocketException</c>.
+    /// </summary>
+    /// <remarks>
+    /// A time limit ends in a <c>SocketException</c> too, which speaks of an aborted I/O operation, and not of a limit. What tells is that the request was cancelled
+    /// from outside. Nothing else does that: the library gives PnP.Core no token.
+    /// </remarks>
+    private Exception NoResponse(HttpRequestMessage request, WriteScope scope, Exception lost, CancellationToken cancellationToken)
+    {
+        var seconds = $"after {scope.Elapsed.TotalSeconds:0} seconds";
+        return cancellationToken.IsCancellationRequested
+            ? new TimeoutException(
+                $"The write batch to {request.RequestUri} got no response: a time limit ended the request {seconds}. PnP.Core's own limit is {limit} seconds, " +
+                "set with options.HttpRequests.Timeout in AddPnPCore. Whether SharePoint carried the batch out is unknown, and it is not resent.")
+            : new WriteOutcomeUnknownException(
+                $"The write batch to {request.RequestUri} got no response, and failed {seconds} ({Describe(lost)}): whether SharePoint carried it out " +
+                "is unknown, and it is not resent.",
+                lost);
     }
 
     /// <summary>An error and its inner errors, e.g. <c>HttpRequestException: … ← IOException: … ← SocketException: …</c>.</summary>

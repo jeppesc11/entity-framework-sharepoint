@@ -39,10 +39,10 @@ internal static class PnPCoreWriteBatch
         {
             // What SharePoint said the first time still stands.
         }
-        catch (Exception)
+        catch (Exception lost)
         {
             // The others were answered. Whether these have been carried out by now, nobody knows.
-            again.ForEach(i => responses[i] = new WriteResponse.Unanswered());
+            again.ForEach(i => responses[i] = new WriteResponse.Lost(lost));
         }
 
         return responses;

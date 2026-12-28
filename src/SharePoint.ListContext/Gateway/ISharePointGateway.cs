@@ -298,4 +298,8 @@ internal abstract record WriteResponse
 
     /// <summary>The batch's response has no answer to it, so whether SharePoint carried it out is unknown.</summary>
     public sealed record Unanswered : WriteResponse;
+
+    /// <summary>SharePoint said to try it again, and the batch it was then sent in got no response, so whether SharePoint carried it out is unknown.</summary>
+    /// <param name="Reason">Why that batch got none.</param>
+    public sealed record Lost(Exception Reason) : WriteResponse;
 }
