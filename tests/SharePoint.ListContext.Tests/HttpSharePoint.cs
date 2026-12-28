@@ -302,7 +302,12 @@ internal sealed partial class HttpSharePoint : HttpMessageHandler, IAsyncDisposa
             return $$"""[{"ErrorInfo":{"ErrorMessage":"{{words}}","ErrorValue":null,"ErrorCode":-2146232832,"ErrorTypeName":"Microsoft.SharePoint.SPException"},"TraceCorrelationId":"{{RequestId}}"}]""";
         }
 
-        var number = QueryNumber().Match(query).Groups["number"].Value;
+        if (QueryNumber().Match(query) is not { Success: true } match)
+        {
+            return """[{"ErrorInfo":null}]"""; // A change that PnP.Core makes this way, such as a system update, and not a query.
+        }
+
+        var number = match.Groups["number"].Value;
         var page = NextPage().Match(query) is { Success: true } next ? int.Parse(next.Groups["page"].ValueSpan, CultureInfo.InvariantCulture) : 0;
         var items = page == 0 ? Items : NextPages[page - 1];
         var position = page < NextPages.Count ? $$"""{"_ObjectType_":"SP.ListItemCollectionPosition","PagingInfo":"Paged=TRUE&p_ID={{page + 1}}"}""" : "null";

@@ -104,6 +104,18 @@ public sealed class StatementTests(CrossSites sites, ITestOutputHelper output) :
     }
 
     [TenantFact]
+    public async Task A_number_keeps_about_15_digits()
+    {
+        await using var context = Context();
+        var (whole, fraction) = (new ItStatement { Title = "long number", Amount = 370734000012345675 }, new ItStatement { Title = "long fraction", Amount = 123456789012345.678 });
+        await AddAsync(context, [whole, fraction]);
+
+        await using var reader = Context();
+        Assert.Equal(370734000012346000, (await reader.Statements.FindAsync(whole.Id))!.Amount);
+        Assert.Equal(123456789012346, (await reader.Statements.FindAsync(fraction.Id))!.Amount);
+    }
+
+    [TenantFact]
     public async Task Nobody_checks_that_an_item_or_a_person_with_the_id_exists()
     {
         await using var context = Context();

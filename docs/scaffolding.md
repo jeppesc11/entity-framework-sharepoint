@@ -63,7 +63,7 @@ Run it in the folder of your project.
 - A class that you do not name is called what the List's URL is called: `Orders`, not `Order`.
 - With several Sites, start with the Site Role: `--list Sales:Lists/Orders=Order`.
 - A Site without a `--list` has every visible List scaffolded that is not a document library. That includes the Events calendar that comes with new communication Sites, and
-  has several columns that are left out, each with a warning.
+  has several columns that are left out, each with a warning. In a calendar, a recurring event is one item, not one for each date.
 - `--list "Sales:*"` asks for the same Lists, and lets you name some beside it: `--list Sales:Lists/Orders=Order` to name a class, or the URL of a hidden List to include
   it.
 
@@ -151,6 +151,9 @@ public partial class Order
 
 - **A List that requires approval** also gives its class an `int? ModerationStatus`, which is only read, and a warning, since
   [a query may return items that are not approved](querying.md#lists-that-require-approval).
+- **A number** keeps about 15 digits, whichever type its property has. Keep a longer code, such as an 18-digit pallet number, in a text column: a `long`, a `ulong` or a
+  `decimal` with a whole number of more than 15 digits, not counting the zeros at its end, [is refused](saving.md#what-is-refused) when you save it. So is `long.MaxValue` for "no
+  limit", for which `null` does. A number with a fraction, such as `1m / 3`, is saved with the digits that the column keeps.
 - **Multiple lines** hold HTML if the column allows formatting, both when you read them and when you save them. HTML-encode plain text for such a column: SharePoint drops
   what follows a `<` otherwise, without an error.
 - **Choices** are text, since a choice such as `In progress` cannot be an enum member. In a class that you write yourself, an enum works for a column with one value, if every choice
@@ -164,7 +167,7 @@ public partial class Order
 - **A person** is the id of a user, which [Saving](saving.md#people) shows how to find. To read the name (`LookupValue`) and the e-mail (`Email`) too, add an
   `IFieldUserValue?` in [your own code](#your-own-code), and let it take the column over from the generated property. For a column `Seller`:
   `model.Entity<Order>().Ignore(o => o.Seller).HasColumnName(o => o.SellerUser, "Seller")`. From then on, save the person through `SellerUser` too, as a
-  `new FieldUserValue(userId)`: `Seller` is ignored.
+  `new FieldUserValue(userId)`: `Seller` is ignored. Without the `Ignore`, both are read, but [saving the whole order is refused](#two-properties-on-one-column).
 - **That type is PnP.Core's**, from `PnP.Core.Model.SharePoint`, and an empty column is not `null` in it, but a value whose `LookupId` is -1. Check that first, since reading the
   `LookupValue` or `Email` of an empty one throws. A filter finds the empty ones with `== null` all the same.
 
@@ -234,6 +237,43 @@ without: `Product` is `null`, a filter on the product leaves the order out, and 
   do not want all that `--system-columns` gives. The setter may be private, and a base class may declare the property.
 - A property without a setter is yours alone, such as one that works something out from the others. Use it on items you have read: a query cannot.
 
+### Two properties on one column
+
+A lookup with several values tells more than the ids in `OrdersIds`: also what it shows of each item, mostly the title. A second property on the same column reads that:
+
+```csharp
+using SharePoint.Lists;
+
+namespace Contoso.Sales;
+
+public partial class Shipment
+{
+    /// <summary>The orders as the lookup shows them. Save them through OrdersIds.</summary>
+    public IReadOnlyList<LookupItemValue>? OrdersShown { get; set; }
+}
+
+public partial class SalesContext
+{
+    partial void OnModelCreatingPartial(ListModelBuilder model) =>
+        model.Entity<Shipment>().HasColumnName(s => s.OrdersShown, "Orders");
+}
+```
+
+SharePoint sends the titles along with the ids, so they take no request more. `Include(s => s.Orders)` takes one, and is for when you need more of the orders than that:
+
+```csharp
+var packed = await context.Shipments.ToListAsync();
+var titles = packed.Select(s => $"{s.Title}: {string.Join(", ", s.OrdersShown!.Select(o => o.LookupValue))}").ToList();
+```
+
+- **Both are read, but only one of them can be saved at a time.** `Update(shipment)` and `Add(shipment)` write every column, and would write this one from both, so
+  `SaveChangesAsync` refuses them before anything is sent. It does so whether or not the two agree.
+- Name the columns to save, with one of the two: `Update(shipment, s => new { s.Title, s.OrdersIds })`. For a lookup, that is the property with the ids. For a person it is either
+  `Seller` or `SellerUser`.
+- The other property is not changed by that. It holds what was read until you read the item again.
+- Do not use `HasReadOnlyColumn` for one of them: it closes the column for both, and `Update(shipment)` then leaves out the `OrdersIds` that you changed, without an error.
+- To save whole items, have one property on the column, and `Ignore` the other.
+
 ## Scaffolding again
 
 When the Lists have changed, run the same command with `--force`.
@@ -294,7 +334,7 @@ what to change:
   there a many-to-many: a List that connects two others has a lookup to each, and `Include` takes both.
 - The library does not write a managed metadata column with several terms, nor a lookup that is a value instead of a navigation. An Entity with one cannot be added,
   nor updated without naming the columns. The warning says what to do: scaffold the lookup's List too, or mark the property with `HasReadOnlyColumn` in
-  `OnModelCreatingPartial`.
+  `OnModelCreatingPartial`. PnP.Core [writes several terms](files.md#what-the-library-does-not-do).
 - A lookup or person column `X` cannot be written if its List also has a column `XId`: SharePoint would write that one instead. The library refuses to, and the tool warns
   about it.
 - The tool does not read your application's configuration or sign-in, does not merge with changes made in the generated files, and does not create or change Lists.

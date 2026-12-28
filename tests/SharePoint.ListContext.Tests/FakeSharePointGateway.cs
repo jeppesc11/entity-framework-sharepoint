@@ -675,7 +675,13 @@ internal sealed class FakeSharePointGateway : ISharePointGateway
                 JsonValue id when !column.AllowsMultipleValues => [id.GetValue<int>()],
                 _ => throw Refused($"SharePoint refuses {value.ToJsonString()} for column '{column.InternalName}'."),
             };
-            IFieldValue Value(int id) => column.Type == FieldType.User ? new FieldUserValue(id) : new FieldLookupValue(id);
+            // A lookup is read with what it shows of its item, which the fake makes up.
+            IFieldValue Value(int id) => (column.Type, id) switch
+            {
+                (FieldType.User, _) => new FieldUserValue(id),
+                (_, > 0) => new Projected(id, $"Item {id}"),
+                _ => new FieldLookupValue(id),
+            };
             return (column.Type, column.AllowsMultipleValues, ids.Length) switch
             {
                 (FieldType.Lookup, true, _) => new FieldValueCollection(ids.Select(Value)),
@@ -776,7 +782,8 @@ internal sealed class FakeSharePointGateway : ISharePointGateway
 
         /// <summary>
         /// Whether a view finds an item, as far as its <c>In</c>s say, with which the library asks for items by key: SharePoint finds none that holds
-        /// none of the values. Any other condition counts as met, so a test gives the List only the items that meet it.
+        /// none of the values, and none without an id, which the library asks for to find nothing. Any other condition counts as met, so a test gives the
+        /// List only the items that meet it.
         /// </summary>
         internal bool Finds(SharePointRow row, XElement view) => view.Elements("Query").Elements("Where").Elements().All(condition => Meets(row, condition));
 
@@ -786,6 +793,7 @@ internal sealed class FakeSharePointGateway : ISharePointGateway
                 "And" => condition.Elements().All(part => Meets(row, part)),
                 "Or" => condition.Elements().Any(part => Meets(row, part)),
                 "In" => HoldsOneOf(row, condition.Element("FieldRef")!, condition.Descendants("Value").Select(value => value.Value)),
+                "IsNull" => (string)condition.Element("FieldRef")!.Attribute("Name")! != EntityModel.KeyColumnName,
                 _ => true,
             };
 

@@ -172,7 +172,17 @@ internal enum ComparisonOperator
 }
 
 /// <summary>A condition on one column.</summary>
-internal abstract record ColumnFilter(FilterColumn Column) : Filter;
+internal abstract record ColumnFilter(FilterColumn Column) : Filter
+{
+    /// <summary>The values that it compares the column with; none for one that asks whether the column is empty.</summary>
+    public IReadOnlyList<object> ComparedWith() =>
+        this switch
+        {
+            ComparisonFilter one => [one.Value],
+            InFilter some => some.Values,
+            _ => [],
+        };
+}
 
 /// <summary>Compares a column with a value known when the query is planned.</summary>
 internal sealed record ComparisonFilter(ComparisonOperator Operator, FilterColumn Column, object Value) : ColumnFilter(Column);

@@ -107,8 +107,8 @@ var next = await context.Orders
     .ToListAsync();
 ```
 
-Orders without a due date are not among these: ask for them on their own. In the order of a text it cannot be done, since C# has no `>` for text: read as many as you need, and
-skip in memory. On [a large List](#large-lists), only the order of the id works.
+Orders without a due date are not among these: ask for them on their own. In the order of a text, LINQ cannot do it, since C# has no `>` for text: use
+[CAML of your own](#caml-of-your-own), or read as many as you need, and skip in memory. On [a large List](#large-lists), only the order of the id works.
 
 ### With Entity Framework Core in the same file
 
@@ -138,6 +138,7 @@ There is nothing wrong with your `DbContext` then. Call `AsListQueryable()` on t
   `ae`, or `ß` from `ss`. In memory they differ, so group by a text with `StringComparer.OrdinalIgnoreCase`. An empty search text finds nothing: leave the `Where` out then.
 - A text with a character that no request can carry is refused: a control character other than a tab or a line break, or half an emoji, as a text has that was cut after
   20 characters. The error names the property and the character, such as `U+000B`, and not the text. Take such characters out of what users search for.
+- A comparison with `NaN` or infinity, which no column holds, is refused. Leave the condition out where there is no limit.
 - Any column can be compared with `null`, to find the items where it is empty, whatever its type. Otherwise an empty one counts as `null` does in C#: `o.Stage != "Closed"` finds
   the orders without a stage too, and `o.Customer!.City != "Aarhus"` those without a customer, while `o.DueDate < limit` leaves out those without a date.
 - Of a hyperlink, a term or a lookup that is a value, you can only ask whether it is `null`: `p.Link == null`, but not `p.Link!.Url == url`. Where the column takes
@@ -319,7 +320,7 @@ var cities = await context.Shipments
 
 SharePoint cannot join through such a lookup, so the library fetches the orders by their ids, 500 in a request, in which SharePoint joins their customers. Of the orders too, a
 `Select` fetches only the columns that its lambdas name, unless it gives them to a method, a delegate or a comparer of yours: that may read any. How many there are,
-`s.OrdersIds!.Count` tells without a request.
+`s.OrdersIds!.Count` tells without a request. For their titles, [a second property](scaffolding.md#two-properties-on-one-column) does too.
 
 A filter can ask what a shipment holds, in these ways:
 
@@ -387,6 +388,89 @@ left out: compare the counts if that matters.
 
 `Contains` works on other columns too, such as `titles.Contains(o.Title)`. On [a large List](#large-lists), it is faster if the column is indexed.
 
+## CAML of your own
+
+CAML can ask for things that LINQ cannot say here, such as an order whose title comes after another in the alphabet (`Gt`), or the events of a month (`DateRangesOverlap`). Send such
+a query through PnP.Core, which is set up already, and have it find the ids only. Then ask the library for the items with those ids. They are Entities like any other: you can
+`Include` what they look up, and save them, and an update of one that somebody else has changed since [is refused](saving.md#when-somebody-else-was-faster).
+
+This finds the next 50 orders in the order of their titles, after the last one that you have:
+
+```csharp
+using System.Xml.Linq;
+using PnP.Core.Model.SharePoint;
+using PnP.Core.Services;
+using SharePoint.Lists;
+
+namespace Contoso.Sales;
+
+public sealed class OrdersByTitle(IPnPContextFactory sites, SalesContext context)
+{
+    public async Task<IReadOnlyList<Order>> AfterAsync(string title, int id)
+    {
+        var ids = await IdsAfterAsync(title, id);
+        return await context.Orders
+            .Include(o => o.Customer)
+            .Where(o => ids.Contains(o.Id))
+            .OrderBy(o => o.Title).ThenBy(o => o.Id)
+            .ToListAsync();
+    }
+
+    private async Task<IReadOnlyList<int>> IdsAfterAsync(string title, int id)
+    {
+        var last = new XElement("Value", new XAttribute("Type", "Text"), title); // Writes a title with & or < as XML has it.
+        var view = $"""
+            <View Scope="Recursive">
+              <Query>
+                <Where>
+                  <Or>
+                    <Gt><FieldRef Name="Title" />{last}</Gt>
+                    <And>
+                      <Eq><FieldRef Name="Title" />{last}</Eq>
+                      <Gt><FieldRef Name="ID" /><Value Type="Counter">{id}</Value></Gt>
+                    </And>
+                  </Or>
+                </Where>
+                <OrderBy><FieldRef Name="Title" /><FieldRef Name="ID" /></OrderBy>
+              </Query>
+              <ViewFields><FieldRef Name="ID" /></ViewFields>
+              <RowLimit Paged="TRUE">50</RowLimit>
+            </View>
+            """;
+
+        var url = (await context.Orders.ToQueryPlanAsync()).Steps[0].Site;
+        using var site = await sites.CreateAsync(url);
+        var list = await site.Web.Lists.GetByServerRelativeUrlAsync($"{url.AbsolutePath}/Lists/Orders", l => l.Id);
+
+        var ids = new List<int>();
+        string? next = null;
+        do
+        {
+            var page = await list.LoadItemsByCamlQueryViaCsomAsync(new CamlQueryOptions { ViewXml = view, AllowIncrementalResults = true, PagingInfo = next });
+            ids.AddRange(page.Items.Select(item => item.Id));
+            next = page.PagingInfo;
+        }
+        while (next is not null && ids.Count < 50);
+
+        return ids.Take(50).ToList();
+    }
+}
+```
+
+Register the class as you do any other, with `builder.Services.AddTransient<OrdersByTitle>()`. The first page needs no CAML: it is
+`context.Orders.OrderBy(o => o.Title).ThenBy(o => o.Id).Take(50)`.
+
+- **The Site** is the one that the context uses, which the [Query Plan](#seeing-what-is-sent) says. If your code [binds it](sites.md), you know the address already.
+- **The `Query` goes before the `ViewFields`.** Otherwise SharePoint ignores `AllowIncrementalResults`, and refuses to look through more than 5,000 items.
+  Even with both, it refuses the order of the title on [a large List](#large-lists), unless a condition on an indexed column leaves at most 5,000 items.
+- **The ids can come in several pages**, and a page can have fewer than you asked for, or none, though there are more. So go on until `PagingInfo` is `null`, or until you have
+  enough.
+- **The order of the ids is lost** on the way, so the second query needs an `OrderBy` of its own.
+- **An item can change between the two queries.** You get it as it is by then, also if your CAML would no longer find it, and one that has been deleted is not there.
+- **`Membership` and `<UserID />`** ask for what belongs to one of my groups, or to me. That is whoever PnP.Core is signed in as, which can be [the app itself](sign-in.md) and not
+  the user in front of the screen. Neither has been tried yet.
+- **You cannot get each date of a recurring event.** They all have the id of the series, which is one item, so that is what you get.
+
 ## Large Lists
 
 SharePoint looks through at most 5,000 items for one request. If a query takes more, the library asks for the answer in parts, with a request for every 5,000. So a filter
@@ -402,6 +486,7 @@ works on a List of any size, but how long it takes depends on whether an index h
   `&&` joins them to it.
 - SharePoint goes by the first indexed column in the filter, so put that one before any other that is indexed: `o.CustomerId == 1 && o.Modified > date` took one request, and
   `o.Modified > date && o.CustomerId == 1` two, since 7,996 of the orders were modified after that date.
+- A filter on `Modified` finds what is new or changed, but never what is gone. To copy a List to another system, read [only what has changed](files.md#only-what-has-changed).
 - `||` takes one request between conditions on the same indexed column, as in `o.CustomerId == 1 || o.CustomerId == 2`, but not between two columns, even if both are indexed.
 - A related column has no index here, however many lookups away. A filter on one, such as `o.Customer!.City == "Aarhus"`, takes one request only with an indexed condition beside it.
 - A lookup or person column with several values cannot be indexed, and need not be. To [ask for one of its values, for one of some, or for none at all](#lookups-with-several-values)

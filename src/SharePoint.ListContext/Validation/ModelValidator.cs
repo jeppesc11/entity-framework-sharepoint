@@ -93,7 +93,22 @@ internal static class ModelValidator
             ? null
             : $"Column '{written.ColumnName}' of List {entity.List} on Site {site} cannot be written from property " +
               $"'{entity.Name}.{written.Property.Name}': SharePoint's REST API calls it '{other}', as another column of the List is " +
-              $"called, and would write that one. To only read it, mark it with HasReadOnlyColumn(e => e.{written.Property.Name}).";
+              $"called, and would write that one. To only read it, {HowToOnlyRead(written, entity)}.";
+    }
+
+    /// <summary>What to do for a column that cannot be written, as the end of a sentence.</summary>
+    private static string HowToOnlyRead(WrittenColumn written, EntityModel entity)
+    {
+        var name = written.Property.Name;
+        var others = WrittenColumns.OthersOn(entity, written);
+        if (others.Count == 0)
+        {
+            return $"mark it with HasReadOnlyColumn(e => e.{name})";
+        }
+
+        return others.FirstOrDefault(c => PropertyTypes.IsFieldValue(c.Property.PropertyType)) is { } value
+            ? $"leave this property out of the model with Ignore(e => e.{name}): '{entity.Name}.{value.Property.Name}' reads it still"
+            : "leave all but one of the properties that are mapped to it out of the model with Ignore, and validate again";
     }
 
     /// <summary>

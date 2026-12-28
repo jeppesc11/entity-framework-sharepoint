@@ -17,7 +17,7 @@ internal static class UnsendableText
     {
         foreach (var condition in filter.Leaves)
         {
-            if (TextsOf(condition).Select(In).FirstOrDefault(found => found is not null) is { } character)
+            if (condition.ComparedWith().OfType<string>().Select(In).FirstOrDefault(found => found is not null) is { } character)
             {
                 throw new NotSupportedException(
                     $"The filter on Entity '{entity.Name}' compares property '{PropertyOf(entity, condition.Column)}' with a text that has the character " +
@@ -26,14 +26,6 @@ internal static class UnsendableText
             }
         }
     }
-
-    private static IEnumerable<string> TextsOf(ColumnFilter condition) =>
-        condition switch
-        {
-            ComparisonFilter { Value: string text } => [text],
-            InFilter some => some.Values.OfType<string>(),
-            _ => [],
-        };
 
     /// <summary>The first character of a text that XML cannot hold; <c>null</c> if it can hold them all.</summary>
     public static char? In(string text)

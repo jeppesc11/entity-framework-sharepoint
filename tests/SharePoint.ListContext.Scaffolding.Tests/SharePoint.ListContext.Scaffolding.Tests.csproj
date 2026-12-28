@@ -18,6 +18,12 @@
     <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
   </ItemGroup>
 
+  <!-- What code for SharePoint has often been written with. The guide to alternatives says that the library runs beside these versions, and names them. -->
+  <ItemGroup>
+    <PackageReference Include="Camlex.Client.dll" Version="5.4.3" />
+    <PackageReference Include="Microsoft.SharePointOnline.CSOM" Version="16.1.27911.12000" />
+  </ItemGroup>
+
   <ItemGroup>
     <Using Include="Xunit" />
   </ItemGroup>
