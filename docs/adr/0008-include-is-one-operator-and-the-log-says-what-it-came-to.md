@@ -10,6 +10,8 @@ A query that took more than 20 requests is a warning. That many look through 100
 
 A save that has nothing to save logs a line at Information too, in `SharePoint.Lists.Save`. Changes are not tracked, so an item that was changed without an `Update` is not saved, and there is no error. To somebody who knows Entity Framework the code looks right, and few look at the 0 that the save returns. So the line says that nothing is registered, and what a changed item needs. It is no warning: code that saves at the end of every request often has nothing to save, and then nothing is wrong.
 
+A save that has something to save tells of itself in the same way: one line at Information once it has ended, however it did, with how many changes had which outcome. A change that no answer tells the outcome of is an error, since somebody has to look it up by hand, and an application that did not note the exception would have no trace of it. One that SharePoint refused, or that was not sent, is a warning. A Version Conflict is neither, since an application has to expect it, and nor is what was not sent because the caller cancelled. These lines name each change by its item, with SharePoint's status, code and request id, and never a value, nor a message, which may quote one. There is one for each batch, and not for each change, so that a lost connection is one error. A save that the library refuses logs nothing, as a query that it refuses.
+
 ## Considered Options
 
 - **An operator to opt in with, like Entity Framework's `AsSplitQuery`**, or one of another name: a database can do both, so there the developer has a choice. SharePoint leaves none, so it would only be one more thing to know before an `Include` works.
@@ -18,6 +20,6 @@ A save that has nothing to save logs a line at Information too, in `SharePoint.L
 
 ## Consequences
 
-- An application that logs Information gets a line for every query, and for every save that has nothing to save. Setting the category `SharePoint.Lists.Query` or `SharePoint.Lists.Save` to Warning takes them away, and leaves the queries that failed or were costly.
-- The line for a save comes only if nothing is registered. So the log does not tell of a change that was forgotten beside others.
+- An application that logs Information gets a line for every query and for every save. Setting the category `SharePoint.Lists.Query` or `SharePoint.Lists.Save` to Warning takes them away, and leaves the queries that failed or were costly, and the changes that were not saved.
+- The line that says what a changed item needs comes only if nothing is registered. So the log does not tell of a change that was forgotten beside others.
 - Which columns come with a join is known twice: to the library, and to the scaffolding, which does not use it (ADR 0006). A test holds the comments against the requests that the library plans.

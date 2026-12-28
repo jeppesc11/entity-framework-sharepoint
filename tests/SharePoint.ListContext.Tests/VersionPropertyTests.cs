@@ -120,10 +120,10 @@ public sealed class VersionPropertyTests
     /// what somebody else saved while the form was open.
     /// </summary>
     [Theory]
-    [InlineData(null, "null")]
-    [InlineData(0, "0")]
-    [InlineData(-1, "-1")]
-    public async Task An_item_that_was_read_and_has_lost_its_version_since_is_refused_before_anything_is_sent(int? version, string named)
+    [InlineData(null)]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public async Task An_item_that_was_read_and_has_lost_its_version_since_is_refused_before_anything_is_sent(int? version)
     {
         var (gateway, list) = Fake();
         list.Row(1, ("Title", "A"), ("owshiddenversion", 4));
@@ -142,7 +142,7 @@ public sealed class VersionPropertyTests
             var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
 
             Assert.Contains("VersionedTask item 1 in List Lists/Tasks", error.Message);
-            Assert.Contains($"its Item Version is unknown, as 'VersionedTask.Version' is {named}", error.Message);
+            Assert.Contains($"its Item Version is unknown, as 'VersionedTask.Version' is {(version is null ? "null" : $"{version}")}", error.Message); // A number as the caller writes it.
             Assert.DoesNotContain("HasVersion", error.Message);
             context.DiscardPendingChange(task);
         }

@@ -230,9 +230,7 @@ internal static class QueryTranslator
 
     /// <summary>The Relationship behind a selector such as <c>r => r.Customer</c>, or <c>null</c> if it selects anything else.</summary>
     private static Relationship? NavigationOf(EntityModel entity, LambdaExpression selector) =>
-        selector.Body is MemberExpression { Expression: ParameterExpression parameter } member && parameter == selector.Parameters[0]
-            ? entity.FindRelationship(member.Member.Name)
-            : null;
+        MemberPath.From(selector.Body, selector.Parameters[0]) is [var navigation] ? entity.FindRelationship(navigation.Name) : null;
 
     /// <summary>Translates the operator's source and checks that the operator may follow it in one CAML query.</summary>
     private static LogicalQuery Source(ListModel model, MethodCallExpression call)
@@ -284,19 +282,17 @@ internal static class QueryTranslator
         var body = selector.Body is UnaryExpression { NodeType: ExpressionType.Convert } boxed && boxed.Type == typeof(object)
             ? boxed.Operand
             : selector.Body;
-        body = PredicateTranslator.StripConversions(body);
-
-        if (body is not MemberExpression { Expression: ParameterExpression parameter } member || parameter != selector.Parameters[0])
+        if (MemberPath.From(PredicateTranslator.StripConversions(body), selector.Parameters[0]) is not [var member])
         {
             return null;
         }
 
-        if (member.Member.Name == entity.IdProperty.Name)
+        if (member.Name == entity.IdProperty.Name)
         {
             return EntityModel.KeyColumnName;
         }
 
-        if (entity.FindMapping(member.Member.Name) is not { } column)
+        if (entity.FindMapping(member.Name) is not { } column)
         {
             return null;
         }
@@ -365,8 +361,12 @@ internal static class QueryTranslator
         return expression;
     }
 
-    private static NotSupportedException Untranslatable(MethodCallExpression call) =>
-        new($"The LINQ operator '{call.Method.Name}' on Entity '{EntityName(call)}' cannot be translated to a SharePoint query.");
+    /// <summary>The refusal of an operator, with what to do instead if it is a common one.</summary>
+    public static NotSupportedException Untranslatable(MethodCallExpression call)
+    {
+        var refusal = $"The LINQ operator '{call.Method.Name}' on Entity '{EntityName(call)}' cannot be translated to a SharePoint query.";
+        return new NotSupportedException(UnsupportedOperators.InsteadOf(call.Method.Name) is { } instead ? $"{refusal} {instead}" : refusal);
+    }
 
     private static bool IsListSet(IQueryable queryable) =>
         queryable.GetType().IsGenericType && queryable.GetType().GetGenericTypeDefinition() == typeof(ListSet<>);

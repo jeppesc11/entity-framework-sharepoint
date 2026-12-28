@@ -40,11 +40,17 @@ internal sealed partial class WriteScope : IDisposable
     /// <summary>The status of the latest refusal, if the latest attempt was refused.</summary>
     public HttpStatusCode? Refusal { get; private set; }
 
+    /// <summary>The id that SharePoint gave the latest attempt, by which Microsoft's support can find it; <c>null</c> until it is answered, and if the answer has none.</summary>
+    public string? RequestId { get; private set; }
+
     /// <summary>
     /// The status of each answer in the response, in the order of the requests: fewer than there were requests if the response was
-    /// cut short, and none if it was not SharePoint's, e.g. a proxy's page.
+    /// cut short, and none if it was not SharePoint's, e.g. a proxy's page. If fewer came in a response that <see cref="IsComplete"/>, nothing tells whose they are.
     /// </summary>
     public IReadOnlyList<HttpStatusCode> Answers { get; private set; } = [];
+
+    /// <summary>Whether the response came to its end, with the line that closes the last answer. One that was cut short on its way has none.</summary>
+    public bool IsComplete { get; private set; }
 
     /// <summary>Marks the rest of the calling async flow as sending a write batch.</summary>
     public static WriteScope Begin() => Latest.Value = new WriteScope();
@@ -62,6 +68,7 @@ internal sealed partial class WriteScope : IDisposable
 
         Attempts++;
         Refusal = null;
+        RequestId = null;
         _unrefused++;
     }
 
@@ -72,15 +79,26 @@ internal sealed partial class WriteScope : IDisposable
         Refusal = status;
     }
 
+    /// <summary>The first of a response arrived, whatever it says.</summary>
+    internal void Answering(HttpResponseMessage response) =>
+        RequestId = response.Headers.TryGetValues("SPRequestGuid", out var ids) ? ids.FirstOrDefault() : null;
+
     /// <summary>A response arrived, with this body.</summary>
-    internal void Answered(string body) =>
+    internal void Answered(string body)
+    {
         Answers = StatusLine().Matches(body)
             .Select(line => (HttpStatusCode)int.Parse(line.Groups["status"].ValueSpan, CultureInfo.InvariantCulture))
             .ToList();
+        IsComplete = LastLine().IsMatch(body);
+    }
 
     /// <summary>The first line of each answer in a batch's response. No JSON has a line like it, since a line break in a value is escaped.</summary>
     [GeneratedRegex(@"^HTTP/1\.1 (?<status>\d{3})\b", RegexOptions.Multiline | RegexOptions.CultureInvariant)]
     private static partial Regex StatusLine();
+
+    /// <summary>The line that ends a batch's response, e.g. <c>--batchresponse_1--</c>. The one between two answers has no hyphens after it.</summary>
+    [GeneratedRegex(@"^--\S+--\s*\z", RegexOptions.Multiline | RegexOptions.CultureInvariant)]
+    private static partial Regex LastLine();
 
     /// <summary>
     /// Ends it wherever it has flowed to, and not only here, as <see cref="OwnRequestScope.Dispose"/> does. Otherwise, what the application starts in the meantime would have its own requests
@@ -111,6 +129,7 @@ internal sealed class WriteGuardHandler(TimeLimit limit) : DelegatingHandler
         try
         {
             response = await base.SendAsync(request, cancellationToken).ConfigureAwait(false);
+            scope.Answering(response);
             if (response.IsSuccessStatusCode)
             {
                 // Read here, so that a connection lost half-way through the response loses it as one lost before it does. It stays
@@ -136,7 +155,8 @@ internal sealed class WriteGuardHandler(TimeLimit limit) : DelegatingHandler
             response.Dispose();
             throw new WriteOutcomeUnknownException(
                 $"The write batch to {request.RequestUri} was answered with {answer}, which does not tell what SharePoint did: whether it carried the batch " +
-                "out is unknown, and it is not resent.");
+                "out is unknown, and it is not resent.",
+                answer: new SharePointAnswer((int)response.StatusCode, null, scope.RequestId));
         }
 
         return response;
@@ -166,7 +186,8 @@ internal sealed class WriteGuardHandler(TimeLimit limit) : DelegatingHandler
             : new WriteOutcomeUnknownException(
                 $"The write batch to {request.RequestUri} got no response, and failed after {scope.Elapsed.TotalSeconds:0} seconds ({Describe(lost)}): whether " +
                 "SharePoint carried it out is unknown, and it is not resent.",
-                lost);
+                lost,
+                scope.RequestId is { } id ? new SharePointAnswer(null, null, id) : null);
 
     /// <summary>An error and its inner errors, e.g. <c>HttpRequestException: … ← IOException: … ← SocketException: …</c>.</summary>
     private static string Describe(Exception error)
@@ -186,8 +207,11 @@ internal sealed class WriteGuardHandler(TimeLimit limit) : DelegatingHandler
 /// arrived, or it does not tell. The <see cref="Exception.InnerException"/> is deliberately empty, so PnP.Core's retry handler does
 /// not resend the batch on a socket error; the error that lost the response is <see cref="Cause"/>.
 /// </summary>
-internal sealed class WriteOutcomeUnknownException(string message, Exception? cause = null) : Exception(message)
+internal sealed class WriteOutcomeUnknownException(string message, Exception? cause = null, SharePointAnswer? answer = null) : Exception(message)
 {
+    /// <summary>The answer that does not tell, or as much as is known of the one that was lost on its way; <c>null</c> if none came.</summary>
+    public SharePointAnswer? Answer { get; } = answer;
+
     /// <summary>The error that lost the response, if there was one and not an answer that does not tell.</summary>
     public Exception? Cause { get; } = cause;
 }

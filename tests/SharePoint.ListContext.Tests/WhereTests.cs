@@ -62,6 +62,7 @@ public sealed class WhereTests
     public async Task A_column_widened_to_compare_with_a_wider_value_is_compared_as_is()
     {
         Assert.Equal(View("""<Gt><FieldRef Name="Budget" /><Value Type="Number">1000.5</Value></Gt>"""), await CamlOf(r => r.Budget > 1000.5m));
+        Assert.Equal(await CamlOf(r => r.Id == 5), await CamlOf(r => (long)r.Id == 5));
     }
 
     [Fact]

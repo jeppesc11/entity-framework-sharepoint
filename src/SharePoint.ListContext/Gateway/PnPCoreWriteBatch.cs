@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Net;
+using System.Text.Json;
 using PnP.Core;
 using PnP.Core.Services;
 
@@ -72,13 +73,13 @@ internal static class PnPCoreWriteBatch
         catch (Exception error) when (!write.MayHaveBeenCarriedOut && write.Refusal is { } refusal)
         {
             // Refused every time before SharePoint did anything, until PnP.Core gave up retrying.
-            return Each(requests, new WriteResponse.Throttled(new SharePointError((int)refusal, null, "SharePoint throttles the application."), error));
+            return Each(requests, new WriteResponse.Throttled(new SharePointError((int)refusal, null, "SharePoint throttles the application.") { RequestId = write.RequestId }, error));
         }
         catch (SharePointRestServiceException error) when (error.Error is SharePointRestError refused && DidNothing(refused.HttpResponseCode, requests.Count))
         {
             // The batch as a whole was refused, and none of it was carried out. Any other error leaves it unknown whether
             // SharePoint carried it out, and propagates as such.
-            return Each(requests, new WriteResponse.Failed(ErrorOf(refused, refused.HttpResponseCode)));
+            return Each(requests, new WriteResponse.Failed(ErrorOf(refused, refused.HttpResponseCode, write.RequestId)));
         }
 
         if (write.Attempts == 0)
@@ -89,7 +90,16 @@ internal static class PnPCoreWriteBatch
                 "PnP.Core from resending a write whose response was lost. Register List Contexts with AddListContext.");
         }
 
-        return requests.Select((request, i) => ResponseTo(request, answers[i], i < write.Answers.Count ? write.Answers[i] : null)).ToList();
+        if (write.IsComplete && write.Answers.Count != requests.Count)
+        {
+            // They come in the order of the writes, and say nothing else of whose they are. Of a response that was cut short, it is the end that is missing.
+            throw new WriteOutcomeUnknownException(
+                $"SharePoint answered a batch of {requests.Count} changes with {write.Answers.Count} answers. Nothing tells which answer is to which change, so whether SharePoint " +
+                "carried them out is unknown, and they are not sent again.",
+                answer: new SharePointAnswer((int)HttpStatusCode.OK, null, write.RequestId));
+        }
+
+        return requests.Select((request, i) => ResponseTo(request, answers[i], i < write.Answers.Count ? write.Answers[i] : null, write.RequestId)).ToList();
     }
 
     /// <summary>
@@ -100,18 +110,19 @@ internal static class PnPCoreWriteBatch
     /// <param name="request">The write.</param>
     /// <param name="answer">What PnP.Core noted.</param>
     /// <param name="status">The status; <c>null</c> if the response has no answer to the write.</param>
-    private static WriteResponse ResponseTo(WriteRequest request, RestAnswer answer, HttpStatusCode? status)
+    /// <param name="requestId">The id that SharePoint gave the batch. The answer to a write has none of its own.</param>
+    private static WriteResponse ResponseTo(WriteRequest request, RestAnswer answer, HttpStatusCode? status, string? requestId)
     {
         if (answer.Refusal is { } refusal)
         {
-            return AnsweredWith(ErrorOf(refusal), request);
+            return AnsweredWith(ErrorOf(refusal, requestId), request);
         }
 
         return status switch
         {
             null => new WriteResponse.Unanswered(),
-            >= HttpStatusCode.OK and < HttpStatusCode.Ambiguous => CarriedOut(request, answer),
-            { } failed => AnsweredWith(new SharePointError((int)failed, null, "SharePoint gave no reason."), request),
+            >= HttpStatusCode.OK and < HttpStatusCode.Ambiguous => CarriedOut(request, answer, new SharePointAnswer((int)status, null, requestId)),
+            { } failed => AnsweredWith(new SharePointError((int)failed, null, "SharePoint gave no reason.") { RequestId = requestId }, request),
         };
     }
 
@@ -175,10 +186,10 @@ internal static class PnPCoreWriteBatch
     /// the one sent can only be too low, which the next Update reports as a Version Conflict, never too high. After an
     /// overwrite it is unknown, since others may have changed the item before it.
     /// </summary>
-    private static WriteResponse CarriedOut(WriteRequest request, RestAnswer answer) =>
+    private static WriteResponse CarriedOut(WriteRequest request, RestAnswer answer, SharePointAnswer said) =>
         request switch
         {
-            WriteRequest.Add => Added(answer),
+            WriteRequest.Add => Added(answer, said),
             WriteRequest.Update update => new WriteResponse.Succeeded(update.ItemId, update.Version.Next),
             WriteRequest.Overwrite overwrite => new WriteResponse.Succeeded(overwrite.ItemId, Version: null),
             WriteRequest.Recycle recycle => new WriteResponse.Succeeded(recycle.ItemId, Version: null),
@@ -186,34 +197,45 @@ internal static class PnPCoreWriteBatch
             _ => throw Unknown(request),
         };
 
-    /// <summary>The item an Add made. An answer cut off before the end of its JSON does not tell which that is.</summary>
-    private static WriteResponse Added(RestAnswer answer)
+    /// <summary>
+    /// The item an Add made. An answer cut off before the end of its JSON does not tell which that is, and one without an id not even that there is one. Nothing is thrown for it, since that
+    /// would lose the answers to the other writes of the batch. Without a version that can be read, the item is known all the same, and its Item Version is not.
+    /// </summary>
+    private static WriteResponse Added(RestAnswer answer, SharePointAnswer said)
     {
         if (answer.Json is null)
         {
             return new WriteResponse.Unanswered();
         }
 
-        using var item = answer.Read();
-        var etag = item.RootElement.GetProperty("odata.etag").GetString();
-        return new WriteResponse.Succeeded(
-            item.RootElement.GetProperty("Id").GetInt32(),
-            ItemVersion.Parse(etag?.Trim('"'))
-            ?? throw new InvalidOperationException($"SharePoint answered an Add with ETag '{etag}', which is not an Item Version."));
+        try
+        {
+            using var item = answer.Read();
+            return item.RootElement.TryGetProperty("Id", out var id) && id.ValueKind == JsonValueKind.Number && id.TryGetInt32(out var itemId) && itemId > 0
+                ? new WriteResponse.Succeeded(itemId, VersionOf(item.RootElement))
+                : new WriteResponse.Unidentified(said);
+        }
+        catch (JsonException)
+        {
+            return new WriteResponse.Unidentified(said);
+        }
     }
+
+    private static ItemVersion? VersionOf(JsonElement item) =>
+        item.TryGetProperty("odata.etag", out var etag) && etag.ValueKind == JsonValueKind.String ? ItemVersion.Parse(etag.GetString()!.Trim('"')) : null;
 
     /// <summary>An Item Version as an ETag, e.g. <c>"3"</c>, quotes included: without them SharePoint refuses even the right one.</summary>
     private static string ETagOf(ItemVersion version) => $"\"{version}\"";
 
     private static List<WriteResponse> Each(IReadOnlyList<WriteRequest> requests, WriteResponse response) => Enumerable.Repeat(response, requests.Count).ToList();
 
-    private static SharePointError ErrorOf(BatchResult refusal) =>
+    private static SharePointError ErrorOf(BatchResult refusal, string? requestId) =>
         refusal.Error is SharePointRestError error
-            ? ErrorOf(error, (int)refusal.StatusCode)
-            : new SharePointError((int)refusal.StatusCode, refusal.Error?.Code, refusal.Error?.Message ?? refusal.ApiResponse ?? "");
+            ? ErrorOf(error, (int)refusal.StatusCode, requestId)
+            : new SharePointError((int)refusal.StatusCode, refusal.Error?.Code, refusal.Error?.Message ?? refusal.ApiResponse ?? "") { RequestId = requestId };
 
-    private static SharePointError ErrorOf(SharePointRestError error, int statusCode) =>
-        new(statusCode, error.ServerErrorCode != 0 ? $"{error.ServerErrorCode}, {error.Code}" : error.Code, error.Message ?? "");
+    private static SharePointError ErrorOf(SharePointRestError error, int statusCode, string? requestId) =>
+        new(statusCode, SharePointAnswer.CodeOf(error), error.Message ?? "") { RequestId = requestId };
 
     /// <summary>By its type alone: the request holds the values it writes.</summary>
     private static UnreachableException Unknown(WriteRequest request) => new($"Unknown write request {request.GetType().Name}.");

@@ -154,8 +154,8 @@ public abstract class ListContext : IDisposable, IAsyncDisposable
     /// Version Conflict (<see cref="ChangeResult.IsVersionConflict"/>), and overwrites or deletes nothing; a recycle, and an
     /// Update told to overwrite, are not version-checked. SharePoint has no transactions, so one change failing does not stop or undo the others, on its Site
     /// or another: the changes that succeeded leave the queue, the others stay, so fixing the cause and saving again sends
-    /// only them. What is sent and each change's outcome, whether sent or not, are logged at Debug level, under <c>SharePoint.Lists.Save</c>,
-    /// without any column value. If nothing was registered, a line there says so at Information level. A save sends the changes registered when it starts; one
+    /// only them. Under <c>SharePoint.Lists.Save</c>, and without any column value, each save logs a line at Information level that counts the outcomes, or says that nothing was
+    /// registered. The changes that got no answer are logged at Error level, those refused or not sent at Warning level, and what is sent and every change's outcome at Debug level. A save sends the changes registered when it starts; one
     /// registered while it runs is sent by the next save, and a second save while one runs is refused.
     /// </para>
     /// <para>

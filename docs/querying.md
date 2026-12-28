@@ -7,9 +7,9 @@ A query is LINQ on one of the context's sets, such as `context.Orders`. The libr
 
 - Build it with `Where`, `OrderBy`, `OrderByDescending`, `ThenBy`, `ThenByDescending`, `Take`, `Select`, `Include` and `ThenInclude`. `Where` and `OrderBy` go before `Take` and
   `Select`, and a query has one `Select`.
-- Run it with `ToListAsync`, with `First`, `FirstOrDefault`, `Single`, `SingleOrDefault` and `Any` in their async forms, or with `AsAsyncEnumerable`, which reads a page
-  at a time, however large the List is. Each takes a [`CancellationToken`](#cancelling-a-query), `AsAsyncEnumerable` with `.WithCancellation(token)`. Queries are asynchronous
-  only.
+- Run it with `ToListAsync`, `ToArrayAsync` or `ToDictionaryAsync(o => o.Id)`, which throws if two items share a key, with `First`, `FirstOrDefault`, `Single`, `SingleOrDefault` and
+  `Any` in their async forms, or with `AsAsyncEnumerable`, which reads a page at a time, however large the List is. Each takes a [`CancellationToken`](#cancelling-a-query),
+  `AsAsyncEnumerable` with `.WithCancellation(token)`. Queries are asynchronous only.
 - A `Select` can work anything out from the columns it reads, with your own methods too, since it runs in memory once they are there. A method that takes the whole order sees its
   `Customer` only if you `Include` it, or if the `Select` returns both. An empty column does not end the query: see [what it gives](#empty-values-in-a-select).
 
@@ -36,7 +36,8 @@ var found = await query.OrderBy(o => o.DueDate).Take(50).ToListAsync();
 ```
 
 Declare your variables, parameters and return types as that. With `var`, a line that changes `query` does not compile, and an `IQueryable<Order>` has no `ToListAsync`
-here. For one you get as an `IQueryable`, call `AsListQueryable()` first.
+here. For one you get as an `IQueryable`, call `AsListQueryable()` first. That matters most
+[in a file that uses Entity Framework Core too](#with-entity-framework-core-in-the-same-file).
 
 What is to be joined by `||` has to be one condition. A part of it that does not depend on the order, such as `city != null`, is decided before the query is sent:
 
@@ -64,13 +65,16 @@ lookup shows.
 
 ### Instead of the LINQ methods Join, GroupBy, Count and Skip
 
-These methods are not supported, nor are others that are not named above, such as `Distinct`, `Max` and `Last`. `ToListAsync` does not compile after them. On .NET 10, the
-compiler puts it as not being able to infer the type arguments of `AsyncEnumerable.ToListAsync` (CS0411). `Count()`, `ToList()` and `foreach` do compile, but throw when they
-run. What they are for can mostly be done.
+These methods are not supported, nor are others that are not named above. The compiler says so of the common ones (CS0619), and what to write instead: `Join`, `GroupBy`, `Count`,
+`Sum`, `Max`, `Min`, `Average`, `Skip`, `Last` and `Distinct`, and Entity Framework Core's `AsNoTracking`, `AsSplitQuery`, `ExecuteDelete` and `Include("Customer")`. Their async
+forms are among them. After another, such as `SkipWhile`, `ToListAsync` does not compile either. The compiler puts that as not being able to infer its type arguments (CS0411), or as
+not finding it (CS1061), and on .NET 10 it may name `AsyncEnumerable.ToListAsync`. `ToList()` and `foreach` do compile, but throw when they run.
+
+What these methods are for can mostly be done.
 
 **Join**: follow the relationship, with `Include`, `ThenInclude` or a related column. [Those are left joins](#related-items), and [others are possible](#inner-and-right-joins).
 
-**GroupBy, Count, Sum, Max**: read only the columns you need, and do it in memory. `ToListAsync` reads every item, however many there are:
+**GroupBy, Count, Sum, Max, Min, Average, Distinct**: read only the columns you need, and do it in memory. `ToListAsync` reads every item, however many there are:
 
 ```csharp
 var open = await context.Orders.Where(o => o.Stage != "Closed").Select(o => new { o.Stage }).ToListAsync();
@@ -82,6 +86,8 @@ foreach (var stage in open.GroupBy(o => o.Stage))
 
 On .NET 10, you can also write `await query.AsAsyncEnumerable().CountAsync()`: after `AsAsyncEnumerable`, .NET has methods like these itself, and runs them in memory. If you only need
 to know whether there is one, use `AnyAsync`.
+
+**Last**: order it the other way, and take the first: `context.Orders.OrderByDescending(o => o.Id).FirstOrDefaultAsync()`.
 
 **Skip**: go on from the last item you have. In the order of the id:
 
@@ -104,16 +110,34 @@ var next = await context.Orders
 Orders without a due date are not among these: ask for them on their own. In the order of a text it cannot be done, since C# has no `>` for text: read as many as you need, and
 skip in memory. On [a large List](#large-lists), only the order of the id works.
 
+### With Entity Framework Core in the same file
+
+`using Microsoft.EntityFrameworkCore` brings methods for any `IQueryable<Order>`. On a set, and on an `IListQueryable<Order>`, the compiler takes this library's, as long as the file
+has `using SharePoint.Lists` too. On a query that you hold as an `IQueryable<Order>`, it takes Entity Framework's. They do not know the library:
+
+- `ToListAsync` throws an `InvalidOperationException`: "The source 'IQueryable' doesn't implement 'IAsyncEnumerable<Contoso.Sales.Order>'. Only sources that implement
+  'IAsyncEnumerable' can be used for Entity Framework asynchronous operations."
+- `FirstAsync`, `AnyAsync`, `CountAsync` and the like throw one too: "The provider for the source 'IQueryable' doesn't implement 'IAsyncQueryProvider'. Only providers that implement
+  'IAsyncQueryProvider' can be used for Entity Framework asynchronous operations."
+- `Include("Customer")` does nothing, and says nothing: every `Customer` is `null`.
+
+There is nothing wrong with your `DbContext` then. Call `AsListQueryable()` on the query first, or declare it as an `IListQueryable<Order>`.
+
 ## Filters
 
 - Use `==`, `!=`, `<`, `<=`, `>`, `>=`, `&&`, `||`, `!` and `null`, `Contains` and `StartsWith` on text, and `Contains` on a list of values. Text `Contains` and
   `StartsWith`, and `Contains` on a list, cannot be negated.
 - What you compare has to be a column as it is. `EndsWith`, `ToLower`, `o.DueDate!.Value.Year == 2026` and one column compared with another are refused. For a year, use
   `o.DueDate >= from && o.DueDate < to`.
+- A cast that keeps every value changes nothing: `(long)o.Id == 5` is `o.Id == 5`. One that does not is refused, as `(int)o.Amount == 5` is, which would find 5.5 too.
+- A filter, an order and an `Include` can come from a generic method of yours that reads the item by an interface, as with `where T : IHasId`. A property of the interface is
+  the property of that name in the class.
 - Compare with a value of the column's own type, or one that C# makes into it. A type with an `==` of its own is refused, such as the `StringValues` that `Request.Query["city"]`
   gives: only the type knows what it takes for equal. Put it in a `string?` first, which is `null` where the parameter is missing.
 - Text is compared as SharePoint does it, without regard to upper and lower case or to spaces at the end: `o.Title == "chairs"` finds `Chairs` too. Nor does it tell `æ` from
   `ae`, or `ß` from `ss`. In memory they differ, so group by a text with `StringComparer.OrdinalIgnoreCase`. An empty search text finds nothing: leave the `Where` out then.
+- A text with a character that no request can carry is refused: a control character other than a tab or a line break, or half an emoji, as a text has that was cut after
+  20 characters. The error names the property and the character, such as `U+000B`, and not the text. Take such characters out of what users search for.
 - Any column can be compared with `null`, to find the items where it is empty, whatever its type. Otherwise an empty one counts as `null` does in C#: `o.Stage != "Closed"` finds
   the orders without a stage too, and `o.Customer!.City != "Aarhus"` those without a customer, while `o.DueDate < limit` leaves out those without a date.
 - **In a class that you write yourself, make every property but the id nullable.** [Any column can be empty](scaffolding.md#what-you-get), and a filter goes by the column,
@@ -428,7 +452,7 @@ This one is a single request, in which SharePoint filters on the customer's city
 Expected requests: 1 (one per step, and one per further page of a step's items, or 5,000 items to look through)
 ```
 
-To see that of every query while your application runs, and what every save sends, log the categories `SharePoint.Lists.Query` and `SharePoint.Lists.Save` at `Debug`. They
+What a save logs is in [the guide to saving](saving.md#what-the-log-says). To see the plan of every query while your application runs, and what every save sends, log the categories `SharePoint.Lists.Query` and `SharePoint.Lists.Save` at `Debug`. They
 then have the values that a query filters on, but never those that you save. Turn `Debug` on for these two only: PnP.Core's own log has the saved values.
 
 Queries go to SharePoint through CSOM, and saves through its REST API. The first query on a Site also opens it, and reads which columns its Lists have. A context that is disposed

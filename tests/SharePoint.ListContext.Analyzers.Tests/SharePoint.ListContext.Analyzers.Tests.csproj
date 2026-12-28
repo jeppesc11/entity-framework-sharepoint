@@ -34,4 +34,8 @@
     <ProjectReference Include="..\..\src\SharePoint.ListContext.Analyzers\SharePoint.ListContext.Analyzers.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <Compile Include="..\SharePoint.ListContext.Tests\TestCulture.cs" Link="TestCulture.cs" />
+  </ItemGroup>
+
 </Project>

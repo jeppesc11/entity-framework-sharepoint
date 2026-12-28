@@ -100,16 +100,33 @@ public sealed class GoneItemTests
         var result = await context.Orders.Select(o => new
         {
             o.Part!.Id,
+            LongId = (long?)o.Part.Id,
             o.Part.Title,
             o.Part.Kind,
             Size = (int?)o.Part.Size,
+            LongSize = (long?)o.Part.Size,
+            DecimalSize = (decimal?)o.Part.Size,
+            DoubleSize = (double?)o.Part.Size,
             SizeOrNone = o.Part == null ? 0 : o.Part.Size,
             IsThere = o.Part != null,
             o.Part,
         }).ToListAsync();
 
         Assert.Equal(
-            new { Id = 6, Title = (string?)null, Kind = (string?)null, Size = (int?)null, SizeOrNone = 0, IsThere = false, Part = (Part?)null },
+            new
+            {
+                Id = 6,
+                LongId = (long?)6,
+                Title = (string?)null,
+                Kind = (string?)null,
+                Size = (int?)null,
+                LongSize = (long?)null,
+                DecimalSize = (decimal?)null,
+                DoubleSize = (double?)null,
+                SizeOrNone = 0,
+                IsThere = false,
+                Part = (Part?)null,
+            },
             Assert.Single(result));
     }
 

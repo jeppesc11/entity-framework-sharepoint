@@ -93,7 +93,7 @@ using PnP.Core.Auth;
 using SharePoint.Lists;
 
 var builder = Host.CreateApplicationBuilder(args);
-builder.Logging.AddFilter("System.Net.Http.HttpClient", LogLevel.Warning); // Otherwise .NET logs every request. The library logs a line for each query.
+builder.Logging.AddFilter("System.Net.Http.HttpClient", LogLevel.Warning); // Otherwise .NET logs every request. The library logs a line for each query and each save.
 
 var settings = builder.Configuration.GetSection("SignIn");
 var signIn = new X509CertificateAuthenticationProvider(
@@ -172,6 +172,10 @@ PnP.Core has more authentication providers, which your application can use in th
 
 With `ExternalAuthenticationProvider` or a provider of your own, look at the address that the token is for, which PnP.Core gives you each time. If its `Host` is not your
 tenant's, give none: throw an exception, and nothing is sent. The library sends a token to [whatever host a Site Role is bound to](sites.md#addresses-that-others-can-change).
+
+While the library sends a request, a sign-in of your own sees the invariant culture as `CultureInfo.CurrentCulture`, not the user's, and so do your HTTP handlers and loggers:
+under some cultures PnP.Core would send a batch to a wrong address. If one of them writes a number or a date for the user, give it the culture. `CurrentUICulture`, the language of
+texts, stays the user's, and the rest of your code keeps its culture.
 
 ## More settings
 

@@ -39,7 +39,7 @@ public sealed class QueryPlanTests
         var (gateway, _) = Projects.Fake();
         await using var context = Projects.Context(gateway);
 
-        var error = await Assert.ThrowsAsync<NotSupportedException>(() => context.ProjectRequests.Skip(1).AsListQueryable().ToListAsync());
+        var error = await Assert.ThrowsAsync<NotSupportedException>(() => context.ProjectRequests.AsQueryable().Skip(1).AsListQueryable().ToListAsync());
 
         Assert.Contains("Skip", error.Message);
         Assert.Contains("ProjectRequest", error.Message);

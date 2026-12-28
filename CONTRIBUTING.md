@@ -9,6 +9,8 @@ You need the .NET 10 SDK and the runtimes of .NET 8 and ASP.NET Core 8, but no S
 [the integration tests](tests/SharePoint.ListContext.IntegrationTests/README.md) run on a tenant that you give them, and so do
 [the benchmarks](tests/SharePoint.ListContext.Benchmarks/README.md).
 
+`LISTCONTEXT_TEST_CULTURE=sv-SE dotnet test` runs the tests as on a machine that is set to Swedish. The build of a pull request also runs them so, and under `ar-SA` and `th-TH`.
+
 [The coding standards](docs/agents/coding-standards.md) say what a change has to pass. [Decisions](docs/adr) tell why the library is built this way, and
 [the glossary](GLOSSARY.md) what its words mean.
 

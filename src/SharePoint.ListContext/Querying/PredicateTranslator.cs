@@ -36,6 +36,7 @@ internal sealed class PredicateTranslator
         {
             new MultiLookupFinder(translator).Visit(predicate.Body);
             var filter = translator.Translate(predicate.Body, negate: false);
+            UnsendableText.ThrowIfIn(entity, filter);
             return filter == Filter.Everything ? null : filter;
         }
         catch (InsufficientExecutionStackException) when (PartsIn(predicate.Body) is > ConditionLimit.Most and var parts)
@@ -611,7 +612,7 @@ internal sealed class PredicateTranslator
 
     /// <summary>The Relationship behind a navigation of the Entity being filtered, such as <c>r.Customer</c>; <c>null</c> for any other expression.</summary>
     private Relationship? NavigationOf(Expression expression) =>
-        StripConversions(expression) is MemberExpression { Member: PropertyInfo navigation } member && member.Expression == _parameter
+        MemberPath.From(MemberPath.WithoutCasts(expression), _parameter) is [PropertyInfo navigation]
             ? _entity.FindRelationship(navigation.Name)
             : null;
 
@@ -700,8 +701,8 @@ internal sealed class PredicateTranslator
 
     /// <summary>
     /// The value a column is compared with: for a Choice column, the name of the enum member, which the materializer maps
-    /// the choice of that name to. The C# compiler compares enums as their underlying numbers, so the value may arrive as
-    /// one; a number that is no member's matches no choice, so it throws rather than sending a number. A
+    /// the choice of that name to. The C# compiler compares enums as numbers, so the value may arrive as one, also of a wider
+    /// type than the enum's; a number that is no member's matches no choice, so it throws rather than sending a number. A
     /// <see cref="DateTime"/> that does not say which instant it is throws too, as a save refuses it.
     /// </summary>
     private object ChoiceOrValue(FilterColumn column, object value, Expression expression)
@@ -719,8 +720,11 @@ internal sealed class PredicateTranslator
         }
 
         var enumType = column.EnumType!;
-        var member = Enum.ToObject(enumType, value);
-        return Enum.IsDefined(enumType, member)
+
+        // The members are made what the value is, as C# does it. The other way, a byte would keep 2 of 258.
+        var member = Enum.GetValues(enumType).Cast<object>()
+            .FirstOrDefault(member => value.Equals(Convert.ChangeType(member, value.GetType(), CultureInfo.InvariantCulture)));
+        return member is not null
             ? Enum.GetName(enumType, member)!
             : throw Untranslatable(expression, $"'{value}' is not a member of enum {enumType.Name}, so it matches no choice of column '{column.ColumnName}'");
     }
@@ -754,10 +758,6 @@ internal sealed class PredicateTranslator
     private FilterColumn? ColumnOf(Expression expression)
     {
         expression = StripConversions(expression);
-        if (expression is MemberExpression { Member: PropertyInfo property } member && member.Expression == _parameter)
-        {
-            return Column(property);
-        }
 
         // r.Cost.Value is the column itself.
         if (expression is MemberExpression { Member.Name: nameof(Nullable<int>.Value), Expression: { } nullable }
@@ -766,17 +766,15 @@ internal sealed class PredicateTranslator
             return ColumnOf(nullable);
         }
 
-        // r.Customer.Title: a column of the Entity a navigation references.
-        if (expression is MemberExpression { Member: PropertyInfo related, Expression: MemberExpression { Member: PropertyInfo navigation } path }
-            && path.Expression == _parameter
-            && _entity.FindRelationship(navigation.Name) is { } relationship)
+        return MemberPath.From(expression, _parameter) switch
         {
-            return RelatedColumn(relationship, related);
-        }
+            [PropertyInfo property] => Column(property),
 
-        return NavigationsIn(expression).Count() > 1
-            ? throw Untranslatable(expression, OverSeveralRelationships)
-            : null;
+            // r.Customer.Title: a column of the Entity a navigation references.
+            [var navigation, PropertyInfo related] when _entity.FindRelationship(navigation.Name) is { } relationship => RelatedColumn(relationship, related),
+            _ when NavigationsIn(expression).Count() > 1 => throw Untranslatable(expression, OverSeveralRelationships),
+            _ => null,
+        };
     }
 
     /// <summary>The navigations a member chain such as <c>r.Account.Region.Title</c> follows from the Entity being filtered, in order.</summary>
@@ -925,15 +923,15 @@ internal sealed class PredicateTranslator
             return true;
         }
 
-        // An enum compared as its underlying number, as the C# compiler compares enums: the value is mapped back to the member.
-        if (from.IsEnum)
-        {
-            return to == Enum.GetUnderlyingType(from);
-        }
-
         if (to.IsEnum)
         {
             return false;
+        }
+
+        // An enum compared as a number, as the C# compiler compares enums, those of a byte or a short as an int: the value is mapped back to the member.
+        if (from.IsEnum)
+        {
+            return IsLossless(Enum.GetUnderlyingType(from), to);
         }
 
         // The C# implicit numeric conversions.

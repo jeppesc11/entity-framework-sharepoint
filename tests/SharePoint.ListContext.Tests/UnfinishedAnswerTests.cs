@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
@@ -182,6 +183,7 @@ public sealed class UnfinishedAnswerTests
     [Fact]
     public async Task What_the_application_starts_while_the_library_sends_a_request_is_its_own_too_when_it_goes_on_after_it()
     {
+        CultureInfo.CurrentCulture = CultureInfo.InvariantCulture; // The test calls PnP.Core itself, which sends a batch to a wrong address in Thai.
         await using var sharePoint = ReusedConnectionTests.Serving(HttpSharePoint.ForListContexts());
         using var context = await sharePoint.CreatePnPContextAsync();
         var notes = await context.Web.Lists.GetByTitleAsync("Notes");

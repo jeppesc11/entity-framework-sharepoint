@@ -94,6 +94,9 @@ internal sealed partial class HttpSharePoint : HttpMessageHandler, IAsyncDisposa
     /// <summary>When set, the response to a batch ends after this many answers, without the line that closes the last: it is cut short on its way.</summary>
     public int? AnswersAtMost { get; set; }
 
+    /// <summary>Which requests of a batch are carried out without an answer. The response is complete all the same, with the line that closes the last answer.</summary>
+    public Func<BatchedRequest, bool> LeavesOut { get; set; } = _ => false;
+
     /// <summary>When set, a batch is answered with this page instead of by SharePoint, as by a proxy that wants the user to sign in.</summary>
     public string? Page { get; set; }
 
@@ -224,7 +227,7 @@ internal sealed partial class HttpSharePoint : HttpMessageHandler, IAsyncDisposa
             return Json(FoundBy(await request.Content!.ReadAsStringAsync(cancellationToken)));
         }
 
-        if (!path.EndsWith("/_api/$batch", StringComparison.Ordinal))
+        if (url != "_api/$batch") // What SharePoint does with a batch at any other address, nobody has tried.
         {
             var query = Uri.UnescapeDataString(request.RequestUri.Query);
             var (status, json) = AnswerAlone(Uri.UnescapeDataString(path)) ?? (HttpStatusCode.OK, url switch
@@ -247,6 +250,7 @@ internal sealed partial class HttpSharePoint : HttpMessageHandler, IAsyncDisposa
         {
             var refused = Json(Error("-1, Microsoft.SharePoint.Client.InvalidClientQueryException", "Refused."));
             refused.StatusCode = refusal;
+            refused.Headers.Add("SPRequestGuid", RequestId);
             refused.Headers.RetryAfter = refusal == HttpStatusCode.ServiceUnavailable ? new RetryConditionHeaderValue(TimeSpan.Zero) : null;
             return refused;
         }
@@ -260,6 +264,11 @@ internal sealed partial class HttpSharePoint : HttpMessageHandler, IAsyncDisposa
         foreach (var asked in requests.Take(AnswersAtMost ?? requests.Count))
         {
             var (status, json) = Answer(asked);
+            if (LeavesOut(asked))
+            {
+                continue;
+            }
+
             answers.Append("--batchresponse_1\r\nContent-Type: application/http\r\nContent-Transfer-Encoding: binary\r\n\r\n");
             answers.Append($"HTTP/1.1 {(int)status} {status}\r\nCONTENT-TYPE: application/json;odata=minimalmetadata;streaming=true;charset=utf-8\r\n\r\n{Selected(status, json, Uri.UnescapeDataString(asked.Url))}\r\n");
         }
@@ -275,6 +284,7 @@ internal sealed partial class HttpSharePoint : HttpMessageHandler, IAsyncDisposa
         }
 
         var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(answers.ToString()) };
+        response.Headers.Add("SPRequestGuid", RequestId);
         response.Content.Headers.Remove("Content-Type");
         response.Content.Headers.TryAddWithoutValidation("Content-Type", "multipart/mixed; boundary=batchresponse_1");
         return response;
