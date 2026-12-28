@@ -20,6 +20,20 @@ public sealed class InheritedPropertyTests
         Assert.Contains(EmptyCustomer, Assert.Single(others.Steps).Caml);
     }
 
+    /// <summary>Whoever reads it as the interface has it sees that an order is not paid where nobody has said so.</summary>
+    [Fact]
+    public async Task So_may_a_yes_or_no()
+    {
+        await using var context = Context<BilledContext>();
+        IListQueryable<IHasCustomer> orders = context.Orders;
+
+        var unpaid = await orders.Where(o => !o.IsPaid).ToQueryPlanAsync();
+
+        Assert.Contains(
+            """<Where><Or><Eq><FieldRef Name="IsPaid" /><Value Type="Boolean">0</Value></Eq><IsNull><FieldRef Name="IsPaid" /></IsNull></Or></Where>""",
+            Assert.Single(unpaid.Steps).Caml);
+    }
+
     [Fact]
     public async Task A_navigation_its_id_property_and_a_key_can_be_inherited()
     {
@@ -52,7 +66,8 @@ public sealed class InheritedPropertyTests
         var gateway = new FakeSharePointGateway();
         gateway.AddList(SiteUrl, "Lists/Customers").Column("Title", FieldType.Text);
         gateway.AddList(SiteUrl, "Lists/Regions").Column("Number", FieldType.Text);
-        gateway.AddList(SiteUrl, "Lists/Orders").Column("Title", FieldType.Text).Column("RegionNumber", FieldType.Text).Column("Customer", FieldType.Lookup);
+        gateway.AddList(SiteUrl, "Lists/Orders").Column("Title", FieldType.Text).Column("RegionNumber", FieldType.Text).Column("Customer", FieldType.Lookup)
+            .Column("IsPaid", FieldType.Boolean);
         gateway.AddList(SiteUrl, "Lists/Hidings").Column("Amount", FieldType.Number).Column("Customer", FieldType.Lookup);
         return gateway;
     }
@@ -76,6 +91,7 @@ public sealed class InheritedPropertyTests
     public interface IHasCustomer
     {
         int CustomerId { get; }
+        bool IsPaid { get; }
     }
 
     public sealed class Order : IHasCustomer
@@ -84,7 +100,9 @@ public sealed class InheritedPropertyTests
         public string? Title { get; set; }
         public int? CustomerId { get; set; }
         public Customer? Customer { get; set; }
+        public bool? IsPaid { get; set; }
         int IHasCustomer.CustomerId => CustomerId ?? 0;
+        bool IHasCustomer.IsPaid => IsPaid == true;
     }
 
     public abstract class Billed

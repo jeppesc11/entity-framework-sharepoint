@@ -21,7 +21,7 @@ internal sealed partial class QueryPlanner
     /// The id that the lookup to the walked List holds, as in <c>o.Customer!.Stage == "New" || ids.Contains(o.CustomerId)</c>. On that List it is the item's own
     /// id. But a lookup also keeps the id of an item that is gone, which no walk finds.
     /// </summary>
-    private static readonly FilterColumn HeldId = new("the id that the lookup holds", ValueKind.Lookup, IsNullable: true) { LookupId = true };
+    private static readonly FilterColumn HeldId = new("the id that the lookup holds", ValueKind.Lookup) { LookupId = true };
 
     /// <summary>
     /// Splits the conditions joined by <c>And</c> at the top of the query's filter into those that run in the query on the
@@ -70,8 +70,7 @@ internal sealed partial class QueryPlanner
     /// that only of a view that reads the lookup by its id (<see cref="CamlWhere.ReadById"/>).
     /// </summary>
     private static bool IsOnHeldId(ColumnFilter condition, Relationship relationship) =>
-        relationship is SingleLookupRelationship lookup && condition is not NullFilter
-        && condition.Column with { IsNullable = true } == FilterColumn.LookupIdOf(lookup, isNullable: true);
+        relationship is SingleLookupRelationship lookup && condition is not NullFilter && condition.Column == FilterColumn.LookupIdOf(lookup);
 
     /// <summary>A filter matching what all of these match; <c>null</c> for none.</summary>
     private static Filter? AllOf(IEnumerable<Filter> filters) =>
@@ -166,7 +165,7 @@ internal sealed partial class QueryPlanner
         // The column of the Referencing List that holds the keys the walk collects.
         var key = relationship switch
         {
-            SingleLookupRelationship lookup => FilterColumn.LookupIdOf(lookup, isNullable: true),
+            SingleLookupRelationship lookup => FilterColumn.LookupIdOf(lookup),
             MultiLookupRelationship lookup => FilterColumn.LookupIdsOf(lookup),
             LogicalRelationship logical => await SchemaTypes.KeyColumnAsync(_query.Root, logical.ReferencingKey, _context, _cancellationToken).ConfigureAwait(false),
             _ => throw new InvalidOperationException($"Unknown Relationship {relationship}."),
@@ -204,7 +203,7 @@ internal sealed partial class QueryPlanner
 
         if (relationship is SingleLookupRelationship lookup)
         {
-            var held = FilterColumn.LookupIdOf(lookup, isNullable: true);
+            var held = FilterColumn.LookupIdOf(lookup);
             return Filter.Both(new NullFilter(FilterColumn.ItemOf(relationship), IsNull: true), missing.MapColumns(column => column == HeldId ? held : column));
         }
 

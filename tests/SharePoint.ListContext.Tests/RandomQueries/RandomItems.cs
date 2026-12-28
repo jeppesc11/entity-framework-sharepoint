@@ -27,6 +27,9 @@ internal sealed class RandomItems
     /// <summary>The ids that lookups keep of items that are gone.</summary>
     private readonly Dictionary<(object Entity, SingleLookupRelationship Lookup), int> _gone = [];
 
+    /// <summary>The properties that cannot be <c>null</c>, of the Entities whose item has nothing in the column.</summary>
+    private readonly HashSet<(object Entity, string Property)> _empty = [];
+
     /// <param name="model">The model.</param>
     /// <param name="random">What they are made from.</param>
     /// <param name="versionOf">The Item Version the item made of an Entity will have.</param>
@@ -35,8 +38,14 @@ internal sealed class RandomItems
     /// Whether some text keys have spaces at the end that those of the items they lead to do not have. Not for a tenant: nobody has tried whether PnP.Core,
     /// which adds the items there, keeps them.
     /// </param>
+    /// <param name="someAreEmpty">Whether some columns are empty whose property cannot be <c>null</c>. An item with one cannot be read whole.</param>
     public RandomItems(
-        ListModel model, Random random, Func<RandomItems, EntityModel, object, int> versionOf, bool someAreGone = false, bool someKeysEndInSpaces = false)
+        ListModel model,
+        Random random,
+        Func<RandomItems, EntityModel, object, int> versionOf,
+        bool someAreGone = false,
+        bool someKeysEndInSpaces = false,
+        bool someAreEmpty = false)
     {
         _random = random;
         _versionOf = versionOf;
@@ -45,7 +54,7 @@ internal sealed class RandomItems
         _entities = model.Entities.ToDictionary(entity => entity, entity => (IReadOnlyList<object>)Enumerable.Range(1, Each).Select(entity.NewInstance).ToList());
         ForEach((entity, instance) =>
         {
-            foreach (var column in OwnColumnsOf(entity))
+            foreach (var column in OwnColumnsOf(entity).Where(column => PropertyTypes.CanBeNull(column.Property.PropertyType)))
             {
                 column.Property.SetValue(instance, TypeOf(column) is FieldType.Calculated ? AgencyContext.LabelOf(instance) : ValueFor(column));
             }
@@ -77,7 +86,23 @@ internal sealed class RandomItems
 
             entity.VersionProperty?.SetValue(instance, VersionOf(entity, instance));
         });
+
+        // Last, so that a property added here changes none of the others that a seed makes.
+        ForEach((entity, instance) =>
+        {
+            foreach (var column in entity.Columns.Where(column => !PropertyTypes.CanBeNull(column.Property.PropertyType)))
+            {
+                var isEmpty = someAreEmpty && random.Next(4) == 0 && _empty.Add((instance, column.Property.Name));
+                column.Property.SetValue(instance, isEmpty && column.Property.PropertyType == typeof(bool) ? false : ValueFor(column));
+            }
+        });
     }
+
+    /// <summary>
+    /// Whether an Entity's item has nothing in the column of a property that cannot be <c>null</c>. The property holds something all the same: <c>false</c>, if
+    /// it is a <c>bool</c>.
+    /// </summary>
+    public bool IsEmpty(object? entity, string property) => entity is not null && _empty.Contains((entity, property));
 
     /// <summary>The Item Version of the item made of an Entity.</summary>
     public int VersionOf(EntityModel entity, object original) => _versionOf(this, entity, original);
@@ -138,6 +163,7 @@ internal sealed class RandomItems
         {
             _ when type == typeof(IFieldLookupValue) => FieldType.Lookup,
             _ when type.IsEnum => FieldType.Choice,
+            _ when PropertyTypes.IsDay(type) => FieldType.DateTime,
             TypeCode.String => FieldType.Text,
             TypeCode.Boolean => FieldType.Boolean,
             TypeCode.DateTime => FieldType.DateTime,

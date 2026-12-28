@@ -22,6 +22,7 @@ public sealed class Colleague
     public double? Rate { get; set; }
     public DateTime? Hired { get; set; }
     public bool? Active { get; set; }
+    public bool IsRemote { get; set; }
     public Level? Level { get; set; }
     public int? OfficeId { get; set; }
     public Office? Office { get; set; }
@@ -85,6 +86,8 @@ public sealed class Skill
     public int Id { get; set; }
     public string? Title { get; set; }
     public string? Kind { get; set; }
+    public Level Demand { get; set; }
+    public bool IsCore { get; set; }
     public int? SponsorId { get; set; }
     public Colleague? Sponsor { get; set; }
     public IFieldLookupValue? SponsorShown { get; set; }
@@ -105,6 +108,8 @@ public sealed class Client
     public int? Number { get; set; }
     public decimal? Budget { get; set; }
     public DateTime? Since { get; set; }
+    public DateTime Met { get; set; }
+    public bool IsPaying { get; set; }
     public int? OwnerId { get; set; }
     public int? RegionId { get; set; }
     public Region? Region { get; set; }
@@ -121,6 +126,7 @@ public sealed class Region
     public string? Title { get; set; }
     public int Priority { get; set; }
     public bool? Active { get; set; }
+    public bool IsOpen { get; set; }
 }
 
 internal sealed class AgencyContext(ListContextOptions options) : ListContext(options)
