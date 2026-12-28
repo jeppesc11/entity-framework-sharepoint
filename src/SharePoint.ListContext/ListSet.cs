@@ -234,7 +234,7 @@ public sealed class ListSet<TEntity> : IListQueryable<TEntity>
     /// as for an <see cref="Update(TEntity)"/>.
     /// </para>
     /// <para>
-    /// <b>A folder or a document set goes with all that is in it</b>, to the recycle bin or for good (by Microsoft's documentation). A query on a document library returns
+    /// <b>A folder or a document set goes with all that is in it</b>, to the recycle bin or for good (verified on a tenant). A query on a document library returns
     /// document sets like files. So to delete one permanently fails the save before anything is sent, unless <see cref="Remove(TEntity, bool, bool)"/> says that it is meant:
     /// all its files would be lost, and the Item Version says nothing of them. The List Context knows what an item is if a query returned it. Of one that came along with an
     /// <c>Include</c> it may not, and of one from a form it does not. There, a mapped <c>ContentTypeId</c> tells: it starts with <c>0x0120</c> for both. Without that, the item
@@ -242,9 +242,9 @@ public sealed class ListSet<TEntity> : IListQueryable<TEntity>
     /// </para>
     /// <para>
     /// The items that point at it through a lookup stay (verified on a tenant), unless the lookup column is set to enforce the relationship,
-    /// a setting that the library neither reads nor changes. By Microsoft's documentation, SharePoint then refuses to remove the item while
+    /// a setting that the library neither reads nor changes. SharePoint then refuses to remove the item while
     /// others point at it (Restrict delete), or <b>removes those too</b> (Cascade delete), of which
-    /// <see cref="ListContext.SaveChangesAsync"/> does not tell.
+    /// <see cref="ListContext.SaveChangesAsync"/> does not tell (verified on a tenant).
     /// </para>
     /// <para>
     /// Once removed, the Entity keeps its <c>Id</c>, which names the removed item (a recycled one keeps it in the recycle

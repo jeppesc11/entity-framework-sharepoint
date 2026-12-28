@@ -27,9 +27,8 @@ for that. The examples use [the model from Scaffolding](scaffolding.md).
 - Some are never written, whatever you set them to: those SharePoint fills in itself (`Created`, `Modified`, `Author`, `Editor`), those it calculates, and those that you mark in
   [`OnModelCreatingPartial`](scaffolding.md#your-own-code), with `model.Entity<Order>().HasReadOnlyColumn(o => o.ProductNumber)`. That goes for the column, whichever property you
   set.
-- The status of an item in a [List that requires approval](querying.md#lists-that-require-approval) is not written either. `Add` and `Update` leave it out, and neither
-  approves anything. **What SharePoint makes of the status when you change an approved item has not been tried yet.** The item may have to be approved again, so try it on your
-  List first.
+- The status of an item in a [List that requires approval](querying.md#lists-that-require-approval) is not written either, so neither `Add` nor `Update` approves anything. A
+  new item is pending, and **an approved one is pending again once you update it**, also if you write one column only.
 - **SharePoint sets `Modified` and `Editor` itself with every change.** If the application signs in as itself, it is the application that changed the item last, whoever asked for it.
   PnP.Core can [leave them alone](files.md#what-the-library-does-not-do).
 - If [two properties are on one column](scaffolding.md#two-properties-on-one-column), `Add` and `Update` without columns are refused. Name the columns, with one of the two.
@@ -69,16 +68,14 @@ What becomes of its orders depends on a setting of their lookup column, `Custome
 | The setting | You remove a customer that has orders | You save an order whose `CustomerId` no customer has |
 |---|---|---|
 | None, as in a new column | The orders stay as they are. They keep the id, and `Include` gives `null` for it. | It is saved with that id, without an error. |
-| *Restrict delete* | SharePoint [refuses it](#what-sharepoint-refuses), and nothing is lost. | SharePoint refuses it. |
-| *Cascade delete* | **SharePoint removes the orders too.** `SaveChangesAsync` does not say so: it counts the customer only. | SharePoint refuses it. |
+| *Restrict delete* | SharePoint [refuses it](#what-sharepoint-refuses), and nothing is lost. | SharePoint refuses it, also if the customer is in the recycle bin. |
+| *Cascade delete* | **SharePoint removes the orders too.** `SaveChangesAsync` does not say so: it counts the customer only. | As with *Restrict delete* |
 
 - You find the setting in SharePoint: open the settings of the List that has the lookup, here `Orders`, click the column, and look under *Relationship*. It has none if
   *Enforce relationship behavior* is not ticked, and a lookup with several values never has one. The library neither reads the setting nor changes it.
 - If you want SharePoint to look after the relationship, choose *Restrict delete*: it loses nothing.
-- **The last two rows have not been tried yet.** They are what Microsoft writes of
-  [lookup columns](https://support.microsoft.com/en-us/office/create-list-relationships-by-using-lookup-columns-80a3e0a6-8016-41fb-ad09-8bf16d490632), and, for SharePoint 2010, of
-  [the check of the id](https://learn.microsoft.com/en-us/previous-versions/office/developer/sharepoint-2010/ff623048%28v=office.14%29). Nor has it been tried whether the orders that
-  *Cascade delete* removes are in the recycle bin, and come back when you restore the customer.
+- The orders that *Cascade delete* removes have no entry of their own in the recycle bin. They come back when you restore the customer, and are gone if you deleted it for
+  good.
 
 ## If you forget an `Update`
 
@@ -139,9 +136,7 @@ await context.SaveChangesAsync();
   when an item changes. Alerts did too: Microsoft
   [retires them](https://support.microsoft.com/en-us/sharepoint/documents-and-library/manage-view-or-delete-sharepoint-alerts) from July 2026.
 
-**None of this has been tried yet.** The first two are what PnP.Core writes of
-[updating an item](https://pnp.github.io/pnpcore/using-the-sdk/listitems-intro.html), and the others what Microsoft writes. PnP.Core can also
-[save without a new version](files.md#what-the-library-does-not-do).
+The last two are what Microsoft writes, and have not been tried. PnP.Core can also [save without a new version](files.md#what-the-library-does-not-do).
 
 ## What is refused
 
@@ -358,13 +353,11 @@ answers a client expects:
 |---|---|
 | A change with `IsVersionConflict` | `412 Precondition Failed` |
 | A change whose `Error.StatusCode` is `404`, or `400` for a `Remove` | `404 Not Found`: the item is not there |
+| A `Remove` whose `Error.Code` starts with `-2130575166` | `409 Conflict`: other items point at this one, by a lookup with [*Restrict delete*](#when-a-customer-is-removed) |
 | An `InvalidChangeException` whose `PropertyName` is one that the client is to send, also if it left it out, as it may the `Version` | `400 Bad Request` |
 | Any other `InvalidOperationException`, also an `InvalidChangeException` | `500 Internal Server Error`: the client can do nothing about it |
 
 The messages of these exceptions are for you, and not for the client: they name the List and its Site.
-
-A `400` for a `Remove` is no proof that the item is gone if a lookup with [*Restrict delete*](#when-a-customer-is-removed) may point at it. SharePoint refuses that too, and nobody has
-tried with which status. Read the item then, and answer `409 Conflict` if it is there.
 
 Give each request a context of its own, as a scoped service is: a second save on one context while the first runs is refused.
 
@@ -402,15 +395,12 @@ What becomes of the items that point at the one you remove [depends on their loo
 **All the files in it go with it**, to the recycle bin or for good. You may have one without knowing: a query on a document library
 [returns its document sets like files](files.md#the-columns-of-files).
 
-- `Remove(contract)` moves it to the recycle bin with its files, from where you can restore them all.
+- `Remove(contract)` moves it to the recycle bin as one entry. Restore that, and all its files come back.
 - `Remove(contract, permanently: true)` is refused, since all its files would be lost. The version does not protect them: it is that of the folder alone. If you mean it, pass
   `recursive: true` as well, as you do for .NET's `Directory.Delete`.
 - The context knows what an item is if a query returned it. It does not know it of an object [from a form](#an-edit-form), and not always of one that came along with an
   `Include`. Give the class a `string? ContentTypeId`, and have it travel with the form as the version does: it starts with `0x0120` for both. **Without it, the folder is deleted,
   and all its files.**
-- **That the files go with it, and come back with it, has not been tried yet.** It is what Microsoft writes of
-  [deleting a folder](https://support.microsoft.com/en-US/sharepoint/documents-and-library/delete-a-file-folder-or-link-from-a-sharepoint-document-library) and of
-  [restoring one](https://support.microsoft.com/en-us/office/restore-deleted-items-from-the-site-collection-recycle-bin-5fa924ee-16d7-487b-9a0a-021b9062d14b).
 
 ## When no answer arrives
 
