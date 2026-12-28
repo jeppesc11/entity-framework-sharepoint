@@ -23,8 +23,8 @@ internal sealed record ListMetadata(Uri Site, ResolvedList List, ListSchema Sche
 /// <remarks>
 /// There is one cache per <see cref="ISharePointGateway.MetadataScope"/>, shared by every gateway instance over the same
 /// SharePoint, so the cache outlives the List Contexts and their gateways. Concurrent first use shares one fetch.
-/// Failed or cancelled fetches are not cached, and neither is a List missing from a Site, so a List provisioned after a
-/// query found it missing is found by the next query.
+/// Failed or cancelled fetches are not cached, and neither is a List missing from a Site, or refused, so a List provisioned after a
+/// query found it missing is found by the next query, as is one that the user has been given access to.
 /// </remarks>
 internal sealed class ListMetadataCache
 {
@@ -38,8 +38,10 @@ internal sealed class ListMetadataCache
     public static ListMetadataCache For(ISharePointGateway gateway) =>
         Caches.GetValue(gateway.MetadataScope, _ => new ListMetadataCache());
 
-    /// <summary>Returns the id of an Entity's List on a Site, resolving every List of its Site Role if the Site is new.</summary>
-    public async Task<ResolvedList> ResolveAsync(
+    /// <summary>
+    /// Returns the id of an Entity's List on a Site, resolving every List of its Site Role if the Site is new; <c>null</c> if the Site does not have the List.
+    /// </summary>
+    public async Task<ResolvedList?> ResolveAsync(
         ISharePointGateway gateway,
         ListModel model,
         EntityModel entity,
@@ -52,9 +54,7 @@ internal sealed class ListMetadataCache
             () => ResolveAloneAsync(gateway, model, entity, site),
             found => found.Any(l => l.Identity == entity.List),
             cancellationToken).ConfigureAwait(false);
-        return resolved.FirstOrDefault(l => l.Identity == entity.List)
-            ?? throw new InvalidOperationException(
-                $"List {entity.List} of Entity '{entity.Name}' (Site Role {entity.SiteRole}) does not exist on Site {site}.");
+        return resolved.FirstOrDefault(l => l.Identity == entity.List);
     }
 
     /// <summary>Finds the resolution an Entity's List on a Site is part of, or keeps one of every List of its Site Role: one batch, not one request each.</summary>
@@ -74,7 +74,7 @@ internal sealed class ListMetadataCache
                 {
                     var found = await gateway.ResolveListsAsync(site, lists, CancellationToken.None).ConfigureAwait(false);
 
-                    // Lists absent from the Site are not cached, so they are found once provisioned.
+                    // Lists absent from the Site, or refused, are not cached, so they are found once provisioned, or once the user has access.
                     EvictResolutions(resolving, l => !found.Any(f => f.Identity == l));
                     return found;
                 },
@@ -120,9 +120,9 @@ internal sealed class ListMetadataCache
 
     /// <summary>
     /// Returns the schema of a List on a Site: the cached one unless it is older than <paramref name="lifetime"/>, else one
-    /// read again, which concurrent callers share.
+    /// read again, which concurrent callers share; <c>null</c> if the Site no longer has the List, which is not kept.
     /// </summary>
-    public Task<ListSchema> GetSchemaAsync(
+    public Task<ListSchema?> GetSchemaAsync(
         ISharePointGateway gateway,
         Uri site,
         ResolvedList list,
@@ -131,9 +131,10 @@ internal sealed class ListMetadataCache
         CancellationToken cancellationToken)
     {
         var key = new ListOnSite(site, list.Identity);
-        return SharedTask.WaitAsync(FindOrKeep, () => ReloadSchemaAsync(gateway, site, list, lifetime, now, CancellationToken.None), cancellationToken);
+        return SharedTask.WaitAsync(
+            FindOrKeep, () => ReloadSchemaAsync(gateway, site, list, lifetime, now, CancellationToken.None), schema => schema is not null, cancellationToken);
 
-        (SharedTask<ListSchema> Work, bool IsOwn) FindOrKeep()
+        (SharedTask<ListSchema?> Work, bool IsOwn) FindOrKeep()
         {
             lock (_sync)
             {
@@ -146,8 +147,18 @@ internal sealed class ListMetadataCache
                 // The schema came along with the List's id, for whoever reads it first. After that only one read from SharePoint again will do, not one that a
                 // connection still holds: a List Context may have been open since then.
                 var again = !_resolutions.TryGetValue(key, out var found) || found.IsSchemaRead;
-                var load = new SharedTask<ListSchema>(
-                    _ => gateway.LoadSchemaAsync(site, list, again, CancellationToken.None), failed => EvictSchema(key, failed));
+                var load = new SharedTask<ListSchema?>(
+                    async loading =>
+                    {
+                        var schema = await gateway.LoadSchemaAsync(site, list, again, CancellationToken.None).ConfigureAwait(false);
+                        if (schema is null)
+                        {
+                            EvictSchema(key, loading);
+                        }
+
+                        return schema;
+                    },
+                    failed => EvictSchema(key, failed));
                 Keep(key, load, lifetime, now);
                 return (load, IsOwn: true);
             }
@@ -157,8 +168,9 @@ internal sealed class ListMetadataCache
     /// <summary>
     /// Reads the schema of a List on a Site again, whatever is cached. From then on it is the cached one, unless that was read later
     /// than <paramref name="now"/>. One that somebody else is still reading gives way: SharePoint may refuse that one.
+    /// It is <c>null</c> if the Site no longer has the List, which is not kept.
     /// </summary>
-    public async Task<ListSchema> ReloadSchemaAsync(
+    public async Task<ListSchema?> ReloadSchemaAsync(
         ISharePointGateway gateway,
         Uri site,
         ResolvedList list,
@@ -167,12 +179,17 @@ internal sealed class ListMetadataCache
         CancellationToken cancellationToken)
     {
         var schema = await gateway.LoadSchemaAsync(site, list, again: true, cancellationToken).ConfigureAwait(false);
+        if (schema is null)
+        {
+            return null;
+        }
+
         var key = new ListOnSite(site, list.Identity);
         lock (_sync)
         {
             if (!_schemas.TryGetValue(key, out var cached) || cached.LoadedAt <= now || !cached.Load.TryGetResult(out _))
             {
-                Keep(key, new SharedTask<ListSchema>(schema), lifetime, now);
+                Keep(key, new SharedTask<ListSchema?>(schema), lifetime, now);
             }
         }
 
@@ -192,7 +209,7 @@ internal sealed class ListMetadataCache
     }
 
     /// <summary>Keeps a schema that is read now, and drops those that are too old for every List Context that has used them.</summary>
-    private void Keep(ListOnSite key, SharedTask<ListSchema> load, TimeSpan lifetime, DateTimeOffset now)
+    private void Keep(ListOnSite key, SharedTask<ListSchema?> load, TimeSpan lifetime, DateTimeOffset now)
     {
         foreach (var (old, _) in _schemas.Where(kept => now - kept.Value.LoadedAt >= kept.Value.Lifetime).ToList())
         {
@@ -208,7 +225,7 @@ internal sealed class ListMetadataCache
         }
     }
 
-    private void EvictSchema(ListOnSite key, SharedTask<ListSchema> failed)
+    private void EvictSchema(ListOnSite key, SharedTask<ListSchema?> failed)
     {
         lock (_sync)
         {
@@ -220,7 +237,7 @@ internal sealed class ListMetadataCache
     }
 
     /// <summary>A List's schema, when it was read, and how long it is kept: for as long as any List Context that has used it goes by one.</summary>
-    private sealed record SchemaEntry(SharedTask<ListSchema> Load, DateTimeOffset LoadedAt, TimeSpan Lifetime)
+    private sealed record SchemaEntry(SharedTask<ListSchema?> Load, DateTimeOffset LoadedAt, TimeSpan Lifetime)
     {
         public SchemaEntry KeptAtLeast(TimeSpan lifetime) => lifetime > Lifetime ? this with { Lifetime = lifetime } : this;
     }

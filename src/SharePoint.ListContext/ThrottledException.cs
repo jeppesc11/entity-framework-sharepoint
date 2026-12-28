@@ -17,12 +17,21 @@ namespace SharePoint.Lists;
 /// </remarks>
 public sealed class ThrottledException : Exception
 {
+    /// <summary>Makes what a query throws, or what a <see cref="SaveChangesException"/> has as its <see cref="Exception.InnerException"/>, for an application's own tests.</summary>
+    /// <param name="retryAfter">How long SharePoint still asks to wait; <c>null</c> if it does not say.</param>
+    /// <param name="innerException">What caused it, if anything.</param>
+    public ThrottledException(TimeSpan? retryAfter = null, Exception? innerException = null)
+        : base(MessageFor("A request was given up.", retryAfter), innerException)
+    {
+        RetryAfter = retryAfter;
+    }
+
     /// <param name="host">The host that the request was for.</param>
     /// <param name="reason">Why it was given up, and which setting decides that.</param>
     /// <param name="retryAfter">How long SharePoint still asks to wait, if it does.</param>
     /// <param name="innerException">What PnP.Core threw, if it says anything of what happened.</param>
     internal ThrottledException(string host, string reason, TimeSpan? retryAfter, Exception? innerException)
-        : base(MessageFor(host, reason, retryAfter), innerException)
+        : base(MessageFor($"A request to {host} had to wait, and was given up: {reason}", retryAfter), innerException)
     {
         RetryAfter = retryAfter;
     }
@@ -30,7 +39,7 @@ public sealed class ThrottledException : Exception
     /// <summary>How long SharePoint still asked to wait when the request was given up; <c>null</c> if it did not say, or asked for no more.</summary>
     public TimeSpan? RetryAfter { get; }
 
-    private static string MessageFor(string host, string reason, TimeSpan? retryAfter) =>
-        $"SharePoint throttles the application. A request to {host} had to wait, and was given up: {reason}" +
+    private static string MessageFor(string whatHappened, TimeSpan? retryAfter) =>
+        $"SharePoint throttles the application. {whatHappened}" +
         (retryAfter is { } wait ? $" SharePoint asks to wait {Math.Ceiling(wait.TotalSeconds):0} seconds more." : "");
 }

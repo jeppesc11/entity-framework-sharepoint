@@ -423,6 +423,30 @@ public sealed class ForgottenUpdateTests
             """)).At);
 
     [Fact]
+    public async Task An_item_is_followed_to_a_save_that_the_List_Context_overrides() =>
+        Assert.Equal("order.Stage", Assert.Single(await Application.WarningsOfAsync("""
+            internal class LoggingContext(ListContextOptions options) : SalesContext(options)
+            {
+                public override Task<int> SaveChangesAsync(CancellationToken cancellationToken = default) => base.SaveChangesAsync(cancellationToken);
+            }
+
+            internal class TimingContext(ListContextOptions options) : LoggingContext(options)
+            {
+                public override Task<int> SaveChangesAsync(CancellationToken cancellationToken = default) => base.SaveChangesAsync(cancellationToken);
+            }
+
+            internal class OrderService(TimingContext context)
+            {
+                public async Task CloseAsync(int id)
+                {
+                    var order = await context.Orders.SingleAsync(o => o.Id == id);
+                    order.Stage = "Closed";
+                    await context.SaveChangesAsync();
+                }
+            }
+            """)).At);
+
+    [Fact]
     public async Task An_item_of_any_Entity_is_followed() =>
         Assert.Contains("'T.Stage'", Assert.Single(await Application.WarningsOfAsync("""
             internal interface IHasStage { int Id { get; } string? Stage { get; set; } }

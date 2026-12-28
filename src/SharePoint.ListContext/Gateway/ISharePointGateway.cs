@@ -30,8 +30,8 @@ internal interface ISharePointGateway
     Task<IDisposable> ConnectAsync(Uri site, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Resolves Lists on a Site to their ids in one batched request. Lists that do not exist on the Site are left out
-    /// of the result rather than failing the batch.
+    /// Resolves Lists on a Site to their ids in one batched request. Lists that do not exist on the Site, or that whoever is signed in may not see,
+    /// are left out of the result rather than failing the batch.
     /// </summary>
     Task<IReadOnlyList<ResolvedList>> ResolveListsAsync(Uri site, IReadOnlyList<ListIdentity> lists, CancellationToken cancellationToken);
 
@@ -46,7 +46,8 @@ internal interface ISharePointGateway
     /// before its schema changed, for this List Context or for one before it.
     /// </param>
     /// <param name="cancellationToken">Cancels the load before it is sent.</param>
-    Task<ListSchema> LoadSchemaAsync(Uri site, ResolvedList list, bool again, CancellationToken cancellationToken);
+    /// <returns>The schema; <c>null</c> if the Site gives no List with that id any more, or not to whoever is signed in.</returns>
+    Task<ListSchema?> LoadSchemaAsync(Uri site, ResolvedList list, bool again, CancellationToken cancellationToken);
 
     /// <summary>
     /// The ids of users on a Site, in the order of their names, adding those the Site does not know yet; <c>null</c> for one
@@ -71,6 +72,7 @@ internal interface ISharePointGateway
     /// <exception cref="SharePointThresholdException">
     /// SharePoint refused the query for exceeding the list view threshold, in whichever form it reported that.
     /// </exception>
+    /// <exception cref="SharePointListNotFoundException">The Site gives no List with that id any more, or not to whoever is signed in.</exception>
     Task<CamlQueryPage> ExecuteCamlQueryAsync(CamlQueryRequest request, CancellationToken cancellationToken);
 
     /// <summary>

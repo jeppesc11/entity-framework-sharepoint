@@ -95,6 +95,8 @@ await swedish.ValidateModelAsync(); // Throws, and names every List and column t
 Do this for each Site when you set it up, or in the tests of your deployment. Otherwise your users find out how it differs, since each Site goes by the columns of its own
 Lists, whichever Site your application read before:
 
+- **Where a List is not there, a query or a save on it fails**, and the other Lists can be used. The error names the List and the Site, and says that whoever is signed in may have no
+  access to it, since SharePoint may give the same answer for that. Nobody has tried it as a user who may not see a List.
 - **Where a List lacks a column, a query on it is refused**, and so is a save that would write the column. The error names the column and the Site.
 - **Where a List lacks a choice or a content type, or requires a column that the others do not, a save that goes against it is refused.** `ValidateModelAsync` does not tell you
   of these.

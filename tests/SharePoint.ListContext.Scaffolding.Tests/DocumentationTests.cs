@@ -35,6 +35,46 @@ public sealed partial class DocumentationTests : IDisposable
         "tests/SharePoint.ListContext.IntegrationTests/DevProxy/README.md",
     ];
 
+    /// <summary>What an application has in its tests of the guide's <c>OrderEditor</c>.</summary>
+    private const string TestsOfAnApplication = """
+        using SharePoint.Lists;
+
+        namespace Contoso.Sales.Tests;
+
+        public sealed class ContextThatEnds(Exception? error) : SalesContext(new ListContextOptions())
+        {
+            public override Task<int> SaveChangesAsync(CancellationToken cancellationToken = default) =>
+                error is null ? Task.FromResult(1) : Task.FromException<int>(error);
+        }
+
+        public sealed class ContextsThatEnd(Exception? error) : IListContextFactory<SalesContext>
+        {
+            public SalesContext Create(Action<ListContextOptions>? bindSiteRoles = null) => new ContextThatEnds(error);
+        }
+
+        public static class OrderEditorTests
+        {
+            private static readonly Uri Site = new("https://contoso.sharepoint.com/sites/sales-denmark");
+
+            public static Task<bool> SaveAsync(string end) =>
+                new OrderEditor(new ContextsThatEnd(ErrorOf(end))).SaveAsync(new OrderForm(5, 1, "Closed", null));
+
+            private static Exception? ErrorOf(string end) => end switch
+            {
+                "changed by somebody else" => Refused(new SharePointError(412, null, "The version is another.")),
+                "deleted" => Refused(new SharePointError(404, "-2130575338", "Item does not exist.")),
+                "throttled" => new SaveChangesException([Change(ChangeOutcome.NotSent)], new ThrottledException(TimeSpan.FromSeconds(30))),
+                "over the threshold" => new ListViewThresholdException("Lists/Orders", Site),
+                _ => null,
+            };
+
+            private static SaveChangesException Refused(SharePointError error) => new([Change(ChangeOutcome.Failed, error)]);
+
+            private static ChangeResult Change(ChangeOutcome outcome, SharePointError? error = null) =>
+                new(new Order { Id = 5 }, ChangeKind.Update, "Lists/Orders", Site, outcome, error);
+        }
+        """;
+
     private readonly string _folder = Directory.CreateTempSubdirectory("listcontext-").FullName;
 
     static DocumentationTests() => Environment.SetEnvironmentVariable(Guides.ClientIdVariable, ClientId);
@@ -93,6 +133,54 @@ public sealed partial class DocumentationTests : IDisposable
         {
             await samples.RunAsync(statements, factory);
         }
+    }
+
+    /// <summary>Its first sample is what a page does with the List Context that is injected, and the other one is what the application registers.</summary>
+    [Fact]
+    public async Task The_code_of_the_README_builds_in_a_new_web_application_with_its_own_packages_and_using_lines()
+    {
+        var readme = Guides.Text(Guides.Readme);
+        var files = (await ScaffoldAsync(Guides.Commands(Guides.Readme).Single())).Files;
+
+        Build(Guides.PackagesIn(readme), Guides.UsingsWith(Guides.Readme));
+
+        // Each of them is needed, and missed if it is not there.
+        Assert.All(Guides.PackagesIn(readme), package => Assert.Throws<InvalidOperationException>(() => Build(Guides.PackagesIn(readme).Except([package]), Guides.UsingsWith(Guides.Readme))));
+        Assert.All(Guides.UsingsWith(Guides.Readme), line => Assert.Throws<InvalidOperationException>(() => Build(Guides.PackagesIn(readme), Guides.UsingsWith(Guides.Readme).Except([line]))));
+
+        void Build(IEnumerable<string> packages, IEnumerable<string> usings)
+        {
+            var samples = Guides.Samples(Guides.Readme, "csharp").Select(sample => Guides.Parts(sample).Code).ToList();
+            NewApplication.Web(packages).Build(files, $$"""
+                {{string.Join('\n', usings)}}
+
+                var builder = WebApplication.CreateBuilder(args);
+                {{samples.Single(IsRegistration)}}
+                var app = builder.Build();
+                app.MapGet("/", async (SalesContext context) =>
+                {
+                {{samples.Single(sample => !IsRegistration(sample))}}
+                });
+                app.Run();
+                """);
+        }
+
+        static bool IsRegistration(string sample) => sample.Contains("builder.", StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_program_in_the_guide_to_signing_in_builds_in_a_new_console_application_after_the_commands_of_the_README_and_the_guide()
+    {
+        const string Hosting = "Microsoft.Extensions.Hosting";
+        var guide = Guides.Text(Guides.SigningIn);
+        var program = Guides.Samples(Guides.SigningIn, "csharp").Single(sample => sample.Contains(GuideSamples.CreatesContext, StringComparison.Ordinal));
+        string[] packages = [.. Guides.PackagesIn(Guides.Text(Guides.Readme)), .. Guides.PackagesIn(guide[..guide.IndexOf(program, StringComparison.Ordinal)])];
+        var files = (await ScaffoldAsync(Guides.Commands(Guides.Scaffolding).First())).Files;
+
+        NewApplication.Console(packages).Build(files, program);
+
+        var missing = Assert.Throws<InvalidOperationException>(() => NewApplication.Console(packages.Except([Hosting])).Build(files, program));
+        Assert.Contains("'Hosting' does not exist in the namespace 'Microsoft.Extensions'", missing.Message);
     }
 
     /// <summary>It is for choosing the library, and for getting started with it. The guides have the rest.</summary>
@@ -288,6 +376,22 @@ public sealed partial class DocumentationTests : IDisposable
         form = await editor.LoadAsync(5);
         orders.Rows.Clear();
         await Assert.ThrowsAsync<SaveChangesException>(() => (Task<bool>)editor.SaveAsync(form));
+    }
+
+    /// <summary>An application tries its own code in this way: it has only what is public, and no SharePoint, not even a fake one.</summary>
+    [Fact]
+    public async Task The_edit_form_can_be_tried_without_SharePoint_with_a_List_Context_whose_save_ends_as_a_test_wants()
+    {
+        var (files, _) = await ScaffoldAsync(Guides.Commands(Guides.Scaffolding).First());
+        var samples = GuideSamples.Compile(Guides.Scaffolding, files, [.. Guides.SamplesUsing(Guides.Scaffolding), TestsOfAnApplication]);
+        var tests = samples.Assembly.Type("Contoso.Sales.Tests.OrderEditorTests");
+        Task<bool> SaveAsync(string end) => (Task<bool>)tests.GetMethod("SaveAsync")!.Invoke(null, [end])!;
+
+        Assert.True(await SaveAsync("saved"));
+        Assert.False(await SaveAsync("changed by somebody else"));
+        Assert.Equal(404, Assert.Single((await Assert.ThrowsAsync<SaveChangesException>(() => SaveAsync("deleted"))).Changes).Error!.StatusCode);
+        Assert.IsType<ThrottledException>((await Assert.ThrowsAsync<SaveChangesException>(() => SaveAsync("throttled"))).InnerException);
+        Assert.Equal("Lists/Orders", (await Assert.ThrowsAsync<ListViewThresholdException>(() => SaveAsync("over the threshold"))).List);
     }
 
     [Fact]

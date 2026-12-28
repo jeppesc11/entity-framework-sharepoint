@@ -50,8 +50,8 @@ internal sealed class PnPCoreSite(PnPContext context) : IDisposable
     /// <summary>Whether the list is loaded. The context then returns it as it was at the time, also if it is asked for again.</summary>
     public bool Has(Guid id) => _lists.ContainsKey(id);
 
-    /// <summary>The list, which is loaded first if it is not yet.</summary>
-    public async Task<IList> GetListAsync(Guid id, CancellationToken cancellationToken)
+    /// <summary>The list, which is loaded first if it is not yet; <c>null</c> if the Site gives none with this id.</summary>
+    public async Task<IList?> FindListAsync(Guid id, CancellationToken cancellationToken)
     {
         if (_lists.TryGetValue(id, out var loaded))
         {
@@ -59,9 +59,7 @@ internal sealed class PnPCoreSite(PnPContext context) : IDisposable
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        var list = await LoadAsync(id).ConfigureAwait(false)
-            ?? throw new InvalidOperationException($"List {id} does not exist on Site {Context.Uri}.");
-        return _lists.GetOrAdd(id, list);
+        return await LoadAsync(id).ConfigureAwait(false) is { } list ? _lists.GetOrAdd(id, list) : null;
     }
 
     /// <summary>Loads a list; <c>null</c> if the Site has none with this id.</summary>
