@@ -105,14 +105,14 @@ public enum ChangeKind
 
     /// <summary>
     /// Moves an Entity's item to the Site's recycle bin, from where it can be restored, registered with
-    /// <see cref="ListSet{TEntity}.Remove"/>. SharePoint cannot version-check a recycle: it is not refused if the item
+    /// <see cref="ListSet{TEntity}.Remove(TEntity, bool)"/>. SharePoint cannot version-check a recycle: it is not refused if the item
     /// changed since it was read.
     /// </summary>
     Recycle,
 
     /// <summary>
     /// Deletes an Entity's item for good, not to the recycle bin, if the item has not changed since it was read,
-    /// registered with <see cref="ListSet{TEntity}.Remove"/> with <c>permanently: true</c>.
+    /// registered with <see cref="ListSet{TEntity}.Remove(TEntity, bool)"/> with <c>permanently: true</c>.
     /// </summary>
     Delete,
 }
