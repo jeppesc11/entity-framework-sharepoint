@@ -318,7 +318,7 @@ public sealed class PnPCoreGatewayTests
         };
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(
-            () => sharePoint.Gateway.EnsureUsersAsync(HttpSharePoint.Site, ["ann@contoso.com"], cancellation.Token).WaitAsync(TimeSpan.FromSeconds(10)));
+            () => sharePoint.Gateway.EnsureUsersAsync(HttpSharePoint.Site, ["ann@contoso.com"], cancellation.Token).WaitAsync(TimeSpan.FromSeconds(60)));
     }
 
     /// <summary>

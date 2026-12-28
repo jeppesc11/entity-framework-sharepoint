@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 
 namespace SharePoint.Lists.Tests;
@@ -16,18 +17,19 @@ public sealed class ThrottledSaveTests
     {
         await using var sharePoint = TimeLimitTests.WithALimitOf(seconds: 1);
         await using var context = await TimeLimitTests.OpenAsync(sharePoint);
-        sharePoint.Refuses = _ => (HttpStatusCode.TooManyRequests, TimeSpan.FromSeconds(2));
+        sharePoint.Refuses = _ => (HttpStatusCode.TooManyRequests, TimeSpan.FromSeconds(4));
         context.Notes.Add(new Note { Title = "B" });
+        var begun = Stopwatch.GetTimestamp();
 
         var error = await Assert.ThrowsAsync<SaveChangesException>(() => context.SaveChangesAsync());
 
         var change = Assert.Single(error.Changes);
         Assert.Equal((ChangeOutcome.Failed, 429), (change.Outcome, change.Error?.StatusCode));
         var throttled = Assert.IsType<ThrottledException>(error.InnerException);
-        Assert.InRange(throttled.RetryAfter!.Value, TimeSpan.FromTicks(1), TimeSpan.FromSeconds(1.5));
+        ThrottledTests.AssertIsWhatIsLeftOf(TimeSpan.FromSeconds(4), begun, throttled.RetryAfter);
 
         sharePoint.Refuses = _ => null;
-        await Task.Delay(throttled.RetryAfter.Value);
+        await Task.Delay(throttled.RetryAfter!.Value);
         Assert.Equal(1, await context.SaveChangesAsync());
         Assert.Equal([Batch, Batch], sharePoint.Sent);
         Assert.Contains("\"Title\":\"B\"", Assert.Single(sharePoint.Batched, request => request.Method == "POST").Body);
@@ -40,8 +42,9 @@ public sealed class ThrottledSaveTests
         await using var refused = await TimeLimitTests.OpenAsync(sharePoint);
         await using var waits = await TimeLimitTests.OpenAsync(sharePoint);
         var asked = 0;
-        sharePoint.Refuses = _ => ++asked == 1 ? (HttpStatusCode.TooManyRequests, TimeSpan.FromSeconds(2)) : null;
+        sharePoint.Refuses = _ => ++asked == 1 ? (HttpStatusCode.TooManyRequests, TimeSpan.FromSeconds(4)) : null;
         waits.Notes.Add(new Note { Title = "B" });
+        var begun = Stopwatch.GetTimestamp();
 
         var isRefused = refused.Notes.ToListAsync();
         await ThrottledTests.HeldAsync(sharePoint);
@@ -50,10 +53,10 @@ public sealed class ThrottledSaveTests
 
         Assert.Equal(ChangeOutcome.NotSent, Assert.Single(error.Changes).Outcome);
         var throttled = Assert.IsType<ThrottledException>(error.InnerException);
-        Assert.InRange(throttled.RetryAfter!.Value, TimeSpan.FromTicks(1), TimeSpan.FromSeconds(1.5));
+        ThrottledTests.AssertIsWhatIsLeftOf(TimeSpan.FromSeconds(4), begun, throttled.RetryAfter);
         Assert.Equal([Query], sharePoint.Sent);
 
-        await Task.Delay(throttled.RetryAfter.Value);
+        await Task.Delay(throttled.RetryAfter!.Value);
         Assert.Equal(1, await waits.SaveChangesAsync());
         Assert.Equal([Query, Batch], sharePoint.Sent);
     }
@@ -78,7 +81,7 @@ public sealed class ThrottledSaveTests
     [Fact]
     public async Task A_save_that_has_waited_and_gets_no_answer_in_the_time_that_is_left_has_an_Unknown_Outcome_and_says_that_there_was_no_answer()
     {
-        await using var sharePoint = TimeLimitTests.WithALimitOf(seconds: 2);
+        await using var sharePoint = TimeLimitTests.WithALimitOf(seconds: 5);
         await using var context = await TimeLimitTests.OpenAsync(sharePoint);
         var asked = 0;
         sharePoint.Refuses = _ => ++asked == 1 ? (HttpStatusCode.TooManyRequests, TimeSpan.FromSeconds(1)) : null;

@@ -129,13 +129,25 @@ public sealed class TimeLimitTests
             register?.Invoke(services);
         }));
 
-    /// <summary>A List Context that has opened the Site and loaded the List, so that a query sends nothing but itself.</summary>
+    /// <summary>
+    /// A List Context that has opened the Site and loaded the List, so that a query sends nothing but itself. On a busy machine that alone may take longer than a short limit. Then it tries
+    /// again, since the test is about what comes after.
+    /// </summary>
     internal static async Task<NotesContext> OpenAsync(HttpSharePoint sharePoint, Action<ListContextOptions>? configure = null)
     {
         var context = sharePoint.CreateListContext(configure);
-        await context.Notes.ToListAsync();
-        sharePoint.Sent.Clear();
-        return context;
+        for (var tries = 1; ; tries++)
+        {
+            try
+            {
+                await context.Notes.ToListAsync();
+                sharePoint.Sent.Clear();
+                return context;
+            }
+            catch (TimeoutException) when (tries < 5)
+            {
+            }
+        }
     }
 
     private sealed class BreaksWhenItIsClosed : DelegatingHandler

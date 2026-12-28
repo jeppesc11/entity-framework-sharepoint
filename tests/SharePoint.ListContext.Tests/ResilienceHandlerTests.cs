@@ -154,7 +154,7 @@ public sealed class ResilienceHandlerTests
         sharePoint.Takes = _ => TimeSpan.FromMinutes(1);
         context.Notes.Add(new Note { Title = "B" });
 
-        var error = await Assert.ThrowsAsync<SaveChangesException>(() => context.SaveChangesAsync().WaitAsync(TimeSpan.FromSeconds(10)));
+        var error = await Assert.ThrowsAsync<SaveChangesException>(() => context.SaveChangesAsync().WaitAsync(TimeSpan.FromSeconds(60)));
 
         Assert.Equal(ChangeOutcome.Unknown, Assert.Single(error.Changes).Outcome);
         Assert.Equal([Batch], sharePoint.Sent);

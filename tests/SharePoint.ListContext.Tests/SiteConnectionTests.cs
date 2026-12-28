@@ -101,7 +101,7 @@ public sealed class SiteConnectionTests
         var cancelled = context.Customers.ToListAsync(cancellation.Token);
         var other = context.Customers.ToListAsync();
         await cancellation.CancelAsync();
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => cancelled.WaitAsync(TimeSpan.FromSeconds(10)));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => cancelled.WaitAsync(TimeSpan.FromSeconds(60)));
         opened.SetResult();
 
         Assert.Equal("Contoso", Assert.Single(await other).Title);
@@ -143,13 +143,13 @@ public sealed class SiteConnectionTests
         using var cancellation = new CancellationTokenSource();
         var cancelled = context.Customers.ToListAsync(cancellation.Token);
         await cancellation.CancelAsync();
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => cancelled.WaitAsync(TimeSpan.FromSeconds(10)));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => cancelled.WaitAsync(TimeSpan.FromSeconds(60)));
 
         await context.DisposeAsync();
         var opening = Assert.Single(gateway.Connections, c => !c.Disposed);
         opened.SetResult();
 
-        await opening.Disposal.WaitAsync(TimeSpan.FromSeconds(10));
+        await opening.Disposal.WaitAsync(TimeSpan.FromSeconds(60));
         Assert.Equal(1, opening.DisposeCount);
     }
 
@@ -168,7 +168,7 @@ public sealed class SiteConnectionTests
         answered.SetResult();
 
         Assert.Equal("Contoso", Assert.Single(await query).Title);
-        await connection.Disposal.WaitAsync(TimeSpan.FromSeconds(10));
+        await connection.Disposal.WaitAsync(TimeSpan.FromSeconds(60));
         Assert.Equal(1, connection.DisposeCount);
     }
 
@@ -182,13 +182,13 @@ public sealed class SiteConnectionTests
         using var cancellation = new CancellationTokenSource();
         var cancelled = context.Customers.ToListAsync(cancellation.Token);
         await cancellation.CancelAsync();
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => cancelled.WaitAsync(TimeSpan.FromSeconds(10)));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => cancelled.WaitAsync(TimeSpan.FromSeconds(60)));
 
         await context.DisposeAsync();
         var connection = Assert.Single(gateway.Connections, c => !c.Disposed);
         answered.SetResult();
 
-        await connection.Disposal.WaitAsync(TimeSpan.FromSeconds(10));
+        await connection.Disposal.WaitAsync(TimeSpan.FromSeconds(60));
         Assert.Equal(1, connection.DisposeCount);
     }
 

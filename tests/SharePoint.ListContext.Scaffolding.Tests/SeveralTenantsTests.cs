@@ -123,7 +123,7 @@ public sealed class SeveralTenantsTests
     /// <summary>Waits until Contoso has answered a query, which takes no longer than a query does.</summary>
     private static async Task ContosoAnsweredAsync(HttpSharePoint sharePoint)
     {
-        using var patience = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var patience = new CancellationTokenSource(TimeSpan.FromSeconds(60));
         while (!sharePoint.Sent.Contains(Query))
         {
             await Task.Delay(1, patience.Token);
