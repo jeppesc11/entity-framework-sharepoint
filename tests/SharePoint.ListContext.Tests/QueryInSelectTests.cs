@@ -16,12 +16,14 @@ public sealed class QueryInSelectTests
     [InlineData("in a list", "'Note'", "context.Notes.Where(n => ")]
     [InlineData("in a text", "'Note'", "context.Notes.Select(n => n.Title)")]
     [InlineData("of a variable", "'NoteComment'", "query")]
+    [InlineData("of a variable of .NET's type", "'Note'", "notes")]
     [InlineData("in a lambda", "'Note'", "context.Notes")]
     public async Task A_query_that_a_Select_runs_for_each_item_is_refused_before_anything_is_sent(string how, string of, string code)
     {
         var (gateway, _) = Notes.Fake();
         await using var context = Notes.Context(gateway);
         var query = context.Comments.Where(c => c.Title != null);
+        IQueryable<Note> notes = context.Notes;
         Expression<Func<NoteComment, object?>> selector = how switch
         {
             "first" => c => new { c.Title, Note = context.Notes.Where(n => n.Id == c.NoteId).Select(n => n.Title).FirstOrDefault() },
@@ -30,6 +32,7 @@ public sealed class QueryInSelectTests
             "in a list" => c => context.Notes.Where(n => n.Id == c.NoteId).ToList(),
             "in a text" => c => string.Join(", ", context.Notes.Select(n => n.Title)),
             "of a variable" => c => query.OrderBy(other => other.Id).First().Title,
+            "of a variable of .NET's type" => c => notes.Where(n => n.Id == c.NoteId).Count(),
             _ => c => new[] { c.NoteId }.Select(id => context.Notes.Single(n => n.Id == id)),
         };
 
