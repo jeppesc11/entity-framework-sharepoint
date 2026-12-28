@@ -157,9 +157,10 @@ public sealed class GuideTests(CrossSites sites, ITestOutputHelper log) : IDispo
         var orders = await denmark.Web.Lists.GetByTitleAsync("Orders", l => l.Id);
         Assert.Equal(["Closed", "Closed"], [(await orders.Items.GetByIdAsync(1))["Stage"], (await orders.Items.GetByIdAsync(2))["Stage"]]);
 
-        // What the guides show of the log and of a Query Plan is what they give here too.
+        // What the guides show of the log and of a Query Plan is what they give here too, but for the time that a query takes and the items that it finds.
         var shown = Guides.All.SelectMany(guide => Guides.Samples(guide, "text")).ToList();
-        Assert.All(shown.Single(s => s.StartsWith("Ran a query", StringComparison.Ordinal)).Split('\n'), line => Assert.Contains(recorded.Lines, l => l.EndsWith(line, StringComparison.Ordinal)));
+        var logged = recorded.Lines.Select(Guides.WithoutFigures).ToList();
+        Assert.All(Guides.LinesOfQueriesThatRan.Select(Guides.WithoutFigures), line => Assert.Contains(logged, l => l.EndsWith(line, StringComparison.Ordinal)));
         var plan = await samples.RunAsync(samples.StatementsWith("ToQueryPlanAsync"), factory);
         Assert.Contains(HereInsteadOfContoso(shown.Single(s => s.StartsWith("1. ", StringComparison.Ordinal))), plan);
     }
