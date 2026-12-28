@@ -140,6 +140,7 @@ internal sealed class SelectorPaths(EntityModel root, ParameterExpression parame
     /// <summary>Whether a method is one of LINQ's operators, on items in memory or, after <c>AsQueryable</c>, on a query over them.</summary>
     public static bool IsOperator(MethodInfo method) => method.DeclaringType == typeof(Enumerable) || method.DeclaringType == typeof(Queryable);
 
+    /// <summary>Whether a method is one of .NET's, of which it is known how it takes what is missing.</summary>
     public static bool IsOfDotNet(MethodInfo method) =>
         method.DeclaringType?.Namespace is { } name && (name == nameof(System) || name.StartsWith("System.", StringComparison.Ordinal));
 
@@ -216,7 +217,8 @@ internal sealed class SelectorPaths(EntityModel root, ParameterExpression parame
             nameof(Enumerable.SelectMany) when lambda == LambdaAt(2) => at == 0 ? source : LambdaAt(1)?.Body,
 
             // The key, and the items or what a lambda before it makes of them.
-            nameof(Enumerable.GroupBy) when lambda.Parameters.Count == 2 => at == 0 ? LambdaAt(1)?.Body : lambda == LambdaAt(2) ? source : LambdaAt(2)?.Body,
+            nameof(Enumerable.GroupBy) when lambda.Parameters.Count == 2 && at == 0 => LambdaAt(1)?.Body,
+            nameof(Enumerable.GroupBy) when lambda.Parameters.Count == 2 => lambda == LambdaAt(2) ? source : LambdaAt(2)?.Body,
             nameof(Enumerable.Zip) => arguments[at],
 
             // The key of the one, the key of the other, and what is made of both. The last two are not in every .NET.

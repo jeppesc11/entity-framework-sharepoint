@@ -143,7 +143,12 @@ internal static partial class ProjectionTranslator
             }
 
             var met = base.Visit(node);
-            return IsMissable(node, met) ? Expression.Equal(met, Expression.Constant(!isNegated, typeof(bool?))) : isNegated ? Expression.Not(met) : met;
+            if (IsMissable(node, met))
+            {
+                return Expression.Equal(met, Expression.Constant(!isNegated, typeof(bool?)));
+            }
+
+            return isNegated ? Expression.Not(met) : met;
         }
 
         /// <summary>A lambda by which a method of .NET's chooses items.</summary>

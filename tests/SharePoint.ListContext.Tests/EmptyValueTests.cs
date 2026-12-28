@@ -380,7 +380,8 @@ public sealed class EmptyValueTests
         await AssertNorthAsync(["a", "b"], s => s.Orders!.AsQueryable().SelectMany(o => o.Marks!));
 
         await using var context = Context(Fake());
-        await Assert.ThrowsAsync<NullReferenceException>(() => context.Shipments.Select(s => s.Orders!.SelectMany(o => NoMarks(o)!).ToList()).ToListAsync());
+        var own = await Assert.ThrowsAnyAsync<Exception>(() => context.Shipments.Select(s => s.Orders!.SelectMany(o => NoMarks(o)!).ToList()).ToListAsync());
+        Assert.True(own is NullReferenceException or ArgumentNullException, "It is .NET's own error, which each version has another of.");
     }
 
     [Fact]
