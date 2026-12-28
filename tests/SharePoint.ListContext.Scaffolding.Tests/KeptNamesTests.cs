@@ -249,6 +249,40 @@ public sealed class KeptNamesTests : IDisposable
             PropertiesOf("SupportCases", names));
     }
 
+    /// <summary>The library's types stand where PnP.Core's were, and the new columns get names that are free.</summary>
+    [Theory]
+    [InlineData("\n")]
+    [InlineData("\r\n")]
+    public async Task Names_stay_in_files_of_0_1_1_that_have_PnP_Core_s_types_for_hyperlinks_terms_and_lookups(string lineEnding)
+    {
+        await File.WriteAllTextAsync(Path.Combine(_folder, "SalesContext.cs"), FieldValuesWrittenBy011.Context.ReplaceLineEndings(lineEnding));
+        await File.WriteAllTextAsync(Path.Combine(_folder, "Product.cs"), FieldValuesWrittenBy011.Entity.ReplaceLineEndings(lineEnding));
+        const string hub = "https://contoso.sharepoint.com/sites/hub";
+        _sites.Add(
+            hub,
+            "Lists/Products",
+            new("Link_x0020_", "Link", "URL"), new("Link", "Link", "URL"), new("Category", "Category", "TaxonomyFieldType"), new("Category_x0020_", "Category", "TaxonomyFieldType"),
+            new("Topics", "Topics", "TaxonomyFieldTypeMulti"), new("Supplier", "Supplier", "Lookup") { LookupList = Guid.NewGuid() },
+            new("Suppliers", "Suppliers", "LookupMulti") { LookupList = Guid.NewGuid() }, new("Seller", "Seller", "User"));
+
+        await ScaffoldAsync("--site", $"Hub={hub}", "--context", "SalesContext");
+
+        Assert.Equal(["Product.cs", "SalesContext.cs"], Files().Select(file => file.Name));
+        Assert.Equal(
+            [
+                ("Title", "Title"), ("Link", "Link_x0020_"), ("Link2", "Link"), ("Category", "Category"), ("Category2", "Category_x0020_"), ("Topics", "Topics"),
+                ("Supplier", "Supplier"), ("Suppliers", "Suppliers"), ("Seller", "Seller"),
+            ],
+            PropertiesOf("Product", NamesIn("SalesContext")));
+        var product = GeneratedAssembly.Compile(Files()).Type("Contoso.Sales.Product");
+        Assert.Equal(
+            [
+                ("Link", typeof(HyperlinkValue)), ("Link2", typeof(HyperlinkValue)), ("Category", typeof(TermValue)), ("Category2", typeof(TermValue)),
+                ("Topics", typeof(IReadOnlyList<TermValue>)), ("Supplier", typeof(LookupItemValue)), ("Suppliers", typeof(IReadOnlyList<LookupItemValue>)),
+            ],
+            product.GetProperties().Where(property => property.Name is not ("Id" or "Title" or "Seller")).Select(property => (property.Name, property.PropertyType)));
+    }
+
     /// <summary>Names with quotes, backslashes and characters that cannot stand in a file are written to it in a way of their own, and have to be read back.</summary>
     [Fact]
     public async Task The_same_command_twice_gives_the_same_files_and_the_same_warnings()

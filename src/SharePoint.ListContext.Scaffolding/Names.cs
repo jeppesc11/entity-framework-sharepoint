@@ -28,8 +28,8 @@ internal static partial class Names
     /// <summary>The types the generated code names without their namespace: one of its own called the same would hide them.</summary>
     private static readonly string[] TypesInUse =
     [
-        "DateOnly", "DateTime", "IFieldLookupValue", "IFieldTaxonomyValue", "IFieldUrlValue", "IFieldValueCollection", "IReadOnlyList",
-        "ListContext", "ListContextOptions", "ListModelBuilder", "ListSet", "Uri",
+        "DateOnly", "DateTime", "HyperlinkValue", "IReadOnlyList", "ListContext", "ListContextOptions", "ListModelBuilder", "ListSet", "LookupItemValue",
+        "TermValue", "Uri",
     ];
 
     /// <summary>What no file can be called on Windows, whatever its extension.</summary>

@@ -1,7 +1,6 @@
 using System.Reflection;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.DependencyInjection;
-using PnP.Core.Model.SharePoint;
 using PnP.Core.QueryModel;
 using SharePoint.Lists.Scaffolding;
 using SharePoint.Lists.Scaffolding.Tests;
@@ -179,9 +178,9 @@ public sealed class ScaffoldTests(CrossSites sites, ITestOutputHelper log) : IDi
 
         dynamic read = await assembly.RunAsync(scaffolded);
         AssertColumns(read);
-        Assert.Equal(["AI", "Cloud"], ((IFieldValueCollection)read.Topics).Values.Cast<IFieldTaxonomyValue>().Select(t => t.Label));
-        Assert.Equal(1, ((IFieldLookupValue)read.Engagement).LookupId);
-        Assert.Equal([1, 2], ((IFieldValueCollection)read.Engagements).Values.Cast<IFieldLookupValue>().Select(l => l.LookupId));
+        Assert.Equal(["AI", "Cloud"], ((IReadOnlyList<TermValue>)read.Topics).Select(t => t.Label));
+        Assert.Equal(1, ((LookupItemValue)read.Engagement).LookupId);
+        Assert.Equal([1, 2], ((IReadOnlyList<LookupItemValue>)read.Engagements).Select(l => l.LookupId));
         AssertColumns(await assembly.RunAsync(writing));
 
         void AssertColumns(dynamic item)
@@ -195,8 +194,8 @@ public sealed class ScaffoldTests(CrossSites sites, ITestOutputHelper log) : IDi
             Assert.Equal(["Blue", "Red"], ((IReadOnlyList<string>)item.Tags).Order());
             Assert.Equal(sites.Customer1People[0], (int)item.Owner);
             Assert.Equal(sites.Customer1People.Order(), ((IReadOnlyList<int>)item.Reviewers).Order());
-            Assert.Equal(("https://contoso.com/a", "Contoso"), (((IFieldUrlValue)item.Website).Url, ((IFieldUrlValue)item.Website).Description));
-            Assert.Equal("Cloud", ((IFieldTaxonomyValue)item.Department).Label);
+            Assert.Equal(new HyperlinkValue("https://contoso.com/a", "Contoso"), (HyperlinkValue)item.Website);
+            Assert.Equal("Cloud", ((TermValue)item.Department).Label);
             Assert.InRange((DateTime)item.Created, DateTime.UtcNow.AddHours(-2), DateTime.UtcNow.AddMinutes(5));
             Assert.True((int)item.Author > 0);
         }

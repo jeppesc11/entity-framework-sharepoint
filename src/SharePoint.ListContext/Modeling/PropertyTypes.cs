@@ -69,12 +69,24 @@ internal static class PropertyTypes
     /// </summary>
     public static bool IsOffset(Type type) => WithoutNull(type) == typeof(DateTimeOffset);
 
-    /// <summary>Whether it holds a value as PnP.Core reads it, e.g. an <see cref="IFieldUserValue"/>, or several (<see cref="IFieldValueCollection"/>).</summary>
+    /// <summary>
+    /// Whether it holds a value that takes a type of its own, such as a hyperlink, or several: in the library's own type (<see cref="OwnValueType"/>), or as PnP.Core reads it, e.g. an
+    /// <see cref="IFieldUserValue"/> or an <see cref="IFieldValueCollection"/>.
+    /// </summary>
     public static bool IsFieldValue(Type type) =>
-        typeof(IFieldValue).IsAssignableFrom(type) || typeof(IFieldValueCollection).IsAssignableFrom(type);
+        OwnValueType.Of(type) is not null || typeof(IFieldValue).IsAssignableFrom(type) || typeof(IFieldValueCollection).IsAssignableFrom(type);
 
-    /// <summary>Whether it can hold the value of a lookup as PnP.Core reads it, as an <see cref="IFieldLookupValue"/> or <see cref="IFieldValue"/> does.</summary>
-    public static bool CanHoldLookupValue(Type type) => IsFieldValue(type) && type.IsAssignableFrom(typeof(FieldLookupValue));
+    /// <summary>Whether it holds a hyperlink, in the library's own type or as PnP.Core reads it.</summary>
+    public static bool IsHyperlink(Type type) => type == typeof(HyperlinkValue) || typeof(IFieldUrlValue).IsAssignableFrom(type);
+
+    /// <summary>Whether it holds a term, in the library's own type or as PnP.Core reads it.</summary>
+    public static bool IsTerm(Type type) => type == typeof(TermValue) || typeof(IFieldTaxonomyValue).IsAssignableFrom(type);
+
+    /// <summary>
+    /// Whether it can hold the value of a lookup, in the library's own type or as PnP.Core reads it, as an <see cref="IFieldLookupValue"/> or <see cref="IFieldValue"/> does.
+    /// </summary>
+    public static bool CanHoldLookupValue(Type type) =>
+        type == typeof(LookupItemValue) || (IsFieldValue(type) && type.IsAssignableFrom(typeof(FieldLookupValue)));
 
     /// <summary>The type's name in a message, e.g. <c>Int32?</c> or <c>List&lt;String&gt;</c>.</summary>
     public static string NameOf(Type type)

@@ -39,16 +39,7 @@ internal static partial class Guides
     public static string Prose(string document) => Sample().Replace(Text(document), "");
 
     /// <summary>The C# samples that use the model of a document's command.</summary>
-    public static List<string> SamplesUsing(string model) =>
-        (model == Readme ? [Readme] : All).SelectMany(document => Samples(document, "csharp")).Where(sample => !TakesFieldValuesApart(sample)).ToList();
-
-    /// <summary>
-    /// The sample that takes PnP.Core's field values apart. The Lists of the example have no columns that are read as those, so it is run by itself, with a
-    /// model that has.
-    /// </summary>
-    public static string FieldValues => All.SelectMany(document => Samples(document, "csharp")).Single(TakesFieldValuesApart);
-
-    private static bool TakesFieldValuesApart(string sample) => sample.Contains("OfType<IField", StringComparison.Ordinal);
+    public static List<string> SamplesUsing(string model) => (model == Readme ? [Readme] : All).SelectMany(document => Samples(document, "csharp")).ToList();
 
     /// <summary>The commands of a document that scaffold.</summary>
     public static IEnumerable<string> Commands(string document) =>

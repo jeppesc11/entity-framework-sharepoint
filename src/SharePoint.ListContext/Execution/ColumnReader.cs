@@ -47,6 +47,11 @@ internal sealed class ColumnReader(EntityModel entity, Uri site, SiteTimeZone? z
             return value;
         }
 
+        if (OwnValueType.Of(targetType) is { } own && own.TryMake(value, out var made))
+        {
+            return made;
+        }
+
         // PnP.Core gives an empty multi-person column as one person value with id -1, not as a collection (see UserIdsOf).
         if (value is IFieldUserValue { LookupId: <= 0 } && targetType.IsAssignableFrom(typeof(FieldValueCollection)))
         {

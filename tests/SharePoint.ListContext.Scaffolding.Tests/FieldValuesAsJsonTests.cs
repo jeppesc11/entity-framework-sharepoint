@@ -1,6 +1,7 @@
 using System.Net;
 using System.Reflection;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using PnP.Core;
 using PnP.Core.Model.SharePoint;
@@ -9,19 +10,20 @@ using SharePoint.Lists.Tests;
 namespace SharePoint.Lists.Scaffolding.Tests;
 
 /// <summary>
-/// What the guides say of PnP.Core's field values in a web API. The real PnP.Core reads them here, over a stubbed connection, since it is what such a value
-/// refers to that JSON stumbles on. If one of these goes red with another version of PnP.Core, the guides have to follow.
+/// What the guides say of hyperlinks, terms, lookups and people as JSON, and of the files that have PnP.Core's types for them. The real PnP.Core reads them here, over a
+/// stubbed connection, since it is what such a value of its own refers to that JSON stumbles on. If one of these goes red with another version of PnP.Core, the guides have to
+/// follow.
 /// </summary>
 public sealed partial class FieldValuesAsJsonTests
 {
     /// <summary>What ASP.NET Core writes and reads JSON with, unless it is told otherwise.</summary>
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
-    /// <summary>The columns of the products in the guide's sample: one of each type for which the tool writes a type of PnP.Core's, and a person.</summary>
+    /// <summary>The columns of the products that the guide speaks of, and of the List that <see cref="FieldValuesWrittenBy011"/> is of.</summary>
     private static readonly ColumnSchema[] Columns =
     [
         new("Title", "Title", "Text"),
-        new("Link", "Link", "URL"),
+        new("Link_x0020_", "Link", "URL"),
         new("Category", "Category", "TaxonomyFieldType"),
         new("Topics", "Topics", "TaxonomyFieldTypeMulti"),
         new("Supplier", "Supplier", "Lookup"),
@@ -35,7 +37,7 @@ public sealed partial class FieldValuesAsJsonTests
     private const string Items = """
         {
           "_ObjectType_": "SP.ListItem", "Id": 1, "Title": "Chairs",
-          "Link": { "_ObjectType_": "SP.FieldUrlValue", "Url": "https://contoso.com/chairs", "Description": "Our chairs" },
+          "Link_x0020_": { "_ObjectType_": "SP.FieldUrlValue", "Url": "https://contoso.com/chairs", "Description": "Our chairs" },
           "Category": { "_ObjectType_": "SP.Taxonomy.TaxonomyFieldValue", "Label": "Furniture", "TermGuid": "d3ae298e-4ef5-489e-a572-26fa66dbc454", "WssId": 1 },
           "Topics": { "_ObjectType_": "SP.Taxonomy.TaxonomyFieldValueCollection", "_Child_Items_": [
             { "_ObjectType_": "SP.Taxonomy.TaxonomyFieldValue", "Label": "Office", "TermGuid": "91ef9969-e764-40c9-b77c-1db907b40363", "WssId": 2 },
@@ -48,7 +50,7 @@ public sealed partial class FieldValuesAsJsonTests
         },
         {
           "_ObjectType_": "SP.ListItem", "Id": 2, "Title": "Samples",
-          "Link": null,
+          "Link_x0020_": null,
           "Category": null,
           "Topics": { "_ObjectType_": "SP.Taxonomy.TaxonomyFieldValueCollection", "_Child_Items_": [] },
           "Supplier": null,
@@ -57,8 +59,8 @@ public sealed partial class FieldValuesAsJsonTests
         }
         """;
 
-    /// <summary>What the guide has you add to read a person's name.</summary>
-    private const string SellerByName = """
+    /// <summary>The file that the guide has you add to read a person's name.</summary>
+    private static readonly ScaffoldedFile SellerByName = new("Product.Own.cs", """
         using PnP.Core.Model.SharePoint;
         using SharePoint.Lists;
 
@@ -75,13 +77,47 @@ public sealed partial class FieldValuesAsJsonTests
             partial void OnModelCreatingPartial(ListModelBuilder model) =>
                 model.Entity<Product>().Ignore(p => p.Seller).HasColumnName(p => p.SellerUser, "Seller");
         }
-        """;
+        """);
+
+    /// <summary>What the tool writes for the products now.</summary>
+    private static IReadOnlyList<ScaffoldedFile> Files =>
+        CodeGenerator.Generate([Selected.List("Hub", "Lists/Products", Columns) with { EntityName = "Product" }], new ScaffoldOptions("SalesContext", "Contoso.Sales")).Files;
+
+    /// <summary>What 0.1.1 wrote for them.</summary>
+    private static IReadOnlyList<ScaffoldedFile> FilesOf011 =>
+        [new("Product.cs", FieldValuesWrittenBy011.Entity), new("SalesContext.cs", FieldValuesWrittenBy011.Context)];
+
+    [Fact]
+    public async Task A_product_is_written_as_the_JSON_that_the_guide_shows()
+    {
+        var chairs = (await RunAsync<object>(Files, "return await context.Products.ToListAsync();"))[0];
+
+        var written = JsonNode.Parse(Written(chairs))!;
+        var shown = JsonNode.Parse(Assert.Single(Guides.Samples(Guides.Scaffolding, "json")))!.AsObject();
+
+        Assert.Equal(["title", "link", "category", "topics", "supplier"], shown.Select(property => property.Key));
+        Assert.All(shown, property => Assert.Equal(property.Value!.ToJsonString(), written[property.Key]!.ToJsonString()));
+    }
+
+    [Fact]
+    public async Task A_product_is_read_back_from_its_JSON_as_it_was_with_a_value_in_every_column_and_with_none()
+    {
+        var products = await RunAsync<object>(Files, "return await context.Products.ToListAsync();");
+
+        Assert.Equal("""{"id":2,"title":"Samples","link":null,"category":null,"topics":[],"supplier":null,"suppliers":[],"seller":null}""", Written(products[1]));
+        Assert.All(products[0].GetType().GetProperties(), property => Assert.NotNull(property.GetValue(products[0])));
+        Assert.All(products, product =>
+        {
+            var read = JsonSerializer.Deserialize(Written(product), product.GetType(), Json);
+            Assert.All(product.GetType().GetProperties(), property => Assert.Equal(property.GetValue(product), property.GetValue(read)));
+        });
+    }
 
     /// <summary>What writing each property gives where the column has a value, and what where it has none.</summary>
     [Fact]
-    public async Task A_field_value_cannot_be_written_as_JSON_not_even_an_empty_one_but_a_collection_can_while_it_holds_none()
+    public async Task A_value_of_PnP_Core_s_cannot_be_written_as_JSON_not_even_an_empty_one_but_a_collection_can_while_it_holds_none()
     {
-        var products = await RunAsync<object>("return await context.Products.ToListAsync();");
+        var products = await RunAsync<object>([.. FilesOf011, SellerByName], "return await context.Products.ToListAsync();");
 
         Assert.Equal(
             [
@@ -92,87 +128,113 @@ public sealed partial class FieldValuesAsJsonTests
                 ("Suppliers", "Property AutoIndexed was not yet loaded", """{"values":[]}"""),
                 ("SellerUser", "Property Principal was not yet loaded", "Property Principal was not yet loaded"),
             ],
-            FieldValuesOf(products[0].GetType()).Select(property => (property.Name, Written(property, products[0]), Written(property, products[1]))));
+            ValuesOfPnPCore(products[0].GetType()).Select(property => (property.Name, WrittenOrRefused(property, products[0]), WrittenOrRefused(property, products[1]))));
     }
 
     [Fact]
-    public void An_Entity_cannot_be_read_from_JSON_that_has_a_field_value()
+    public void An_Entity_cannot_be_read_from_JSON_that_has_a_value_of_PnP_Core_s()
     {
-        var product = Compile().Type("Contoso.Sales.Product");
+        var product = GeneratedAssembly.Compile([.. FilesOf011, SellerByName]).Type("Contoso.Sales.Product");
 
-        Assert.All(FieldValuesOf(product), property =>
+        Assert.All(ValuesOfPnPCore(product), property =>
         {
             Assert.Throws<NotSupportedException>(() => JsonSerializer.Deserialize($$$"""{"{{{property.Name}}}":{}}""", product, Json));
             Assert.NotNull(JsonSerializer.Deserialize($$$"""{"{{{property.Name}}}":null}""", product, Json));
         });
     }
 
-    [Theory]
-    [InlineData(Guides.Scaffolding)]
-    [InlineData(Guides.Saving)]
-    public void The_guides_name_every_type_that_is_tried_here_and_no_other(string guide) =>
+    [Fact]
+    public void The_guide_names_every_type_of_PnP_Core_s_that_is_tried_here_and_no_other() =>
         Assert.Equal(
-            FieldValuesOf(Compile().Type("Contoso.Sales.Product")).Select(property => property.PropertyType.Name).Distinct().Order(StringComparer.Ordinal),
-            TypeInText().Matches(Guides.Prose(guide)).Select(type => type.Groups[1].Value).Distinct().Order(StringComparer.Ordinal));
+            ValuesOfPnPCore(GeneratedAssembly.Compile([.. FilesOf011, SellerByName]).Type("Contoso.Sales.Product")).Select(property => property.PropertyType.Name).Distinct().Order(StringComparer.Ordinal),
+            TypeInText().Matches(Guides.Prose(Guides.Scaffolding)).Select(type => type.Groups[1].Value).Distinct().Order(StringComparer.Ordinal));
 
     [Fact]
-    public async Task The_Select_of_the_guide_to_scaffolding_gives_the_parts_of_each_field_value_and_null_or_an_empty_list_where_there_is_none()
+    public async Task The_Select_in_the_text_of_the_guide_gives_a_person_s_name_and_null_where_there_is_nobody()
     {
-        var products = await RunAsync<object>($"{Guides.FieldValues}\nreturn products;");
+        var select = Assert.Single(SelectInText().Matches(Guides.Prose(Guides.Scaffolding))).Groups[1].Value;
 
-        Assert.Equal(
-            [
-                """{"title":"Chairs","url":"https://contoso.com/chairs","description":"Our chairs","category":"Furniture","topics":["Office","Wood"],"supplier":"Fabrikam","suppliers":["Fabrikam","Northwind"]}""",
-                """{"title":"Samples","url":null,"description":null,"category":null,"topics":[],"supplier":null,"suppliers":[]}""",
-            ],
-            products.Select(product => JsonSerializer.Serialize(product, Json)));
+        var products = await RunAsync<object>([.. Files, SellerByName], $"return await context.Products.Select({select}).ToListAsync();");
+
+        Assert.Equal(["""{"title":"Chairs","seller":"Ann"}""", """{"title":"Samples","seller":null}"""], products.Select(Written));
+    }
+
+    /// <summary>Why the guide's <c>Select</c> looks at the id of a person, and what it says of one.</summary>
+    [Theory]
+    [InlineData("LookupValue", "Ann")]
+    [InlineData("Email", "ann@contoso.com")]
+    public async Task What_an_empty_person_shows_ends_the_query_unless_the_id_is_looked_at_first(string part, string value)
+    {
+        IReadOnlyList<ScaffoldedFile> files = [.. Files, SellerByName];
+
+        await Assert.ThrowsAsync<ClientException>(() => RunAsync<string>(files, $"return await context.Products.Select(p => p.SellerUser!.{part}).ToListAsync();"));
+
+        Assert.Equal([value, null], await RunAsync<string?>(files, $"return await context.Products.Select(p => p.SellerUser!.LookupId > 0 ? p.SellerUser.{part} : null).ToListAsync();"));
     }
 
     [Fact]
-    public async Task The_Select_in_the_text_of_the_guide_to_saving_gives_the_parts_of_a_hyperlink_and_null_where_there_is_none()
+    public async Task What_the_guide_has_you_change_does_with_the_files_of_today_what_it_did_with_those_of_0_1_1()
     {
-        var select = Assert.Single(SelectInText().Matches(Guides.Prose(Guides.Saving))).Groups[1].Value;
-
-        var products = await RunAsync<object>($"return await context.Products.Select({select}).ToListAsync();");
+        var before = await ShownAsync(FilesOf011, Changes, change => change.Before);
+        var after = await ShownAsync(Files, Changes, change => change.After);
 
         Assert.Equal(
             [
-                """{"title":"Chairs","url":"https://contoso.com/chairs","description":"Our chairs"}""",
-                """{"title":"Samples","url":null,"description":null}""",
+                "https://contoso.com/chairs", "True", "Office, Wood", "https://contoso.com (Contoso)", "Furniture", "https://contoso.com (Contoso)",
+                "", "False", "", "https://contoso.com (Contoso)", "Furniture", "https://contoso.com (Contoso)",
             ],
-            products.Select(product => JsonSerializer.Serialize(product, Json)));
+            before);
+        Assert.Equal(before, after);
     }
 
-    /// <summary>Why the guide's sample looks at the id of a lookup, and what it says of a person.</summary>
-    [Theory]
-    [InlineData("Supplier", "LookupValue", "Fabrikam")]
-    [InlineData("SellerUser", "LookupValue", "Ann")]
-    [InlineData("SellerUser", "Email", "ann@contoso.com")]
-    public async Task What_an_empty_lookup_or_person_shows_ends_the_query_unless_its_id_is_looked_at_first(string property, string part, string value)
+    [Fact]
+    public async Task What_the_guide_says_that_no_compiler_finds_throws_where_the_column_is_empty_but_not_in_a_Select_and_the_compiler_finds_the_rest()
     {
-        await Assert.ThrowsAsync<ClientException>(() => RunAsync<string>($"return await context.Products.Select(p => p.{property}!.{part}).ToListAsync();"));
+        foreach (var change in Changes.Take(2))
+        {
+            await Assert.ThrowsAsync<NullReferenceException>(() => ShownAsync(Files, [change], one => one.Before));
+        }
 
-        Assert.Equal([value, null], await RunAsync<string?>($"return await context.Products.Select(p => p.{property}!.LookupId > 0 ? p.{property}.{part} : null).ToListAsync();"));
+        Assert.Equal(["https://contoso.com/chairs", null], await RunAsync<string?>(Files, "return await context.Products.Select(p => p.Link!.Url).ToListAsync();"));
+
+        // It has no such member, cannot be converted, or can only be set when it is made.
+        Assert.Equal(["CS1061", "CS0029", "CS0029", "CS8852"], Changes.Skip(2).Select(change => ErrorIn(ShowingOf([change], one => one.Before))));
+
+        static string ErrorIn(string statements) =>
+            CompilerError().Match(Assert.Throws<InvalidOperationException>(() => GeneratedAssembly.Compile(Files, ProgramOf(statements))).Message).Value;
+    }
+
+    /// <summary>The rows of the guide's table of what to change in one's code: how it was, and what it becomes.</summary>
+    private static IReadOnlyList<(string Before, string After)> Changes { get; } =
+        Change().Matches(Guides.Prose(Guides.Scaffolding)).Select(row => (row.Groups["before"].Value, row.Groups["after"].Value)).ToList();
+
+    /// <summary>What the code of each change comes to for the first product, and then for the second.</summary>
+    private static Task<IReadOnlyList<string>> ShownAsync(
+        IReadOnlyList<ScaffoldedFile> files, IReadOnlyList<(string Before, string After)> changes, Func<(string Before, string After), string> code) =>
+        RunAsync<string>(files, ShowingOf(changes, code));
+
+    /// <summary>Statements that return what the code of each change gives, or what the property holds after it if it assigns one.</summary>
+    private static string ShowingOf(IReadOnlyList<(string Before, string After)> changes, Func<(string Before, string After), string> code)
+    {
+        var shown = changes.Select(change => Assigned().Match(change.After) is { Success: true, Value: var property }
+            ? $"{code(change)}; shown.Add(Show({property}));"
+            : $"shown.Add(Show({code(change)}));");
+        return $$"""
+            var termId = Guid.Parse("d3ae298e-4ef5-489e-a572-26fa66dbc454");
+            var shown = new List<string>();
+            foreach (var product in await context.Products.ToListAsync())
+            {
+                {{string.Join('\n', shown)}}
+            }
+
+            return shown;
+            """;
     }
 
     /// <summary>What statements return that have a List Context of the products.</summary>
-    private static async Task<IReadOnlyList<T>> RunAsync<T>(string statements)
+    private static async Task<IReadOnlyList<T>> RunAsync<T>(IReadOnlyList<ScaffoldedFile> files, string statements)
     {
-        var assembly = Compile($$"""
-            using System.Linq;
-            using System.Threading.Tasks;
-            using Contoso.Sales;
-            using PnP.Core.Model.SharePoint;
-            using SharePoint.Lists;
-
-            internal static class Program
-            {
-                public static async Task<object> RunAsync(SalesContext context)
-                {
-                    {{statements}}
-                }
-            }
-            """);
+        var assembly = GeneratedAssembly.Compile(files, ProgramOf(statements));
         var list = HttpSharePoint.ListOf(Guid.NewGuid(), [.. Columns.Select(FakeSharePoint.SchemaOf)]);
         await using var sharePoint = HttpSharePoint.ForListContexts();
         sharePoint.AnswerAlone = path => path.Contains("/_api/web/", StringComparison.Ordinal) ? (HttpStatusCode.OK, list) : null;
@@ -183,19 +245,45 @@ public sealed partial class FieldValuesAsJsonTests
         return (IReadOnlyList<T>)await assembly.RunAsync(context);
     }
 
-    /// <summary>The model scaffolded from a List of products with <see cref="Columns"/>, compiled together with this code.</summary>
-    private static GeneratedAssembly Compile(params string[] code)
-    {
-        var products = Selected.List("Hub", "Lists/Products", Columns) with { EntityName = "Product" };
-        return GeneratedAssembly.Compile(CodeGenerator.Generate([products], new ScaffoldOptions("SalesContext", "Contoso.Sales")).Files, [SellerByName, .. code]);
-    }
+    private static string ProgramOf(string statements) => $$"""
+        using System;
+        using System.Collections;
+        using System.Collections.Generic;
+        using System.Linq;
+        using System.Threading.Tasks;
+        using Contoso.Sales;
+        using PnP.Core.Model.SharePoint;
+        using SharePoint.Lists;
+
+        internal static class Program
+        {
+            public static async Task<object> RunAsync(SalesContext context)
+            {
+                {{statements}}
+            }
+
+            private static string Show(object? value) =>
+                value switch
+                {
+                    IFieldUrlValue link => $"{link.Url} ({link.Description})",
+                    HyperlinkValue link => $"{link.Url} ({link.Description})",
+                    IFieldTaxonomyValue term => term.Label,
+                    TermValue term => $"{term.Label}",
+                    string text => text,
+                    IEnumerable several => string.Join(", ", several.Cast<object>().Select(Show)),
+                    _ => $"{value}",
+                };
+        }
+        """;
 
     /// <summary>The properties of an Entity whose types are PnP.Core's.</summary>
-    private static IEnumerable<PropertyInfo> FieldValuesOf(Type entity) =>
+    private static IEnumerable<PropertyInfo> ValuesOfPnPCore(Type entity) =>
         entity.GetProperties().Where(property => property.PropertyType.Namespace == typeof(IFieldValue).Namespace);
 
+    private static string Written(object value) => JsonSerializer.Serialize(value, value.GetType(), Json);
+
     /// <summary>The JSON of what a property holds, or what PnP.Core says instead.</summary>
-    private static string Written(PropertyInfo property, object entity)
+    private static string WrittenOrRefused(PropertyInfo property, object entity)
     {
         try
         {
@@ -210,6 +298,15 @@ public sealed partial class FieldValuesAsJsonTests
     [GeneratedRegex(@"`(IField\w+)\?`")]
     private static partial Regex TypeInText();
 
-    [GeneratedRegex(@"`(p => new \{ [^`]*p\.Link[^`]*)`")]
+    [GeneratedRegex(@"`(p => new \{ [^`]*p\.SellerUser[^`]*)`")]
     private static partial Regex SelectInText();
+
+    [GeneratedRegex(@"^\| `(?<before>[^`]*product[^`]*)` \| `(?<after>[^`]*product[^`]*)` \|$", RegexOptions.Multiline)]
+    private static partial Regex Change();
+
+    [GeneratedRegex(@"^product\.\w+(?= = )")]
+    private static partial Regex Assigned();
+
+    [GeneratedRegex(@"(?<=error )CS\d+")]
+    private static partial Regex CompilerError();
 }

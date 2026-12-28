@@ -214,13 +214,13 @@ internal static class ItemPayload
             }
 
             // By the property's type, not its value: a null of any other type is refused too.
-            if (!typeof(IFieldTaxonomyValue).IsAssignableFrom(column.Property.PropertyType))
+            if (!PropertyTypes.IsTerm(column.Property.PropertyType))
             {
-                return $"{CannotBeWrittenTo(column, "managed metadata")}: map it to an {nameof(IFieldTaxonomyValue)}, whose term id is written. Nothing was sent.";
+                return $"{CannotBeWrittenTo(column, "managed metadata")}: map it to a {nameof(TermValue)}, or an {nameof(IFieldTaxonomyValue)}, whose term id is written. Nothing was sent.";
             }
 
             json.WritePropertyName(NameInRequest(column));
-            ColumnWriters.WriteTerm(json, (IFieldTaxonomyValue?)ValueOf(column));
+            ColumnWriters.WriteTerm(json, ValueOf(column));
             return null;
         }
 

@@ -24,24 +24,57 @@ public sealed class PropertyAndColumnPairsTests
         (new("Number", FieldType.Number), 7d, null),
         (new("Currency", FieldType.Currency), 7d, null),
         (new("Integer", FieldType.Integer), 7, null),
-        (new("Lookup", FieldType.Lookup), new FieldLookupValue(7), new FieldLookupValue(-1)),
-        (new("Lookups", FieldType.Lookup, true), new FieldValueCollection([new FieldLookupValue(7)]), new FieldValueCollection()),
-        (new("Person", FieldType.User), new FieldUserValue(7), new FieldUserValue(-1)),
-        (new("People", FieldType.User, true), new FieldValueCollection([new FieldUserValue(7)]), new FieldUserValue(-1)),
+        (new("Lookup", FieldType.Lookup), new Projected(7, "Red"), new FieldLookupValue(-1)),
+        (new("Lookups", FieldType.Lookup, true), new FieldValueCollection([new Projected(7, "Red")]), new FieldValueCollection()),
+        (new("Person", FieldType.User), new StubPersonValue(7, "Ann"), new FieldUserValue(-1)),
+        (new("People", FieldType.User, true), new FieldValueCollection([new StubPersonValue(7, "Ann")]), new FieldUserValue(-1)),
         (new("Hyperlink", FieldType.URL), new FieldUrlValue("https://contoso.com"), new StubUrlValue(null, null)),
         (new("Term", FieldType.Invalid, false, "TaxonomyFieldType"), new FieldTaxonomyValue(Guid.NewGuid(), "Red"), new StubTermValue(Guid.Empty, null)),
         (new("Terms", FieldType.Invalid, true, "TaxonomyFieldTypeMulti"), new FieldValueCollection([new FieldTaxonomyValue(Guid.NewGuid(), "Red")]), new FieldValueCollection()),
     ];
 
     /// <summary>The pairs that validate, and are read, but not saved.</summary>
-    private static readonly string[] OnlyRead = ["IFieldLookupValue Lookup", "IFieldLookupValue Person", "IFieldValueCollection Lookups", "IFieldValueCollection Terms"];
+    private static readonly string[] OnlyRead =
+    [
+        "IFieldLookupValue Lookup", "IFieldLookupValue Person", "IFieldValueCollection Lookups", "IFieldValueCollection Terms",
+        "LookupItemValue Lookup", "LookupItemValue Person", "IReadOnlyList<LookupItemValue> Lookups", "IReadOnlyList<LookupItemValue> People", "IReadOnlyList<TermValue> Terms",
+    ];
 
     public static TheoryData<Type> PropertyTypes =>
     [
         typeof(string), typeof(IReadOnlyList<string>), typeof(double?), typeof(decimal?), typeof(int?), typeof(IReadOnlyList<int>), typeof(bool?),
         typeof(DateTime?), typeof(DateTimeOffset?), typeof(DateOnly?), typeof(Color?), typeof(IFieldLookupValue), typeof(IFieldUserValue), typeof(IFieldUrlValue),
-        typeof(IFieldTaxonomyValue), typeof(IFieldValueCollection),
+        typeof(IFieldTaxonomyValue), typeof(IFieldValueCollection), typeof(HyperlinkValue), typeof(TermValue), typeof(IReadOnlyList<TermValue>), typeof(LookupItemValue),
+        typeof(IReadOnlyList<LookupItemValue>),
     ];
+
+    /// <summary>One of the library's own types is for the columns that PnP.Core's type for the same is for, and for no other.</summary>
+    [Theory]
+    [InlineData(typeof(HyperlinkValue), "Hyperlink")]
+    [InlineData(typeof(TermValue), "Term")]
+    [InlineData(typeof(IReadOnlyList<TermValue>), "Terms")]
+    [InlineData(typeof(LookupItemValue), "Lookup", "Person")]
+    [InlineData(typeof(IReadOnlyList<LookupItemValue>), "Lookups", "People")]
+    [InlineData(typeof(List<LookupItemValue>), "Lookups", "People")]
+    public async Task An_own_type_validates_on_the_columns_it_is_for_and_on_no_other(Type propertyType, params string[] columns) =>
+        Assert.Equal(columns, await (Task<List<string>>)typeof(PropertyAndColumnPairsTests)
+            .GetMethod(nameof(ValidatedAsync), System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!
+            .MakeGenericMethod(propertyType).Invoke(null, null)!);
+
+    private static async Task<List<string>> ValidatedAsync<T>()
+    {
+        var validated = new List<string>();
+        foreach (var (column, _, _) in Columns)
+        {
+            await using var context = Context<T>(column, out _);
+            if (await Record.ExceptionAsync(() => context.ValidateModelAsync()) is null)
+            {
+                validated.Add(column.InternalName);
+            }
+        }
+
+        return validated;
+    }
 
     [Theory]
     [MemberData(nameof(PropertyTypes))]
@@ -55,16 +88,14 @@ public sealed class PropertyAndColumnPairsTests
         var disagreements = new List<string>();
         foreach (var (column, value, none) in Columns)
         {
-            var gateway = new FakeSharePointGateway();
-            var list = gateway.AddList(SiteUrl, "Lists/Items").Row(1, ("Value", value)).Row(2, ("Value", none));
-            list.Columns.Add(column with { InternalName = "Value" });
-            await using var context = new ItemsContext<T>(new ListContextOptions().BindSiteRole("CustomerSite", new Uri(SiteUrl)).UseGateway(gateway));
+            await using var context = Context<T>(column, out var list);
+            list.Row(1, ("Value", value)).Row(2, ("Value", none));
             if (await Record.ExceptionAsync(() => context.ValidateModelAsync()) is not null)
             {
                 continue;
             }
 
-            var pair = $"{(Nullable.GetUnderlyingType(typeof(T)) ?? typeof(T)).Name} {column.InternalName}";
+            var pair = $"{Modeling.PropertyTypes.NameOf(typeof(T))} {column.InternalName}";
             if (await Record.ExceptionAsync(() => context.Items.ToListAsync()) is not null)
             {
                 disagreements.Add($"{pair} is not read");
@@ -79,6 +110,15 @@ public sealed class PropertyAndColumnPairsTests
         }
 
         return disagreements;
+    }
+
+    /// <summary>A context for a List with one column, which its Entity holds as a <typeparamref name="T"/>.</summary>
+    private static ItemsContext<T> Context<T>(ColumnSchema column, out FakeSharePointGateway.FakeList list)
+    {
+        var gateway = new FakeSharePointGateway();
+        list = gateway.AddList(SiteUrl, "Lists/Items");
+        list.Columns.Add(column with { InternalName = "Value" });
+        return new ItemsContext<T>(new ListContextOptions().BindSiteRole("CustomerSite", new Uri(SiteUrl)).UseGateway(gateway));
     }
 
     public enum Color

@@ -59,7 +59,7 @@ You can order by the List's own columns that hold a line of text, a number, an a
 last with `OrderByDescending`.
 
 You cannot order by a related column, by the id of a lookup or a person, by multiple lines of text, or by a column with several values. Order those in memory, after
-`ToListAsync`. A person or a lookup that your class holds as a value, an `IFieldUserValue?` or `IFieldLookupValue?`, is an exception: SharePoint goes by the name, or by what the
+`ToListAsync`. A person or a lookup that your class holds as a value, an `IFieldUserValue?` or a `LookupItemValue?`, is an exception: SharePoint goes by the name, or by what the
 lookup shows.
 
 ### Instead of the LINQ methods Join, GroupBy, Count and Skip
@@ -114,6 +114,8 @@ skip in memory. On [a large List](#large-lists), only the order of the id works.
   `ae`, or `ß` from `ss`. In memory they differ, so group by a text with `StringComparer.OrdinalIgnoreCase`. An empty search text finds nothing: leave the `Where` out then.
 - Any column can be compared with `null`, to find the items where it is empty, whatever its type. Otherwise an empty one counts as `null` does in C#: `o.Stage != "Closed"` finds
   the orders without a stage too, and `o.Customer!.City != "Aarhus"` those without a customer, while `o.DueDate < limit` leaves out those without a date.
+- Of a hyperlink, a term or a lookup that is a value, you can only ask whether it is `null`: `p.Link == null`, but not `p.Link!.Url == url`. Where the column takes
+  several, `p.Topics!.Any()` finds the items that have one.
 - **In a class that you write yourself, make every property but the id nullable.** [Any column can be empty](scaffolding.md#what-you-get), and a filter goes by the column,
   whatever the property says. So with `bool Done`, `!o.Done` finds the orders where `Done` is empty too, and the query throws at the first of them, since it cannot be
   read. With `bool? Done`, `o.Done != true` finds them, and `o.Done == false` leaves them out.

@@ -3,7 +3,6 @@ using System.Text;
 using System.Text.Json;
 using System.Xml.Linq;
 using Microsoft.Extensions.DependencyInjection;
-using PnP.Core;
 using PnP.Core.Model;
 using PnP.Core.Model.SharePoint;
 using PnP.Core.QueryModel;
@@ -136,11 +135,11 @@ public sealed class GuideTests(CrossSites sites, ITestOutputHelper log) : IDispo
     }
 
     /// <summary>
-    /// The sample that takes PnP.Core's field values apart, on Lists of its own, since the Playground's have no such columns. They are on the Site that has
+    /// What the guide shows as JSON, on Lists of its own, since the Playground's have no such columns. They are on the Site that has
     /// terms. One product has a value in every column, and one in none.
     /// </summary>
     [TenantFact]
-    public async Task The_sample_for_JSON_gives_the_parts_of_each_field_value_and_null_or_an_empty_list_where_there_is_none()
+    public async Task A_product_is_written_as_JSON_with_the_parts_of_each_value_and_null_or_an_empty_list_where_there_is_none_and_read_back()
     {
         await using (var tenant = new Tenant(output: null))
         {
@@ -149,37 +148,33 @@ public sealed class GuideTests(CrossSites sites, ITestOutputHelper log) : IDispo
 
         var (files, _) = await ScaffoldAsync(
             $"dotnet listcontext scaffold --site Sales={sites.Customer1} --list Lists/Products=Product --context SalesContext --namespace Contoso.Sales --output Model");
-        var assembly = GeneratedAssembly.Compile(files, $$"""
+        var assembly = GeneratedAssembly.Compile(files, """
             using System.Linq;
             using System.Threading.Tasks;
             using Contoso.Sales;
-            using PnP.Core.Model.SharePoint;
             using SharePoint.Lists;
 
             internal static class Program
             {
-                public static async Task<object> RunAsync(SalesContext context)
-                {
-                    {{Guides.FieldValues}}
-                    return new object[] { products, await context.Products.ToListAsync() };
-                }
+                public static async Task<object> RunAsync(SalesContext context) => await context.Products.OrderBy(p => p.Title).ToListAsync();
             }
             """);
         var contextType = assembly.Type("Contoso.Sales.SalesContext");
         await using var sales = new Tenant(log, services => ScaffoldTests.AddListContext(services, contextType, []));
         await using var scope = sales.Scope();
 
-        var found = (object[])await assembly.RunAsync((ListContext)scope.ServiceProvider.GetRequiredService(contextType));
+        var products = (IReadOnlyList<object>)await assembly.RunAsync((ListContext)scope.ServiceProvider.GetRequiredService(contextType));
 
+        var terms = sites.Terms!.Terms;
         Assert.Equal(
             [
-                """{"title":"Chairs","url":"https://contoso.com/chairs","description":"Our chairs","category":"Cloud","topics":["AI","Cloud"],"supplier":"Fabrikam","suppliers":["Fabrikam","Northwind"]}""",
-                """{"title":"Samples","url":null,"description":null,"category":null,"topics":[],"supplier":null,"suppliers":[]}""",
+                $$"""{"id":1,"title":"Chairs","link":{"url":"https://contoso.com/chairs","description":"Our chairs"},"category":{"termId":"{{terms["Cloud"]}}","label":"Cloud"},"topics":[{"termId":"{{terms["AI"]}}","label":"AI"},{"termId":"{{terms["Cloud"]}}","label":"Cloud"}],"supplier":{"lookupId":1,"lookupValue":"Fabrikam"},"suppliers":[{"lookupId":1,"lookupValue":"Fabrikam"},{"lookupId":2,"lookupValue":"Northwind"}]}""",
+                """{"id":2,"title":"Samples","link":null,"category":null,"topics":[],"supplier":null,"suppliers":[]}""",
             ],
-            ((IReadOnlyList<object>)found[0]).Select(product => JsonSerializer.Serialize(product, JsonSerializerOptions.Web)).Order(StringComparer.Ordinal));
-        var entities = (IReadOnlyList<object>)found[1];
-        Assert.Equal(2, entities.Count);
-        Assert.All(entities, product => Assert.Throws<ClientException>(() => JsonSerializer.Serialize(product, JsonSerializerOptions.Web)));
+            products.Select(Written));
+        Assert.All(products, product => Assert.Equal(Written(product), Written(JsonSerializer.Deserialize(Written(product), product.GetType(), JsonSerializerOptions.Web)!)));
+
+        static string Written(object product) => JsonSerializer.Serialize(product, JsonSerializerOptions.Web);
     }
 
     private static (string Words, string AndThen, string Printed)? ResultOf(string sample) =>
@@ -213,7 +208,7 @@ public sealed class GuideTests(CrossSites sites, ITestOutputHelper log) : IDispo
         return (Directory.GetFiles(_folder).Select(f => new Scaffolding.ScaffoldedFile(Path.GetFileName(f), File.ReadAllText(f))).ToList(), error.ToString());
     }
 
-    /// <summary>Makes products with a column of each type that is read as a field value of PnP.Core's, and the suppliers that two of them look up.</summary>
+    /// <summary>Makes products with a column of each type that is read as a value of several parts, and the suppliers that two of them look up.</summary>
     private async Task ProvisionProductsAsync(Tenant tenant)
     {
         using var site = await tenant.PnPContextAsync(sites.Customer1);

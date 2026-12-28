@@ -340,7 +340,8 @@ internal static class ProjectionTranslator
     /// <summary>
     /// Makes a member read through a navigation yield <c>null</c> where the navigation is <c>null</c>, as a LEFT join
     /// does, so <c>r.Customer.Title</c> is <c>null</c> for an item that references no customer. A collection read that way is empty. A value
-    /// that cannot be <c>null</c> fails with a message saying how to project it. An id that a lookup holds is read as such.
+    /// that cannot be <c>null</c> fails with a message saying how to project it. An id that a lookup holds is read as such. A part of a value in one of the
+    /// library's own types, as in <c>p.Link.Url</c>, is read likewise, since an empty column has no such value.
     /// </summary>
     /// <param name="paths">Tells the expressions that yield Entities.</param>
     /// <param name="navigationIds">The lookups whose id is read through their navigation.</param>
@@ -358,8 +359,8 @@ internal static class ProjectionTranslator
                 return Expression.Coalesce(id, CannotBeNull(node));
             }
 
-            return NavigationOf(node) is { } navigation
-                ? IfThere(Visit(navigation), Without(node), there => Expression.MakeMemberAccess(there, node.Member))
+            return ReadOf(node) is { } holder
+                ? IfThere(Visit(holder), Without(node), there => Expression.MakeMemberAccess(there, node.Member))
                 : base.VisitMember(node);
         }
 
@@ -369,22 +370,26 @@ internal static class ProjectionTranslator
             if (node.NodeType is not (ExpressionType.Convert or ExpressionType.ConvertChecked)
                 || !PropertyTypes.CanBeNull(node.Type)
                 || node.Operand is not MemberExpression member
-                || NavigationOf(member) is not { } navigation)
+                || ReadOf(member) is not { } holder)
             {
                 return base.VisitUnary(node);
             }
 
             return LookupIdOf(member) is { } id
                 ? node.Update(id)
-                : IfThere(Visit(navigation), Expression.Default(node.Type), there => node.Update(Expression.MakeMemberAccess(there, member.Member)));
+                : IfThere(Visit(holder), Expression.Default(node.Type), there => node.Update(Expression.MakeMemberAccess(there, member.Member)));
         }
 
         /// <summary>
-        /// The Entity that a member is read of, if it may not be there: one that a navigation leads to, or an operator such as <c>FirstOrDefault</c> looks
-        /// for; <c>null</c> for a parameter, and for any other expression.
+        /// What a member is read of, if it may not be there: an Entity that a navigation leads to, or an operator such as <c>FirstOrDefault</c> looks
+        /// for, or a column's value; <c>null</c> for a parameter, and for any other expression.
         /// </summary>
-        private Expression? NavigationOf(MemberExpression node) =>
-            node.Expression is { } entity and not ParameterExpression && paths.ToOne(entity) is not null ? entity : null;
+        private Expression? ReadOf(MemberExpression node) =>
+            node.Expression is { } holder and not ParameterExpression && (paths.ToOne(holder) is not null || IsColumnsValue(holder)) ? holder : null;
+
+        /// <summary>Whether an expression is what an Entity of the query holds for a column in one of the library's own types.</summary>
+        private bool IsColumnsValue(Expression expression) =>
+            expression is MemberExpression { Expression: { } entity } && OwnValueType.Of(expression.Type) is { IsSeveral: false } && paths.ToOne(entity) is not null;
 
         /// <summary>The id that a lookup holds, or <c>null</c>, for a member that reads it through its navigation; <c>null</c> for any other.</summary>
         private IndexExpression? LookupIdOf(MemberExpression node) =>
@@ -392,7 +397,7 @@ internal static class ProjectionTranslator
                 ? Expression.Property(lookupIds, LookupId, Expression.Constant(navigationIds.IndexOf(lookup)))
                 : null;
 
-        /// <summary>What a member of an Entity is where the Entity is not there.</summary>
+        /// <summary>What a member is where that which it is read of is not there.</summary>
         private Expression Without(MemberExpression node)
         {
             if (paths.To(node) is [.., MultiLookupRelationship several])
@@ -403,11 +408,12 @@ internal static class ProjectionTranslator
             return PropertyTypes.CanBeNull(node.Type) ? Expression.Default(node.Type) : CannotBeNull(node);
         }
 
-        private static UnaryExpression CannotBeNull(MemberExpression node) =>
+        private UnaryExpression CannotBeNull(MemberExpression node) =>
             Expression.Throw(
                 Expression.New(InvalidOperation, Expression.Constant(
                     $"The projection reads '{node}' of type {node.Type.Name}, but '{node.Expression}' is null for an item " +
-                    $"that references nothing. Project it as a nullable value, e.g. ({node.Type.Name}?){node}, " +
+                    $"{(IsColumnsValue(node.Expression!) ? "whose column is empty" : "that references nothing")}. " +
+                    $"Project it as a nullable value, e.g. ({node.Type.Name}?){node}, " +
                     $"or check '{node.Expression}' for null.")),
                 node.Type);
 

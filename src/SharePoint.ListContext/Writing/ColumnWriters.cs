@@ -61,25 +61,34 @@ internal static class ColumnWriters
     }
 
     /// <summary>
-    /// A term, by its id, or <c>null</c> for none: an empty term, as a CAML query returns it, has the id
+    /// A term, by its id, or <c>null</c> for none: an empty term, as PnP.Core reads it, has the id
     /// <see cref="Guid.Empty"/>. <c>WssId</c> -1 has SharePoint find the term on the item's Site; the id a value read
-    /// elsewhere carries is another Site's. SharePoint stores the term's own label, whatever label is sent.
+    /// elsewhere carries is another Site's. SharePoint stores the term's own label, whatever label is sent. Nobody has tried to send none, so a
+    /// <see cref="TermValue"/> without one goes with its id for a label.
     /// </summary>
-    public static void WriteTerm(Utf8JsonWriter json, IFieldTaxonomyValue? term)
+    /// <param name="json">Where it is written.</param>
+    /// <param name="term">What a property holds for which <see cref="PropertyTypes.IsTerm"/> is true.</param>
+    public static void WriteTerm(Utf8JsonWriter json, object? term)
     {
-        if (term is null || term.TermId == Guid.Empty)
+        var (id, label) = term switch
+        {
+            TermValue own => (own.TermId, own.Label ?? own.TermId.ToString()),
+            IFieldTaxonomyValue read => (read.TermId, read.Label),
+            _ => (Guid.Empty, null),
+        };
+        if (id == Guid.Empty)
         {
             json.WriteNullValue();
             return;
         }
 
         json.WriteStartObject();
-        if (term.Label is { } label)
+        if (label is not null)
         {
             json.WriteString("Label", label);
         }
 
-        json.WriteString("TermGuid", term.TermId);
+        json.WriteString("TermGuid", id);
         json.WriteNumber("WssId", -1);
         json.WriteEndObject();
     }
@@ -167,14 +176,24 @@ internal static class ColumnWriters
         return true;
     }
 
+    /// <summary>
+    /// An address and its description, or <c>null</c> for no address, as PnP.Core reads an empty column. SharePoint takes the address for the description if it gets none
+    /// (verified on a tenant), so a <see cref="HyperlinkValue"/> without one goes with that, as a new value of PnP.Core's does.
+    /// </summary>
     private static bool WriteHyperlink(Utf8JsonWriter json, object? value, Type propertyType)
     {
-        if (!typeof(IFieldUrlValue).IsAssignableFrom(propertyType))
+        if (!PropertyTypes.IsHyperlink(propertyType))
         {
             return false;
         }
 
-        if (value is not IFieldUrlValue { Url: { } url } link)
+        var (url, description) = value switch
+        {
+            HyperlinkValue own => (own.Url, own.Description ?? own.Url),
+            IFieldUrlValue read => (read.Url, read.Description),
+            _ => (null, null),
+        };
+        if (url is null)
         {
             json.WriteNullValue();
             return true;
@@ -182,7 +201,7 @@ internal static class ColumnWriters
 
         json.WriteStartObject();
         json.WriteString("Url", url);
-        json.WriteString("Description", link.Description);
+        json.WriteString("Description", description);
         json.WriteEndObject();
         return true;
     }

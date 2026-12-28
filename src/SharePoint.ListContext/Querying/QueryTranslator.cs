@@ -287,6 +287,12 @@ internal static class QueryTranslator
             return Unorderable(entity, column, $", the choices of MultiChoice column '{column.ColumnName}',", why: ": a list of choices has no order");
         }
 
+        if (OwnValueType.Of(column.Property.PropertyType) is { IsSeveral: true })
+        {
+            // Nor how it orders several terms, or several lookups.
+            return Unorderable(entity, column, "", why: ": a list of values has no order");
+        }
+
         var type = PropertyTypes.WithoutNull(column.Property.PropertyType);
         return type.IsEnum
             ? Unorderable(entity, column, $" of enum type {type.Name}",

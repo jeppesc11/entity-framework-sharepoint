@@ -37,6 +37,27 @@ public sealed class LookedUpColumnsTests
         Assert.Equal(2, gateway.CamlRequests.Count());
     }
 
+    [Fact]
+    public async Task In_the_library_s_own_types_lookups_and_terms_count_too_and_a_hyperlink_does_not()
+    {
+        var term = Guid.NewGuid();
+        await TakesAsync(2, new LookupItemValue(21, "Contoso"), FieldType.Lookup, new Projected(21, "Contoso"));
+        await TakesAsync<IReadOnlyList<LookupItemValue>>(2, [new(21, "Contoso")], FieldType.Lookup, new FieldValueCollection([new Projected(21, "Contoso")]), holdsSeveral: true);
+        await TakesAsync(2, new TermValue(term, "Cloud"), FieldType.Invalid, new FieldTaxonomyValue(term, "Cloud"), typeAsString: "TaxonomyFieldType");
+        await TakesAsync<IReadOnlyList<TermValue>>(
+            2, [new(term, "Cloud")], FieldType.Invalid, new FieldValueCollection([new FieldTaxonomyValue(term, "Cloud")]), holdsSeveral: true, typeAsString: "TaxonomyFieldTypeMulti");
+        await TakesAsync(1, new HyperlinkValue("https://contoso.com", "Contoso"), FieldType.URL, new FieldUrlValue("https://contoso.com", "Contoso"));
+
+        static async Task TakesAsync<T>(int requests, T read, FieldType type, object value, bool holdsSeveral = false, string? typeAsString = null)
+        {
+            var (gateway, context) = Beside<T>(type, value, holdsSeveral, typeAsString);
+            await using var _1 = context;
+
+            Assert.Equal(read, (await context.Items.SingleAsync()).Value);
+            Assert.Equal((typeof(T), requests), (typeof(T), gateway.CamlRequests.Count()));
+        }
+    }
+
     /// <summary>SharePoint gives several of its own columns as text, but calls them lookups. It does not count them (verified on a tenant).</summary>
     [Fact]
     public async Task A_text_does_not_count_though_SharePoint_calls_its_column_a_lookup_such_as_FileRef()
