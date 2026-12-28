@@ -55,12 +55,13 @@ internal sealed partial class HttpSharePoint : HttpMessageHandler, IAsyncDisposa
     /// <summary>Every request of every batch, in the order they were sent.</summary>
     public List<BatchedRequest> Batched { get; } = [];
 
-    /// <summary>Answers one request of a batch with its status and, unless empty, a JSON body.</summary>
-    public Func<BatchedRequest, (HttpStatusCode Status, string Json)> Answer { get; set; } = _ => (HttpStatusCode.NoContent, "");
+    /// <summary>Answers one request of a batch with its status and, unless empty, a JSON body. Until a test sets it, each of them fails.</summary>
+    public Func<BatchedRequest, (HttpStatusCode Status, string Json)> Answer { get; set; } =
+        request => throw NoAnswerTo($"{request.Method} {request.Url}", nameof(Answer));
 
     /// <summary>
     /// Answers a request that PnP.Core sends by itself, as it does the only one of a batch that reads, with its status and a JSON body; <c>null</c> for one
-    /// that opens the Site.
+    /// that it has no answer to. That fails, unless it is one of the two that open the Site.
     /// </summary>
     public Func<string, (HttpStatusCode Status, string Json)?> AnswerAlone { get; set; } = _ => null;
 
@@ -166,7 +167,7 @@ internal sealed partial class HttpSharePoint : HttpMessageHandler, IAsyncDisposa
             return refusal;
         }
 
-        var response = await AnswerAsync(request, site, cancellationToken);
+        var response = await AnswerAsync(request, site, url, cancellationToken);
         if (arrival != Arrival.Whole)
         {
             response.Content = new StreamContent(new HalfAnAnswer(await response.Content.ReadAsByteArrayAsync(cancellationToken), arrival));
@@ -190,7 +191,7 @@ internal sealed partial class HttpSharePoint : HttpMessageHandler, IAsyncDisposa
         }
     }
 
-    private async Task<HttpResponseMessage> AnswerAsync(HttpRequestMessage request, Uri site, CancellationToken cancellationToken)
+    private async Task<HttpResponseMessage> AnswerAsync(HttpRequestMessage request, Uri site, string url, CancellationToken cancellationToken)
     {
         var path = request.RequestUri!.AbsolutePath;
         SentAs.Enqueue((
@@ -209,9 +210,12 @@ internal sealed partial class HttpSharePoint : HttpMessageHandler, IAsyncDisposa
                 return new HttpResponseMessage(status) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
             }
 
-            return Json(path.EndsWith("/_api/Web", StringComparison.Ordinal)
-                ? $$$$"""{"Id":"22222222-2222-2222-2222-222222222222","Url":"{{{{site}}}}","RegionalSettings":{"AM":"{{{{Morning}}}}","TimeZone":{"Id":93}}}"""
-                : """{"Id":"33333333-3333-3333-3333-333333333333","GroupId":"00000000-0000-0000-0000-000000000000"}""");
+            return Json(url switch
+            {
+                "_api/Web" => $$$$"""{"Id":"22222222-2222-2222-2222-222222222222","Url":"{{{{site}}}}","RegionalSettings":{{{{RegionalSettings}}}}}""",
+                "_api/Site" => """{"Id":"33333333-3333-3333-3333-333333333333","GroupId":"00000000-0000-0000-0000-000000000000"}""",
+                _ => throw NoAnswerTo($"{request.Method} {url}{Uri.UnescapeDataString(request.RequestUri.Query)}", nameof(AnswerAlone)),
+            });
         }
 
         var requests = Parts(await request.Content!.ReadAsStringAsync(cancellationToken)).ToList();
@@ -260,6 +264,13 @@ internal sealed partial class HttpSharePoint : HttpMessageHandler, IAsyncDisposa
         var position = page < NextPages.Count ? $$"""{"_ObjectType_":"SP.ListItemCollectionPosition","PagingInfo":"Paged=TRUE&p_ID={{page + 1}}"}""" : "null";
         return $$"""[{"ErrorInfo":null},{{number}},{"_ObjectType_":"SP.ListItemCollection","ListItemCollectionPosition":{{position}},"_Child_Items_":[{{items}}]}]""";
     }
+
+    /// <summary>What a request ends with that the test did not count on. An answer that fits anything would hide it.</summary>
+    private static InvalidOperationException NoAnswerTo(string request, string property) => new($"The test has no answer to {request}. Give it one with {property}.");
+
+    /// <summary>PnP.Core asks for all of them when it opens a Site. If one that it needs to write an item were missing, it would ask again.</summary>
+    private string RegionalSettings =>
+        $$$"""{"AM":"{{{Morning}}}","DateFormat":0,"DateSeparator":"/","DecimalSeparator":".","TimeZone":{"Id":93}}""";
 
     private static HttpResponseMessage Json(string json) =>
         new(HttpStatusCode.OK) { Content = new StringContent(json, Encoding.UTF8, "application/json") };

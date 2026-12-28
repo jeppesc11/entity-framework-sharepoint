@@ -279,7 +279,10 @@ public sealed class ReusedConnectionTests
         sharePoint.Answer = request => request.Method == "POST"
             ? (HttpStatusCode.Created, """{"odata.etag":"\"1\"","Id":2}""")
             : (HttpStatusCode.OK, request.Url.Contains("NoteComments", StringComparison.Ordinal) ? comments : notes);
-        sharePoint.AnswerAlone = path => path.EndsWith(LoadsAList, StringComparison.Ordinal) ? (HttpStatusCode.OK, $$"""{"value":[{{notes}}]}""") : null;
+        sharePoint.AnswerAlone = path =>
+            path.EndsWith(LoadsAList, StringComparison.Ordinal) ? (HttpStatusCode.OK, $$"""{"value":[{{notes}}]}""")
+            : path.EndsWith($"{LoadsAList}/getbytitle('Notes')", StringComparison.Ordinal) ? (HttpStatusCode.OK, notes)
+            : null;
     }
 
     private static async Task ReadAsync(HttpSharePoint sharePoint, TimeProvider? clock = null, Uri? site = null)
