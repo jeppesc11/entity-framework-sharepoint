@@ -9,6 +9,9 @@ Try the library on Lists made for it. A script makes three small Sites on your t
    Register-PnPEntraIDAppForInteractiveLogin -ApplicationName "Playground" -Tenant contoso.onmicrosoft.com
    ```
 
+   This app registration asks for full control of every Site that you have access to, and more, since the script makes Sites. Use it for the Playground only, and delete it when you
+   are done. One with `AllSites.Read`, which is enough for the scaffolding tool, is not enough here.
+
 2. Run the script in this folder with the name of your tenant. It takes a few minutes:
 
    ```powershell
