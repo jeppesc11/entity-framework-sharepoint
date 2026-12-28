@@ -5,7 +5,7 @@ using SharePoint.Lists.Modeling;
 namespace SharePoint.Lists;
 
 /// <summary>
-/// The items of one List, queryable with LINQ (ADR 0002). End a query with an async terminal operator such as
+/// The items of one List, queryable with LINQ. A query that SharePoint cannot carry out exactly throws. End a query with an async terminal operator such as
 /// <see cref="ListQueryableExtensions.ToListAsync{TEntity}"/>, or inspect it with <see cref="ListQueryableExtensions.ToQueryPlanAsync{TEntity}"/>.
 /// </summary>
 /// <typeparam name="TEntity">The Entity the List's items are read as.</typeparam>

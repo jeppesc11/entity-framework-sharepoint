@@ -1,10 +1,14 @@
 using System.Diagnostics;
 using System.Text.Json;
+using System.Text.RegularExpressions;
+using System.Xml.Linq;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 
 namespace SharePoint.Lists.Scaffolding.Tests;
 
 /// <summary>What the scaffolding library's package promises (ADR 0006). Everything else is internal, and may change.</summary>
-public sealed class PublicSurfaceTests
+public sealed partial class PublicSurfaceTests
 {
     [Fact]
     public void The_public_surface_is_the_Scaffolder_what_it_takes_what_it_gives_and_its_exception()
@@ -47,4 +51,44 @@ public sealed class PublicSurfaceTests
         Assert.Equal("true", properties.GetProperty("EnablePackageValidation").GetString());
         Assert.NotEqual("", properties.GetProperty("PackageValidationBaselineVersion").GetString());
     }
+
+    /// <summary>A developer reads it in the editor, and the packages have no ADR to look in. A comment on something internal may name one.</summary>
+    [Theory]
+    [InlineData(typeof(ListContext))]
+    [InlineData(typeof(Scaffolder))]
+    public void What_is_public_gives_its_reasons_itself_and_names_no_ADR(Type inLibrary)
+    {
+        var library = inLibrary.Assembly.Location;
+        var documented = XDocument.Load(Path.ChangeExtension(library, "xml")).Descendants("member").ToList();
+        var dotnet = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator);
+        var compilation = CSharpCompilation.Create(
+            "Reader",
+            references: dotnet.Append(library).Distinct().Select(path => MetadataReference.CreateFromFile(path)),
+            options: new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, metadataImportOptions: MetadataImportOptions.All));
+
+        Assert.Contains(documented, member => IsPublic(NameOf(member), compilation));
+        var namesAnAdr = documented.Where(member => Adr().IsMatch(member.ToString())).Select(NameOf);
+        Assert.Equal([], namesAnAdr.Where(name => IsPublic(name, compilation)));
+    }
+
+    /// <summary>By the name that the documentation has for it, such as <c>M:SharePoint.Lists.ListContext.Dispose</c>. An application may derive from a type, so what is protected counts.</summary>
+    private static bool IsPublic(string name, Compilation compilation)
+    {
+        var symbol = DocumentationCommentId.GetFirstSymbolForDeclarationId(name, compilation);
+        Assert.True(symbol is not null, $"The library has no {name}.");
+        for (; symbol is not null and not INamespaceSymbol; symbol = symbol.ContainingSymbol)
+        {
+            if (symbol.DeclaredAccessibility is not (Accessibility.Public or Accessibility.Protected or Accessibility.ProtectedOrInternal))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static string NameOf(XElement member) => member.Attribute("name")!.Value;
+
+    [GeneratedRegex(@"\bADRs?\b|\badr/")]
+    private static partial Regex Adr();
 }
