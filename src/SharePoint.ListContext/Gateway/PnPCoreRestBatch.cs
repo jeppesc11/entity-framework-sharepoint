@@ -14,6 +14,9 @@ internal sealed class PnPCoreRestBatch(PnPContext site)
     private readonly List<BatchRequest> _requests = [];
     private readonly List<RestRequest> _given = [];
 
+    /// <summary>The Site's context.</summary>
+    public PnPContext Site => site;
+
     /// <summary>What PnP.Core was given to send, in the order it was added.</summary>
     public IReadOnlyList<RestRequest> Requests => _given;
 

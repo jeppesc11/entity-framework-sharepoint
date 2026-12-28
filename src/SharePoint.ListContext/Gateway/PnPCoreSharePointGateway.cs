@@ -41,20 +41,22 @@ internal sealed class PnPCoreSharePointGateway(Func<IPnPContextFactory> contextF
 
     public object MetadataScope => metadataScope;
 
+    public TimeSpan LongestWait => metadataScope.LongestWait;
+
     public async Task<IDisposable> ConnectAsync(Uri site, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
         // The query's token is deliberately not passed to PnP.Core: it keeps the token given to CreateAsync for every
         // later request on the context, so one cancelled query would fail every later query on the Site. The scope of each
-        // request has it instead. Opening does not stop for it: the List Context shares one connection per
-        // Site among its concurrent queries. A Site that has been opened with the same provider before is idle or cloned,
+        // request has it instead. A Site that has been opened with the same provider before is idle or cloned,
         // sending no request.
         var factory = contextFactory();
         var provider = PnPContextTemplates.ProviderOf(factory);
         var idle = IdleSites.GetValue(metadataScope, scope => new(PnPContextTemplates.Lifetime, MostIdle, scope.Clock));
-        var opened = await idle.TakeAsync(site, provider, OpenAsync).ConfigureAwait(false);
-        var connection = new SiteConnection(this, idle, OpenAsync, opened);
+        var forgotten = metadataScope.TimesForgotten(site); // Before it is opened: if it is forgotten meanwhile, this may be what is to be forgotten.
+        var opened = await idle.TakeAsync(site, provider, () => OpenAsync(cancellationToken)).ConfigureAwait(false);
+        var connection = new SiteConnection(this, idle, OpenAsync, opened, forgotten);
         if (!_sites.TryAdd(site, connection))
         {
             idle.GiveBack(opened);
@@ -63,11 +65,11 @@ internal sealed class PnPCoreSharePointGateway(Func<IPnPContextFactory> contextF
 
         return connection;
 
-        async Task<PnPCoreSite> OpenAsync()
+        async Task<PnPCoreSite> OpenAsync(CancellationToken nobodyWaits)
         {
             try
             {
-                return new PnPCoreSite(await PnPContextTemplates.CreateAsync(factory, provider, site, metadataScope).ConfigureAwait(false), metadataScope.Clock);
+                return new PnPCoreSite(await PnPContextTemplates.CreateAsync(factory, provider, site, metadataScope, nobodyWaits).ConfigureAwait(false), metadataScope.Clock);
             }
             catch (Exception error) when (error is JsonException or ClientException { Error.Type: ErrorType.PropertyNotLoaded })
             {
@@ -88,7 +90,7 @@ internal sealed class PnPCoreSharePointGateway(Func<IPnPContextFactory> contextF
     /// </remarks>
     public async Task<IReadOnlyList<ResolvedList>> ResolveListsAsync(Uri site, IReadOnlyList<ListIdentity> lists, CancellationToken cancellationToken)
     {
-        var open = Connected(site).Site;
+        var open = await Connected(site).ReadyAsync(cancellationToken).ConfigureAwait(false);
         var askedAt = metadataScope.Clock.GetUtcNow();
         var resolved = await PnPCoreListResolution.ResolveListsAsync(open.Context, lists, PnPCoreSite.ListProperties, cancellationToken)
             .ConfigureAwait(false);
@@ -107,40 +109,54 @@ internal sealed class PnPCoreSharePointGateway(Func<IPnPContextFactory> contextF
         if (again || connection.Site.HasOutdated(list.Id))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            await connection.LetGoOfAsync(list.Id).ConfigureAwait(false);
+            await connection.LetGoOfAsync(list.Id, cancellationToken).ConfigureAwait(false);
         }
 
+        var open = await connection.ReadyAsync(cancellationToken).ConfigureAwait(false);
         IList? found;
         try
         {
-            found = await connection.Site.FindListAsync(list.Id, cancellationToken).ConfigureAwait(false);
+            found = await open.FindListAsync(list.Id, cancellationToken).ConfigureAwait(false);
         }
         catch (SharePointAnswerMissingException missing)
         {
             throw new InvalidOperationException($"Reading List {list.Identity} on Site {site} failed: SharePoint's answer is missing: {SharePointAnswerMissingException.Explanation}", missing);
         }
 
-        if (found is null || connection.Site.LoadedAt(list.Id) is not { } askedAt)
+        if (found is null || open.SchemaOf(list.Id) is not { } schema)
         {
             return null;
         }
 
-        var schema = SchemaOf(found);
-        if (kept?.HasSameColumnsAs(schema) == true)
-        {
-            return schema with { KnownSince = kept.KnownSince };
-        }
-
-        if (again)
+        if (again && kept?.HasSameColumnsAs(schema) != true)
         {
             // Only now, and not before it was asked for: a value that the library refuses has the schema read again, and so has a user who may not read it. Then nothing has changed for others.
             connection.ForgetBefore(begun);
         }
 
-        return schema with { KnownSince = askedAt };
+        return KnownAs(schema, kept);
     }
 
-    private static ListSchema SchemaOf(IList list) =>
+    public ListSchema? FindSchemaAtHand(Uri site, ResolvedList list, ListSchema? kept) =>
+        Connected(site) is { IsForgotten: false, Site: var open } && !open.HasOutdated(list.Id) && open.SchemaOf(list.Id) is { } schema ? KnownAs(schema, kept) : null;
+
+    /// <summary>A schema that has just been read: known for as long as the kept one, if the List has the same columns still.</summary>
+    private static ListSchema KnownAs(ListSchema schema, ListSchema? kept) => kept?.HasSameColumnsAs(schema) == true ? schema with { KnownSince = kept.KnownSince } : schema;
+
+    public void Forget(Uri site)
+    {
+        // In this order: what is opened from now on is new.
+        PnPContextTemplates.Forget(site, metadataScope);
+        if (IdleSites.TryGetValue(metadataScope, out var idle))
+        {
+            idle.Forget(site, metadataScope.Clock.GetUtcNow());
+        }
+
+        metadataScope.Forget(site);
+    }
+
+    /// <summary>The schema of a list that PnP.Core has loaded. Nobody else may use the list meanwhile.</summary>
+    internal static ListSchema SchemaOf(IList list) =>
         new(list.Fields.AsRequested()
             .Select(f => new ColumnSchema(f.InternalName, f.FieldTypeKind, AllowsMultipleValues(f.TypeAsString), f.TypeAsString)
             {
@@ -178,12 +194,12 @@ internal sealed class PnPCoreSharePointGateway(Func<IPnPContextFactory> contextF
 
     public async Task<IReadOnlyList<int?>> EnsureUsersAsync(Uri site, IReadOnlyList<string> names, CancellationToken cancellationToken)
     {
-        return await PnPCoreUsers.EnsureAsync(Connected(site).Site.Context, names, cancellationToken).ConfigureAwait(false);
+        var open = await Connected(site).ReadyAsync(cancellationToken).ConfigureAwait(false);
+        return await PnPCoreUsers.EnsureAsync(open.Context, names, cancellationToken).ConfigureAwait(false);
     }
 
-    /// <remarks>PnP.Core reads a Web's regional settings when it opens a context, and copies them to its clones.</remarks>
-    public Task<SiteTimeZone> GetTimeZoneAsync(Uri site, CancellationToken cancellationToken) =>
-        Task.FromResult(new SiteTimeZone(site, Connected(site).Site.Context.Web.RegionalSettings.TimeZone.Id));
+    public async Task<SiteTimeZone> GetTimeZoneAsync(Uri site, CancellationToken cancellationToken) =>
+        new(site, await Connected(site).FindTimeZoneAsync(cancellationToken).ConfigureAwait(false));
 
     public async Task<CamlQueryPage> ExecuteCamlQueryAsync(CamlQueryRequest request, CancellationToken cancellationToken)
     {
@@ -191,10 +207,10 @@ internal sealed class PnPCoreSharePointGateway(Func<IPnPContextFactory> contextF
         if (connection.Site.LoadedAt(request.ListId) < request.ColumnsSince)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            await connection.LetGoOfAsync(request.ListId).ConfigureAwait(false);
+            await connection.LetGoOfAsync(request.ListId, cancellationToken).ConfigureAwait(false);
         }
 
-        var open = connection.Site;
+        var open = await connection.ReadyAsync(cancellationToken).ConfigureAwait(false);
         var list = await open.FindListAsync(request.ListId, cancellationToken).ConfigureAwait(false)
             ?? throw new SharePointListNotFoundException(request.ListId, request.Site);
         cancellationToken.ThrowIfCancellationRequested();
@@ -210,13 +226,14 @@ internal sealed class PnPCoreSharePointGateway(Func<IPnPContextFactory> contextF
         using var answer = QueryAnswerScope.Begin(list.Fields.AsRequested().Any(f => f.TypeAsString == ColumnSchema.MultiTaxonomyType), texts);
         try
         {
-            result = await list.LoadItemsByCamlQueryViaCsomAsync(new CamlQueryOptions
+            var query = new CamlQueryOptions
             {
                 ViewXml = request.ViewXml,
                 PagingInfo = request.PagingInfo,
                 AllowIncrementalResults = request.AllowIncrementalResults ? true : null,
                 DatesInUtc = true,
-            }).ConfigureAwait(false);
+            };
+            result = await own.AskAsync(open.Context, () => list.LoadItemsByCamlQueryViaCsomAsync(query), cancellationToken).ConfigureAwait(false);
         }
         catch (PnPException error) when (PnPCoreQueryRefusals.Of(error) is { } refusal)
         {
@@ -245,8 +262,17 @@ internal sealed class PnPCoreSharePointGateway(Func<IPnPContextFactory> contextF
     {
         cancellationToken.ThrowIfCancellationRequested();
 
-        using var own = OwnRequestScope.Begin(OwnRequests.ToSave, cancellationToken);
-        return await PnPCoreWriteBatch.SendAsync(() => Connected(site).Site.Context, requests, cancellationToken).ConfigureAwait(false);
+        PnPCoreSite open;
+        try
+        {
+            open = await Connected(site).ReadyAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception error) when (!cancellationToken.Caused(error))
+        {
+            throw new WriteBatchNotSentException(error);
+        }
+
+        return await PnPCoreWriteBatch.SendAsync(() => open.Context, requests, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Whether SharePoint's answer says that an item is a folder. PnP.Core throws on reading what an answer does not have.</summary>
@@ -281,6 +307,8 @@ internal sealed class PnPCoreSharePointGateway(Func<IPnPContextFactory> contextF
             ? id?.ToString()
             : null;
 
+    private int TimesForgotten(Uri site) => metadataScope.TimesForgotten(site);
+
     private SiteConnection Connected(Uri site) =>
         _sites.TryGetValue(site, out var connection)
             ? connection
@@ -288,11 +316,45 @@ internal sealed class PnPCoreSharePointGateway(Func<IPnPContextFactory> contextF
 
     /// <summary>A Site for as long as the List Context has it open. Then it is idle.</summary>
     private sealed class SiteConnection(
-        PnPCoreSharePointGateway gateway, IdleConnections<PnPCoreSite> idle, Func<Task<PnPCoreSite>> open, Opened<PnPCoreSite> opened) : IDisposable
+        PnPCoreSharePointGateway gateway, IdleConnections<PnPCoreSite> idle, Func<CancellationToken, Task<PnPCoreSite>> open, Opened<PnPCoreSite> opened, int timesForgotten)
+        : IDisposable
     {
         private Opened<PnPCoreSite> _opened = opened;
 
+        /// <summary>How many times the Site had been forgotten when it was opened.</summary>
+        private int _timesForgotten = timesForgotten;
+
         public PnPCoreSite Site => _opened.Connection;
+
+        /// <summary>Whether the Site may have been set up again since it was opened.</summary>
+        public bool IsForgotten => gateway.TimesForgotten(_opened.Site) != _timesForgotten;
+
+        /// <summary>The Site, open for the next request.</summary>
+        public async Task<PnPCoreSite> ReadyAsync(CancellationToken cancellationToken)
+        {
+            if (IsForgotten || Site.IsLeftBehind)
+            {
+                await ReplaceAsync(idle.TakeAsync, cancellationToken).ConfigureAwait(false);
+            }
+
+            return Site;
+        }
+
+        /// <summary>
+        /// SharePoint's id of the Site's time zone. It may be asked for while a request is under way, so if the Site has been forgotten, it is another connection that tells, and not a new one in
+        /// place of this.
+        /// </summary>
+        public async Task<int> FindTimeZoneAsync(CancellationToken cancellationToken)
+        {
+            if (!IsForgotten)
+            {
+                return Site.TimeZone;
+            }
+
+            var other = await idle.TakeAsync(_opened.Site, _opened.Provider, () => open(cancellationToken)).ConfigureAwait(false);
+            idle.GiveBack(other);
+            return other.Connection.TimeZone;
+        }
 
         /// <summary>Has no other List Context be handed a connection to the Site that was opened before then, whether it is idle by now or not.</summary>
         public void ForgetBefore(DateTimeOffset then) => idle.Forget(_opened.Site, then);
@@ -300,14 +362,25 @@ internal sealed class PnPCoreSharePointGateway(Func<IPnPContextFactory> contextF
         /// <summary>
         /// Has this List Context load the List as it is now when it next uses it. If it has loaded it already, it takes a new context, which is a clone of the Site's template.
         /// </summary>
-        public async Task LetGoOfAsync(Guid list)
+        public async Task LetGoOfAsync(Guid list, CancellationToken cancellationToken)
         {
             if (Site.LoadedAt(list) is not null)
             {
-                var old = _opened;
-                _opened = await idle.OpenAsync(old.Site, old.Provider, open).ConfigureAwait(false);
-                idle.GiveBack(old);
+                await ReplaceAsync(idle.OpenAsync, cancellationToken).ConfigureAwait(false);
             }
+        }
+
+        /// <summary>Goes on over another connection.</summary>
+        /// <param name="take">Whether that may be one that is idle.</param>
+        /// <param name="cancellationToken">Cancelled when nobody wants it any more.</param>
+        private async Task ReplaceAsync(
+            Func<Uri, IAuthenticationProvider?, Func<Task<PnPCoreSite>>, Task<Opened<PnPCoreSite>>> take, CancellationToken cancellationToken)
+        {
+            var old = _opened;
+            var timesForgotten = gateway.TimesForgotten(old.Site);
+            _opened = await take(old.Site, old.Provider, () => open(cancellationToken)).ConfigureAwait(false);
+            _timesForgotten = timesForgotten;
+            LetGoOf(old);
         }
 
         public void Dispose()
@@ -315,8 +388,19 @@ internal sealed class PnPCoreSharePointGateway(Func<IPnPContextFactory> contextF
             // Given back twice, it would go to two List Contexts at the same time.
             if (gateway._sites.TryRemove(new KeyValuePair<Uri, SiteConnection>(_opened.Site, this)))
             {
-                idle.GiveBack(_opened);
+                LetGoOf(_opened);
             }
+        }
+
+        private void LetGoOf(Opened<PnPCoreSite> old)
+        {
+            if (old.Connection.IsLeftBehind)
+            {
+                old.Connection.Dispose();
+                return;
+            }
+
+            idle.GiveBack(old);
         }
     }
 }

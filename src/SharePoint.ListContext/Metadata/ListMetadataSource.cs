@@ -82,7 +82,7 @@ internal sealed class ListMetadataSource(
     /// </summary>
     public async Task<ListSchema?> ReloadSchemaAsync(Uri site, ResolvedList list, CancellationToken cancellationToken)
     {
-        var schema = await _cache.ReloadSchemaAsync(gateway, site, list, lifetime, clock.GetUtcNow(), cancellationToken).ConfigureAwait(false);
+        var schema = await _cache.ReloadSchemaAsync(gateway, site, list, lifetime, clock.GetUtcNow(), cancellationToken).UnlessCancelled(cancellationToken).ConfigureAwait(false);
         if (schema is null)
         {
             _cache.Doubt(site, list.Id);
@@ -126,7 +126,7 @@ internal sealed class ListMetadataSource(
 
     /// <summary>Looks up Lists on a Site, whatever is kept. The ids found are the kept ones from then on.</summary>
     public Task<IReadOnlyList<ResolvedList>> LookAgainAsync(Uri site, IReadOnlyList<ListIdentity> lists, CancellationToken cancellationToken) =>
-        _cache.ResolveAgainAsync(gateway, site, lists, lifetime, clock.GetUtcNow(), cancellationToken);
+        _cache.ResolveAgainAsync(gateway, site, lists, lifetime, clock.GetUtcNow(), cancellationToken).UnlessCancelled(cancellationToken);
 
     private Task<ResolvedList?> ResolveAsync(EntityModel entity, Uri site, CancellationToken cancellationToken) =>
         _cache.ResolveAsync(gateway, model, entity, site, lifetime, clock.GetUtcNow(), cancellationToken);

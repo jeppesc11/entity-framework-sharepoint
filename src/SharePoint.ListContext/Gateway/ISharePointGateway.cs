@@ -5,11 +5,12 @@ namespace SharePoint.Lists.Gateway;
 /// <summary>
 /// The only place the library talks to SharePoint, and the single test seam.
 /// The production implementation wraps PnP.Core (ADR 0001).
-/// Every request ends, if only with an error, however long its answer takes: List Contexts share what some of them give, and nothing else limits how
-/// long they wait for it together (<see cref="Metadata.ListMetadataCache"/>). One that takes too long ends with a <see cref="ThrottledException"/> or a
+/// Every request ends, if only with an error, however long its answer takes. One that takes too long ends with a <see cref="ThrottledException"/> or a
 /// <see cref="TimeoutException"/>, and with an <see cref="OperationCanceledException"/> only if the application has cancelled it.
+/// A sign-in is no request, and may never end: nobody can tell whether a user has closed the window that they were to do it in. It ends the method when the token is cancelled. List Contexts
+/// share what some requests give, so none waits for another's for longer than <see cref="LongestWait"/> (<see cref="SharedTask{T}"/>).
 /// A token that is cancelled keeps what has not been sent from being sent, and no more: a request that has left goes on, and the method with it.
-/// <see cref="SiteConnections"/> lets the caller go all the same, and sends the Site nothing else until the method ends.
+/// <see cref="SiteConnections"/> lets the caller of a query go all the same, and sends the Site nothing else until the method ends.
 /// </summary>
 internal interface ISharePointGateway
 {
@@ -21,6 +22,9 @@ internal interface ISharePointGateway
     /// </summary>
     object MetadataScope { get; }
 
+    /// <summary>How long a List Context waits for what another asks of SharePoint, before it asks for itself: as long as a request may take.</summary>
+    TimeSpan LongestWait { get; }
+
     /// <summary>
     /// Connects to a Site: the PnP.Core gateway creates the Site's <c>PnPContext</c> from <c>IPnPContextFactory</c>.
     /// Every other operation on a Site needs an open connection to it. The List Context connects lazily, at most once
@@ -28,6 +32,12 @@ internal interface ISharePointGateway
     /// then keeps what it opened for the next List Context that signs in with the same authentication provider.
     /// </summary>
     Task<IDisposable> ConnectAsync(Uri site, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Has a Site opened anew before anything else is asked of it, by this gateway and by all that share its <see cref="MetadataScope"/>. A List of it has another id than it had, so the Site
+    /// may have been set up again as a whole, and a connection goes on asking for items by the ids that the Site had when it was opened.
+    /// </summary>
+    void Forget(Uri site);
 
     /// <summary>
     /// Resolves Lists on a Site to their ids in one batched request, or in two if some are named by URL and some by title. Lists that do not exist on the Site, or that whoever is signed in may not see,
@@ -52,6 +62,12 @@ internal interface ISharePointGateway
     /// <param name="cancellationToken">Cancels the load before it is sent.</param>
     /// <returns>The schema; <c>null</c> if the Site gives no List with that id any more, or not to whoever is signed in.</returns>
     Task<ListSchema?> LoadSchemaAsync(Uri site, ResolvedList list, bool again, ListSchema? kept, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The schema that <see cref="LoadSchemaAsync"/> would give without a request, if not asked to read it again: the connection has loaded the List in the last minutes. <c>null</c> if it would
+    /// send one. It may be asked for while a request is under way.
+    /// </summary>
+    ListSchema? FindSchemaAtHand(Uri site, ResolvedList list, ListSchema? kept);
 
     /// <summary>
     /// The ids of users on a Site, in the order of their names, adding those the Site does not know yet; <c>null</c> for one

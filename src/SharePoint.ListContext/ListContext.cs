@@ -82,8 +82,8 @@ public abstract class ListContext : IDisposable, IAsyncDisposable
         get
         {
             ThrowIfDisposed();
-            return _gateway ??= new SiteConnections((_options.CreateGateway ?? throw new NotSetUpException(
-                $"No SharePoint gateway is configured for List Context '{GetType().Name}'. Register it with services.AddListContext<{GetType().Name}>()."))());
+            return _gateway ??= new SiteConnections(_options.CreateGateway ?? throw new NotSetUpException(
+                $"No SharePoint gateway is configured for List Context '{GetType().Name}'. Register it with services.AddListContext<{GetType().Name}>()."));
         }
     }
 

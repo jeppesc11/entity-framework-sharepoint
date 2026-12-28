@@ -63,7 +63,7 @@ internal static class PnPCoreListResolution
         HashSet<Guid> refused;
         try
         {
-            var results = await site.ExecuteAsync(batch, throwOnError: false).ConfigureAwait(false);
+            var results = await own.AskAsync(site, () => site.ExecuteAsync(batch, throwOnError: false), cancellationToken).ConfigureAwait(false);
             if (results.FirstOrDefault(r => r.Error is not null && !IsOfOneList(r.StatusCode)) is { } failure)
             {
                 throw new InvalidOperationException(

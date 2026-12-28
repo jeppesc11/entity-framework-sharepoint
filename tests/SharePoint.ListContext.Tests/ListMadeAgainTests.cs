@@ -14,6 +14,8 @@ namespace SharePoint.Lists.Tests;
 /// </summary>
 public sealed class ListMadeAgainTests
 {
+    private const string Query = "_vti_bin/client.svc/ProcessQuery";
+
     private static readonly string NotesAreMissing =
         $"List Lists/Notes of Entity 'Note' (Site Role CustomerSite) does not exist on Site {Notes.CustomerSiteUrl}, or whoever is signed in may have no access to it.";
 
@@ -567,6 +569,58 @@ public sealed class ListMadeAgainTests
         Assert.Equal(["_vti_bin/client.svc/ProcessQuery"], sharePoint.Sent);
     }
 
+    /// <summary>
+    /// PnP.Core asks for items by the ids of the Site, the Web and the List, and has the first two from when a connection was opened. With a List made again, the Site may have been set up
+    /// again as a whole, as happens in development and in tests. That is seen by the first to come, and holds for those too who have had it open all the while.
+    /// </summary>
+    [Fact]
+    public async Task Over_PnP_Core_a_Site_that_is_set_up_again_is_asked_by_the_id_that_it_has_now()
+    {
+        await using var sharePoint = ReusedConnectionTests.Serving(HttpSharePoint.ForListContexts());
+        await using var open = sharePoint.CreateListContext();
+        await using var alsoOpen = sharePoint.CreateListContext();
+        await open.Notes.ToListAsync();
+        await alsoOpen.Notes.ToListAsync();
+        GiveAnotherList(sharePoint, isThere: true);
+        var (web, alone) = (Guid.NewGuid(), sharePoint.AnswerAlone);
+        sharePoint.AnswerAlone = path => path.EndsWith("/_api/Web", StringComparison.Ordinal)
+            ? (HttpStatusCode.OK, WebWith(web, timeZone: 93))
+            : alone(path);
+
+        sharePoint.Sent.Clear();
+
+        await open.Notes.ToListAsync();
+        Assert.Contains($":web:{web}:list:", sharePoint.SentAs.Last().Body);
+        Assert.Equal([Query, "_api/$batch", "_api/Web", "_api/Site", "_api/web/lists", Query], sharePoint.Sent);
+
+        sharePoint.Sent.Clear();
+        await alsoOpen.Notes.ToListAsync();
+        Assert.Contains($":web:{web}:list:", sharePoint.SentAs.Last().Body);
+        Assert.Equal(["_api/web/lists", Query], sharePoint.Sent);
+
+        await using var another = sharePoint.CreateListContext();
+        await another.Notes.ToListAsync();
+        Assert.Contains($":web:{web}:list:", sharePoint.SentAs.Last().Body);
+    }
+
+    /// <summary>A date-only column holds its days in the time zone of the Site, and a query asks for that without waiting for its turn.</summary>
+    [Fact]
+    public async Task Over_PnP_Core_a_Site_that_is_set_up_again_has_the_time_zone_that_it_has_now()
+    {
+        await using var sharePoint = ReusedConnectionTests.Serving(HttpSharePoint.ForListContexts());
+        var gateway = sharePoint.CreateGateway();
+        using var connection = await gateway.ConnectAsync(HttpSharePoint.Site, CancellationToken.None);
+        var before = await gateway.GetTimeZoneAsync(HttpSharePoint.Site, CancellationToken.None);
+        sharePoint.AnswerAlone = path => path.EndsWith("/_api/Web", StringComparison.Ordinal) ? (HttpStatusCode.OK, WebWith(Guid.NewGuid(), timeZone: 3)) : null;
+
+        gateway.Forget(HttpSharePoint.Site);
+
+        var day = new DateOnly(2026, 1, 15);
+        Assert.Equal(new DateTime(2026, 1, 15, 0, 0, 0, DateTimeKind.Utc), before.StartOf(day));
+        var now = await gateway.GetTimeZoneAsync(HttpSharePoint.Site, CancellationToken.None);
+        Assert.Equal(new DateTime(2026, 1, 14, 23, 0, 0, DateTimeKind.Utc), now.StartOf(day)); // As in Copenhagen.
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -701,15 +755,27 @@ public sealed class ListMadeAgainTests
             .Row(1, ("Title", "New"), ("Amount", 2.0));
     }
 
+    /// <summary>The Web of the Site, as SharePoint gives it to PnP.Core.</summary>
+    private static string WebWith(Guid id, int timeZone) => $$"""
+        {"Id":"{{id}}","Url":"{{HttpSharePoint.Site}}","RegionalSettings":{"AM":"AM","DateFormat":0,"DateSeparator":"/","DecimalSeparator":".","TimeZone":{"Id":{{timeZone}} } } }
+        """;
+
     /// <summary>Has SharePoint refuse the List it gave until now by its id, and give another at its address, or none.</summary>
     private static void GiveAnotherList(HttpSharePoint sharePoint, bool isThere)
     {
-        var another = HttpSharePoint.ListOf(Guid.NewGuid(), new("Title", FieldType.Text), new("Amount", FieldType.Number));
+        var id = Guid.NewGuid();
+        var another = HttpSharePoint.ListOf(id, new("Title", FieldType.Text), new("Amount", FieldType.Number));
+        sharePoint.Lists[ReusedConnectionTests.CommentsId] = ReusedConnectionTests.Comments;
+        if (isThere)
+        {
+            sharePoint.Lists[id] = another;
+        }
+
         sharePoint.Answer = request =>
             request.Url.Contains("NoteComments", StringComparison.Ordinal) ? (HttpStatusCode.OK, ReusedConnectionTests.Comments)
             : isThere ? (HttpStatusCode.OK, another)
             : (HttpStatusCode.NotFound, HttpSharePoint.Error("-2130575322, System.IO.FileNotFoundException", "The list does not exist."));
-        sharePoint.AnswerAlone = path => path.EndsWith("_api/web/lists", StringComparison.Ordinal) ? (HttpStatusCode.OK, """{"value":[]}""") : null;
+        sharePoint.AnswerAlone = _ => null;
         sharePoint.RefusesQueriesWith = "List does not exist.";
         sharePoint.Arrives = url =>
         {
@@ -760,6 +826,12 @@ public sealed class ListMadeAgainTests
         public TaskCompletionSource Arrives { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public object MetadataScope => inner.MetadataScope;
+
+        public TimeSpan LongestWait => inner.LongestWait;
+
+        public ListSchema? FindSchemaAtHand(Uri site, ResolvedList list, ListSchema? kept) => inner.FindSchemaAtHand(site, list, kept);
+
+        public void Forget(Uri site) => inner.Forget(site);
 
         public Task<IDisposable> ConnectAsync(Uri site, CancellationToken cancellationToken) => inner.ConnectAsync(site, cancellationToken);
 

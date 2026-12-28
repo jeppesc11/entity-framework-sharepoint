@@ -32,6 +32,8 @@ internal sealed class FakeSharePointGateway : ISharePointGateway
     /// <summary>Every instance over the same Lists shares one metadata cache, like gateways over one tenant.</summary>
     public object MetadataScope => _lists;
 
+    public TimeSpan LongestWait => TimeSpan.FromSeconds(100);
+
     public IReadOnlyList<object> Requests => _requests;
 
     /// <summary>
@@ -162,6 +164,14 @@ internal sealed class FakeSharePointGateway : ISharePointGateway
         await (LoadsSchemaAfter ?? Task.CompletedTask);
         return await Serve(site, () => LoadSchema(site, list, again));
     }
+
+    /// <summary>Its connections know a Site by its address alone.</summary>
+    public void Forget(Uri site)
+    {
+    }
+
+    /// <summary>None: a test sees by <see cref="SchemaRequests"/> when the library asks for one.</summary>
+    public ListSchema? FindSchemaAtHand(Uri site, ResolvedList list, ListSchema? kept) => null;
 
     private Task<ListSchema?> LoadSchema(Uri site, ResolvedList list, bool again)
     {

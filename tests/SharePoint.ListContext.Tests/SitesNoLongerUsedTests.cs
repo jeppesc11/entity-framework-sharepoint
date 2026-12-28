@@ -144,7 +144,7 @@ public sealed class SitesNoLongerUsedTests
     {
         var factory = sharePoint.Services.GetRequiredService<IPnPContextFactory>();
         var scope = sharePoint.Services.GetRequiredService<PnPCoreMetadataScope>();
-        using var context = await PnPContextTemplates.CreateAsync(factory, PnPContextTemplates.ProviderOf(factory), site, scope);
+        using var context = await PnPContextTemplates.CreateAsync(factory, PnPContextTemplates.ProviderOf(factory), site, scope, CancellationToken.None);
         return context.Web.RegionalSettings.AM;
     }
 

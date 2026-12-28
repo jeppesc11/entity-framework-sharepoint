@@ -739,8 +739,9 @@ the time that SharePoint asks to wait. So pass on the token of a web request, an
 
 - **A request that has been sent goes on.** A context sends a Site one request at a time, so its next query there waits until the cancelled one is answered. If it is not to wait,
   give it a context of its own.
-- A request that still waits, because SharePoint [throttles your application](#when-sharepoint-is-busy), is not sent any more. Those that other contexts need too still are,
-  such as the ones that open a Site and find its Lists.
+- A request that still waits, because SharePoint [throttles your application](#when-sharepoint-is-busy) or your user has not signed in yet, is not sent any more. One that other
+  contexts wait for too still is, such as one that opens a Site or finds its Lists.
+- **A user who closes the window to sign in is not reported to anybody.** The query waits for them until you cancel it. The next query then asks them to sign in again.
 - `EnsureUsersAsync` and `ValidateModelAsync` end in the same way. A save does not: it [waits for the batch that is under way](saving.md#in-a-web-api).
 
 ## With little time

@@ -10,35 +10,102 @@ namespace SharePoint.Lists;
 /// Core's <c>IHttpContextAccessor</c>.
 /// </summary>
 /// <remarks>
+/// <para>
 /// Whoever keeps one waits for it at once, and looks before that whether it is cancelled already. None is then kept that nobody has
 /// started: the work runs over the connections of the caller it was made for, which are gone once that one has given up.
+/// </para>
+/// <para>
+/// Whoever starts it does the first of it on their own thread, up to where it waits. A sign-in may block that thread, as one does that waits for a token with <c>.Result</c>. The others do
+/// not wait in a lock for that, but as they wait for everything else, so they can be cancelled.
+/// </para>
+/// <para>
+/// Once nobody waits any more, <see cref="NobodyWaits"/> tells the work so. It then ends if it has nothing to show for it yet, such as while somebody is asked to sign in who has closed the
+/// window: the next caller has it start again, and is asked too. What SharePoint is at work on goes on, for whoever comes next.
+/// </para>
 /// </remarks>
 /// <typeparam name="T">What the work gives.</typeparam>
 internal sealed class SharedTask<T>
 {
-    private readonly Lazy<Task<T>> _work;
+    private readonly TaskCompletionSource<T> _done = new();
+    private readonly Action _giveUp;
+
+    /// <summary>What starts the work, until somebody has.</summary>
+    private Func<Task>? _start;
+
+    /// <summary>Takes this instance out of where it is kept, until the work has come to something. After that it would only keep in memory whom the work was done for.</summary>
+    private Action<SharedTask<T>>? _forget;
+
+    private int _waiting;
 
     /// <param name="start">Does the work. It is given this instance, to tell what is kept for it from what has replaced it.</param>
     /// <param name="forget">Takes this instance out of where it is kept, unless something else has replaced it there.</param>
     public SharedTask(Func<SharedTask<T>, Task<T>> start, Action<SharedTask<T>> forget)
     {
         var flow = ExecutionContext.Capture();
-        _work = new Lazy<Task<T>>(() => RunAsync(flow, start, forget).Observed());
+        var nobodyWaits = new CancellationTokenSource(); // Without a timer it holds nothing to release.
+        (NobodyWaits, _giveUp) = (nobodyWaits.Token, nobodyWaits.Cancel);
+        (_start, _forget) = (() => RunAsync(flow, start), forget);
+        _ = _done.Task.Observed();
     }
 
     /// <summary>Work that is done already.</summary>
     /// <param name="result">What it gave.</param>
-    public SharedTask(T result) => _work = new Lazy<Task<T>>(Task.FromResult(result));
+    public SharedTask(T result)
+    {
+        _giveUp = () => { };
+        _done.SetResult(result);
+    }
+
+    /// <summary>Cancelled once every caller has stopped waiting before the work was done.</summary>
+    public CancellationToken NobodyWaits { get; }
+
+    /// <summary>Whether the work ended since nobody waited for it any more, just before this caller came. That says nothing of the work, so the caller looks for another.</summary>
+    /// <param name="error">What it ended with.</param>
+    /// <param name="caller">The caller's token.</param>
+    public bool WasGivenUpBefore(Exception error, CancellationToken caller) =>
+        error is OperationCanceledException && NobodyWaits.IsCancellationRequested && !caller.IsCancellationRequested;
 
     /// <summary>Waits for the result, starting the work if nobody has.</summary>
-    public Task<T> WaitAsync(CancellationToken cancellationToken) => _work.Value.WaitAsync(cancellationToken);
+    public Task<T> WaitAsync(CancellationToken cancellationToken) => WaitAsync(Timeout.InfiniteTimeSpan, cancellationToken);
+
+    /// <summary>Waits for the result, starting the work if nobody has, but not for longer than this. Work that has taken longer is not kept for the next caller either.</summary>
+    /// <exception cref="TimeoutException">It has.</exception>
+    public async Task<T> WaitAsync(TimeSpan longest, CancellationToken cancellationToken)
+    {
+        var hasLeft = 0;
+        Interlocked.Increment(ref _waiting);
+        try
+        {
+            // The caller leaves the moment that the token is cancelled, and not once this method goes on. By the time that they hear of it, this work, and all that it waits for itself, then
+            // knows whether anybody is left.
+            using var leaves = cancellationToken.Register(Leave);
+            return await Started().WaitAsync(longest, cancellationToken).ConfigureAwait(false);
+        }
+        catch (TimeoutException) when (!_done.Task.IsCompleted)
+        {
+            _forget?.Invoke(this);
+            throw;
+        }
+        finally
+        {
+            Leave();
+        }
+
+        void Leave()
+        {
+            if (Interlocked.Exchange(ref hasLeft, 1) == 0 && Interlocked.Decrement(ref _waiting) == 0 && !_done.Task.IsCompleted)
+            {
+                _giveUp();
+            }
+        }
+    }
 
     /// <summary>The result, if the work is done. It neither starts the work nor waits for it.</summary>
     public bool TryGetResult([MaybeNullWhen(false)] out T result)
     {
-        if (_work is { IsValueCreated: true, Value: { IsCompletedSuccessfully: true } done })
+        if (_done.Task.IsCompletedSuccessfully)
         {
-            result = done.Result;
+            result = _done.Task.Result;
             return true;
         }
 
@@ -58,14 +125,20 @@ internal sealed class SharedTask<T>
             return;
         }
 
-        _ = _work.Value.ContinueWith(
+        _ = Started().ContinueWith(
             done => use(done.Result),
             CancellationToken.None,
             TaskContinuationOptions.OnlyOnRanToCompletion | TaskContinuationOptions.ExecuteSynchronously,
             TaskScheduler.Default);
     }
 
-    private async Task<T> RunAsync(ExecutionContext? flow, Func<SharedTask<T>, Task<T>> start, Action<SharedTask<T>> forget)
+    private Task<T> Started()
+    {
+        _ = Interlocked.Exchange(ref _start, null)?.Invoke();
+        return _done.Task;
+    }
+
+    private async Task RunAsync(ExecutionContext? flow, Func<SharedTask<T>, Task<T>> start)
     {
         if (flow is not null)
         {
@@ -74,12 +147,14 @@ internal sealed class SharedTask<T>
 
         try
         {
-            return await start(this).ConfigureAwait(false);
+            var result = await start(this).ConfigureAwait(false);
+            _forget = null;
+            _done.SetResult(result);
         }
-        catch
+        catch (Exception error)
         {
-            forget(this);
-            throw;
+            _forget!(this);
+            _done.SetException(error);
         }
     }
 }
@@ -99,42 +174,53 @@ internal static class SharedTask
     /// </summary>
     private static readonly AsyncLocal<int> WaitedInVain = new();
 
-    /// <inheritdoc cref="WaitAsync{T}(Func{ValueTuple{SharedTask{T}, bool}}, Func{Task{T}}, Func{T, bool}, CancellationToken)" />
-    public static Task<T> WaitAsync<T>(Func<(SharedTask<T> Work, bool IsOwn)> findOrKeep, Func<Task<T>> askAlone, CancellationToken cancellationToken) =>
-        WaitAsync(findOrKeep, askAlone, _ => true, cancellationToken);
+    /// <inheritdoc cref="WaitAsync{T}(Func{ValueTuple{SharedTask{T}, bool}}, Func{Task{T}}, Func{T, bool}, TimeSpan, CancellationToken)" />
+    public static Task<T> WaitAsync<T>(
+        Func<(SharedTask<T> Work, bool IsOwn)> findOrKeep, Func<Task<T>> askAlone, TimeSpan longest, CancellationToken cancellationToken) =>
+        WaitAsync(findOrKeep, askAlone, _ => true, longest, cancellationToken);
 
     /// <summary>
     /// The result of work that is kept for every List Context. It runs over the connections of the one that asked first, and as the user that one signs
     /// in as. So it may fail, or lack something, for what is wrong with that one alone: it was disposed, its Site refuses, or its user may not see what
     /// this caller's may. When another's will not do, this caller looks once more, and keeps work of its own, unless yet another was quicker. When that
     /// will not do either, it asks for itself, and waits for nobody.
+    /// Nor may it ever end, if that one never signs in: no request is sent before that, so no time limit holds for it. So nobody waits for another's for longer than a request may take.
+    /// One's own has no limit, since somebody may be typing a password.
     /// </summary>
     /// <param name="findOrKeep">Finds the work, or makes and keeps it. <c>IsOwn</c> tells which.</param>
     /// <param name="askAlone">Does the work for this caller alone, and keeps what comes of it for the others.</param>
     /// <param name="willDo">Whether another's result has what this caller needs.</param>
-    /// <param name="cancellationToken">Ends the waiting, not the work.</param>
+    /// <param name="longest">How long to wait for another's work.</param>
+    /// <param name="cancellationToken">Ends the waiting, and the work only if nobody else waits for it (<see cref="SharedTask{T}.NobodyWaits"/>).</param>
     public static async Task<T> WaitAsync<T>(
-        Func<(SharedTask<T> Work, bool IsOwn)> findOrKeep, Func<Task<T>> askAlone, Func<T, bool> willDo, CancellationToken cancellationToken)
+        Func<(SharedTask<T> Work, bool IsOwn)> findOrKeep, Func<Task<T>> askAlone, Func<T, bool> willDo, TimeSpan longest, CancellationToken cancellationToken)
     {
-        for (var inVain = WaitedInVain.Value; inVain < MostInVain; WaitedInVain.Value = ++inVain)
+        var inVain = WaitedInVain.Value;
+        while (inVain < MostInVain)
         {
             cancellationToken.ThrowIfCancellationRequested();
             var (work, isOwn) = findOrKeep();
             try
             {
-                var result = await work.WaitAsync(cancellationToken).ConfigureAwait(false);
+                var result = await work.WaitAsync(isOwn ? Timeout.InfiniteTimeSpan : longest, cancellationToken).ConfigureAwait(false);
                 if (isOwn || willDo(result))
                 {
                     return result;
                 }
             }
+            catch (Exception error) when (work.WasGivenUpBefore(error, cancellationToken))
+            {
+                continue;
+            }
             catch (Exception error) when (!isOwn && !cancellationToken.Caused(error))
             {
                 // Another's, so it says nothing of what this caller would get.
             }
+
+            WaitedInVain.Value = ++inVain;
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        return await askAlone().Observed().WaitAsync(cancellationToken).ConfigureAwait(false);
+        return await askAlone().UnlessCancelled(cancellationToken).ConfigureAwait(false);
     }
 }

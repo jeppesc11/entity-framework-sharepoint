@@ -55,8 +55,9 @@ internal sealed class ListMetadataCache
         // A List that its user may not see is missing from another's.
         var resolved = await SharedTask.WaitAsync(
             () => ResolutionFor(gateway, model, entity, site, lifetime, now),
-            () => ResolveAloneAsync(gateway, model, entity, site, lifetime, now),
+            () => ResolveAloneAsync(gateway, model, entity, site, lifetime, now, cancellationToken),
             found => found.Any(l => l.Identity == entity.List),
+            gateway.LongestWait,
             cancellationToken).ConfigureAwait(false);
         return resolved.FirstOrDefault(l => l.Identity == entity.List);
     }
@@ -76,7 +77,8 @@ internal sealed class ListMetadataCache
             var resolution = new SharedTask<IReadOnlyList<ResolvedList>>(
                 async resolving =>
                 {
-                    var found = await gateway.ResolveListsAsync(site, lists, CancellationToken.None).ConfigureAwait(false);
+                    var found = await gateway.ResolveListsAsync(site, lists, resolving.NobodyWaits).ConfigureAwait(false);
+                    ForgetIfMadeAgain(gateway, site, found);
 
                     // Lists absent from the Site, or refused, are not cached, so they are found once provisioned, or once the user has access.
                     EvictResolutions(resolving, l => !found.Any(f => f.Identity == l));
@@ -98,7 +100,7 @@ internal sealed class ListMetadataCache
     /// looking for: they may not see them.
     /// </summary>
     private async Task<IReadOnlyList<ResolvedList>> ResolveAloneAsync(
-        ISharePointGateway gateway, ListModel model, EntityModel entity, Uri site, TimeSpan lifetime, DateTimeOffset now)
+        ISharePointGateway gateway, ListModel model, EntityModel entity, Uri site, TimeSpan lifetime, DateTimeOffset now, CancellationToken cancellationToken)
     {
         List<ListIdentity> lists;
         lock (_sync)
@@ -106,7 +108,8 @@ internal sealed class ListMetadataCache
             lists = ListsWith(entity, model).Where(l => l == entity.List || !IsFound(l)).ToList();
         }
 
-        var found = await gateway.ResolveListsAsync(site, lists, CancellationToken.None).ConfigureAwait(false);
+        var found = await gateway.ResolveListsAsync(site, lists, cancellationToken).ConfigureAwait(false);
+        ForgetIfMadeAgain(gateway, site, found);
         lock (_sync)
         {
             Keep(site, found.Select(l => l.Identity).Where(l => !IsFound(l)).ToList(), new SharedTask<IReadOnlyList<ResolvedList>>(found), lifetime, now);
@@ -126,6 +129,7 @@ internal sealed class ListMetadataCache
         ISharePointGateway gateway, Uri site, IReadOnlyList<ListIdentity> lists, TimeSpan lifetime, DateTimeOffset now, CancellationToken cancellationToken)
     {
         var found = await gateway.ResolveListsAsync(site, lists, cancellationToken).ConfigureAwait(false);
+        ForgetIfMadeAgain(gateway, site, found);
         lock (_sync)
         {
             Keep(site, found.Select(l => l.Identity).Where(l => LaterIdOf(l) is null).ToList(), new SharedTask<IReadOnlyList<ResolvedList>>(found), lifetime, now);
@@ -134,6 +138,25 @@ internal sealed class ListMetadataCache
 
         Guid? LaterIdOf(ListIdentity list) =>
             _resolutions.TryGetValue(new ListOnSite(site, list), out var kept) && !kept.IsInDoubt && IsAskedLater(kept.Work, kept.FoundAt, now) ? kept.IdOf(list) : null;
+    }
+
+    /// <summary>
+    /// Has the Site opened anew if a List of it has another id than it was known by. Mostly the Site was set up again then, as in development and in tests, and has another id itself. It is
+    /// done before the ids are kept: whoever goes by them must not ask for them over a connection from before.
+    /// </summary>
+    private void ForgetIfMadeAgain(ISharePointGateway gateway, Uri site, IReadOnlyList<ResolvedList> found)
+    {
+        bool isAnyMadeAgain;
+        lock (_sync)
+        {
+            isAnyMadeAgain = found.Any(list =>
+                _resolutions.TryGetValue(new ListOnSite(site, list.Identity), out var kept) && (kept.IdOf(list.Identity) ?? kept.Before) is { } known && known != list.Id);
+        }
+
+        if (isAnyMadeAgain)
+        {
+            gateway.Forget(site);
+        }
     }
 
     /// <summary>Whether what is kept was asked for later than something that comes now, and has come. An answer that is long on its way does not take its place.</summary>
@@ -219,7 +242,7 @@ internal sealed class ListMetadataCache
     {
         var key = new ListOnSite(site, list.Identity);
         return SharedTask.WaitAsync(
-            FindOrKeep, () => ReloadSchemaAsync(gateway, site, list, lifetime, now, CancellationToken.None), schema => schema is not null, cancellationToken);
+            FindOrKeep, () => ReloadSchemaAsync(gateway, site, list, lifetime, now, cancellationToken), schema => schema is not null, gateway.LongestWait, cancellationToken);
 
         (SharedTask<ListSchema?> Work, bool IsOwn) FindOrKeep()
         {
@@ -238,7 +261,7 @@ internal sealed class ListMetadataCache
                 var load = new SharedTask<ListSchema?>(
                     async loading =>
                     {
-                        var schema = await gateway.LoadSchemaAsync(site, list, again: cameAlong is null, before, CancellationToken.None).ConfigureAwait(false);
+                        var schema = await gateway.LoadSchemaAsync(site, list, again: cameAlong is null, before, loading.NobodyWaits).ConfigureAwait(false);
                         if (schema is null)
                         {
                             EvictSchema(key, loading);

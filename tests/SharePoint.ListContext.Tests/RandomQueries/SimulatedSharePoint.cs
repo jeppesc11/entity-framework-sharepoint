@@ -30,6 +30,8 @@ internal sealed class SimulatedSharePoint : ISharePointGateway
 
     public object MetadataScope => _lists;
 
+    public TimeSpan LongestWait => TimeSpan.FromSeconds(100);
+
     /// <summary>Makes a List for each Entity of a model, on the Site of its Site Role, that holds its random items.</summary>
     public void Hold(RandomItems items, ListModel model, Func<string, Uri> siteFor) =>
         Hold(model, siteFor, entity => items.Of(entity).Select(instance => ItemOf(entity, instance, items, new SiteTimeZone(siteFor(entity.SiteRole), TimeZone))));
@@ -66,6 +68,10 @@ internal sealed class SimulatedSharePoint : ISharePointGateway
 
     public Task<ListSchema?> LoadSchemaAsync(Uri site, ResolvedList list, bool again, ListSchema? kept, CancellationToken cancellationToken) =>
         Task.FromResult<ListSchema?>(new ListSchema(ListWith(list.Id).Columns));
+
+    public ListSchema? FindSchemaAtHand(Uri site, ResolvedList list, ListSchema? kept) => null;
+
+    public void Forget(Uri site) => throw new NotSupportedException("Its Lists are never made again.");
 
     public Task<SiteTimeZone> GetTimeZoneAsync(Uri site, CancellationToken cancellationToken) =>
         Task.FromResult(new SiteTimeZone(site, TimeZone));

@@ -36,17 +36,17 @@ internal static class PnPCoreUsers
                 await batch.AddAsync(HttpMethod.Post, "_api/web/ensureuser", JsonSerializer.Serialize(new { logonName = name })).ConfigureAwait(false);
             }
 
-            ids.AddRange((await AnswersAsync(batch, site.Uri).ConfigureAwait(false)).Select(answer => IdOf(answer, site.Uri)));
+            ids.AddRange((await AnswersAsync(() => own.AskAsync(site, batch.SendAsync, cancellationToken), site.Uri).ConfigureAwait(false)).Select(answer => IdOf(answer, site.Uri)));
         }
 
         return ids;
     }
 
-    private static async Task<IReadOnlyList<RestAnswer>> AnswersAsync(PnPCoreRestBatch batch, Uri site)
+    private static async Task<IReadOnlyList<RestAnswer>> AnswersAsync(Func<Task<IReadOnlyList<RestAnswer>>> send, Uri site)
     {
         try
         {
-            return await batch.SendAsync().ConfigureAwait(false);
+            return await send().ConfigureAwait(false);
         }
         catch (Exception error) when (error is JsonException or KeyNotFoundException)
         {
