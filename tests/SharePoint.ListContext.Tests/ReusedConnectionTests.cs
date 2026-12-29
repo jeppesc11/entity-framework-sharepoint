@@ -195,6 +195,8 @@ public sealed class ReusedConnectionTests
         await ann.Notes.ToListAsync(); // The ids of both Lists are known now. She stays, so the next has a connection of its own.
         await ReadAsync(sharePoint);
         sharePoint.Refuses = url => url == LoadsAList && sharePoint.QueryStrings.Last().Contains($"{CommentsId}", StringComparison.Ordinal) ? (HttpStatusCode.Forbidden, null) : null;
+        var answer = sharePoint.Answer;
+        sharePoint.Answer = request => request.Url.Contains("NoteComments", StringComparison.Ordinal) ? (HttpStatusCode.Forbidden, "{}") : answer(request); // If he looks the Lists up again.
         for (var i = 0; i < 3; i++)
         {
             await using (var bo = sharePoint.CreateListContext())

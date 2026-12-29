@@ -82,9 +82,11 @@ internal sealed class ListMetadataCache
 
                     // Lists absent from the Site, or refused, are not cached, so they are found once provisioned, or once the user has access.
                     EvictResolutions(resolving, l => !found.Any(f => f.Identity == l));
+                    var schemas = found.ToDictionary(l => l.Identity, l => gateway.FindSchemaAtHand(site, l, kept: null));
                     lock (_sync)
                     {
                         DoubtReplaced(site, resolving, found);
+                        KeepWithTheirIds(site, resolving, schemas);
                     }
 
                     return found;
@@ -195,6 +197,19 @@ internal sealed class ListMetadataCache
         }
     }
 
+    /// <summary>Keeps the schemas that came along with the ids of Lists, until somebody reads them.</summary>
+    private void KeepWithTheirIds(Uri site, SharedTask<IReadOnlyList<ResolvedList>> work, IReadOnlyDictionary<ListIdentity, ListSchema?> schemas)
+    {
+        foreach (var (list, schema) in schemas)
+        {
+            var key = new ListOnSite(site, list);
+            if (_resolutions.TryGetValue(key, out var kept) && kept.Work == work)
+            {
+                _resolutions[key] = kept with { Schema = schema };
+            }
+        }
+    }
+
     /// <summary>What finds a List's id; <c>null</c> for nothing that this caller may go by any more.</summary>
     private Resolution? Kept(ListOnSite key, TimeSpan lifetime, DateTimeOffset now) =>
         _resolutions.TryGetValue(key, out var kept) && !kept.IsInDoubt && now - kept.FoundAt < lifetime ? _resolutions[key] = kept.KeptAtLeast(lifetime) : null;
@@ -258,6 +273,14 @@ internal sealed class ListMetadataCache
                 // only one read from SharePoint again will do, not one that a connection still holds: a List Context may have been open since then.
                 var cameAlong = _resolutions.TryGetValue(key, out var found) && !found.IsSchemaRead && found.IdOf(key.List) == list.Id && found.Before != list.Id ? found : null;
                 var before = KeptSchemaOf(key, list.Id);
+                if (before is null && cameAlong is { Schema: { } atHand } && now - cameAlong.FoundAt < PnPContextTemplates.Lifetime)
+                {
+                    // Read again over the connection of this caller, it would have the others wait for its sign-in, which may take long, or stall.
+                    var isThere = new SharedTask<ListSchema?>(atHand);
+                    Keep(key, new SchemaEntry(list.Id, isThere, cameAlong.FoundAt, lifetime), now);
+                    return (isThere, IsOwn: true);
+                }
+
                 var load = new SharedTask<ListSchema?>(
                     async loading =>
                     {
@@ -351,7 +374,7 @@ internal sealed class ListMetadataCache
         _schemas[key] = _schemas.TryGetValue(key, out var replaced) ? read.KeptAtLeast(replaced.Lifetime) : read;
         if (_resolutions.TryGetValue(key, out var found))
         {
-            _resolutions[key] = found with { IsSchemaRead = true };
+            _resolutions[key] = found with { IsSchemaRead = true, Schema = null };
         }
     }
 
@@ -384,6 +407,9 @@ internal sealed class ListMetadataCache
 
         /// <summary>Whether anybody has read the schema that came along with the id. The schema itself may have been dropped since.</summary>
         public bool IsSchemaRead { get; init; }
+
+        /// <summary>The schema that came along with the id, until somebody reads it; <c>null</c> for none.</summary>
+        public ListSchema? Schema { get; init; }
 
         /// <summary>Whether it has to be looked up again: SharePoint has refused something by the id since, another name of the List leads elsewhere by now, or it was not found.</summary>
         public bool IsInDoubt { get; init; }

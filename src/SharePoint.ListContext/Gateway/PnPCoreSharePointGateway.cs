@@ -138,7 +138,7 @@ internal sealed class PnPCoreSharePointGateway(Func<IPnPContextFactory> contextF
     }
 
     public ListSchema? FindSchemaAtHand(Uri site, ResolvedList list, ListSchema? kept) =>
-        Connected(site) is { IsForgotten: false, Site: var open } && !open.HasOutdated(list.Id) && open.SchemaOf(list.Id) is { } schema ? KnownAs(schema, kept) : null;
+        _sites.TryGetValue(site, out var connection) && connection is { IsForgotten: false, Site: var open } && !open.HasOutdated(list.Id) && open.SchemaOf(list.Id) is { } schema ? KnownAs(schema, kept) : null;
 
     /// <summary>A schema that has just been read: known for as long as the kept one, if the List has the same columns still.</summary>
     private static ListSchema KnownAs(ListSchema schema, ListSchema? kept) => kept?.HasSameColumnsAs(schema) == true ? schema with { KnownSince = kept.KnownSince } : schema;

@@ -245,6 +245,49 @@ public sealed class HeldUpByOthersTests
         }
     }
 
+    /// <summary>The columns of all Lists come along when the Lists are found, so whoever is the first to need those of another List has nobody wait for a sign-in.</summary>
+    [Fact]
+    public async Task A_sign_in_that_blocks_its_thread_blocks_none_who_need_the_columns_of_the_same_List()
+    {
+        var user = new AsyncLocal<string>();
+        using var hasBegun = new ManualResetEventSlim();
+        using var goesOn = new ManualResetEventSlim();
+        var provider = new ExternalAuthenticationProvider((Uri _, string[] _) =>
+        {
+            if (user.Value == "Ann")
+            {
+                hasBegun.Set();
+                goesOn.Wait(Patience);
+            }
+
+            return "token";
+        });
+        await using var sharePoint = SigningInWith(provider);
+        GiveEachListAlone(sharePoint);
+        user.Value = "Bo";
+        await using var bo = sharePoint.CreateListContext();
+        await bo.Notes.ToListAsync(); // Finds both Lists. He stays, so the next has a connection of its own.
+
+        // Nobody has read the columns of the comments yet.
+        var hers = Task.Run(() => QueryAsync("Ann", context => context.Comments.ToListAsync()));
+        Assert.True(hasBegun.Wait(Patience));
+        var his = Task.Run(() => QueryAsync("Cleo", context => context.Comments.ToListAsync()));
+        var isLetGo = await Task.WhenAny(his, Task.Delay(Patience / 4)) == his;
+
+        var isHeld = !hers.IsCompleted;
+        goesOn.Set();
+        Assert.True(isLetGo);
+        Assert.True(isHeld);
+        await Task.WhenAll(hers, his);
+
+        async Task QueryAsync<T>(string name, Func<NotesContext, Task<List<T>>> query)
+        {
+            user.Value = name;
+            await using var context = sharePoint.CreateListContext();
+            Assert.Single(await query(context));
+        }
+    }
+
     /// <summary>A List Context sends a Site one request at a time, but nobody else is to wait for its queries.</summary>
     [Theory]
     [InlineData(false)]
