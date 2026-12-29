@@ -53,7 +53,7 @@ own may be lifted one day.
 - **Keep a context for one piece of work, such as one web request, and dispose it.** It remembers what it has read, and a change that failed stays registered until
   [you deal with it](saving.md#what-is-refused). In a background service, or in Blazor Server, where a scope lasts for hours, inject `IListContextFactory<SalesContext>`, and
   make one for each piece of work: `await using var context = factory.Create();`. That costs little: a new context [takes over the connection](#seeing-what-is-sent) of the
-  one before.
+  one before. Keep the items if you need them, but not the context: as long as something refers to it, it holds on to the versions of all that it has read, also when it is disposed.
 - You can start several queries at the same time on one context, as with `Task.WhenAll`. To run those on one Site in parallel, give each a context of its own.
 - **Each item comes as it was at one moment**, also if the library takes several requests to read it and somebody changes it in between. The other items may be from a moment before or
   after: SharePoint answers each request by itself. An included item that was changed on the way can be read, but an update of it is refused as
@@ -185,7 +185,8 @@ Call `AsListQueryable()` on the query first, or declare it as an `IListQueryable
 - In place of `o.DueDate!.Value.Year == 2026`, use `o.DueDate >= from && o.DueDate < to`, and leave `ToLower` out.
 - A cast that keeps every value changes nothing: `(long)o.Id == 5` is `o.Id == 5`. One that does not is refused, as `(int)o.Amount == 5` is, which would find 5.5 too.
 - A filter, an order and an `Include` can come from a generic method of yours that reads the item by an interface, as with `where T : IHasId`. A property of the interface is
-  the property of that name in the class.
+  the property of that name in the class. If the class has another answer for the interface, as with `string? INamed.Title => $"{Title}, {City}"`, a `Select` of `Title` alone
+  gives the column all the same: select the whole item, and read it by the interface afterwards.
 - A value whose type has an `==` of its own is refused, such as the `StringValues` that `Request.Query["city"]` gives. Put it in a `string?` first, which is `null` where the
   parameter is missing.
 - `NaN` and infinity, which no column holds, are refused. Leave the condition out where there is no limit.

@@ -287,6 +287,10 @@ catch (SaveChangesException failure) when (failure.Changes.Any(c => c.IsVersionC
 }
 ```
 
+**Very rarely, the one who was faster may be you.** If SharePoint answers an update with an error that says to try again, the library sends it once more. On a tenant, SharePoint only said
+so of changes that it had not made. Had it made one after all, the second would be refused as a version conflict. If you read the item again, as above, you see whether your change is
+there.
+
 **Drop the update that was refused, also if you go on with the same object** and give it the [version](#an-edit-form) that the item has now. It may write what is outdated, over what somebody else
 saved, so a second update beside it is refused.
 

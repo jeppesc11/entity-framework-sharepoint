@@ -60,7 +60,8 @@ Run it in the folder of your project.
   Site's address and the page, when you open the List: `Lists/Orders` for `…/sales-denmark/Lists/Orders/AllItems.aspx`. One with a space needs quotes:
   `--list "Lists/Support cases=SupportCase"`. Characters that your shell or the tool reads as its own, such as `$` and `=`, can be percent-encoded:
   `--list "Lists/Budget %24year"`. A `%` in the URL itself is `%25`. The options that the tool prints are written that way.
-- A class that you do not name is called what the List's URL is called: `Orders`, not `Order`.
+- A class that you do not name is called what the List's URL is called: `Orders`, not `Order`. The file is called after the class, and Windows takes no name of more than 255
+  characters: name the class yourself if the URL is that long.
 - With several Sites, start with the Site Role: `--list Sales:Lists/Orders=Order`. A Site Role has no colon, and none of `$`, `` ` ``, `!` and double quotes, which a shell reads as
   its own.
 - A Site without a `--list` has every visible List scaffolded that is not a document library. That includes the Events calendar that comes with new communication Sites, and
@@ -386,7 +387,8 @@ what to change:
 - **The first two are not found by the compiler.** They still compile, but throw where the column is empty, since `Link` and `Supplier` are `null` there now. Look for `Link!` and
   the like. In a `Select`, `p.Link!.Url` goes on giving `null`.
 - A filter such as `p => p.Link == null` stays as it is.
-- To have PnP.Core's type for a column all the same, add a property of your own for it, as for [a person](#people).
+- To have PnP.Core's type for a column all the same, add a property of your own for it, as for [a person](#people). Do not keep such items in a cache: a value of PnP.Core's keeps
+  the whole connection that it was read with in memory. The library's own types do not.
 
 ## What is left out
 
