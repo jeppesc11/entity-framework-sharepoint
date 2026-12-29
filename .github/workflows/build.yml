@@ -120,7 +120,7 @@ jobs:
           if dotnet --list-sdks | grep -v '^8\.'; then echo "There is another SDK here too."; exit 1; fi
           package=$(basename packages/SharePoint.ListContext.Tool.*.nupkg .nupkg)
           echo "PACKED=${package#SharePoint.ListContext.Tool.}" >> "$GITHUB_ENV"
-          dotnet tool install SharePoint.ListContext.Tool --version "${package#SharePoint.ListContext.Tool.}" --source "$PWD/packages" --tool-path tools
+          dotnet tool install SharePoint.ListContext.Tool --version "${package#SharePoint.ListContext.Tool.}" --add-source "$PWD/packages" --tool-path tools
           tools/dotnet-listcontext --help
 
       # The classes are those that the tool writes. An Update is forgotten, so that the warning shows that this compiler takes the analyzer of the package.
