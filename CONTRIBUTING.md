@@ -3,6 +3,8 @@
 Is something wrong, or missing? [Open an issue](https://github.com/jeppesc11/sharepoint-listcontext/issues). If it is about a query, include what
 [`ToQueryPlanAsync`](docs/querying.md#the-query-plan) prints, but look it through first: it holds the address of your Site and the values you filter on.
 
+**A vulnerability does not go in an issue**, which everybody can read: [report it in private](SECURITY.md).
+
 ## Building and testing
 
 You need the .NET 10 SDK and the runtimes of .NET 8 and ASP.NET Core 8, but no SharePoint. `dotnet test` skips the tests that need one:
@@ -98,7 +100,7 @@ LISTCONTEXT_PACKAGES="$PWD/artifacts" dotnet test tests/SharePoint.ListContext.A
 Work goes on in `dev`: branch from it, and open your pull request against it. `main` is what has been released.
 
 To release, merge `dev` into `main`, and make a release on GitHub with a new tag on `main`, called after the version: `v0.2.0`, or `v0.2.0-beta.1` for a prerelease.
-[A workflow](.github/workflows/release.yml) then builds and tests what the tag is on, and puts its packages on NuGet. A tag that is on `dev` already is released when it
+[A workflow](.github/workflows/release.yml) then builds and tests what the tag is on, waits until the maintainer approves it on its page, and puts the packages on NuGet. A tag that is on `dev` already is released when it
 is merged, unless the merge squashes its commit. On NuGet, the release notes of a package are a link to the release on GitHub, which it finds by that tag.
 
 What the release says, in this order:

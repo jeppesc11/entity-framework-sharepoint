@@ -41,6 +41,7 @@ public sealed partial class DocumentationTests : IDisposable
     private static readonly IReadOnlyList<string> OtherDocuments =
     [
         "CONTRIBUTING.md",
+        "SECURITY.md",
         $"{Guides.Playground}/README.md",
         "tests/SharePoint.ListContext.Benchmarks/README.md",
         "tests/SharePoint.ListContext.IntegrationTests/README.md",
