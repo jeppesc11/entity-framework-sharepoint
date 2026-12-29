@@ -47,14 +47,6 @@ jobs:
       - name: Test
         run: dotnet test --configuration Release --no-build
 
-      # A minus is written as U+2212 in Swedish and with an invisible mark before it in Arabic, and in Thai "/_api" is not found in an address.
-      - name: Test under other cultures
-        run: |
-          for culture in sv-SE ar-SA th-TH; do
-            echo "Under $culture"
-            LISTCONTEXT_TEST_CULTURE=$culture dotnet test --configuration Release --no-build
-          done
-
       # Fails if something public is gone or was changed since the last release: see CONTRIBUTING.md.
       # NuGet shows the README, but knows nothing of the files it links to.
       - name: Pack
@@ -73,6 +65,30 @@ jobs:
           name: packages-${{ inputs.tag || github.run_number }}
           path: packages
           if-no-files-found: error
+
+  # A minus is written as U+2212 in Swedish and with an invisible mark before it in Arabic, and in Thai "/_api" is not found in an address.
+  # Each has a machine of its own, since the tests take longer than all the rest.
+  culture:
+    name: Test under ${{ matrix.culture }}
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        culture: [sv-SE, ar-SA, th-TH]
+    env:
+      LISTCONTEXT_TEST_CULTURE: ${{ matrix.culture }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag }}
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+
+      - run: dotnet test --configuration Release
 
   # The packages are the same everywhere, but .NET and the file system are not.
   test:

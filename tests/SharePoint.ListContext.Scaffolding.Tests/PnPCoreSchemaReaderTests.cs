@@ -308,7 +308,7 @@ public sealed partial class PnPCoreSchemaReaderTests
 
         var error = await Assert.ThrowsAsync<ScaffoldingException>(() => scaffolder
             .ScaffoldAsync([new RequestedSite("Sales", Site, [new(Orders.Url)])], new ScaffoldOptions("SalesContext", "Contoso.Sales"))
-            .WaitAsync(TimeSpan.FromSeconds(30)));
+            .WaitAsync(TimeSpan.FromMinutes(3))); // It takes a second, but a machine of GitHub's has stood still for more than 30.
 
         Assert.Equal([$"{reading} could not be read: SharePoint did not answer in time. Run the tool again."], error.Problems);
     }
