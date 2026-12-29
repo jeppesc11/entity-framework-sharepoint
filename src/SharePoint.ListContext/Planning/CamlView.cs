@@ -46,6 +46,22 @@ internal static class CamlView
             CamlPaging.RowLimit(take)));
 
     /// <summary>
+    /// The view that finds what another does among some items, by their ids: a page of them at a time, in any order. The ids go first, since past the list view threshold SharePoint goes by
+    /// the first condition that has an index.
+    /// </summary>
+    /// <param name="view">The other view.</param>
+    /// <param name="ids">The ids, at most <see cref="CamlWhere.MaxInValues"/>.</param>
+    public static string Among(string view, IEnumerable<object> ids)
+    {
+        var among = XElement.Parse(view);
+        var query = among.Element("Query");
+        query?.Remove();
+        among.AddFirst(Query(CamlWhere.Both(CamlWhere.In(FilterColumn.Id, ids), query?.Element("Where")?.Elements().Single()), orderings: []));
+        among.Element("RowLimit")!.ReplaceWith(CamlPaging.RowLimit());
+        return TextOf(among);
+    }
+
+    /// <summary>
     /// A view as it is sent. XML reads a <c>\r</c> as <c>\n</c> unless it is written as <c>&amp;#xD;</c>, and SharePoint then finds an item with a line break of Windows
     /// only for that (verified on a tenant).
     /// </summary>

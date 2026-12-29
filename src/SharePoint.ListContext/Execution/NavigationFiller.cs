@@ -16,25 +16,18 @@ internal abstract class NavigationFiller(KeyedStep step, StepReader reader)
     /// <summary>What the step does for a page. Every step of a round is asked before any of them fetches.</summary>
     public abstract Pass PassFor(ItemPage page);
 
-    /// <summary>What the step does for a page, given the keys it holds that are to be fetched.</summary>
-    /// <param name="keys">The keys.</param>
-    /// <param name="fill">Fills the navigations from the rows fetched.</param>
-    protected Pass PassBy(IReadOnlyList<object> keys, Action<IReadOnlyList<SharePointRow>> fill) =>
-        PassBy(async cancellationToken =>
-        {
-            var rows = await RowsAsync(keys, cancellationToken).ConfigureAwait(false);
-            return () => fill(rows);
-        });
-
     /// <summary>What the step does for a page, given how it fetches.</summary>
     /// <param name="fetchAsync">Fetches, and gives what fills the navigations. Steps on other Sites may fetch at the same time, so it materializes nothing itself.</param>
     protected Pass PassBy(Func<CancellationToken, Task<Action>> fetchAsync) => new(Step.Site, fetchAsync);
 
     /// <summary>The rows of the step's List that hold one of these keys; no keys, and nothing is requested.</summary>
-    protected async Task<IReadOnlyList<SharePointRow>> RowsAsync(IEnumerable<object> keys, CancellationToken cancellationToken)
+    protected Task<IReadOnlyList<SharePointRow>> RowsAsync(IEnumerable<object> keys, CancellationToken cancellationToken) => RowsAsync(Step.KeyedFetch, keys, cancellationToken);
+
+    /// <summary>The same with other columns than the step itself fetches.</summary>
+    protected async Task<IReadOnlyList<SharePointRow>> RowsAsync(KeyedFetch fetch, IEnumerable<object> keys, CancellationToken cancellationToken)
     {
         var rows = new List<SharePointRow>();
-        await foreach (var row in reader.RowsAsync(Step.KeyedFetch, keys, cancellationToken).ConfigureAwait(false))
+        await foreach (var row in reader.RowsAsync(fetch, keys, cancellationToken).ConfigureAwait(false))
         {
             rows.Add(row);
         }
@@ -42,18 +35,18 @@ internal abstract class NavigationFiller(KeyedStep step, StepReader reader)
         return rows;
     }
 
-    /// <summary>What the step does for a page, if it fetches by the ids of items.</summary>
+    /// <summary>The rows of the items with these ids.</summary>
     /// <remarks>
     /// An item may be one of the page's own, as a task is that another one there is part of. If the query has read as much of those as the step
     /// would, the row is there already, and only the others are asked for. Of what the step has SharePoint join to its items, it says nothing.
     /// </remarks>
     /// <param name="page">The page.</param>
     /// <param name="ids">The ids.</param>
-    /// <param name="fill">Fills the navigations from the rows of the items.</param>
-    protected Pass PassById(ItemPage page, IReadOnlyCollection<int> ids, Action<IReadOnlyList<SharePointRow>> fill)
+    /// <param name="cancellationToken">Cancels the fetch.</param>
+    protected async Task<IReadOnlyList<SharePointRow>> RowsByIdAsync(ItemPage page, IReadOnlyCollection<int> ids, CancellationToken cancellationToken)
     {
         IReadOnlyList<SharePointRow> own = Step.Joins.Count > 0 ? [] : page.RowsWith(Step.Selection).IntersectBy(ids, row => row.Id).ToList();
-        return PassBy(ids.Except(own.Select(row => row.Id)).Cast<object>().ToList(), rows => fill([.. own, .. rows]));
+        return [.. own, .. await RowsAsync(ids.Except(own.Select(row => row.Id)).Cast<object>(), cancellationToken).ConfigureAwait(false)];
     }
 
     /// <summary>The error for an item an earlier step referenced but this one did not find.</summary>

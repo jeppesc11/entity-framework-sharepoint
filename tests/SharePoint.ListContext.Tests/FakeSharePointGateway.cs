@@ -264,7 +264,7 @@ internal sealed class FakeSharePointGateway : ISharePointGateway
 
         // A list of its own for each answer, as SharePoint's is: another List Context may save while this one reads it.
         var view = System.Xml.Linq.XElement.Parse(request.ViewXml);
-        var found = list.Rows.Where(row => list.Finds(row, view));
+        var found = list.Rows.Where(row => list.Finds(row, view)).Select(row => WithVersion(row, view));
         var rows = WithIdsShown(list.ServesLikeSharePoint ? found.Select(r => list.OnlyViewFields(r, request.ViewXml)) : found, view).ToList();
 
         // The fake's paging info is simply the offset of the next page, which is below 0 as long as it finds nothing.
@@ -278,6 +278,12 @@ internal sealed class FakeSharePointGateway : ISharePointGateway
         var next = offset + pageSize < rows.Count ? (offset + pageSize).ToString() : null;
         return Task.FromResult(new CamlQueryPage(WithVersionsOfJoined(rows.Skip(offset).Take(pageSize), view), next));
     }
+
+    /// <summary>A row with its Item Version, if the view reads that: 1, unless the row has another.</summary>
+    private static SharePointRow WithVersion(SharePointRow row, System.Xml.Linq.XElement view) =>
+        row.Values.ContainsKey(EntityModel.VersionColumnName) || !view.Elements("ViewFields").Elements("FieldRef").Any(field => (string)field.Attribute("Name")! == EntityModel.VersionColumnName)
+            ? row
+            : row with { Values = row.Values.Append(new(EntityModel.VersionColumnName, 1)).ToDictionary(value => value.Key, value => value.Value) };
 
     /// <summary>Rows in which each lookup and person that the view reads by its id has that id in place of what it shows, as SharePoint gives it.</summary>
     private static IEnumerable<SharePointRow> WithIdsShown(IEnumerable<SharePointRow> rows, System.Xml.Linq.XElement view)

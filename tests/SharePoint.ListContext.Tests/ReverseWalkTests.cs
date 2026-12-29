@@ -368,7 +368,7 @@ public sealed class ReverseWalkTests
         var error = await Assert.ThrowsAsync<NotSupportedException>(() => query.ToListAsync());
 
         Assert.Contains("ordered", error.Message);
-        Assert.Contains("found 1501 keys in List Lists/Clients", error.Message);
+        Assert.Contains("found at least 1501 keys in List Lists/Clients", error.Message);
         Assert.Contains("more than the 1500 one request carries", error.Message);
         Assert.Contains("Engagement.Client", error.Message);
         Assert.Contains("Narrow the filter so it matches fewer related items, or remove OrderBy and order the items in memory", error.Message);

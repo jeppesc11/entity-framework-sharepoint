@@ -56,8 +56,11 @@ internal sealed class SelectedItems(Selection selection, ItemVersions versions, 
     public QueryItem New(int id, ServerJoin? foundBy = null) => new(id, _entity.NewInstance(id), _areReadPartly, unfilled) { FoundBy = foundBy };
 
     /// <summary>Remembers which item of which List an instance is, the Item Version of the row it is filled from, if the row carries one, and the Optional Columns that the row was read without.</summary>
-    public void Remember(QueryItem item, Guid list, ItemVersion? version, IReadOnlyCollection<string> unread) =>
+    public void Remember(QueryItem item, Guid list, ItemVersion? version, IReadOnlyCollection<string> unread)
+    {
+        item.Version = version;
         versions.Record(_entity, item.Instance, list, item.Id, version, unread);
+    }
 
     /// <summary>Remembers that an item of a List is a folder.</summary>
     public void RememberFolder(Guid list, int id) => versions.RecordFolder(list, id);

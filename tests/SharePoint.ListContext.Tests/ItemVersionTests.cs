@@ -34,7 +34,7 @@ public sealed class ItemVersionTests
     public async Task An_item_read_without_a_version_has_none()
     {
         var (gateway, list) = Projects.Fake();
-        list.Row(1, ("Title", "A"), ("Budget", 1.0), ("Deadline", DateTime.UtcNow), ("Approved", true));
+        list.Row(1, ("Title", "A"), ("Budget", 1.0), ("Deadline", DateTime.UtcNow), ("Approved", true), ("owshiddenversion", null));
         await using var context = Projects.Context(gateway);
 
         var request = Assert.Single(await context.ProjectRequests.ToListAsync());
@@ -99,7 +99,7 @@ public sealed class ItemVersionTests
             ("Account_Title", new Projected(7, "Contoso")), ("Account_Revenue", new Projected(7, "")), ("Account_Since", new Projected(7, "")),
             ("Account_Balance", new Projected(7, "")));
 
-        // Changed between the two requests: the projected columns are those of version 5, so that is the version an Update must send.
+        // Changed between the two requests: what the query's filter could see is version 5, so that is the version an Update must send, though all columns are read anew by then.
         accounts.Row(7,
             ("Title", "Contoso Ltd"), ("Notes", null), ("Revenue", null), ("Since", null), ("Tier", "Gold"), ("AccountRegion", Relations.NoLookup()),
             ("owshiddenversion", 9));
@@ -107,8 +107,8 @@ public sealed class ItemVersionTests
 
         var order = Assert.Single(await context.Orders.Include(o => o.Account).ToListAsync());
 
-        Assert.Equal(2, gateway.CamlRequests.Count());
-        Assert.Equal("Contoso", order.Account!.Title);
+        Assert.Equal(3, gateway.CamlRequests.Count());
+        Assert.Equal("Contoso Ltd", order.Account!.Title);
         Assert.Equal(5, VersionOf(context, order.Account));
     }
 

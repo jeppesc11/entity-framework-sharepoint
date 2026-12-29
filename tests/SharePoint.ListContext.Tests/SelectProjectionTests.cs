@@ -107,7 +107,7 @@ public sealed class SelectProjectionTests
         Assert.Equal(QueryPlanStepKind.FollowUpFetch, followUp.Kind);
         Assert.Equal(
             """<View Scope="RecursiveAll"><Query><Where><In><FieldRef Name="ID" /><Values><!--at most 500 ID values per chunk--></Values></In></Where></Query>""" +
-            """<ViewFields><FieldRef Name="ID" /><FieldRef Name="Notes" /><FieldRef Name="Tier" /></ViewFields><RowLimit Paged="TRUE">5000</RowLimit></View>""",
+            """<ViewFields><FieldRef Name="ID" /><FieldRef Name="owshiddenversion" /><FieldRef Name="Notes" /><FieldRef Name="Tier" /></ViewFields><RowLimit Paged="TRUE">5000</RowLimit></View>""",
             followUp.Caml);
 
         Assert.Equal(2, gateway.CamlRequests.Count());
@@ -487,7 +487,7 @@ public sealed class SelectProjectionTests
         Assert.Contains("""<Field Name="Employee_Manager_owshiddenversion" Type="Lookup" List="Employee_Manager" ShowField="owshiddenversion" /><Field Name="Employee_Manager_Title" Type="Lookup" List="Employee_Manager" ShowField="Title" />""", plan.Steps[0].Caml);
         Assert.Equal(
             """<View Scope="RecursiveAll"><Query><Where><In><FieldRef Name="ID" /><Values><!--at most 500 ID values per chunk--></Values></In></Where></Query>""" +
-            """<ViewFields><FieldRef Name="ID" /><FieldRef Name="StaffOffice" LookupId="TRUE" /></ViewFields><RowLimit Paged="TRUE">5000</RowLimit></View>""",
+            """<ViewFields><FieldRef Name="ID" /><FieldRef Name="owshiddenversion" /><FieldRef Name="StaffOffice" LookupId="TRUE" /></ViewFields><RowLimit Paged="TRUE">5000</RowLimit></View>""",
             plan.Steps[1].Caml);
         Assert.Equal(new { OfficeId = (int?)20, Manager = (string?)"Ada" }, result);
     }

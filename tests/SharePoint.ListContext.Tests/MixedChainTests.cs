@@ -44,7 +44,7 @@ public sealed class MixedChainTests
         Assert.Equal(new Uri(HubUrl), followUp.Site);
         Assert.Equal(
             """<View Scope="RecursiveAll"><Query><Where><In><FieldRef Name="ID" /><Values><!--at most 500 ID values per chunk--></Values></In></Where></Query>""" +
-            """<ViewFields><FieldRef Name="ID" /><FieldRef Name="Notes" /><FieldRef Name="LedgerNumber" /></ViewFields><RowLimit Paged="TRUE">5000</RowLimit></View>""",
+            """<ViewFields><FieldRef Name="ID" /><FieldRef Name="owshiddenversion" /><FieldRef Name="Notes" /><FieldRef Name="LedgerNumber" /></ViewFields><RowLimit Paged="TRUE">5000</RowLimit></View>""",
             followUp.Caml);
 
         Assert.Contains(

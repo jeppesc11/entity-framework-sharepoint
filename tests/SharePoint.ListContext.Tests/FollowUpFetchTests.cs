@@ -40,7 +40,7 @@ public sealed class FollowUpFetchTests
         Assert.Null(followUp.Chunks);
         Assert.Equal(
             """<View Scope="RecursiveAll"><Query><Where><In><FieldRef Name="ID" /><Values><!--at most 500 ID values per chunk--></Values></In></Where></Query>""" +
-            """<ViewFields><FieldRef Name="ID" /><FieldRef Name="Notes" /><FieldRef Name="Tier" /><FieldRef Name="AccountRegion" LookupId="TRUE" /></ViewFields><RowLimit Paged="TRUE">5000</RowLimit></View>""",
+            """<ViewFields><FieldRef Name="ID" /><FieldRef Name="owshiddenversion" /><FieldRef Name="Notes" /><FieldRef Name="Tier" /><FieldRef Name="AccountRegion" LookupId="TRUE" /></ViewFields><RowLimit Paged="TRUE">5000</RowLimit></View>""",
             followUp.Caml);
         Assert.Contains("determined at run time", plan.ToString());
 

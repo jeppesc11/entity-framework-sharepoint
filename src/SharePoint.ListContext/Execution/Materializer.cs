@@ -132,6 +132,34 @@ internal sealed class Materializer
     }
 
     /// <summary>
+    /// Fills an item that a Server Join found, and that was changed since, from a row that holds all of it. The List Context goes on remembering the Item Version of the join, which is the
+    /// one that the query's filter has seen: an Update is refused, as of any item that was changed since it was read.
+    /// </summary>
+    /// <param name="item">The item.</param>
+    /// <param name="row">A row of its own List.</param>
+    /// <exception cref="ItemChangedException">The query has gone on from the item by a navigation that leads elsewhere now.</exception>
+    public void FillAnew(QueryItem item, SharePointRow row)
+    {
+        // To set a column may change what a navigation holds, so this comes first.
+        if (!item.LedOnBy.All(navigation => LeadsAsBefore(item, navigation, row)))
+        {
+            throw Changed(item);
+        }
+
+        item.Version = ItemVersions.Of(row.Values);
+        FillFollowUp(item, row);
+    }
+
+    /// <summary>Whether a navigation leads to the same by a row as the query went on to before. A row without the lookup does not tell.</summary>
+    private bool LeadsAsBefore(QueryItem item, Relationship navigation, SharePointRow row) =>
+        navigation switch
+        {
+            SingleLookupRelationship lookup => row.Values.ContainsKey(lookup.LookupColumn) && lookup.IdIn(row, lookup.LookupColumn, _site) == item.LedTo(lookup),
+            LogicalRelationship { ReferencingKey: var key } => KeyComparer.ButForCase.Equals(KeyOf(row, key), key.ValueOf(item.Instance)),
+            _ => false,
+        };
+
+    /// <summary>
     /// The value a row of the Entity's List holds for a Logical Relationship's key, converted as the key property is,
     /// e.g. a Number column's double to an int; <c>null</c> for none: an empty text key references nothing.
     /// </summary>
@@ -144,13 +172,20 @@ internal sealed class Materializer
     /// Fills an item from a row of its List: its columns, with the Item Version they are of, unless the caller has the instance, and
     /// the navigations the row leads on by.
     /// </summary>
+    /// <exception cref="ItemChangedException">The query has gone on from another version of the item.</exception>
     private QueryItem Fill(QueryItem item, SharePointRow row, ItemPage page)
     {
         page.Reach(_navigation, item);
         RememberFolder(row);
+        var version = ItemVersions.Of(row.Values);
         if (!item.IsCallers)
         {
-            _items.Remember(item, _list, ItemVersions.Of(row.Values), unread: []); // The query asks for every column that is mapped, whether or not the List is known to have it.
+            if (item.LedOnBy.Count > 0 && item.Version != version)
+            {
+                throw Changed(item);
+            }
+
+            _items.Remember(item, _list, version, unread: []); // The query asks for every column that is mapped, whether or not the List is known to have it.
             FillColumns(item, row);
         }
 
@@ -161,11 +196,30 @@ internal sealed class Materializer
 
         foreach (var (join, include, related) in _joins)
         {
-            item.SetNavigation(include, related.MaterializeJoined(join, row, page)?.Instance);
+            var referenced = related.MaterializeJoined(join, row, page);
+            ThrowIfChanged(item, include, referenced, version);
+            item.SetNavigation(include, referenced?.Instance);
         }
 
         return item;
     }
+
+    /// <summary>
+    /// Checks a navigation of an item that is about to be filled with where it leads at some Item Version. If the instance holds the columns of another, they have to say that it leads
+    /// there too.
+    /// </summary>
+    /// <exception cref="ItemChangedException">They do not, or it cannot be told.</exception>
+    private void ThrowIfChanged(QueryItem item, IncludeNode include, QueryItem? referenced, ItemVersion? version)
+    {
+        if (item.Version != version && !item.LeadsTo(include, referenced?.Instance))
+        {
+            throw Changed(item);
+        }
+    }
+
+    private ItemChangedException Changed(QueryItem item) =>
+        new($"Item {item.Id} of List {_entity.List} on Site {_site} was changed while a query read it, so that what the query found by its lookups or keys may not belong to what it " +
+            "holds. Run the query again.");
 
     /// <summary>
     /// Has the List Context remember that the item of a row is a folder, if it is one. A Server Join does not tell that of an item it finds, so the item's own row does, also if
@@ -284,6 +338,7 @@ internal sealed class Materializer
         foreach (var (child, include, related) in _joins)
         {
             var referenced = related.MaterializeJoined(child, row, page);
+            ThrowIfChanged(item, include, referenced, version);
             if (referenced is not null && !item.IsCallers && child.Relationship.IdProperty is { } idProperty)
             {
                 Set(idProperty, item.Instance, referenced.Id, isAgain: met is not null);

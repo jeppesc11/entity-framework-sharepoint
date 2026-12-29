@@ -262,7 +262,7 @@ public sealed class ReturnedNavigationTests
             [
                 "Lists/Orders: ID, owshiddenversion, Title, Amount, ProductNumber, Customer_owshiddenversion, Customer_City, Customer",
                 "Lists/Orders: ID, owshiddenversion, Title, Amount, ProductNumber, Customer_owshiddenversion, Customer",
-                "Lists/Customers: ID, Status",
+                "Lists/Customers: ID, owshiddenversion, Status",
                 "Lists/Shipments: ID, owshiddenversion, Title, Orders",
                 "Lists/Orders: ID, owshiddenversion",
             ],

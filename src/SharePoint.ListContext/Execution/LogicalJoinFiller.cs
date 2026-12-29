@@ -28,6 +28,7 @@ internal sealed class LogicalJoinFiller(KeyedStep step, LogicalJoin join, StepRe
             .Select(item => (Item: item, Key: unsendable.LeaveOut(
                 relationship.ReferencingKey.ValueOf(item.Instance), relationship.Referencing, item.Id, relationship.ReferencingKey.ColumnName)))
             .ToList();
+        referencing.ForEach(reference => reference.Item.LeadsOnBy(relationship));
         var pending = referencing
             .Select(reference => reference.Key)
             .OfType<object>()

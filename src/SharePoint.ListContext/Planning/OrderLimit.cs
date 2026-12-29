@@ -20,16 +20,19 @@ internal static class OrderLimit
     /// <param name="entity">The Entity it starts from.</param>
     /// <param name="site">The Site of that Entity's List.</param>
     /// <param name="walked">The Reverse Walk that finds keys, and what the query then asks for with them.</param>
-    /// <param name="found">How many the Reverse Walk has found; <c>null</c> if it has not run, since those that the filter names are too many already.</param>
+    /// <param name="found">
+    /// How many the Reverse Walk has found, which stops once they are too many; <c>null</c> if it has not run, since those that the filter names are too many already.
+    /// </param>
     /// <param name="named">How many others the filter names itself.</param>
     public static NotSupportedException Passed(EntityModel entity, Uri site, QueryRequests.PerWalkedKeys walked, int? found, int named)
     {
         var walk = walked.Walk;
+        var counted = $"{(found > walked.Fetch.KeysPerRequest ? "at least " : "")}{found} keys in List {walk.List} on Site {walk.Site}";
         var keys = (found, named) switch
         {
             (null, _) => $"and it names {named} ids itself, which is",
-            (_, 0) => $"and it found {found} keys in List {walk.List} on Site {walk.Site},",
-            _ => $"and it found {found} keys in List {walk.List} on Site {walk.Site}, and the filter names {named} others itself, together",
+            (_, 0) => $"and it found {counted},",
+            _ => $"and it found {counted}, and the filter names {named} others itself, together",
         };
         return new(
             $"The query on List {entity.List} on Site {site} is ordered, but its filter across '{walk.Relationship}' has the library find the related items first, " +

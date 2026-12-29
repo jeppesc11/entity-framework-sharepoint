@@ -68,6 +68,17 @@ public sealed partial class ProductionGuideTests
         ["cannot hold null"] = () => InvoicesAsync(["Number", "Payer", "Lines"], [new() { ["Number"] = "A" }]),
         ["more than one item with the same key"] = () => InvoicesAsync(
             ["Number", "Payer", "Lines"], [new() { ["Number"] = "A", ["Payer"] = "A", ["Lines"] = 1d }, new() { ["Number"] = "A", ["Lines"] = 1d }]),
+        ["Run the query again"] = async () =>
+        {
+            var (gateway, notes) = Notes.Fake();
+            notes.Row(1, ("Title", "A")).Row(2, ("Title", "B")).PageSize = 1;
+            await using var context = Notes.Context(gateway);
+            await foreach (var _ in context.Notes.AsAsyncEnumerable())
+            {
+                gateway.DeleteList(notes);
+                gateway.AddList(Notes.CustomerSiteUrl, "Lists/Notes").Column("Title", FieldType.Text).Column("Amount", FieldType.Number);
+            }
+        },
         ["SharePoint's answer"] = () => QueryAsync(sharePoint => sharePoint.ComesInstead = url => url == Query ? "" : null),
         ["is missing"] = () => QueryAsync(sharePoint => sharePoint.ComesInstead = url => url == Query ? "<html>Sign in</html>" : null),
         ["Version Conflict"] = async () =>

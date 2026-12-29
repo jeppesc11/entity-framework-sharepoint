@@ -55,6 +55,9 @@ own may be lifted one day.
   make one for each piece of work: `await using var context = factory.Create();`. That costs little: a new context [takes over the connection](#seeing-what-is-sent) of the
   one before.
 - You can start several queries at the same time on one context, as with `Task.WhenAll`. To run those on one Site in parallel, give each a context of its own.
+- **Each item comes as it was at one moment**, also if the library takes several requests to read it and somebody changes it in between. The other items may be from a moment before or
+  after: SharePoint answers each request by itself. An included item that was changed on the way can be read, but an update of it is refused as
+  [a version conflict](saving.md#when-somebody-else-was-faster).
 - For what LINQ cannot say here, there is [CAML of your own](files.md#caml-of-your-own).
 
 ### Step by step

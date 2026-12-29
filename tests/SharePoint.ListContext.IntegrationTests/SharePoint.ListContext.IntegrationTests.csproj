@@ -54,7 +54,7 @@
 
   <!-- The random queries of the unit tests, without the SharePoint they simulate. -->
   <ItemGroup>
-    <Compile Include="..\SharePoint.ListContext.Tests\RandomQueries\*.cs" Exclude="..\SharePoint.ListContext.Tests\RandomQueries\Simulated*.cs;..\SharePoint.ListContext.Tests\RandomQueries\LoggedRequests.cs;..\SharePoint.ListContext.Tests\RandomQueries\RandomQueryTests.cs" LinkBase="RandomQueries" />
+    <Compile Include="..\SharePoint.ListContext.Tests\RandomQueries\*.cs" Exclude="..\SharePoint.ListContext.Tests\RandomQueries\Simulated*.cs;..\SharePoint.ListContext.Tests\RandomQueries\LoggedRequests.cs;..\SharePoint.ListContext.Tests\RandomQueries\Random*Tests.cs" LinkBase="RandomQueries" />
     <Compile Include="..\SharePoint.ListContext.Tests\SharePointText.cs" Link="SharePointText.cs" />
     <Compile Include="..\SharePoint.ListContext.Tests\StubFieldValues.cs" Link="StubFieldValues.cs" />
   </ItemGroup>

@@ -98,6 +98,8 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
+    env:
+      TZ: Europe/Copenhagen # GitHub's machines are in UTC, where a local time is the same as one in UTC.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

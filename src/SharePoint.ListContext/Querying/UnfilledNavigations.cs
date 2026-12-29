@@ -22,6 +22,9 @@ internal sealed class UnfilledNavigations
     /// <param name="referenced">The Entity it leads to, or a collection of several; <c>null</c> for none.</param>
     public void Note(object entity, Relationship navigation, object? referenced) => _referenced.GetOrAdd(navigation, _ => []).TryAdd(entity, referenced);
 
+    /// <summary>Whether a row has told where a navigation of an Entity leads.</summary>
+    public bool Knows(object entity, Relationship navigation) => _referenced.TryGetValue(navigation, out var known) && known.TryGetValue(entity, out _);
+
     /// <summary>
     /// What a navigation of an Entity leads to; <c>null</c> for nothing. What the Entity itself holds in it counts only if the run does not follow it, as where the List lacks the
     /// lookup column. It is not asked otherwise: its getter may throw while it is empty, or make something to hold.

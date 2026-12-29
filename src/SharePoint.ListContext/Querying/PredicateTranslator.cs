@@ -5,6 +5,7 @@ using System.Linq.Expressions;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
+using SharePoint.Lists.Gateway;
 using SharePoint.Lists.Modeling;
 using SharePoint.Lists.Planning;
 
@@ -382,6 +383,7 @@ internal sealed partial class PredicateTranslator
         foreach (var value in values)
         {
             ThrowIfNoText(column, value, expression);
+            ThrowIfRounded(column, value, expression);
         }
 
         values = PossibleValues.Among(column, values);
@@ -428,7 +430,7 @@ internal sealed partial class PredicateTranslator
         }
 
         return negate
-            ? NoneOf(column, values.Cast<object?>().Distinct(), call)
+            ? NoneOf(column, values.Cast<object?>(), call)
             : In(column, values.Cast<object?>().ToList(), call);
     }
 
@@ -436,9 +438,7 @@ internal sealed partial class PredicateTranslator
     /// The condition that a column holds none of some values, as CAML cannot negate an <c>In</c>: what a <c>Where</c> with <c>!=</c> for each comes to.
     /// </summary>
     private Filter NoneOf(FilterColumn column, IEnumerable<object?> values, Expression expression) =>
-        values.Aggregate(
-            Filter.Everything,
-            (others, value) => Filter.Both(others, Compare(ComparisonOperator.Neq, column, value, expression, negated: true)));
+        values.Select(value => Compare(ComparisonOperator.Neq, column, value, expression, negated: true)).Distinct().Aggregate(Filter.Everything, Filter.Both);
 
     /// <summary>
     /// The collection and the item of <c>source.Contains(item)</c>, whichever method the compiler bound it to: an instance
@@ -816,7 +816,8 @@ internal sealed partial class PredicateTranslator
     /// The value a column is compared with: for a Choice column, each name of the enum member (<see cref="EnumChoices"/>), which the materializer maps
     /// the choice of that name to. The C# compiler compares enums as numbers, so the value may arrive as one, also of a wider
     /// type than the enum's; a number that is no member's matches no choice, so it throws rather than sending a number. A
-    /// <see cref="DateTime"/> that does not say which instant it is throws too, as a save refuses it.
+    /// <see cref="DateTime"/> that does not say which instant it is throws too, as a save refuses it. Any other is given as the instant it names: .NET takes noon here
+    /// and noon in UTC for the same, and would leave one of them out of a list.
     /// </summary>
     private IReadOnlyList<object> ChoicesOrValue(FilterColumn column, object value, Expression expression)
     {
@@ -830,7 +831,8 @@ internal sealed partial class PredicateTranslator
         if (column.Kind != ValueKind.Choice)
         {
             ThrowIfNoText(column, value, expression);
-            return [value];
+            ThrowIfRounded(column, value, expression);
+            return [Instants.Of(value) ?? value];
         }
 
         var enumType = column.EnumType!;
@@ -848,6 +850,27 @@ internal sealed partial class PredicateTranslator
         {
             throw Untranslatable(expression,
                 $"column '{column.ColumnName}' holds text, and is compared with an object of type {PropertyTypes.NameOf(value.GetType())}; compare it with a string");
+        }
+    }
+
+    /// <summary>
+    /// Refuses a large number that C# compares a column of whole numbers with as a <c>float</c>. It makes a <c>float</c> of the column's number for that, which rounds it:
+    /// 16,777,217 equals <c>16_777_216f</c> there, and in SharePoint it does not. A <c>float</c> holds every whole number before that one, and no property holds one past a
+    /// <c>ulong</c>'s, so a smaller number and a larger one find the same either way.
+    /// </summary>
+    private void ThrowIfRounded(FilterColumn column, object value, Expression expression)
+    {
+        var size = value switch
+        {
+            float number => Math.Abs(number),
+            double number => Math.Abs(number),
+            _ => 0,
+        };
+        if (size is >= 16_777_216 and <= ulong.MaxValue && MayRound(expression, _values.Keys))
+        {
+            throw Untranslatable(expression,
+                $"C# makes a float of column '{column.ColumnName}' here, which rounds whole numbers past 16,777,216, so it finds other items than SharePoint; " +
+                "compare with a double instead, as in o.Total > (double)limit");
         }
     }
 
@@ -1049,7 +1072,7 @@ internal sealed partial class PredicateTranslator
     /// <summary>
     /// Removes conversions that keep every value intact (nullable lifting, implicit numeric widening), so the column
     /// is compared as stored. A narrowing cast such as <c>(int)r.Cost</c> changes which items match, so it stays and
-    /// the predicate fails to translate.
+    /// the predicate fails to translate. One to a <c>float</c> rounds only large whole numbers (<see cref="ThrowIfRounded"/>).
     /// </summary>
     internal static Expression StripConversions(Expression expression)
     {
@@ -1073,6 +1096,13 @@ internal sealed partial class PredicateTranslator
 
         return expression;
     }
+
+    /// <summary>
+    /// Whether an expression makes a <c>float</c> of a number of the item that may have too many digits for one, as C# itself does for <c>o.Quantity > 1.5f</c>.
+    /// </summary>
+    /// <param name="expression">The expression.</param>
+    /// <param name="known">The parameters whose value is known.</param>
+    internal static bool MayRound(Expression expression, IEnumerable<ParameterExpression> known) => RoundingFinder.IsIn(expression, known);
 
     private static bool IsLossless(Type from, Type to)
     {
@@ -1187,6 +1217,28 @@ internal sealed partial class PredicateTranslator
         {
             _found |= !_own.Contains(node);
             return node;
+        }
+    }
+
+    /// <summary>Finds a <c>float</c> that is made of a whole number of the item, of a type with more than the 24 binary digits that a <c>float</c> has.</summary>
+    private sealed class RoundingFinder(IEnumerable<ParameterExpression> known) : Finder
+    {
+        private bool _found;
+
+        public static bool IsIn(Expression expression, IEnumerable<ParameterExpression> known)
+        {
+            var finder = new RoundingFinder(known);
+            finder.Visit(expression);
+            return finder._found;
+        }
+
+        protected override Expression VisitUnary(UnaryExpression node)
+        {
+            _found |= node.NodeType is ExpressionType.Convert or ExpressionType.ConvertChecked
+                && PropertyTypes.WithoutNull(node.Type) == typeof(float)
+                && Type.GetTypeCode(PropertyTypes.WithoutNull(node.Operand.Type)) is TypeCode.Int32 or TypeCode.UInt32 or TypeCode.Int64 or TypeCode.UInt64
+                && ParameterFinder.IsIn(node.Operand, known);
+            return base.VisitUnary(node);
         }
     }
 

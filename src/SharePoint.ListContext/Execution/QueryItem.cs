@@ -35,6 +35,35 @@ internal sealed class QueryItem(int id, object instance, bool isReadPartly, Unfi
     public IReadOnlyList<int> IdsIn(MultiLookupRelationship lookup) => Followed.Single(followed => followed.Lookup == lookup).Ids;
 
     /// <summary>
+    /// The Item Version that the instance holds the columns of; <c>null</c> if the row did not tell. A save may go by an older one (<see cref="Materializer.FillAnew"/>).
+    /// </summary>
+    public ItemVersion? Version { get; set; }
+
+    /// <summary>The navigations by which the query has gone on from the item. They have to lead to the same ever after.</summary>
+    public IReadOnlyCollection<Relationship> LedOnBy => _ledOnBy ?? [];
+
+    private HashSet<Relationship>? _ledOnBy;
+
+    /// <summary>Notes that the query goes on from the item by a navigation.</summary>
+    public void LeadsOnBy(Relationship navigation) => (_ledOnBy ??= []).Add(navigation);
+
+    /// <summary>The id of the item that the query followed a lookup of this one to; <c>null</c> for none.</summary>
+    public int? LedTo(SingleLookupRelationship lookup) => unfilled.Follow(Instance, lookup) is { } referenced ? lookup.Referenced.IdOf(referenced) : null;
+
+    /// <summary>
+    /// Whether a navigation leads there by what the instance holds too, which may be of another version of the item than the row that says so. One that is filled already stays as it is, and
+    /// then it only counts if the query goes on from there. Without a property for the id, an instance does not say.
+    /// </summary>
+    public bool LeadsTo(IncludeNode include, object? referenced)
+    {
+        var lookup = (SingleLookupRelationship)include.Relationship;
+        var isFilled = include.IsFilled ? IsCallers && !lookup.IsEmpty(Instance) : unfilled.Knows(Instance, lookup);
+        return isFilled
+            ? include.Children.Count == 0 || ReferenceEquals(unfilled.Follow(Instance, lookup), referenced)
+            : lookup.IdProperty is not null && lookup.PointsAt(Instance, referenced);
+    }
+
+    /// <summary>
     /// The Server Join that found the item before a row of its own List did; <c>null</c> if none was. The instance then holds the columns that the join projects, and may hold the
     /// ids of the lookups that are followed from it.
     /// </summary>
@@ -77,6 +106,7 @@ internal sealed class QueryItem(int id, object instance, bool isReadPartly, Unfi
     public void SetNavigation(IncludeNode include, object? referenced)
     {
         var relationship = include.Relationship;
+        LeadsOnBy(relationship);
         if (!include.IsFilled)
         {
             unfilled.Note(Instance, relationship, referenced);

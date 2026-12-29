@@ -7,7 +7,8 @@ namespace SharePoint.Lists.Execution;
 
 /// <summary>
 /// What a query gives, though a List of it was deleted and made again since the library found out its id. SharePoint refuses the query then. Whatever it says, the Lists are looked up again,
-/// and if one has another id, the query starts over, once. It is planned anew, since the new List may have other columns.
+/// and if one has another id, the query starts over, once. It is planned anew, since the new List may have other columns. It also starts over if an item was changed while the query read
+/// it, so that what it leads to is not that of the version that was read (<see cref="ItemChangedException"/>).
 /// </summary>
 /// <typeparam name="TEntity">What the query gives: Entities, or what a <c>Select</c> makes of them.</typeparam>
 /// <param name="query">The query. It is planned and run once its first item is asked for.</param>
@@ -16,22 +17,38 @@ namespace SharePoint.Lists.Execution;
 /// <param name="cancellationToken">Cancels the query.</param>
 internal sealed class QueryAttempts<TEntity>(LogicalQuery query, ListContext context, Action? takeBack, CancellationToken cancellationToken) : IAsyncEnumerator<TEntity>
 {
+    /// <summary>How many times a query runs whose items are changed each time while it reads them. That takes changes to the few seconds that it runs, and to what it goes on by.</summary>
+    private const int MostRuns = 5;
+
     private IAsyncEnumerator<TEntity>? _attempt;
     private QueryLists? _lists;
     private QueryRun? _run;
     private bool _hasStartedOver;
     private bool _hasGiven;
+    private int _runs = 1;
 
     /// <summary>The plan as the last attempt ran it, with the requests of both; <c>null</c> until that has ended, and if it could not be planned.</summary>
     public QueryPlan? Plan { get; private set; }
 
     public TEntity Current => _attempt!.Current;
 
+    /// <summary>Whether nobody has seen what it has given so far.</summary>
+    private bool CanStartOver => !_hasGiven || takeBack is not null;
+
     public async ValueTask<bool> MoveNextAsync()
     {
         try
         {
             return await NextAsync().ConfigureAwait(false);
+        }
+        catch (ItemChangedException changed)
+        {
+            if (!CanStartOver || _runs == MostRuns)
+            {
+                throw new InvalidOperationException(changed.Message, changed);
+            }
+
+            _runs++;
         }
         catch (Exception error) when (!cancellationToken.Caused(error) && MayBeForAListMadeAgain(error))
         {
@@ -46,10 +63,12 @@ internal sealed class QueryAttempts<TEntity>(LogicalQuery query, ListContext con
                 throw;
             }
 
-            if (_hasStartedOver || (_hasGiven && takeBack is null))
+            if (_hasStartedOver || !CanStartOver)
             {
                 throw new InvalidOperationException(MadeAgainMeanwhile(madeAgain), error);
             }
+
+            _hasStartedOver = true;
         }
 
         await StartOverAsync().ConfigureAwait(false);
@@ -91,8 +110,7 @@ internal sealed class QueryAttempts<TEntity>(LogicalQuery query, ListContext con
     private async ValueTask StartOverAsync()
     {
         await DisposeAsync().ConfigureAwait(false);
-        (_attempt, _lists, _run) = (null, null, null);
-        (_hasStartedOver, _hasGiven) = (true, false);
+        (_attempt, _lists, _run, _hasGiven) = (null, null, null, false);
         takeBack?.Invoke();
     }
 

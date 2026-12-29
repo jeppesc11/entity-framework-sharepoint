@@ -28,6 +28,9 @@ internal sealed class SimulatedSharePoint : ISharePointGateway
     /// <summary>How many requests for items it has had.</summary>
     public int Requests { get; private set; }
 
+    /// <summary>What happens before it answers each request for items, such as that somebody changes one.</summary>
+    public Action? BeforeRequest { get; set; }
+
     public object MetadataScope => _lists;
 
     public TimeSpan LongestWait => TimeSpan.FromSeconds(100);
@@ -79,6 +82,7 @@ internal sealed class SimulatedSharePoint : ISharePointGateway
     public Task<CamlQueryPage> ExecuteCamlQueryAsync(CamlQueryRequest request, CancellationToken cancellationToken)
     {
         Requests++;
+        BeforeRequest?.Invoke();
         var view = new SimulatedView(ListWith(request.ListId), request.ViewXml);
         var items = view.Items();
         var size = Math.Min(view.RowLimit, PageSize ?? int.MaxValue);
@@ -124,7 +128,7 @@ internal sealed class SimulatedSharePoint : ISharePointGateway
     }
 
     /// <summary>A property's value as a column of a type holds it.</summary>
-    private static object? Stored(object? value, FieldType type, SiteTimeZone zone) =>
+    public static object? Stored(object? value, FieldType type, SiteTimeZone zone) =>
         (type, value) switch
         {
             (_, null) => null,
@@ -135,6 +139,9 @@ internal sealed class SimulatedSharePoint : ISharePointGateway
             (FieldType.DateTime, DateOnly day) => zone.StartOf(day),
             _ => value,
         };
+
+    /// <summary>The List of an Entity on a Site.</summary>
+    public SimulatedList ListOf(EntityModel entity, Uri site) => _lists.Single(list => list.Site == site && list.Identity == entity.List);
 
     private SimulatedList ListWith(Guid id) => _lists.Single(list => list.Id == id);
 
@@ -161,11 +168,18 @@ internal sealed class SimulatedList(Uri site, ListIdentity identity, SharePointT
 
     public List<SimulatedItem> Items { get; } = [];
 
-    /// <summary>Its items by their ids, once all are there.</summary>
+    /// <summary>Its items by their ids, once all are there, and until one is changed.</summary>
     private Dictionary<int, SimulatedItem>? _byId;
 
     /// <summary>The item with an id; <c>null</c> for one that is gone.</summary>
     public SimulatedItem? Find(int id) => (_byId ??= Items.ToDictionary(item => item.Id)).GetValueOrDefault(id);
+
+    /// <summary>Puts another version of an item in its place.</summary>
+    public void Change(SimulatedItem item)
+    {
+        Items[Items.FindIndex(held => held.Id == item.Id)] = item;
+        _byId = null;
+    }
 
     public void AddColumn(string name, FieldType type, bool dateOnly, bool holdsSeveral) =>
         _columns.Add(new ColumnSchema(name, type, holdsSeveral) { IsDateOnly = dateOnly });

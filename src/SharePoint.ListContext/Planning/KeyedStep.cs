@@ -70,6 +70,14 @@ internal abstract record Fill(Segment From)
 /// </param>
 internal sealed record FollowUp(Segment From, ServerJoin Join, Selection Fills) : Fill(From)
 {
+    /// <summary>
+    /// What it fills of an item that was changed after the join found it: all that the query reads of it, as what the join brought is of another version than what is fetched now.
+    /// </summary>
+    public required Selection Anew { get; init; }
+
+    /// <summary>How that is fetched, with the lookups that the join goes on by.</summary>
+    public required KeyedFetch FetchAnew { get; init; }
+
     public override QueryPlanStepKind Kind => QueryPlanStepKind.FollowUpFetch;
 
     public override EntityModel Referenced => Join.Relationship.Referenced;

@@ -19,6 +19,7 @@ says what to do.
 | `NotSupportedException`: "DateTimeKind.Unspecified" | The filter has a date that does not say whether it is UTC or local: [say which](querying.md#dates). A save refuses such a date with an `InvalidChangeException` |
 | `InvalidOperationException`: "does not exist on Site", or "has no such column" | Somebody changed the Lists, or the access to them. [`ValidateModelAsync`](sites.md#sites-that-are-not-quite-alike) names all that differs |
 | `InvalidOperationException`: "cannot hold null", or "more than one item with the same key" | An item is not as your classes expect. The message names it, or its List |
+| `InvalidOperationException`: "Run the query again" | Somebody changed an item, or its List, while the query read it. Mostly the library reads it again by itself, but not without end, nor once you have got some of the items |
 | `InvalidOperationException`: "SharePoint's answer", and "is missing" | Something on the way [emptied the answer](#an-answer-without-the-result). Try again |
 | `SaveChangesException`: "Version Conflict" | Somebody else changed the item after you had read it, and nothing is overwritten. [Read it again](saving.md#when-somebody-else-was-faster), and see whether your change is still right |
 | `SaveChangesException` | Its message has a line for each change, with [its outcome](saving.md#what-sharepoint-refuses). If it has an `InnerException`, that says why, and is mostly one of those above |

@@ -19,6 +19,9 @@ namespace SharePoint.Lists.Execution;
 /// <param name="sent">Where every chunk and request sent is counted.</param>
 internal sealed class StepReader(ISharePointGateway gateway, QueryPlanStep step, ListMetadata list, Sent sent)
 {
+    /// <summary>How many times an item is read that is changed each time before all of its columns have come. It mostly takes one more: the second is for that item alone, and quick.</summary>
+    private const int MostReads = 5;
+
     /// <summary>The ids of the items returned so far, for a step whose requests may each give the same one; <c>null</c> for any other.</summary>
     private readonly HashSet<int>? _returned = step.MayRepeatItems ? [] : null;
 
@@ -49,8 +52,8 @@ internal sealed class StepReader(ISharePointGateway gateway, QueryPlanStep step,
     /// Every page of one CAML query, each requested once the caller asks for it: a caller that stops early, such as
     /// one whose row limit is met, never requests the rest. The columns that a step cannot get with the query, its
     /// <see cref="QueryPlanStep.FetchedApart"/>, are fetched by id for each page, and merged into the page's rows before they are
-    /// returned, so every kind of step materializes its rows as if one request had brought them. So is an item that an earlier request
-    /// brought left out.
+    /// returned, so every kind of step materializes its rows as if one request had brought them, also of an item that is changed in the meantime. So is an item that an earlier
+    /// request brought left out.
     /// </summary>
     public async IAsyncEnumerable<CamlQueryPage> PagesAsync(string caml, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
@@ -59,20 +62,59 @@ internal sealed class StepReader(ISharePointGateway gateway, QueryPlanStep step,
         await foreach (var answer in RequestPagesAsync(request, cancellationToken).ConfigureAwait(false))
         {
             var page = _returned is null ? answer : answer with { Rows = [.. answer.Rows.Where(row => _returned.Add(row.Id))] };
-            yield return apart.Count == 0 ? page : await WithLookupsAsync(page, apart, cancellationToken).ConfigureAwait(false);
+            yield return apart.Count == 0 ? page : page with { Rows = await WithLookupsAsync(page.Rows, request, apart, cancellationToken).ConfigureAwait(false) };
         }
     }
 
-    /// <summary>A page with some columns fetched by the ids of its rows: each group of them in requests of its own.</summary>
-    private async Task<CamlQueryPage> WithLookupsAsync(CamlQueryPage page, List<IReadOnlyList<string>> groups, CancellationToken cancellationToken)
+    /// <summary>
+    /// The rows of a page with some columns fetched by their ids: each group of them in requests of its own. An item that was changed before the last of them came would be part of
+    /// what it was and part of what it is by now, so it is asked for anew. If the request does not find it any more, it is left out, as if the query had run a moment later.
+    /// </summary>
+    /// <param name="rows">The rows.</param>
+    /// <param name="request">The CAML that found them.</param>
+    /// <param name="groups">The columns to fetch.</param>
+    /// <param name="cancellationToken">Cancels it.</param>
+    private async Task<IReadOnlyList<SharePointRow>> WithLookupsAsync(
+        IReadOnlyList<SharePointRow> rows, string request, List<IReadOnlyList<string>> groups, CancellationToken cancellationToken)
     {
-        var values = page.Rows.ToDictionary(row => row.Id, row => new Dictionary<string, object?>(row.Values, StringComparer.Ordinal));
+        var whole = new Dictionary<int, SharePointRow>(rows.Count);
+        var left = rows;
+        for (var reads = 1; ; reads++)
+        {
+            var changed = await AddLookupsAsync(left, groups, whole, cancellationToken).ConfigureAwait(false);
+            if (changed.Count == 0)
+            {
+                return [.. rows.Select(row => whole.GetValueOrDefault(row.Id)).OfType<SharePointRow>()];
+            }
+
+            if (reads == MostReads)
+            {
+                throw KeepsChanging(changed[0], groups);
+            }
+
+            left = await FoundAmongAsync(changed, request, cancellationToken).ConfigureAwait(false);
+            _returned?.ExceptWith(changed.Except(left.Select(row => row.Id))); // Another of the step's requests may find it now.
+        }
+    }
+
+    /// <summary>Adds each of some rows to those that are whole, with the columns that are fetched by their ids, and gives the ids of the items that were changed, or are gone, by then.</summary>
+    private async Task<List<int>> AddLookupsAsync(
+        IReadOnlyList<SharePointRow> rows, List<IReadOnlyList<string>> groups, Dictionary<int, SharePointRow> whole, CancellationToken cancellationToken)
+    {
+        var values = rows.ToDictionary(row => row.Id, row => new Dictionary<string, object?>(row.Values, StringComparer.Ordinal));
+        var changed = new List<int>();
         foreach (var group in groups)
         {
             var lookups = await LookupsAsync(group, values.Keys, cancellationToken).ConfigureAwait(false);
             foreach (var (id, row) in values)
             {
-                var found = lookups.GetValueOrDefault(id) ?? throw GoneBeforeItsLookups(id, group);
+                if (lookups.GetValueOrDefault(id) is not { } found || ItemVersions.Of(found) != ItemVersions.Of(row))
+                {
+                    changed.Add(id);
+                    values.Remove(id);
+                    continue;
+                }
+
                 foreach (var column in group)
                 {
                     row[column] = found.GetValueOrDefault(column);
@@ -80,14 +122,34 @@ internal sealed class StepReader(ISharePointGateway gateway, QueryPlanStep step,
             }
         }
 
-        return page with { Rows = [.. page.Rows.Select(row => row with { Values = values[row.Id] })] };
+        foreach (var row in rows.Where(row => values.ContainsKey(row.Id)))
+        {
+            whole.Add(row.Id, row with { Values = values[row.Id] });
+        }
+
+        return changed;
     }
 
-    /// <summary>The values some columns have in each of these items, by item id, fetched in chunks of ids.</summary>
+    /// <summary>The rows that a request finds by now among some items.</summary>
+    private async Task<List<SharePointRow>> FoundAmongAsync(IReadOnlyList<int> ids, string request, CancellationToken cancellationToken)
+    {
+        var rows = new List<SharePointRow>(ids.Count);
+        foreach (var chunk in ids.Cast<object>().Chunk(KeyedFetch.ChunkSize))
+        {
+            await foreach (var page in RequestPagesAsync(CamlView.Among(request, chunk), cancellationToken).ConfigureAwait(false))
+            {
+                rows.AddRange(page.Rows);
+            }
+        }
+
+        return rows;
+    }
+
+    /// <summary>The values some columns have in each of these items, by item id, fetched in chunks of ids, with the Item Version that they are of.</summary>
     private async Task<Dictionary<int, IReadOnlyDictionary<string, object?>>> LookupsAsync(
         IReadOnlyList<string> columns, IReadOnlyCollection<int> ids, CancellationToken cancellationToken)
     {
-        var fetch = new KeyedFetch(FilterColumn.Id, [new(EntityModel.KeyColumnName), .. columns.Select(column => new ViewField(column))]);
+        var fetch = new KeyedFetch(FilterColumn.Id, [new(EntityModel.KeyColumnName), new(EntityModel.VersionColumnName), .. columns.Select(column => new ViewField(column))]);
         var lookups = new Dictionary<int, IReadOnlyDictionary<string, object?>>(ids.Count);
         foreach (var chunk in ids.Cast<object>().Chunk(fetch.KeysPerRequest))
         {
@@ -104,9 +166,10 @@ internal sealed class StepReader(ISharePointGateway gateway, QueryPlanStep step,
         return lookups;
     }
 
-    private InvalidOperationException GoneBeforeItsLookups(int id, IReadOnlyList<string> columns) =>
-        new($"Item {id} of List {step.List} on Site {step.Site} was gone when some of its lookups ({string.Join(", ", columns)}) were " +
-            "fetched, just after its other columns: it was deleted, or moved out of reach, while the query ran. Run the query again.");
+    private InvalidOperationException KeepsChanging(int id, List<IReadOnlyList<string>> groups) =>
+        new($"Item {id} of List {step.List} on Site {step.Site} was changed each of the {MostReads} times that the query read it, before some of its lookups " +
+            $"({string.Join(", ", groups.SelectMany(columns => columns))}) had come, which take a request of their own. No item is returned that is part of one version and part of " +
+            "another. Run the query again.");
 
     /// <summary>The pages of one CAML query exactly as given, each requested once the caller asks for it.</summary>
     private async IAsyncEnumerable<CamlQueryPage> RequestPagesAsync(string caml, [EnumeratorCancellation] CancellationToken cancellationToken)

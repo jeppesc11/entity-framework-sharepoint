@@ -1,4 +1,5 @@
 using System.Collections;
+using SharePoint.Lists.Gateway;
 using SharePoint.Lists.Planning;
 
 namespace SharePoint.Lists.Execution;
@@ -19,9 +20,16 @@ internal sealed class MultiLookupJoinFiller(KeyedStep step, MultiLookupJoin join
     {
         var relationship = join.Relationship;
         var referencing = page.ReachedBy(join.Referencing).Distinct().Select(item => (Item: item, Ids: item.IdsIn(relationship))).ToList();
+        referencing.ForEach(reference => reference.Item.LeadsOnBy(relationship));
         var wanted = referencing.SelectMany(reference => reference.Ids).Distinct().Where(IsWanted).ToList();
         _asked.UnionWith(wanted);
-        return PassById(page, wanted, rows =>
+        return PassBy(async cancellationToken =>
+        {
+            var rows = await RowsByIdAsync(page, wanted, cancellationToken).ConfigureAwait(false);
+            return () => Fill(rows);
+        });
+
+        void Fill(IReadOnlyList<SharePointRow> rows)
         {
             var pending = wanted.ToHashSet();
             foreach (var row in rows)
@@ -41,7 +49,7 @@ internal sealed class MultiLookupJoinFiller(KeyedStep step, MultiLookupJoin join
             {
                 item.SetNavigation(join.Include, CollectionOf(ids));
             }
-        });
+        }
     }
 
     /// <summary>

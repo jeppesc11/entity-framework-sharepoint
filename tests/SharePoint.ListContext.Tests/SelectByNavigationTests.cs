@@ -57,7 +57,7 @@ public sealed class SelectByNavigationTests
 
         Assert.Equal([("Active", "Fabrikam"), ("Closed", "Contoso"), ("Active", "Contoso")], result.Select(r => (r.Status, r.End)));
         Assert.Equal([null, "Customer"], plan.Steps.Select(s => s.Navigation));
-        Assert.Equal(["ID", "Status"], FieldsOf(plan.Steps[1].Caml));
+        Assert.Equal(["ID", "owshiddenversion", "Status"], FieldsOf(plan.Steps[1].Caml));
         Assert.Equal(
             ["ID", "owshiddenversion", "Customer_owshiddenversion", "EndCustomer_owshiddenversion", "EndCustomer_Title", "Customer", "EndCustomer"],
             FieldsOf(plan.Steps[0].Caml));
@@ -284,7 +284,7 @@ public sealed class SelectByNavigationTests
         var plan = await query.ToQueryPlanAsync();
         var result = await query.ToListAsync();
 
-        Assert.Equal(["ID", "StaffOffice"], FieldsOf(plan.Steps[1].Caml));
+        Assert.Equal(["ID", "owshiddenversion", "StaffOffice"], FieldsOf(plan.Steps[1].Caml));
         Assert.Equal([2, null], result.Select(r => r.ManagerId));
         Assert.Same(result[0].Manager, result[1].Member);
     }

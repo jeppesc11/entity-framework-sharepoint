@@ -261,10 +261,12 @@ internal sealed partial class QueryPlanner
         var join = ServerJoinOver(segment, lookup, projected, await NamesAsync(segment).ConfigureAwait(false), parent) with { Include = include };
         segment.Joins.Add(join);
 
-        var followUp = new FollowUp(
-            segment,
-            join,
-            include.Selection with { Columns = read.Where(c => !Projects(c.Value)).Select(c => c.Key).ToList(), NavigationIds = [] });
+        var anew = include.Selection with { Columns = read.Select(c => c.Key).ToList(), NavigationIds = [] };
+        var followUp = new FollowUp(segment, join, anew with { Columns = read.Where(c => !Projects(c.Value)).Select(c => c.Key).ToList() })
+        {
+            Anew = anew,
+            FetchAnew = new KeyedFetch(FilterColumn.Id, [.. FieldsOfItems(anew), .. LookupsFollowed(include).Select(followed => new ViewField(followed.LookupColumn, ById: true))]),
+        };
         if (!followUp.Fills.IsEmpty)
         {
             segment.FollowUps[join.Path] = followUp;
@@ -279,9 +281,13 @@ internal sealed partial class QueryPlanner
 
     private KeyedStep FollowUpStep(FollowUp followUp, Segment segment)
     {
-        var fetch = new KeyedFetch(FilterColumn.Id, [new(EntityModel.KeyColumnName), .. FieldsOf(followUp.Fills)]);
+        var fetch = new KeyedFetch(FilterColumn.Id, [.. FieldsOfItems(followUp.Fills)]);
         return new KeyedStep(followUp, segment.Site, fetch, _allowIncrementalResults) { Selection = followUp.Fills };
     }
+
+    /// <summary>The lookups by which a Server Join goes on from the items of an include.</summary>
+    private static IEnumerable<SingleLookupRelationship> LookupsFollowed(IncludeNode include) =>
+        include.Children.Select(child => child.Relationship).OfType<SingleLookupRelationship>();
 
     /// <summary>
     /// An included Logical Relationship, or multi-value lookup, becomes an In-Memory Join: once the referencing items are known, the

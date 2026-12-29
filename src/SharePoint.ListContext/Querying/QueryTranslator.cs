@@ -387,6 +387,12 @@ internal static class QueryTranslator
             return null;
         }
 
+        // To C#, two that a float rounds to the same are equal, and the next key decides. SharePoint goes by the numbers themselves.
+        if (PredicateTranslator.MayRound(body, known: []))
+        {
+            return null;
+        }
+
         if (member.Name == entity.IdProperty.Name)
         {
             return (EntityModel.KeyColumnName, entity.IdProperty);

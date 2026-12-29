@@ -124,7 +124,7 @@ public sealed class SplitStepTests
         var requests = gateway.CamlRequests.Select(request => request.ViewXml).Where(view => view.Contains("\"F1\"") || view.Contains("\"F14\"")).ToList();
         Assert.Equal(2, requests.Count);
         Assert.Contains("""<FieldRef Name="OwnerId" LookupId="TRUE" />""", requests[0]);
-        Assert.Contains($"""<ViewFields><FieldRef Name="ID" />{string.Concat(apart.Select(name => $"<FieldRef Name=\"{name}\" />"))}</ViewFields>""", requests[1]);
+        Assert.Contains($"""<ViewFields><FieldRef Name="ID" /><FieldRef Name="owshiddenversion" />{string.Concat(apart.Select(name => $"<FieldRef Name=\"{name}\" />"))}</ViewFields>""", requests[1]);
         Assert.Contains(
             $"Lookup column threshold: SharePoint would look up as many as {lookedUp} columns for the step, more than its limit of 12, so OwnerId is read by id, " +
             $"and {string.Join(", ", apart)} are fetched by ID once its items are known, per chunk of at most 500 items",
@@ -193,8 +193,50 @@ public sealed class SplitStepTests
         Assert.Equal("Sales", visit.MainDeal!.Ledger!.Title);
     }
 
+    /// <summary>It is asked for by the filter once more, so one that does not meet that any more would be left out.</summary>
     [Fact]
-    public async Task An_item_deleted_before_its_lookups_past_the_threshold_are_fetched_fails_the_query_rather_than_lack_them()
+    public async Task An_item_changed_before_its_lookups_past_the_threshold_are_fetched_is_asked_for_anew()
+    {
+        var (gateway, context) = Fake();
+        await using var _1 = context;
+        var deals = gateway.ListAt("Lists/Deals");
+        gateway.OnCamlQuery = _ =>
+        {
+            if (gateway.CamlRequests.Count() == 2)
+            {
+                deals.ChangeElsewhere(5, ("Title", "D5, new"), ("F1", new FieldLookupValue(101)), ("F14", new FieldLookupValue(114)));
+            }
+        };
+
+        var deal = Assert.Single(await context.Deals.Where(d => d.Title!.StartsWith("D")).OrderBy(d => d.Title).Take(3).ToListAsync());
+
+        Assert.Equal(("D5, new", 101, 114), (deal.Title, deal.F1!.LookupId, deal.F14!.LookupId));
+        Assert.Equal(4, gateway.CamlRequests.Count());
+        var again = gateway.CamlRequests.ElementAt(2).ViewXml;
+        Assert.StartsWith(
+            """<View Scope="Recursive"><Query><Where><And><In><FieldRef Name="ID" /><Values><Value Type="Counter">5</Value></Values></In>""" +
+            """<BeginsWith><FieldRef Name="Title" /><Value Type="Text">D</Value></BeginsWith></And></Where></Query><ViewFields>""", again);
+        Assert.EndsWith("""<RowLimit Paged="TRUE">5000</RowLimit></View>""", again);
+        context.Deals.Update(deal, d => d.Title);
+        await context.SaveChangesAsync();
+    }
+
+    [Fact]
+    public async Task One_that_is_changed_each_time_fails_the_query_after_five()
+    {
+        var (gateway, context) = Fake();
+        await using var _1 = context;
+        gateway.OnCamlQuery = _ => gateway.ListAt("Lists/Deals").ChangeElsewhere(5, ("Title", "D5, new"));
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.Deals.ToListAsync());
+
+        Assert.StartsWith($"Item 5 of List Lists/Deals on Site {Site} was changed each of the 5 times that the query read it", error.Message);
+        Assert.Equal(10, gateway.CamlRequests.Count());
+    }
+
+    /// <summary>As if the query had run a moment later.</summary>
+    [Fact]
+    public async Task An_item_deleted_before_its_lookups_past_the_threshold_are_fetched_is_left_out_rather_than_lack_them()
     {
         var (gateway, context) = Fake();
         await using var _1 = context;
@@ -206,8 +248,6 @@ public sealed class SplitStepTests
             }
         };
 
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => context.Deals.ToListAsync());
-
-        Assert.StartsWith($"Item 5 of List Lists/Deals on Site {Site} was gone when some of its lookups", error.Message);
+        Assert.Empty(await context.Deals.ToListAsync());
     }
 }

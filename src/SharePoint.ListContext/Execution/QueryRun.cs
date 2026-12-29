@@ -83,7 +83,8 @@ internal sealed class QueryRun(
         query.Requests switch
         {
             QueryRequests.PerValues some => some.Camls,
-            QueryRequests.PerWalkedKeys walked => await CamlsForAsync(await WalkAsync(walked.Walk).ConfigureAwait(false), walked, query).ConfigureAwait(false),
+            QueryRequests.PerWalkedKeys walked =>
+                await CamlsForAsync(await WalkAsync(walked.Walk, walked.IsOrdered ? walked.Fetch.KeysPerRequest : int.MaxValue).ConfigureAwait(false), walked, query).ConfigureAwait(false),
             var one => [one.Caml],
         };
 
@@ -119,7 +120,9 @@ internal sealed class QueryRun(
     /// materialized; an empty key references nothing, nor does one that no query can carry, and text keys that differ only in case are one key, as
     /// SharePoint compares them.
     /// </summary>
-    private async Task<IReadOnlyList<object>> WalkAsync(ReverseWalkStep walk)
+    /// <param name="walk">The Reverse Walk.</param>
+    /// <param name="most">How many keys the query takes. Once a page has brought more, the query is refused, so the pages after it are not asked for.</param>
+    private async Task<IReadOnlyList<object>> WalkAsync(ReverseWalkStep walk, int most)
     {
         var list = await ListOfAsync(walk.Entity).ConfigureAwait(false);
         walk.CheckColumns(list.Schema);
@@ -128,6 +131,10 @@ internal sealed class QueryRun(
         await foreach (var page in new StepReader(gateway, walk, list, _sent).PagesAsync(walk.Caml, cancellationToken).ConfigureAwait(false))
         {
             keys.AddRange(page.Rows.Select(KeyIn).OfType<object>().Where(seen.Add));
+            if (keys.Count > most)
+            {
+                break;
+            }
         }
 
         return keys;
@@ -188,7 +195,7 @@ internal sealed class QueryRun(
         var (reader, materializer) = await PrepareAsync(step, step.Selection).ConfigureAwait(false);
         return step.Fills switch
         {
-            FollowUp followUp => new FollowUpFiller(step, followUp, reader, materializer),
+            FollowUp followUp => new FollowUpFiller(step, followUp, reader, materializer, (await PrepareAsync(step, followUp.Anew).ConfigureAwait(false)).Materializer),
             LogicalJoin logical => new LogicalJoinFiller(step, logical, reader, materializer, unsendable),
             MultiLookupJoin multiLookup => new MultiLookupJoinFiller(step, multiLookup, reader, materializer, _items.Of(step.Selection)),
             _ => throw new InvalidOperationException($"Unknown fill {step.Fills}."),

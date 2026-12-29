@@ -45,7 +45,7 @@ public sealed class ThenIncludeTests
             "only of those whose Office the Server Join does not find, in chunks of at most 500 keys",
             plan.Steps[1].ToString());
         Assert.Contains("only of those whose Country the Server Join does not find", plan.Steps[2].ToString());
-        Assert.Contains("""<ViewFields><FieldRef Name="ID" /><FieldRef Name="OfficeCountry" LookupId="TRUE" /></ViewFields>""", plan.Steps[2].Caml);
+        Assert.Contains("""<ViewFields><FieldRef Name="ID" /><FieldRef Name="owshiddenversion" /><FieldRef Name="OfficeCountry" LookupId="TRUE" /></ViewFields>""", plan.Steps[2].Caml);
     }
 
     [Fact]
@@ -236,7 +236,7 @@ public sealed class ThenIncludeTests
         Assert.Equal("Lists/Countries", followUp.List);
         Assert.Equal(
             """<View Scope="RecursiveAll"><Query><Where><In><FieldRef Name="ID" /><Values><!--at most 500 ID values per chunk--></Values></In></Where></Query>""" +
-            """<ViewFields><FieldRef Name="ID" /><FieldRef Name="Code" /></ViewFields><RowLimit Paged="TRUE">5000</RowLimit></View>""",
+            """<ViewFields><FieldRef Name="ID" /><FieldRef Name="owshiddenversion" /><FieldRef Name="Code" /></ViewFields><RowLimit Paged="TRUE">5000</RowLimit></View>""",
             followUp.Caml);
 
         Assert.Equal(["DK", "SE", "DK"], result.Select(e => e.Employee!.Office!.Country!.Code));
