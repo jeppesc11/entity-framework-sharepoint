@@ -214,7 +214,7 @@ public sealed class SalesSites(IListContextFactory<SalesContext> scaffolded, ILi
 
 No lookup column can do it, but the model can match a column of one List with a column of the other. [Your own code](scaffolding.md#your-own-code) relates an order to its product
 on the hub that way. `Include`, `Select` and `Where` then follow it like any other relationship, though the library reads the two Lists in a query each. You
-can join [a filter across it](querying.md#related-items) to others with `&&`, but not with `||`.
+can join [a filter across it](querying.md#filters-on-a-related-item) to others with `&&`, but not with `||`.
 
 ## Addresses that others can change
 

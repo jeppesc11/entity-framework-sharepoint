@@ -128,7 +128,7 @@ Code that you move to this library does some things otherwise:
 ## If you want to leave again
 
 - **You keep the classes.** They are plain, without attributes.
-- **You can take the queries along.** [`ToQueryPlanAsync`](querying.md#seeing-what-is-sent) prints the CAML, joins included, and PnP.Core sends it.
+- **You can take the queries along.** [`ToQueryPlanAsync`](querying.md#the-query-plan) prints the CAML, joins included, and PnP.Core sends it.
 - **You write the rest again**: reading the values into the classes, asking for the pages after the first, joining what SharePoint cannot, which the plan has as further steps, and
   checking the version when you save.
 

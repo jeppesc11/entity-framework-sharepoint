@@ -95,6 +95,56 @@ jobs:
 
       - run: dotnet test --configuration Release
 
+  # The oldest SDK that the guides say is enough. The runners have newer ones too, and the newest is what builds, so this takes a container.
+  oldest:
+    name: Build an application with the .NET SDK 8.0
+    needs: build
+    runs-on: ubuntu-latest
+    container: mcr.microsoft.com/dotnet/sdk:8.0
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag }}
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: packages-${{ inputs.tag || github.run_number }}
+          path: packages
+
+      - name: Install the tool where there is only that SDK
+        run: |
+          dotnet --list-sdks
+          if dotnet --list-sdks | grep -v '^8\.'; then echo "There is another SDK here too."; exit 1; fi
+          package=$(basename packages/SharePoint.ListContext.Tool.*.nupkg .nupkg)
+          echo "PACKED=${package#SharePoint.ListContext.Tool.}" >> "$GITHUB_ENV"
+          dotnet tool install SharePoint.ListContext.Tool --version "${package#SharePoint.ListContext.Tool.}" --source "$PWD/packages" --tool-path tools
+          tools/dotnet-listcontext --help
+
+      # The classes are those that the tool writes. An Update is forgotten, so that the warning shows that this compiler takes the analyzer of the package.
+      - name: Build an application
+        run: |
+          mkdir ../application
+          cp samples/SharePoint.ListContext.Playground/Model/*.cs ../application
+          cd ../application
+          dotnet new console --name Contoso.Sales --output .
+          dotnet new nugetconfig
+          dotnet nuget add source "$GITHUB_WORKSPACE/packages" --name packed --configfile nuget.config
+          dotnet add package SharePoint.ListContext --version "$PACKED"
+          cat > Program.cs <<'END'
+          using Contoso.Sales;
+          using SharePoint.Lists;
+
+          await using var context = new SalesContext(new ListContextOptions());
+          var order = await context.Orders.FirstAsync(o => o.Stage == "Planned");
+          order.Stage = "In progress";
+          await context.SaveChangesAsync();
+          END
+          dotnet build | tee build.log
+          grep 'Program.cs.* warning SPLC001' build.log
+
   # What somebody has who installs .NET today. The runners have older versions too, so this takes a container.
   newer:
     name: Run the packed tool and the tests on .NET 11

@@ -4,6 +4,7 @@ using System.Net;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
+using System.Text;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using Microsoft.Extensions.Configuration;
@@ -226,6 +227,7 @@ public sealed partial class DocumentationTests : IDisposable
     [Theory]
     [InlineData(Guides.Readme)]
     [InlineData(Guides.Maintenance)]
+    [InlineData(Guides.Compatibility)]
     public void The_versions_of_dotnet_that_are_named_are_those_that_the_library_is_built_for(string document)
     {
         var project = XDocument.Load(Path.Combine(Guides.Repository, "src", "SharePoint.ListContext", "SharePoint.ListContext.csproj"));
@@ -234,6 +236,27 @@ public sealed partial class DocumentationTests : IDisposable
         var named = DotnetVersion().Matches(Guides.Prose(document)).Select(m => m.Value).Distinct();
 
         Assert.Equal(builtFor.Order(StringComparer.Ordinal), named.Order(StringComparer.Ordinal));
+    }
+
+    /// <summary>Each of these is in a file of the build, and changes there.</summary>
+    [Fact]
+    public void The_guide_to_what_it_works_with_names_the_versions_and_the_machines_that_the_build_has()
+    {
+        var (guide, build) = (Guides.Prose(Guides.Compatibility), Guides.Text(".github/workflows/build.yml"));
+        var lowest = ValueIn("Directory.Build.props", "PnPCoreVersion");
+        var oldest = ValueIn("src/SharePoint.ListContext/SharePoint.ListContext.csproj", "TargetFrameworks").Split(';')[0]["net".Length..];
+
+        Assert.Contains($"| PnP.Core | {lowest} and newer |", guide);
+        Assert.Contains($"built and tested with {lowest}, and tried on a tenant with {ValueIn("Directory.Build.props", "PnPCoreVersionOnTenant")}", guide);
+        Assert.Contains($"| {oldest} and newer |", guide);
+        Assert.Contains($"[{oldest} or newer]({Guides.Compatibility})", Guides.Text(Guides.Readme));
+        Assert.Contains($"container: mcr.microsoft.com/dotnet/sdk:{oldest}\n", build);
+        Assert.Contains("| Windows, Linux and macOS |", guide);
+        Assert.All(["windows-latest", "ubuntu-latest", "macos-latest"], machine => Assert.Contains(machine, build));
+        var onTenant = ValueIn("tests/SharePoint.ListContext.IntegrationTests/SharePoint.ListContext.IntegrationTests.csproj", "TargetFramework")["net".Length..^".0".Length];
+        Assert.Contains($"Those on a tenant run on .NET {onTenant} |", guide);
+
+        static string ValueIn(string project, string name) => XDocument.Load(Path.Combine(Guides.Repository, project)).Descendants(name).Single().Value;
     }
 
     /// <summary>Whoever takes a release reads there which versions of .NET it has. So the guide names the version that is released next, and the README none, or they are wrong on that day.</summary>
@@ -453,7 +476,13 @@ public sealed partial class DocumentationTests : IDisposable
     {
         var printed = await PrintedByAsync("ToQueryPlanAsync");
 
-        Assert.Contains(Assert.Single(Guides.All.SelectMany(g => Guides.Samples(g, "text")), s => s.StartsWith("1. ", StringComparison.Ordinal)), printed);
+        var plan = Assert.Single(Guides.All.SelectMany(g => Guides.Samples(g, "text")), s => s.StartsWith("1. ", StringComparison.Ordinal));
+        Assert.Contains(plan, printed);
+
+        // The table after it says where each part of the query is.
+        var elements = Quoted().Matches(Guides.Prose(Guides.Querying)).Select(word => word.Groups[1].Value).Where(word => word.StartsWith('<') && word.EndsWith('>')).ToList();
+        Assert.Equal(["<Where>", "<Joins>", "<ProjectedFields>", "<ViewFields>", "<OrderBy>", "<RowLimit>"], elements);
+        Assert.All(elements, element => Assert.Contains(element.TrimEnd('>'), plan));
     }
 
     /// <summary>The guide leads to the plan, and so do the log and CONTRIBUTING.md, so its words have to be explained somewhere: each kind of step, and what SharePoint joins in one.</summary>
@@ -577,6 +606,38 @@ public sealed partial class DocumentationTests : IDisposable
         static IEnumerable<string> LevelsInTable() => Level().Matches(Guides.Prose(Guides.Production)).Select(row => row.Groups[1].Value);
     }
 
+    /// <summary>Whoever wants to know why a query is slow has its line, and looks for the words of that in the table. The example is of a query for which SharePoint answers in 21 parts.</summary>
+    [Fact]
+    public async Task The_example_of_a_slow_query_is_of_the_log_and_the_table_beside_it_goes_by_the_words_that_the_log_has()
+    {
+        const string ByTitle = "await context.Orders.Where(o => o.Title == \"Chairs\").ToListAsync();";
+        const string PrintsPlan = "Console.WriteLine(await context.Orders.Where(o => o.Title == \"Chairs\").ToQueryPlanAsync());";
+        const string FetchesApart = "await context.Shipments.Include(s => s.Orders).ToListAsync();";
+        const string FiltersApart = "await context.Shipments.Where(s => s.Orders!.Any(o => o.Stage == \"Planned\")).ToListAsync();";
+        var samples = GuideSamples.Compile(
+            Guides.Scaffolding, (await ScaffoldAsync(Guides.Commands(Guides.Scaffolding).First())).Files, [ByTitle, PrintsPlan, FetchesApart, FiltersApart]);
+        await using var services = Services(samples.Assembly, out var factory, out var orders);
+
+        orders.EmptyPagesFirst = 20;
+        await samples.RunAsync(ByTitle, factory);
+        orders.EmptyPagesFirst = 0;
+        await samples.RunAsync(ByTitle, factory);
+        await samples.RunAsync(FetchesApart, factory);
+        await samples.RunAsync(FiltersApart, factory);
+
+        var (guide, logged) = (Guides.Section(Guides.Production, "When a query is slow"), Logged(services).ToList());
+        var words = guide.Split('\n').Where(line => line.StartsWith("| ", StringComparison.Ordinal)).SelectMany(row => Quoted().Matches(row.Split('|')[1])).Select(word => word.Groups[1].Value).Distinct().ToList();
+        Assert.Equal(["Requests sent", "Items", "Fetched separately", "Filtered separately"], words);
+        Assert.All(words, word => Assert.Contains(logged, line => line.Message.Contains(word, StringComparison.Ordinal)));
+        Assert.Equal(LogLevel.Warning, logged[0].Level);
+        Assert.Contains(Guides.WithoutFigures(logged[0].Message), Guides.WithoutFigures(guide));
+        Assert.Contains("`Requests sent: 1`", guide);
+        Assert.Contains(" Requests sent: 1. ", logged[1].Message);
+        const string Asked = "<Eq><FieldRef Name=\"Title\" />";
+        Assert.Contains($"`{Asked}`", guide);
+        Assert.Contains($"<Where>{Asked}", await samples.RunAsync(PrintsPlan, factory));
+    }
+
     /// <summary>A query and a save that go well, and a query that SharePoint refuses, in an application that has turned the traces on with the sample.</summary>
     [Fact]
     public async Task An_application_that_turns_on_the_traces_as_the_guide_to_production_does_gets_the_tags_that_the_guide_names_and_no_other()
@@ -615,24 +676,41 @@ public sealed partial class DocumentationTests : IDisposable
         await using var services = Services(samples.Assembly, out var factory, out _);
         var application = Host.CreateApplicationBuilder();
 
-        Assert.Contains(await LoggedByQueryAsync(), category => category != "SharePoint.Lists.Query");
+        Assert.Contains(await LoggedByQueryAsync(application), category => category != "SharePoint.Lists.Query");
         await samples.RunAsync(samples.Statements.Single(), factory, application);
-        Assert.Equal(["SharePoint.Lists.Query"], await LoggedByQueryAsync());
+        Assert.Equal(["SharePoint.Lists.Query"], await LoggedByQueryAsync(application));
+    }
 
-        async Task<IReadOnlyList<string>> LoggedByQueryAsync()
+    /// <summary>The settings leave out the query that goes well, and every request, but not the query that fails.</summary>
+    [Fact]
+    public async Task An_application_with_the_settings_in_the_guide_to_production_logs_a_query_only_if_something_is_wrong_with_it()
+    {
+        var application = Host.CreateApplicationBuilder();
+        application.Configuration.AddJsonStream(new MemoryStream(Encoding.UTF8.GetBytes(Assert.Single(Guides.Samples(Guides.Production, "json")))));
+
+        Assert.Empty(await LoggedByQueryAsync(application));
+        var failed = await LoggedByQueryAsync(application, status: HttpStatusCode.Forbidden);
+        Assert.Contains("SharePoint.Lists.Query", failed);
+        Assert.DoesNotContain(failed, category => category.StartsWith("System.Net.Http.HttpClient", StringComparison.Ordinal));
+    }
+
+    /// <summary>The categories that a query has lines of, in an application whose log is set as this one's.</summary>
+    /// <param name="application">Whose settings count.</param>
+    /// <param name="status">What SharePoint refuses the query with; <c>null</c> if it answers.</param>
+    private static async Task<IReadOnlyList<string>> LoggedByQueryAsync(HostApplicationBuilder application, HttpStatusCode? status = null)
+    {
+        var log = new RecordingLoggerProvider();
+        await using var configured = application.Services.BuildServiceProvider();
+        await using var sharePoint = HttpSharePoint.ForListContexts(services =>
         {
-            var log = new RecordingLoggerProvider();
-            await using var configured = application.Services.BuildServiceProvider();
-            await using var sharePoint = HttpSharePoint.ForListContexts(services =>
-            {
-                services.AddLogging(logging => logging.AddProvider(log));
-                services.AddSingleton(configured.GetRequiredService<IOptionsMonitor<LoggerFilterOptions>>());
-            });
-            sharePoint.Answer = _ => (HttpStatusCode.OK, HttpSharePoint.ListOf(Guid.NewGuid(), new("Title", FieldType.Text), new("Amount", FieldType.Number)));
-            await using var context = sharePoint.CreateListContext();
-            await context.Notes.ToListAsync();
-            return log.Entries.Select(entry => entry.Category).ToList();
-        }
+            services.AddLogging(logging => logging.AddProvider(log));
+            services.AddSingleton(configured.GetRequiredService<IOptionsMonitor<LoggerFilterOptions>>());
+        });
+        sharePoint.Answer = _ => (HttpStatusCode.OK, HttpSharePoint.ListOf(Guid.NewGuid(), new("Title", FieldType.Text), new("Amount", FieldType.Number)));
+        sharePoint.Refuses = _ => status is { } refused ? (refused, null) : null;
+        await using var context = sharePoint.CreateListContext();
+        Assert.Equal(status is null, await Record.ExceptionAsync(() => context.Notes.ToListAsync()) is null);
+        return log.Entries.Select(entry => entry.Category).ToList();
     }
 
     /// <summary>The guide's lines are held to the code by the tests above.</summary>
@@ -1160,6 +1238,10 @@ public sealed partial class DocumentationTests : IDisposable
     /// <summary>The level in a row of a table about the log.</summary>
     [GeneratedRegex(@"^\| [^|]+ \| `(Information|Warning|Error)` \|", RegexOptions.Multiline)]
     private static partial Regex Level();
+
+    /// <summary>What stands in backticks.</summary>
+    [GeneratedRegex("`([^`]+)`")]
+    private static partial Regex Quoted();
 
     /// <summary>A tag of an activity, with the backticks around it left out.</summary>
     [GeneratedRegex(@"(?<=`)(db|sharepoint|error)\.[a-z_.]+(?=`)")]

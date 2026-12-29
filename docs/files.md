@@ -201,7 +201,7 @@ public sealed class OrdersByTitle(IPnPContextFactory sites, SalesContext context
 Register the class with `builder.Services.AddTransient<OrdersByTitle>()`. The first page needs no CAML: it is
 `context.Orders.OrderBy(o => o.Title).ThenBy(o => o.Id).Take(50)`.
 
-- **The Site** is the one that the context uses, which the [Query Plan](querying.md#seeing-what-is-sent) says. If your code [binds it](sites.md), you know the address already.
+- **The Site** is the one that the context uses, which the [Query Plan](querying.md#the-query-plan) says. If your code [binds it](sites.md), you know the address already.
 - **The `Query` goes before the `ViewFields`.** Otherwise SharePoint ignores `AllowIncrementalResults`, and refuses to look through more than 5,000 items.
   Even with both, it refuses the order of the title on [a large List](querying.md#large-lists), unless a condition on an indexed column leaves at most 5,000 items.
 - **The ids can come in several pages**, and a page can have fewer than you asked for, or none, though there are more. So go on until `PagingInfo` is `null`, or until you have

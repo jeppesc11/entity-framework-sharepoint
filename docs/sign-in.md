@@ -3,17 +3,21 @@
 The scaffolding tool and your application each sign in to SharePoint through an app registration in Microsoft Entra ID. They can use the same one
 while you try things out. In production, give each application [one of its own](#more-settings).
 
-There are two ways to do it:
+These are the ways to do it. The tool has the first two:
 
-| | In the browser | With a certificate |
-|---|---|---|
-| Who reads and writes | You: only what you have access to yourself | The app itself |
-| Good for | Scaffolding, and trying things out | A server or a nightly job, where nobody signs in |
-| Kind of permission | Delegated | Application |
-| Who consents | You, or an administrator | An administrator |
+| | Good for | Who reads and saves | Kind of permission |
+|---|---|---|---|
+| [In the browser](#in-the-browser) | Scaffolding, and trying things out | You | Delegated |
+| [With a certificate](#with-a-certificate) | A server or a nightly job, where nobody signs in | The app itself | Application |
+| [As each of your users](#as-each-of-your-users) | A web application or a web API | Whoever uses it | Delegated |
+| [With a managed identity, or a token of your own](#with-a-managed-identity-or-a-token-of-your-own) | An application in Azure, or one that gets its tokens elsewhere | Whoever the token is for | Either |
 
-A web application can also sign in [as each of its users](#as-each-of-your-users), and an application can serve [several tenants](#several-tenants).
-All of this is for Microsoft's worldwide cloud: those of the US government and of China [sign in elsewhere](#in-another-cloud).
+- **With a delegated permission**, the app can do no more than the user who has signed in. You consent to it, or an administrator does it for everybody.
+- **With an application permission**, nobody signs in: the app has access by itself, to every Site or to [those that you choose](#which-permission). An administrator consents.
+- **With an application permission, a client secret does not work**: SharePoint refuses an app that signs in as itself with one. It takes a certificate.
+
+One application can serve [several tenants](#several-tenants). All of this is for Microsoft's worldwide cloud: those of the US government and of China
+[sign in elsewhere](#in-another-cloud).
 
 ## In the browser
 
@@ -156,8 +160,6 @@ This is its `appsettings.json`, which holds no secret: the private key stays in 
 }
 ```
 
-A client secret does not work: SharePoint refuses an app that signs in with one.
-
 ### A certificate from somewhere else
 
 The program above finds the certificate in the certificate store of the user it runs as. On a server, it often comes from somewhere else, such as files or a key vault. PnP.Core takes
@@ -183,14 +185,15 @@ For a certificate in Azure Key Vault, Microsoft's package `Azure.Security.KeyVau
 
 ## Which permission
 
-These are SharePoint's own permissions, not Microsoft Graph's:
+These are SharePoint's own permissions. The library asks nothing of Microsoft Graph, so your app needs none of its:
 
 | To | Delegated | Application |
 |---|---|---|
 | Scaffold and query | `AllSites.Read` | `Sites.Read.All`, or `Sites.Selected` for the Sites you choose |
 | Save | `AllSites.Write` | `Sites.ReadWrite.All`, or `Sites.Selected` for the Sites you choose |
 
-With a delegated permission, the user who signs in needs access to the Site as well. With `Sites.Selected`, [give the app each Site](#with-a-certificate).
+With a delegated permission, the user who signs in needs access to the Site as well. With `Sites.Selected`, [give the app each Site](#with-a-certificate): with
+`-Permissions Read` to scaffold and query, and with `Write` to save.
 
 **Not all of this is tested.** The table goes by [PnP PowerShell's guide to permissions](https://pnp.github.io/powershell/articles/determinepermissions.html), which says what
 PnP PowerShell needs for the same. What has been tried here, on a real tenant and from Windows, is signing in to the tool in the browser, and signing in with a certificate for

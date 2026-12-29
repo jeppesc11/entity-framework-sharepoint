@@ -1,7 +1,7 @@
 # Contributing
 
 Is something wrong, or missing? [Open an issue](https://github.com/jeppesc11/sharepoint-listcontext/issues). If it is about a query, include what
-[`ToQueryPlanAsync`](docs/querying.md#seeing-what-is-sent) prints, but look it through first: it holds the address of your Site and the values you filter on.
+[`ToQueryPlanAsync`](docs/querying.md#the-query-plan) prints, but look it through first: it holds the address of your Site and the values you filter on.
 
 ## Building and testing
 
@@ -114,7 +114,7 @@ Until 1.0, a release is a new minor version, such as 0.2.0 after 0.1.1, if it ha
 [What you can count on](docs/maintenance.md) promises that to those who use the library.
 
 - [A break in the public API](#changing-the-public-api), also one that `dotnet pack` does not notice.
-- A version of .NET that is left out. That can be one that Microsoft no longer supports, and no other. Change it in the README and in that guide too.
+- A version of .NET that is left out. That can be one that Microsoft no longer supports, and no other. Change it in the README, in that guide and in [what it works with](docs/compatibility.md) too.
 
 Once NuGet has the new version, and unless it is a prerelease, bring `dev` up to it:
 

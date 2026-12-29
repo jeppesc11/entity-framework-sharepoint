@@ -19,7 +19,7 @@ The library is built for .NET 8 and .NET 10, and tested on both. It keeps a vers
 - .NET 10 until November 2028.
 - .NET 8 in 0.2 too, though Microsoft's support for it ended on 10 November 2026. A later minor version leaves it out, and its notes will say so.
 
-On a newer .NET, your application gets the build for the newest of these, as with any package. The tests run on a newer one too.
+On a newer .NET, your application gets the build for the newest of these, as with any package. The tests run on a newer one too. [What else it works with](compatibility.md).
 
 ## What may break before 1.0
 

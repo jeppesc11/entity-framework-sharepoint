@@ -11,14 +11,16 @@ says what to do.
 | `MsalServiceException`, or another that begins with `Msal`: "AADSTS" | Nobody could sign in, so SharePoint was not asked. The message has Microsoft's code, which begins with `AADSTS`, and says why. See first whether the certificate has expired |
 | `HttpRequestException` | No connection could be made, or it broke: look at the network, DNS and the proxy. You can run a query again. For a save, look at [the outcome of each change](saving.md#what-sharepoint-refuses) |
 | `SharePointRestServiceException`: "SharePoint Rest service exception" | SharePoint refused a request, and the log has the status. 401 or 403: look at the certificate, and at [the permission](sign-in.md#which-permission). 404: [there is no Site at the address](sites.md#if-the-address-is-wrong). 500 and above: try again |
-| `CsomServiceException` | SharePoint refused the query itself. The `Error` of the exception has SharePoint's words, and Microsoft's support can find it by the id of the request in the log |
+| `CsomServiceException` | SharePoint refused the query itself. The `Error` of the exception has SharePoint's words, which may be no more than "Cannot complete this action", and Microsoft's support can find it by the id of the request in the log. If it happens every time, [please say so](https://github.com/jeppesc11/sharepoint-listcontext/issues), with the [Query Plan](querying.md#the-query-plan) |
 | `ThrottledException`: "SharePoint throttles the application" | Wait as long as `RetryAfter` says, and [send less](#what-requests-cost) |
 | `TimeoutException` | SharePoint took longer than [the limit for one request](#when-sharepoint-is-busy). Try again |
-| `ListViewThresholdException`: "exceeds the list view threshold" | The List has passed 5,000 items. If the query orders or filters by one column, index that in SharePoint, which takes no new version of your application. For another order, [change the query](querying.md#large-lists) |
+| `ListViewThresholdException`: "exceeds the list view threshold" | The List has passed 5,000 items. If the query orders or filters by one column, index that in SharePoint, which takes no new version of your application. For another order, [change the query](querying.md#an-order-past-5000-items) |
 | `NotSupportedException` of a query that ran yesterday: "more than" | By now, it finds more than 1,500 related items [in an order](querying.md#in-order-with-many-related-items), or its values make more than 500 [conditions](querying.md#many-conditions), or are more than SharePoint takes in one query |
+| `NotSupportedException`: "DateTimeKind.Unspecified" | The filter has a date that does not say whether it is UTC or local: [say which](querying.md#dates). A save refuses such a date with an `InvalidChangeException` |
 | `InvalidOperationException`: "does not exist on Site", or "has no such column" | Somebody changed the Lists, or the access to them. [`ValidateModelAsync`](sites.md#sites-that-are-not-quite-alike) names all that differs |
 | `InvalidOperationException`: "cannot hold null", or "more than one item with the same key" | An item is not as your classes expect. The message names it, or its List |
 | `InvalidOperationException`: "SharePoint's answer", and "is missing" | Something on the way [emptied the answer](#an-answer-without-the-result). Try again |
+| `SaveChangesException`: "Version Conflict" | Somebody else changed the item after you had read it, and nothing is overwritten. [Read it again](saving.md#when-somebody-else-was-faster), and see whether your change is still right |
 | `SaveChangesException` | Its message has a line for each change, with [its outcome](saving.md#what-sharepoint-refuses). If it has an `InnerException`, that says why, and is mostly one of those above |
 | `InvalidChangeException` | [The library refused a change](saving.md#what-is-refused) and sent nothing. The message says what to correct |
 
@@ -27,14 +29,65 @@ says what to do.
 **Not all of this has been tried on a tenant.** What has is the 404, a query and a change that SharePoint refuses, an order on a large List, and a List that is not there. The rest is
 tested with a simulated SharePoint. Nobody has tried a certificate that has expired.
 
+## When a query is slow
+
+[Its line in the log](#of-a-query) says how long it took, and mostly why:
+
+| What the line says | Why it takes long | What to do |
+|---|---|---|
+| Many `Requests sent`, few `Items` | SharePoint goes through the whole List, 5,000 items in a request | Have [a condition on an indexed column](querying.md#large-lists) |
+| `Fetched separately` | The related items, or some of their columns, took requests of their own, 500 items in each | [Read only the columns that you need](querying.md#only-the-columns-you-need), with a `Select` |
+| `Filtered separately` | The library had to find the related items first | Across a lookup with one value, filter by [a line of text of theirs](querying.md#filters-on-a-related-item). Otherwise filter by their ids, if you have them |
+| Many `Items` | They all have to be sent | Narrow the filter, `Take` fewer, or name the columns in a `Select` |
+| The same line again and again | The query runs in a loop | [`Include`](querying.md#related-items) the related items, or ask for all at once, with [`Contains`](querying.md#items-by-id) |
+| Few requests and few items | It waited: for the Site to open, for [another query of the same context](querying.md#what-a-query-can-do), or since [SharePoint was busy](#when-sharepoint-is-busy) | [A trace](#in-a-trace) tells these apart |
+
+**An example.** A page that finds orders by their title takes five seconds. The log has this line of it, as a warning:
+
+```text
+Ran a query on List Lists/Orders on Site https://contoso.sharepoint.com/sites/sales-denmark in 5210 ms. Requests sent: 21. Items: 3. An index may be missing: https://github.com/jeppesc11/sharepoint-listcontext/blob/main/docs/querying.md#large-lists
+```
+
+1. It took 21 requests to find 3 orders, so SharePoint went through all of them: some 100,000.
+2. [`ToQueryPlanAsync`](querying.md#the-query-plan) shows what the query asks for. Here that is `<Eq><FieldRef Name="Title" />`, and nothing else.
+3. In SharePoint, `Title` is not among the *Indexed columns* in the List's settings. Index it, and the line says `Requests sent: 1`. If you cannot, add a condition on a column that
+   has an index, one that leaves at most 5,000 orders. `Modified` has an index on every large List.
+
 ## What the log says
+
+The library writes to .NET's `ILogger`, as the rest of your application does. So its lines are in your log already, from `Information` up, in these categories:
+
+| Category | What it has |
+|---|---|
+| `SharePoint.Lists.Query` | [A line for each query](#of-a-query) |
+| `SharePoint.Lists.Save` | [A line for each save](#of-a-save), and what SharePoint refused of it |
+| `SharePoint.Lists.Throttling` | A line when [SharePoint has the application wait](#when-sharepoint-is-busy) |
+
+You choose the level of each in `appsettings.json`. This leaves out the queries that went well, and the lines that .NET itself writes for every request:
+
+```json
+{
+  "Logging": {
+    "LogLevel": {
+      "Default": "Information",
+      "SharePoint.Lists.Query": "Warning",
+      "System.Net.Http.HttpClient": "Warning"
+    }
+  }
+}
+```
+
+A slow query then has a line only if it took more than 20 requests. So set the category back to `Information` while you look for [why a query is slow](#when-a-query-is-slow).
+
+**To see the CAML of every query, and what every save sends**, set `SharePoint.Lists.Query` and `SharePoint.Lists.Save` to `Debug`. Do that for these two only: PnP.Core's own log has
+the values that you save.
 
 **No line has a value that an item holds or that you save.** SharePoint's message and that of an exception of PnP.Core may quote one, so of an exception the log has only the
 type. The values that a query filters on are in the lines at `Debug` alone.
 
 ### Of a query
 
-The category is `SharePoint.Lists.Query`. Each query has [one line](querying.md#seeing-what-is-sent) once it has ended, and the level says how it went:
+The category is `SharePoint.Lists.Query`. Each query has [one line](querying.md#in-the-log) once it has ended, and the level says how it went:
 
 | The query | Level | What its line has |
 |---|---|---|
@@ -53,21 +106,17 @@ A query on List Lists/Orders on Site https://contoso.sharepoint.com/sites/sales-
 - **The time is how long your code waited**, also for the Site to open, and [while SharePoint was busy](#when-sharepoint-is-busy). What your code does between two items of
   `AsAsyncEnumerable` is not in it.
 - The List and the Site are those that the query starts from, also if it fails on another.
-- Three more lines at `Warning` tell of an order that [SharePoint will refuse](querying.md#large-lists) once the List has grown, of an item whose
+- Three more lines at `Warning` tell of an order that [SharePoint will refuse](querying.md#an-order-past-5000-items) once the List has grown, of an item whose
   [key](scaffolding.md#your-own-code) has a character that no query can carry, and of a calculated column whose formula fails, with how many items it fails for and the first of
   them.
 - A query that is [refused](querying.md#the-limits) before anything is sent logs nothing. One that is refused later, since it found
   [too many related items](querying.md#in-order-with-many-related-items), is an `Error` with the type `NotSupportedException`.
 
-To see only what failed or was costly, set the category to `Warning`. If your application reads much on purpose, as an export does, let a query take more requests before the log
-warns of it:
+If your application reads much on purpose, as an export does, let a query take more requests before the log warns of it:
 
 ```csharp
 builder.Services.AddListContext<SalesContext>(options => options.WarnOfMoreRequestsThan(100));
 ```
-
-At `Debug`, the log has the [Query Plan](querying.md#seeing-what-is-sent) of every query, and what every save sends. Turn it on for `SharePoint.Lists.Query` and
-`SharePoint.Lists.Save` only: PnP.Core's own log has the values that you save.
 
 ### Of a save
 
@@ -148,8 +197,12 @@ An activity is called `query` and the List, or `save` and your context, and has 
 ## When SharePoint is busy
 
 If SharePoint throttles your application, it answers 429 or 503, and says how long to wait. All requests of the application to that
-tenant then wait that long, and are sent again. So a query that takes long need not hang: each wait is logged as a warning in the category `SharePoint.Lists.Throttling`, and
-[a trace](#in-a-trace) says how long each query waited.
+tenant then wait that long, and are sent again. So a query that takes long need not hang. [A trace](#in-a-trace) says how long each query waited, and the log has a warning when a wait begins, one for all the requests that it
+holds back:
+
+```text
+SharePoint is throttling the application: contoso.sharepoint.com answered 429, and every request to it now waits 30 seconds
+```
 
 **A request gets 100 seconds, with all its tries and waits**, and a query can take several requests. A batch of a save has all of it once more
 for its answer when it leaves, so that a wait never cuts off what SharePoint is working on. When a request is given up, the error says why:

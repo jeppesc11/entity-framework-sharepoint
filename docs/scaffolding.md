@@ -133,7 +133,7 @@ public partial class Order
 - A lookup between two scaffolded Lists of one Site becomes two properties: `CustomerId`, which is saved, and `Customer`, which `Include` fills. The second is called a
   *navigation*. Its comment says whether SharePoint joins the item, or the library [fetches it separately](querying.md#related-items).
 - The comments also say what a filter on a related item costs. One on a line of text, such as `o.Customer!.City == "Aarhus"`, is part of the join. One on most other types, a
-  choice among them, takes one more request, and [cannot be combined with others as freely](querying.md#related-items). So does every filter on the items of a lookup with
+  choice among them, takes one more request, and [cannot be combined with others as freely](querying.md#filters-on-a-related-item). So does every filter on the items of a lookup with
   several values.
 - A property is called what its column's internal name says: `Due_x0020_Date` is `DueDate`. If two would get the same name, one gets a number, and a warning says
   which column has the name without it.
@@ -166,6 +166,9 @@ public partial class Order
 - **Choices** are text, since a choice such as `In progress` cannot be an enum member. In a class that you write yourself, an enum works for a column with one value, if every choice
   is a valid C# name, but you cannot order by it. If a choice is renamed, keep its old name with the same value, as in `enum Step { New = 1, Planned = 1, Closed = 2 }`: items
   from before still hold it. Both are then read as `Step.Planned`, a filter on that finds both, and a save writes the one that the column has.
+
+### Calculated columns
+
 - **A calculated column** is read, filtered and ordered by like any other, and never written. A formula takes an empty column for 0, as in Excel: `=[Price]*2` gives 0 for a product
   without a price, not `null`, and the day after a date that is empty is 31 December 1899. A text of no characters is `null`, as in every other column of text.
 - **A calculated column of text may hold numbers all the same.** `=YEAR([Due])` gives one, and `=[Stage]` gives 0 where the stage is empty. The property has them as text,
@@ -175,11 +178,17 @@ public partial class Order
   `=VALUE(LEFT([Code],4))`.
 - **Where a formula fails** for an item, as `=[Price]/[Quantity]` does where the quantity is 0, the property is `null`, and the log [warns of it](production.md#of-a-query). A
   filter by the column finds that item with `!= null`, and not with `== null` or `!= 5`. If the column gives text, `!= "Closed"` finds it too, but no `!=` with a number does.
+
+### Hyperlinks, terms and other lookups
+
 - **Hyperlinks, terms, and lookups to a List that is not scaffolded** are small records of the library's. A `HyperlinkValue` has a `Url` and a `Description`, a `TermValue` a
   `TermId` and a `Label`, and a `LookupItemValue` a `LookupId`, the item's id, and a `LookupValue`, what the lookup shows of it. Where the column is empty, the property is
   `null`, or a list without any if the column takes several.
 - To save a hyperlink or a term, make a new one: `new HyperlinkValue("https://contoso.com", "Contoso")` or `new TermValue(termId, "Furniture")`. SharePoint goes by the `TermId`,
   and puts the term's own label, whatever yours says. `null` empties the column. One without a `Url` or a `TermId` is refused.
+
+### People
+
 - **A person** is the id of a user, which [Saving](saving.md#people) shows how to find. To read the name too, add a `LookupItemValue? SellerShown` in
   [your own code](#your-own-code), or a list of them for several people, and map it to the same column: `model.Entity<Order>().HasColumnName(o => o.SellerShown, "Seller")`.
   Its `LookupValue` is the name. Save the person through `Seller`, and [name the columns](#two-properties-on-one-column).
@@ -213,7 +222,7 @@ look for that first.
 **PnP.Core's types cannot be returned as JSON, nor received.** That goes for the `IFieldUserValue?` that you add for a person, and for those in
 [the files of 0.1.1](#files-that-011-or-an-earlier-version-wrote). Returning one fails, also where the column is empty, with an error such as
 `Property Principal was not yet loaded`. The value refers to its column, and through that to the List and the whole of PnP.Core's context, and the JSON serializer goes there too.
-To return a person with the name, read it as a [`LookupItemValue?`](#column-types). For the e-mail, take the parts that you need in a `Select`:
+To return a person with the name, read it as a [`LookupItemValue?`](#people). For the e-mail, take the parts that you need in a `Select`:
 `p => new { p.Title, Seller = p.SellerUser!.LookupId > 0 ? p.SellerUser.Email : null }`. To receive a person, take the user id.
 
 ## Your own code
@@ -317,35 +326,41 @@ folder of the manifest.
 
 - Without `--force`, nothing is written if any of the files exists.
 - With it, files the tool generated are replaced. If a file of the same name does not start with the tool's header, it may be yours: the tool stops, and writes nothing.
-- **Names stay.** A List or a column that is in the files keeps the names it has there, and so your code goes on using the same one. If a column called `DueDate` is added
+- When two of you scaffold on branches of their own, git may leave a conflict in the generated files. Take one side of all of them whole, and scaffold again. The tool refuses files
+  that have a conflict in them.
+- **Two contexts in one folder share the classes of the Lists that both have.** Scaffold both again when such a List has changed, each with its own command. A context that does not
+  know a new property can fail its queries, and the tool warns about that.
+- A generated file whose List is no longer scaffolded is reported, never deleted.
+- The same Lists give the same files again, so a diff shows only what changed in SharePoint. They do whoever signs in: columns are named in the Site's own language,
+  whatever yours is.
+
+### Names stay
+
+- **A List or a column that is in the files keeps the names it has there**, and so your code goes on using the same one. If a column called `DueDate` is added
   next to `Due_x0020_Date`, the old one is still `DueDate`, and the new one is `DueDate2`, with a warning. The same goes for classes and sets, when somebody adds a List or
   you add a Site to the command. A property that is called after a display name stays when that changes, and so does a class that you named, if you leave its name out.
-- They also stay when you give a Site another Site Role, as long as the context binds its Sites itself. If you give a List's new address, name its class as before, and its
+- The names also stay when you give a Site another Site Role, as long as the context binds its Sites itself. If you give a List's new address, name its class as before, and its
   properties stay on their columns.
 - **What your own part of a class has, no new property is called.** With a `Total` of yours in `Order.Own.cs`, the property of a new column `Total` is `Total2`, with a warning. The
   tool only sees the files in the folder that it writes to, so keep yours there.
 - **Nor is a new class called what a type of yours is**, in the same namespace. With an `enum Regions` of yours, the class of a new List `Regions` is `Regions2`, with a warning, also
   if the command asks for `Regions`.
-- When two of you scaffold on branches of their own, git may leave a conflict in the generated files. Take one side of all of them whole, and scaffold again. The tool refuses files
-  that have a conflict in them.
 - When a List or a column is gone, a new one can get its name. **Read the warning that says so**: code using the name may still compile, but now reads something else.
 - To give a class another name, put it in the command: `--list Lists/Orders=Order`. To have all names given anew, delete the generated files first.
 - The context keeps its name too, unless you give another with `--context`. If the folder does not tell which one the command is for, the tool asks for `--context` before you sign in:
   when there are several contexts, or the one there has none of the Sites in the command.
-- **Two contexts in one folder share the classes of the Lists that both have.** Scaffold both again when such a List has changed, each with its own command. A context that does not
-  know a new property can fail its queries, and the tool warns about that.
 - **One kind of class does lose its name**: one that 0.1.1 called `TermValue`, `HyperlinkValue` or `LookupItemValue`, which are types of the library's now. It gets a number, and a
   warning has you delete the old file. Do that: the old class hides the library's type, and the context throws when it is first used.
-- A generated file whose List is no longer scaffolded is reported, never deleted.
+
+### When a List no longer fits your classes
+
 - An application goes by the columns that a List had up to ten minutes ago, and reads them again before it refuses anything for them. In `AddListContext`,
   `options.KeepListSchemasFor(...)` sets another time.
 - To learn at startup that a List no longer fits your classes, call `await context.ValidateModelAsync()`. It throws, and names every column that is gone or has another
   type. `GetModelDeviationsAsync` returns the same as a list, for [an overview of many Sites](sites.md#an-overview-of-many-sites).
 - Neither finds a line of text that somebody made a choice, or multiple lines, since a `string?` holds those too. But a filter on it
-  [through a lookup](querying.md#related-items) then takes one more request, and one that combines it by `||` with a condition on the order itself throws from then on.
+  [through a lookup](querying.md#filters-on-a-related-item) then takes one more request, and one that combines it by `||` with a condition on the order itself throws from then on.
   Scaffold again to see it: the comment of the property says so.
-- The same Lists give the same files again, so a diff shows only what changed in SharePoint. They do whoever signs in: columns are named in the Site's own language,
-  whatever yours is.
 
 ### Files that 0.1.1 or an earlier version wrote
 
@@ -355,7 +370,7 @@ called `Total`, as yours was, and your code goes on. If you leave yours in, the 
 not build until you remove yours.
 
 These have PnP.Core's types for hyperlinks, terms, and lookups to a List that is not scaffolded: `IFieldUrlValue?`, `IFieldTaxonomyValue?`, `IFieldLookupValue?` and
-`IFieldValueCollection?`. They work as before until you scaffold again. Then the properties keep their names, but get [the library's own types](#column-types). Update the package
+`IFieldValueCollection?`. They work as before until you scaffold again. Then the properties keep their names, but get [the library's own types](#hyperlinks-terms-and-other-lookups). Update the package
 `SharePoint.ListContext` along with the tool, since 0.1.1 does not have those. The parts of a value are called what they were, so most code that reads them still compiles. This is
 what to change:
 
@@ -371,7 +386,7 @@ what to change:
 - **The first two are not found by the compiler.** They still compile, but throw where the column is empty, since `Link` and `Supplier` are `null` there now. Look for `Link!` and
   the like. In a `Select`, `p.Link!.Url` goes on giving `null`.
 - A filter such as `p => p.Link == null` stays as it is.
-- To have PnP.Core's type for a column all the same, add a property of your own for it, as for [a person](#column-types).
+- To have PnP.Core's type for a column all the same, add a property of your own for it, as for [a person](#people).
 
 ## What is left out
 

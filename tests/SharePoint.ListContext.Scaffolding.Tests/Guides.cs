@@ -34,6 +34,9 @@ internal static partial class Guides
     /// <summary>Who maintains the library, and what those who use it can count on.</summary>
     public const string Maintenance = "docs/maintenance.md";
 
+    /// <summary>The versions of .NET, PnP.Core and SharePoint that the library works with, and what has been tried of them.</summary>
+    public const string Compatibility = "docs/compatibility.md";
+
     public const string Playground = "samples/SharePoint.ListContext.Playground";
 
     /// <summary>Where the guides have you put the id of your app registration. The tool finds it there, and so does a sample.</summary>
@@ -66,6 +69,9 @@ internal static partial class Guides
         var from = samples.TakeWhile(m => m != sample).Select(m => m.Index + m.Length).LastOrDefault();
         return text[from..sample.Index];
     }
+
+    /// <summary>What stands under a heading of a document, down to the next one of that level.</summary>
+    public static string Section(string document, string heading) => Text(document).Split("\n## ").Single(part => part.StartsWith($"{heading}\n", StringComparison.Ordinal));
 
     /// <summary>The packages that a text has you add to your project.</summary>
     public static IEnumerable<string> PackagesIn(string text) => AddsPackage().Matches(text).Select(m => m.Groups[1].Value);

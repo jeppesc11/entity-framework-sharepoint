@@ -48,6 +48,15 @@ public sealed partial class ProductionGuideTests
             await using var context = Notes.Context(Notes.Fake().Gateway);
             await context.Notes.Where(note => words.Any(word => note.Title!.Contains(word))).ToListAsync();
         },
+        ["DateTimeKind.Unspecified"] = async () =>
+        {
+            var gateway = new FakeSharePointGateway();
+            gateway.AddList(Notes.CustomerSiteUrl, "Lists/Reminders").Column("Due", FieldType.DateTime);
+            await using var context = new RemindersContext(new ListContextOptions().BindSiteRole("CustomerSite", new Uri(Notes.CustomerSiteUrl)).UseGateway(gateway));
+            context.Reminders.Add(new Reminder { Due = new DateTime(2026, 12, 31) });
+            await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync()); // The guide says that of a save.
+            await context.Reminders.Where(reminder => reminder.Due <= new DateTime(2026, 12, 31)).ToListAsync();
+        },
         ["does not exist on Site"] = async () =>
         {
             var (gateway, notes) = Notes.Fake();
@@ -61,6 +70,22 @@ public sealed partial class ProductionGuideTests
             ["Number", "Payer", "Lines"], [new() { ["Number"] = "A", ["Payer"] = "A", ["Lines"] = 1d }, new() { ["Number"] = "A", ["Lines"] = 1d }]),
         ["SharePoint's answer"] = () => QueryAsync(sharePoint => sharePoint.ComesInstead = url => url == Query ? "" : null),
         ["is missing"] = () => QueryAsync(sharePoint => sharePoint.ComesInstead = url => url == Query ? "<html>Sign in</html>" : null),
+        ["Version Conflict"] = async () =>
+        {
+            var (gateway, notes) = Notes.Fake();
+            notes.Rows.Add(new SharePointRow(1, new Dictionary<string, object?> { ["Title"] = "A", ["owshiddenversion"] = 1 }));
+            await using var context = Notes.Context(gateway);
+            var note = await context.Notes.SingleAsync();
+            notes.Rows[0] = new SharePointRow(1, new Dictionary<string, object?> { ["Title"] = "B", ["owshiddenversion"] = 2 }); // Somebody else saves it.
+            note.Title = "C";
+            context.Notes.Update(note, n => n.Title);
+            var error = await Assert.ThrowsAsync<SaveChangesException>(() => context.SaveChangesAsync());
+
+            // The guide says that nothing is overwritten.
+            Assert.True(Assert.Single(error.Changes).IsVersionConflict);
+            Assert.Equal("B", notes.Rows[0].Values["Title"]);
+            throw error;
+        },
         ["SaveChangesException"] = async () =>
         {
             await using var sharePoint = Serving(seconds: 100);
@@ -96,6 +121,28 @@ public sealed partial class ProductionGuideTests
             Assert.True(type == error?.GetType().Name, $"{text}: {error}");
             Assert.True(text == type || error!.Message.Contains(text, StringComparison.Ordinal), $"{text}: {error}");
         }
+    }
+
+    [Fact]
+    public void The_guide_has_every_category_of_the_log() =>
+        Assert.Equal(
+            [ListContext.QueryLogCategory, ListContext.SaveLogCategory, ListContext.ThrottlingLogCategory],
+            Category().Matches(Guides.Section(Guides.Production, "What the log says")).Select(row => row.Groups[1].Value));
+
+    /// <summary>Whoever wonders why an application stands still looks for the line, so the guide shows it.</summary>
+    [Fact]
+    public async Task The_line_of_the_log_that_the_guide_shows_of_a_wait_is_the_one_that_SharePoint_asking_for_it_writes()
+    {
+        var log = new RecordingLoggerProvider();
+        await using var sharePoint = Serving(seconds: 1, services => services.AddLogging(logging => logging.AddProvider(log)));
+        sharePoint.Refuses = _ => (HttpStatusCode.TooManyRequests, TimeSpan.FromSeconds(30));
+        await using var context = sharePoint.CreateListContext();
+
+        await Assert.ThrowsAsync<ThrottledException>(() => context.Notes.ToListAsync());
+
+        var line = log.Entries.First(entry => entry.Category == ListContext.ThrottlingLogCategory);
+        Assert.Equal(LogLevel.Warning, line.Level);
+        Assert.Equal(Assert.Single(Guides.Samples(Guides.Production, "text"), sample => sample.StartsWith("SharePoint is throttling", StringComparison.Ordinal)), line.Message);
     }
 
     /// <summary>The guide begins with that: PnP.Core's own exception says none of it.</summary>
@@ -173,6 +220,23 @@ public sealed partial class ProductionGuideTests
         protected override void OnModelCreating(ListModelBuilder model) =>
             model.Entity<Invoice>().ToList("Lists/Invoices").InSiteRole("CustomerSite").HasOne(invoice => invoice.PaidWith).ViaKey(invoice => invoice.Payer, paid => paid.Number);
     }
+
+    public sealed class Reminder
+    {
+        public int Id { get; set; }
+        public DateTime? Due { get; set; }
+    }
+
+    public sealed class RemindersContext(ListContextOptions options) : ListContext(options)
+    {
+        public ListSet<Reminder> Reminders { get; set; } = null!;
+
+        protected override void OnModelCreating(ListModelBuilder model) => model.Entity<Reminder>().ToList("Lists/Reminders").InSiteRole("CustomerSite");
+    }
+
+    /// <summary>A row about a category of the log.</summary>
+    [GeneratedRegex(@"^\| `(SharePoint\.Lists\.\w+)` \|", RegexOptions.Multiline)]
+    private static partial Regex Category();
 
     /// <summary>A row about an exception: its type, and what else the first cell says.</summary>
     [GeneratedRegex(@"^\| `(\w+Exception)`([^|]*) \|", RegexOptions.Multiline)]

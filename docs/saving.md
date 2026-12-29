@@ -85,6 +85,8 @@ The change is lost, without an error. When you build, the compiler warns of it, 
 warning SPLC001: What is set in 'Order.Stage' is not saved: no Update is registered for the item. Changes are not tracked, so an item that was changed needs an Update.
 ```
 
+### What the compiler finds, and what it misses
+
 The warning comes with the package. It is silent when in doubt, so not every change that is lost gets one:
 
 - **Found**: an item, or the items of a list, that one method reads and changes, and does not register before it saves, whatever else it saves.
@@ -97,6 +99,8 @@ The warning comes with the package. It is silent when in doubt, so not every cha
 - **Not lost at all**: if you change an item only to show it, and save something else, you get the warning as well. Turn it off there with `#pragma warning disable SPLC001`.
 - **Not lost either**: a property that the model leaves out, with `Ignore`, `HasReadOnlyColumn` or `HasVersion`, gets no warning in the project that has
   the model. In other projects it does, since the compiler does not see that code there. Turn it off in the same way where you set the property.
+
+### How else you can see it
 
 What the compiler misses, the number that `SaveChangesAsync` returns can tell you. It is how many changes were saved, one for each item, and it is 0 if nothing was registered.
 What you forgot is not counted: if you change two orders, and call `Update` for one of them, it is 1.
@@ -150,8 +154,10 @@ again.
 **`DiscardPendingChange` does not stop a save that is running.** It returns `true` then too, but the save still sends all that was registered when it began. If the change is
 refused, it is not kept for the next save. To stop a save, as with a Cancel button, [cancel its token](#cancelling-a-save).
 
-**The library refuses what it can see is wrong.** `SaveChangesAsync` then throws an `InvalidChangeException`, and *nothing* is saved, the good changes neither. Its `Entity` is
-the object that you registered, its `PropertyName` the property that is wrong, such as `Stage`, and its message says what to do. That goes for:
+### What the library refuses
+
+If the library can see that a change is wrong, `SaveChangesAsync` throws an `InvalidChangeException`, and *nothing* is saved, the good changes neither. Its `Entity` is the
+object that you registered, its `PropertyName` the property that is wrong, such as `Stage`, and its message says what to do. That goes for:
 
 - a required column that is left empty
 - a choice that the column does not have, in exactly those letters. If an order got its choice before that was taken off the column, name the columns to update, without that one
@@ -254,8 +260,9 @@ If your application itself stops half-way, nothing does that for it. What it lea
 
 ## When somebody else was faster
 
-If somebody else changed the item since you read it, your update is refused, and nothing is overwritten. The same happens if you both save at the very same moment. The check is for the
-whole item, whichever column they changed. It also holds for permanent deletes, but not for the recycle bin, from where an item can be restored.
+If somebody else changed the item since you read it, your update is refused, and nothing is overwritten. This is *optimistic concurrency*, as in Entity Framework Core: nobody
+locks the item, but the update carries the version that you read, and SharePoint refuses it if the item has another by then. The same happens if you both save at the very same
+moment. The check is for the whole item, whichever column they changed. It also holds for permanent deletes, but not for the recycle bin, from where an item can be restored.
 
 To go on, read the item again. That gives you another object, with what somebody else saved:
 
@@ -430,6 +437,8 @@ If no connection could be made at all, as when the network is down, nothing has 
 The `InnerException` of the `SaveChangesException` says why there was no answer, and after how many seconds if [a time limit](production.md#when-sharepoint-is-busy) ended the request.
 Before you set a shorter one, read [what to do with little time](production.md#with-little-time). It says so too if you cancelled the save, or if another Site of it failed for a
 reason of its own: these changes are the ones that you have to look up.
+
+### An answer that does not tell
 
 Sometimes an answer comes that does not tell whether the change was made. The `InnerException` says what came:
 

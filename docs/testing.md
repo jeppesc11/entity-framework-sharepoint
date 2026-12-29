@@ -165,12 +165,12 @@ such as `FindOrderAsync`. Register the context in the tests as your application 
 [the Sites out of the code](sites.md#without-sites-in-the-code).
 
 - **Do not imitate SharePoint's HTTP.** Your test then gets the items that you put in the answer, whatever the filter is, and passes with a wrong one too.
-- **Do not try a filter on a list in memory.** C# compares text in another way than SharePoint, which [ignores case](querying.md#filters), so the test can pass for a filter
+- **Do not try a filter on a list in memory.** C# compares text in another way than SharePoint, which [ignores case](querying.md#text), so the test can pass for a filter
   that finds other items.
 
 ## What a query sends, without a connection
 
-A test can see the CAML of many queries without SharePoint. Create the context yourself, and ask for [the plan](querying.md#seeing-what-is-sent):
+A test can see the CAML of many queries without SharePoint. Create the context yourself, and ask for [the plan](querying.md#the-query-plan):
 
 ```csharp
 using SharePoint.Lists;
@@ -195,7 +195,7 @@ public sealed class OrderQueryTests
 ```
 
 This tells that the query can be translated, and into what, but not what it finds, nor whether SharePoint will [refuse its order](querying.md#large-lists) on a large List. A
-filter by a text is shown as for a line of text: only with a connection does the plan know [a calculated column](scaffolding.md#column-types), which may hold numbers.
+filter by a text is shown as for a line of text: only with a connection does the plan know [a calculated column](scaffolding.md#calculated-columns), which may hold numbers.
 Not every query has a plan without a connection. These are the most common:
 
 | Query | Without a connection |

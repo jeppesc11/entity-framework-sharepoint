@@ -18,7 +18,7 @@ Try the library on Lists made for it. A script makes three small Sites on your t
    ./Setup.ps1 -Tenant contoso
    ```
 
-3. Start the Playground. The first example, `Examples.YourOwn`, is the place for a query of your own.
+3. Start the Playground, which takes the .NET 10 SDK. The first example, `Examples.YourOwn`, is the place for a query of your own.
 
 The Lists are those of [the documentation](../../README.md#documentation), so its samples work here too. The console says of each query how many requests it took, and what
 SharePoint joined. To see all that is sent, set `SharePoint.Lists` to `Debug` in `appsettings.json`.
