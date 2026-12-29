@@ -18,7 +18,7 @@ public sealed class HeldUpByOthersTests
     private const string Query = "_vti_bin/client.svc/ProcessQuery";
 
     /// <summary>Less than PnP.Core's own time limit, which would let everybody go in the end.</summary>
-    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(TimeLimitTests.Seconds(60));
 
     private static readonly Task Never = new TaskCompletionSource().Task;
 

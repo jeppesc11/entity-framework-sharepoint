@@ -203,7 +203,7 @@ public sealed class QueryTraceTests
         await using var second = await TimeLimitTests.OpenAsync(sharePoint);
         var opened = trace.Ended.Count;
         var asked = 0;
-        sharePoint.Refuses = _ => Interlocked.Increment(ref asked) == 1 ? (HttpStatusCode.TooManyRequests, TimeSpan.FromSeconds(3)) : null;
+        sharePoint.Refuses = _ => Interlocked.Increment(ref asked) == 1 ? (HttpStatusCode.TooManyRequests, TimeSpan.FromSeconds(TimeLimitTests.Seconds(3))) : null;
 
         var isRefused = TimeAsync(first);
         await ThrottledTests.HeldAsync(sharePoint);
@@ -216,7 +216,7 @@ public sealed class QueryTraceTests
         Assert.Equal(3, waited.Count);
         Assert.Equal(0, waited[0]);
         Assert.InRange(waited[1], 1, took[0]);
-        Assert.InRange(waited[2], 2900, took[1]);
+        Assert.InRange(waited[2], (TimeLimitTests.Seconds(3) * 1000) - 100, took[1]);
 
         static async Task<int> TimeAsync(NotesContext context)
         {

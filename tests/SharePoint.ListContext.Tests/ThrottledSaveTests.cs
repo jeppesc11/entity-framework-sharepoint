@@ -70,7 +70,7 @@ public sealed class ThrottledSaveTests
     [Fact]
     public async Task The_batches_after_one_that_is_refused_to_the_last_try_are_sent_and_the_next_save_sends_the_changes_of_that_one()
     {
-        await using var sharePoint = TimeLimitTests.WithALimitOf(seconds: 100);
+        await using var sharePoint = WithALimitOf(Seconds(100));
         await using var context = await TimeLimitTests.OpenAsync(sharePoint);
         var asked = 0;
         sharePoint.Refuses = _ => ++asked <= 3 ? (HttpStatusCode.TooManyRequests, null) : null;
@@ -107,16 +107,16 @@ public sealed class ThrottledSaveTests
     [Fact]
     public async Task A_save_that_is_cancelled_after_a_refusal_ends_at_once_and_does_not_send_its_batch_again()
     {
-        await using var sharePoint = TimeLimitTests.WithALimitOf(seconds: 100);
+        await using var sharePoint = WithALimitOf(Seconds(100));
         await using var context = await TimeLimitTests.OpenAsync(sharePoint);
         using var cancellation = new CancellationTokenSource();
-        sharePoint.Refuses = _ => (HttpStatusCode.TooManyRequests, TimeSpan.FromSeconds(60));
+        sharePoint.Refuses = _ => (HttpStatusCode.TooManyRequests, TimeSpan.FromSeconds(Seconds(60)));
         context.Notes.Add(new Note { Title = "B" });
 
         var saving = context.SaveChangesAsync(cancellation.Token);
         await ThrottledTests.HeldAsync(sharePoint);
         await cancellation.CancelAsync();
-        var error = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => saving.WaitAsync(TimeSpan.FromSeconds(30)));
+        var error = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => saving.WaitAsync(TimeSpan.FromSeconds(Seconds(30))));
 
         Assert.Equal(cancellation.Token, error.CancellationToken);
         Assert.Equal([Batch], sharePoint.Sent);
@@ -125,7 +125,7 @@ public sealed class ThrottledSaveTests
     [Fact]
     public async Task A_save_that_is_cancelled_while_it_waits_at_the_gate_ends_at_once_and_says_what_it_had_saved_before()
     {
-        await using var sharePoint = TimeLimitTests.WithALimitOf(seconds: 100);
+        await using var sharePoint = WithALimitOf(Seconds(100));
         await using var context = await TimeLimitTests.OpenAsync(sharePoint);
         using var cancellation = new CancellationTokenSource();
         var gate = sharePoint.Services.GetRequiredService<ThrottleGate>();
@@ -134,13 +134,13 @@ public sealed class ThrottledSaveTests
         {
             // SharePoint asks to wait while the first batch is under way, so the second does not leave.
             asked++;
-            gate.Hold(HttpSharePoint.Site.Authority, TimeSpan.FromSeconds(60));
+            gate.Hold(HttpSharePoint.Site.Authority, TimeSpan.FromSeconds(Seconds(60)));
             cancellation.CancelAfter(TimeSpan.FromMilliseconds(500));
             return Task.CompletedTask;
         };
         context.Notes.AddRange(Enumerable.Range(1, 101).Select(i => new Note { Title = $"Note {i}" }));
 
-        var error = await Assert.ThrowsAsync<SaveChangesException>(() => context.SaveChangesAsync(cancellation.Token).WaitAsync(TimeSpan.FromSeconds(30)));
+        var error = await Assert.ThrowsAsync<SaveChangesException>(() => context.SaveChangesAsync(cancellation.Token).WaitAsync(TimeSpan.FromSeconds(Seconds(30))));
 
         Assert.Equal([.. Enumerable.Repeat(ChangeOutcome.Succeeded, 100), ChangeOutcome.NotSent], error.Changes.Select(change => change.Outcome));
         Assert.IsAssignableFrom<OperationCanceledException>(error.InnerException);
@@ -181,7 +181,7 @@ public sealed class ThrottledSaveTests
     [Fact]
     public async Task A_save_that_is_cancelled_while_changes_wait_to_be_tried_once_more_reports_the_answer_that_they_had()
     {
-        await using var sharePoint = TimeLimitTests.WithALimitOf(seconds: 100);
+        await using var sharePoint = WithALimitOf(Seconds(100));
         await using var context = await AnswersInDoubtTests.WithOneChangeOfEachKindAsync(sharePoint);
         using var cancellation = new CancellationTokenSource();
         sharePoint.Answer = _ => (HttpStatusCode.InternalServerError, HttpSharePoint.Error("-2147467259, System.Runtime.InteropServices.COMException", "Try again."));
@@ -194,10 +194,10 @@ public sealed class ThrottledSaveTests
             }
 
             cancellation.CancelAfter(TimeSpan.FromMilliseconds(100));
-            return (HttpStatusCode.TooManyRequests, TimeSpan.FromSeconds(60));
+            return (HttpStatusCode.TooManyRequests, TimeSpan.FromSeconds(Seconds(60)));
         };
 
-        var error = await Assert.ThrowsAsync<SaveChangesException>(() => context.SaveChangesAsync(cancellation.Token).WaitAsync(TimeSpan.FromSeconds(30)));
+        var error = await Assert.ThrowsAsync<SaveChangesException>(() => context.SaveChangesAsync(cancellation.Token).WaitAsync(TimeSpan.FromSeconds(Seconds(30))));
 
         Assert.All(error.Changes, change => Assert.Equal((ChangeOutcome.Failed, 500), (change.Outcome, change.Error?.StatusCode)));
         Assert.Equal(2, asked);
@@ -242,7 +242,7 @@ public sealed class ThrottledSaveTests
     [Fact]
     public async Task A_batch_whose_answer_is_lost_after_a_wait_says_how_long_SharePoint_had_for_it_without_the_wait()
     {
-        await using var sharePoint = TimeLimitTests.WithALimitOf(seconds: 100);
+        await using var sharePoint = WithALimitOf(Seconds(100));
         await using var context = await TimeLimitTests.OpenAsync(sharePoint);
         var asked = 0;
         sharePoint.Refuses = _ => ++asked == 1 ? (HttpStatusCode.TooManyRequests, TimeSpan.FromSeconds(Seconds(4))) : null;
