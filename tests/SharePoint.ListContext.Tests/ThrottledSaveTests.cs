@@ -89,7 +89,7 @@ public sealed class ThrottledSaveTests
     {
         await using var sharePoint = WithALimitOf(Seconds(3));
         await using var context = await TimeLimitTests.OpenAsync(sharePoint);
-        sharePoint.Refuses = _ => (HttpStatusCode.TooManyRequests, TimeSpan.FromSeconds(Seconds(5)));
+        sharePoint.Refuses = _ => (HttpStatusCode.TooManyRequests, TimeSpan.FromSeconds(Seconds(10)));
         context.Notes.AddRange(Enumerable.Range(1, 201).Select(i => new Note { Title = $"Note {i}" }));
 
         var error = await Assert.ThrowsAsync<SaveChangesException>(() => context.SaveChangesAsync());
@@ -207,11 +207,11 @@ public sealed class ThrottledSaveTests
     [Fact]
     public async Task A_batch_that_leaves_after_a_wait_has_the_whole_limit_for_its_answer()
     {
-        await using var sharePoint = WithALimitOf(Seconds(6));
+        await using var sharePoint = WithALimitOf(Seconds(12));
         await using var context = await TimeLimitTests.OpenAsync(sharePoint);
         var asked = 0;
-        sharePoint.Refuses = _ => ++asked == 1 ? (HttpStatusCode.TooManyRequests, TimeSpan.FromSeconds(Seconds(3))) : null;
-        sharePoint.Takes = _ => asked == 0 ? TimeSpan.Zero : TimeSpan.FromSeconds(Seconds(4));
+        sharePoint.Refuses = _ => ++asked == 1 ? (HttpStatusCode.TooManyRequests, TimeSpan.FromSeconds(Seconds(6))) : null;
+        sharePoint.Takes = _ => asked == 0 ? TimeSpan.Zero : TimeSpan.FromSeconds(Seconds(8));
         var note = new Note { Title = "B" };
         context.Notes.Add(note);
 
