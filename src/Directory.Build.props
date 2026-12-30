@@ -10,8 +10,8 @@
 
   <!-- The next release, and the last one on NuGet. Raise both after a release: see CONTRIBUTING.md. The packages of a release have the version of its tag. -->
   <PropertyGroup>
-    <VersionPrefix>0.2.2</VersionPrefix>
-    <PackageValidationBaselineVersion>0.2.1</PackageValidationBaselineVersion>
+    <VersionPrefix>0.2.3</VersionPrefix>
+    <PackageValidationBaselineVersion>0.2.2</PackageValidationBaselineVersion>
   </PropertyGroup>
 
   <!--
