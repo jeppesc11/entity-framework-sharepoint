@@ -177,7 +177,7 @@ public sealed class AnswersInDoubtTests
     public async Task An_Update_that_was_made_though_it_was_answered_with_504_is_a_Version_Conflict_when_the_next_save_sends_it_again()
     {
         await using var sharePoint = ReusedConnectionTests.Serving(HttpSharePoint.ForListContexts());
-        sharePoint.Items = """{"_ObjectType_":"SP.ListItem","Id":1,"Title":"A","owshiddenversion":3}""";
+        sharePoint.Items = """{"_ObjectType_":"SP.ListItem","FileSystemObjectType":0,"Id":1,"Title":"A","owshiddenversion":3}""";
         await using var context = await TimeLimitTests.OpenAsync(sharePoint);
         context.Notes.Update(Assert.Single(await context.Notes.ToListAsync()), note => note.Title);
         var version = 3; // The one that the item has in SharePoint.
@@ -218,7 +218,7 @@ public sealed class AnswersInDoubtTests
     /// <summary>A List Context with an Add, an Update, an Update that overwrites, a Recycle and a permanent delete registered, in this order.</summary>
     internal static async Task<NotesContext> WithOneChangeOfEachKindAsync(HttpSharePoint sharePoint)
     {
-        sharePoint.Items = string.Join(",", Enumerable.Range(1, 4).Select(id => $$"""{"_ObjectType_":"SP.ListItem","Id":{{id}},"Title":"A","owshiddenversion":3}"""));
+        sharePoint.Items = string.Join(",", Enumerable.Range(1, 4).Select(id => $$"""{"_ObjectType_":"SP.ListItem","FileSystemObjectType":0,"Id":{{id}},"Title":"A","owshiddenversion":3}"""));
         var context = sharePoint.CreateListContext();
         var notes = await context.Notes.ToListAsync();
         context.Notes.Add(new Note { Title = "New" });

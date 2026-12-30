@@ -33,7 +33,7 @@ public sealed class UnreadableAnswerTests
         context.Notes.Update(notes[2], note => note.Title);
         Assert.Equal(1, await context.SaveChangesAsync());
 
-        sharePoint.Items = """{"_ObjectType_":"SP.ListItem","Id":12,"Title":"B","owshiddenversion":1}""";
+        sharePoint.Items = """{"_ObjectType_":"SP.ListItem","FileSystemObjectType":0,"Id":12,"Title":"B","owshiddenversion":1}""";
         context.Notes.Update(Assert.Single(await context.Notes.ToListAsync()), note => note.Title);
         Assert.Equal(1, await context.SaveChangesAsync());
     }

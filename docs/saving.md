@@ -173,7 +173,7 @@ object that you registered, its `PropertyName` the property that is wrong, such 
 - a folder or a document set that you delete for good, unless you [say that you mean it](#a-folder-or-a-document-set) (without a `PropertyName`)
 - an object that belongs to another List (without a `PropertyName`): with `class SpecialOrder : Order` and a List for each, C# takes a special order in `context.Orders.Update`
   too, where its id is that of another item. Register it in the `ListSet` of its own class
-- an update or a remove of an object from a List that has been [replaced since](#items-that-this-context-did-not-read) (without a `PropertyName`)
+- an update or a remove of an object from a List that has been [replaced since](#items-that-this-context-did-not-read), or from [another Site](sites.md) (without a `PropertyName`)
 - two changes to one item, unless they count as [one](#many-at-once) (without a `PropertyName`). That goes for an update and a remove, for changes of two objects with the same
   `Id`, and for two updates of which only one has `overwrite: true`
 - an `Update(order)` without columns, if a `Select` read only some of the order's (without a `PropertyName`)
@@ -419,9 +419,8 @@ What becomes of the items that point at the one you remove [depends on their loo
 - `Remove(contract)` moves it to the recycle bin as one entry. Restore that, and all its files come back.
 - `Remove(contract, permanently: true)` is refused, since all its files would be lost. The version does not protect them: it is that of the folder alone. If you mean it, pass
   `recursive: true` as well, as you do for .NET's `Directory.Delete`.
-- The context knows what an item is if a query returned it. It does not know it of an object [from a form](#an-edit-form), and not always of one that came along with an
-  `Include`. Give the class a `string? ContentTypeId`, and have it travel with the form as the version does: it starts with `0x0120` for both. **Without it, the folder is deleted,
-  and all its files.**
+- The context knows what an item is if a query returned it. Of others, such as an object [from a form](#an-edit-form) or one that you just added, `SaveChangesAsync` first asks
+  SharePoint. That takes one request for up to 500 items of a List. If SharePoint does not answer, nothing is deleted.
 
 ## When no answer arrives
 

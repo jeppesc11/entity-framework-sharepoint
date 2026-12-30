@@ -13,7 +13,7 @@ namespace SharePoint.Lists;
 /// which item of which List the instance is, since a version says nothing of another. It also remembers which instances hold only some of what
 /// their item does, which an Update must not send whole, and the ids that multi-value lookups were read with, which it
 /// must not send back, as they may lack a Hidden Reference. And it remembers which items are folders, which a permanent delete must
-/// not take for any other.
+/// not take for any other, and which instances are none.
 /// </summary>
 /// <remarks>
 /// Instances are held weakly, so a streamed query's Entities are not kept alive by the List Context. Of a folder only the id is kept. Queries
@@ -132,6 +132,25 @@ internal sealed class ItemVersions
     public bool WasReadAsFolder(Guid list, int itemId) => _folders.ContainsKey((list, itemId));
 
     /// <summary>
+    /// Remembers that the item which an instance was read as is no folder. That is kept with the instance, and not by the item's id like a folder: there are few folders, and nothing should
+    /// grow with every item that a query streams.
+    /// </summary>
+    public void RecordNoFolder(object instance)
+    {
+        if (_items.TryGetValue(instance, out var known))
+        {
+            known.IsNoFolder = true;
+        }
+    }
+
+    /// <summary>Whether this List Context has read the item that an instance names now, by that instance, and it was no folder. If not, nobody knows whether it is one.</summary>
+    /// <param name="instance">The instance.</param>
+    /// <param name="list">The id of its List.</param>
+    /// <param name="itemId">The item's id.</param>
+    public bool WasReadAsNoFolder(object instance, Guid list, int itemId) =>
+        _items.TryGetValue(instance, out var known) && known.IsNoFolder && known.List == list && known.Id == itemId;
+
+    /// <summary>
     /// Remembers the item an instance was read, added or updated as, and its Item Version, and sets its mapped version property if
     /// it has one.
     /// </summary>
@@ -163,8 +182,14 @@ internal sealed class ItemVersions
     /// <param name="written">The internal names of the columns the change wrote.</param>
     public void RecordSaved(EntityModel entity, object instance, Uri site, Guid list, int itemId, ItemVersion? version, IReadOnlySet<string> written)
     {
+        var isNoFolder = WasReadAsNoFolder(instance, list, itemId);
         IReadOnlyCollection<string> unread = _items.TryGetValue(instance, out var known) && known.Unread.Count > 0 ? known.Unread.Where(column => !written.Contains(column)).ToList() : [];
         Record(entity, instance, site, list, itemId, version, unread);
+        if (isNoFolder)
+        {
+            RecordNoFolder(instance);
+        }
+
         if (version is { } saved && ReadOf(entity, instance) is { } read && read.Version.Next == saved)
         {
             _readLookups.AddOrUpdate(instance, read with
@@ -260,7 +285,11 @@ internal sealed class ItemVersions
     /// <param name="Id">Its own.</param>
     /// <param name="Version">The Item Version.</param>
     /// <param name="Unread">The Optional Columns of which nobody knows what the item holds: the instance was read without them, and no change has written them since.</param>
-    private sealed record KnownItem(Guid? List, int Id, ItemVersion? Version, IReadOnlyCollection<string> Unread);
+    private sealed record KnownItem(Guid? List, int Id, ItemVersion? Version, IReadOnlyCollection<string> Unread)
+    {
+        /// <summary>Whether the item's own row has said that it is no folder. It comes after the rest, also on an instance that a Server Join has made long before. An item never becomes one.</summary>
+        public bool IsNoFolder { get; set; }
+    }
 
     /// <summary>
     /// The ids an item's multi-value lookups were read with at one of its Item Versions. That is true of the item at that version

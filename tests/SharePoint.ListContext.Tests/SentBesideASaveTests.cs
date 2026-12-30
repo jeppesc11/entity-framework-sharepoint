@@ -125,7 +125,7 @@ public sealed class SentBesideASaveTests
             services.PostConfigure<PnPCoreOptions>(options => (options.HttpRequests.SharePointRest.MaxRetries, options.HttpRequests.SharePointRest.DelayInSeconds) = (2, 0));
             services.AddHttpClient(nameof(SharePointRestClient)).AddHttpMessageHandler(() => new LoggingHandler(logger));
         }));
-        sharePoint.Items = """{"_ObjectType_":"SP.ListItem","Id":1,"Title":"A","owshiddenversion":3}""";
+        sharePoint.Items = """{"_ObjectType_":"SP.ListItem","FileSystemObjectType":0,"Id":1,"Title":"A","owshiddenversion":3}""";
         return sharePoint;
     }
 

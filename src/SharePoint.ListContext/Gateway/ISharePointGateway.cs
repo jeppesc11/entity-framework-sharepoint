@@ -284,8 +284,10 @@ internal sealed record CamlQueryRequest(
 /// <summary>One list item: its id, and its column values as PnP.Core-typed values keyed by internal name.</summary>
 internal sealed record SharePointRow(int Id, IReadOnlyDictionary<string, object?> Values)
 {
-    /// <summary>Whether the item is a folder, as a document set is too. SharePoint's answer to a query says so of every item, whichever columns the view asks for.</summary>
-    public bool IsFolder { get; init; }
+    /// <summary>
+    /// Whether the item is a folder, as a document set is too. SharePoint's answer to a query says so of every item, whichever columns the view asks for. <c>null</c> if the answer does not tell.
+    /// </summary>
+    public bool? IsFolder { get; init; } = false;
 }
 
 internal sealed record CamlQueryPage(IReadOnlyList<SharePointRow> Rows, string? NextPagingInfo);

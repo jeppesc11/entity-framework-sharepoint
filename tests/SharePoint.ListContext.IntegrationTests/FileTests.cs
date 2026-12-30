@@ -56,6 +56,28 @@ public sealed class ItUntoldFilesContext(ListContextOptions options) : ListConte
             .HasReadOnlyColumn(f => f.FileName);
 }
 
+/// <summary>What a form brings back of a file: which one, and in which version. Nothing tells whether it is a folder.</summary>
+public sealed class ItPostedFile
+{
+    public int Id { get; set; }
+    public string? FileName { get; set; }
+    public int? Version { get; set; }
+}
+
+public sealed class ItPostedFilesContext(ListContextOptions options) : ListContext(options)
+{
+    public ListSet<ItPostedFile> Files { get; set; } = null!;
+
+    protected override void OnModelCreating(ListModelBuilder model) =>
+        model.Entity<ItPostedFile>()
+            .ToList("Shared Documents")
+            .InSiteRole("CustomerSite")
+            .Scope(ListScope.ItemsAndFolders)
+            .HasVersion(f => f.Version)
+            .HasColumnName(f => f.FileName, "FileLeafRef")
+            .HasReadOnlyColumn(f => f.FileName);
+}
+
 /// <summary>The columns of files, in the document library of customer Site 1, whose content PnP.Core puts there.</summary>
 [Collection(CrossSitesCollection.Name)]
 public sealed class FileTests(CrossSites sites, ITestOutputHelper output) : IAsyncLifetime
@@ -67,6 +89,7 @@ public sealed class FileTests(CrossSites sites, ITestOutputHelper output) : IAsy
         .AddListContext<ItFilesContext>(options => options.BindSiteRole("CustomerSite", sites.Customer1))
         .AddListContext<ItFilesAndFoldersContext>(options => options.BindSiteRole("CustomerSite", sites.Customer1))
         .AddListContext<ItUntoldFilesContext>(options => options.BindSiteRole("CustomerSite", sites.Customer1))
+        .AddListContext<ItPostedFilesContext>(options => options.BindSiteRole("CustomerSite", sites.Customer1))
         .AddListContext<ItNotesContext>(options => options.BindSiteRole("Hub", sites.Hub)));
 
     public Task InitializeAsync() => Task.CompletedTask;
@@ -243,6 +266,70 @@ public sealed class FileTests(CrossSites sites, ITestOutputHelper output) : IAsy
 
         async Task<List<IRecycleBinItem>> InRecycleBinAsync() =>
             (await site.Web.GetAsync(w => w.RecycleBin)).RecycleBin.AsRequested().Where(item => item.LeafName.StartsWith(name, StringComparison.Ordinal)).ToList();
+    }
+
+    /// <summary>What the guide to saving says of an object from a form: SharePoint is asked, and tells a folder from a file, and of one that is gone nothing.</summary>
+    [TenantFact]
+    public async Task Of_what_a_form_names_a_folder_is_not_deleted_for_good_and_a_file_is_and_one_that_is_gone_is_not_found()
+    {
+        using var site = await _tenant.PnPContextAsync(sites.Customer1);
+        var (library, documentSet) = await LibraryWithDocumentSetsAsync(site);
+        await AddFolderAsync(library, "posted-set", documentSet, "posted-in-set.txt");
+        await AddFolderAsync(library, "posted-folder", null, "posted-in-folder.txt");
+        foreach (var name in new[] { "posted-gone.txt", "posted-recycled.txt" })
+        {
+            using var content = new MemoryStream(Encoding.UTF8.GetBytes(name));
+            await library.RootFolder.Files.AddAsync(name, content);
+        }
+
+        await using var context = _tenant.Context<ItPostedFilesContext>();
+        var there = await ThereAsync();
+        Assert.Equal(6, there.Count);
+        foreach (var folder in new[] { "posted-set", "posted-folder" })
+        {
+            // A fresh List Context, as for each request to a web application.
+            await using var request = _tenant.Context<ItPostedFilesContext>();
+            request.Files.RemoveRange([Posted(folder), Posted("posted-gone.txt")], permanently: true);
+            var refused = await Assert.ThrowsAsync<InvalidChangeException>(() => request.SaveChangesAsync());
+            Assert.Contains($"ItPostedFile item {there[folder].Id} in List Shared Documents", refused.Message);
+            Assert.Contains("it is a folder or a document set", refused.Message);
+        }
+
+        Assert.Equal(there.Keys, (await ThereAsync()).Keys);
+
+        await using (var request = _tenant.Context<ItPostedFilesContext>())
+        {
+            request.Files.Remove(Posted("posted-gone.txt"), permanently: true);
+            request.Files.Remove(Posted("posted-recycled.txt"));
+            Assert.Equal(2, await request.SaveChangesAsync());
+        }
+
+        await using (var request = _tenant.Context<ItPostedFilesContext>())
+        {
+            request.Files.RemoveRange([Posted("posted-gone.txt"), Posted("posted-recycled.txt"), Posted("posted-in-set.txt")], permanently: true);
+            var error = await Assert.ThrowsAsync<SaveChangesException>(() => request.SaveChangesAsync());
+            output.WriteLine(error.Message);
+            Assert.Equal([ChangeOutcome.Failed, ChangeOutcome.Failed, ChangeOutcome.Succeeded], error.Changes.Select(change => change.Outcome));
+            Assert.All(error.Changes.Take(2), change => Assert.Equal(404, change.Error?.StatusCode));
+        }
+
+        Assert.Equal(["posted-folder", "posted-in-folder.txt", "posted-set"], (await ThereAsync()).Keys);
+
+        // If it is meant, they go. The other tests find none of them in the library.
+        await using (var request = _tenant.Context<ItPostedFilesContext>())
+        {
+            var now = await ThereAsync();
+            request.Files.RemoveRange(
+                new[] { "posted-set", "posted-folder" }.Select(name => new ItPostedFile { Id = now[name].Id, Version = now[name].Version }), permanently: true, recursive: true);
+            Assert.Equal(2, await request.SaveChangesAsync());
+        }
+
+        Assert.Empty(await ThereAsync());
+
+        ItPostedFile Posted(string name) => new() { Id = there[name].Id, Version = there[name].Version };
+
+        async Task<SortedDictionary<string, ItPostedFile>> ThereAsync() =>
+            new((await context.Files.Where(f => f.FileName!.StartsWith("posted-")).ToListAsync()).ToDictionary(f => f.FileName!), StringComparer.Ordinal);
     }
 
     /// <summary>The library, and the id that the content type of its document sets has there. The first test that asks has the Site and the library take document sets.</summary>

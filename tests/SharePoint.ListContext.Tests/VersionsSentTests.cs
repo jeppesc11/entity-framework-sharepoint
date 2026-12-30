@@ -123,7 +123,7 @@ public sealed partial class VersionsSentTests
     public async Task A_full_batch_with_changes_of_all_kinds_is_sent_once_each_with_its_own_version()
     {
         await using var sharePoint = ReusedConnectionTests.Serving(HttpSharePoint.ForListContexts());
-        sharePoint.Items = string.Join(",", Enumerable.Range(1, 80).Select(id => $$"""{"_ObjectType_":"SP.ListItem","Id":{{id}},"Title":"A","owshiddenversion":{{100 + id}}}"""));
+        sharePoint.Items = string.Join(",", Enumerable.Range(1, 80).Select(id => $$"""{"_ObjectType_":"SP.ListItem","FileSystemObjectType":0,"Id":{{id}},"Title":"A","owshiddenversion":{{100 + id}}}"""));
         await using var context = await TimeLimitTests.OpenAsync(sharePoint);
         var expected = new List<(string Method, string Item, string IfMatch)>();
         foreach (var note in await context.Notes.ToListAsync())
@@ -194,7 +194,7 @@ public sealed partial class VersionsSentTests
     /// <summary>A List Context with an Add and an Update that write a text, and a permanent delete after them.</summary>
     private static async Task<NotesContext> WithTextAsync(HttpSharePoint sharePoint, string text)
     {
-        sharePoint.Items = string.Join(",", Enumerable.Range(1, 2).Select(id => $$"""{"_ObjectType_":"SP.ListItem","Id":{{id}},"Title":"A","owshiddenversion":3}"""));
+        sharePoint.Items = string.Join(",", Enumerable.Range(1, 2).Select(id => $$"""{"_ObjectType_":"SP.ListItem","FileSystemObjectType":0,"Id":{{id}},"Title":"A","owshiddenversion":3}"""));
         var context = await TimeLimitTests.OpenAsync(sharePoint);
         var notes = await context.Notes.ToListAsync();
         context.Notes.Add(new Note { Title = text });

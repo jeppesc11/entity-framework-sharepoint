@@ -166,7 +166,7 @@ public sealed class CultureTests
     private static HttpSharePoint Serving(Action<IServiceCollection>? register = null)
     {
         var sharePoint = ReusedConnectionTests.Serving(HttpSharePoint.ForListContexts(register));
-        sharePoint.Items = """{"_ObjectType_":"SP.ListItem","Id":1,"Title":"A","Amount":2.5,"owshiddenversion":3}""";
+        sharePoint.Items = """{"_ObjectType_":"SP.ListItem","FileSystemObjectType":0,"Id":1,"Title":"A","Amount":2.5,"owshiddenversion":3}""";
         return sharePoint;
     }
 

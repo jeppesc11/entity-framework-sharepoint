@@ -274,8 +274,8 @@ internal sealed class PnPCoreSharePointGateway(Func<IPnPContextFactory> contextF
         return await PnPCoreWriteBatch.SendAsync(() => open.Context, requests, cancellationToken).ConfigureAwait(false);
     }
 
-    /// <summary>Whether SharePoint's answer says that an item is a folder. PnP.Core throws on reading what an answer does not have.</summary>
-    private static bool IsFolder(IListItem item) => item.IsPropertyAvailable(FileOrFolder) && item.FileSystemObjectType is FileSystemObjectType.Folder;
+    /// <summary>Whether SharePoint's answer says that an item is a folder; <c>null</c> if it does not tell. PnP.Core throws on reading what an answer does not have.</summary>
+    private static bool? IsFolder(IListItem item) => item.IsPropertyAvailable(FileOrFolder) ? item.FileSystemObjectType is FileSystemObjectType.Folder : null;
 
     /// <summary>
     /// A copy of an item's values, keyed by internal name and, like PnP.Core's, case-insensitive. Sized up front: every

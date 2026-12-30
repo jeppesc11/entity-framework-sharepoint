@@ -236,9 +236,8 @@ public sealed class ListSet<TEntity> : IListQueryable<TEntity>
     /// <para>
     /// <b>A folder or a document set goes with all that is in it</b>, to the recycle bin or for good (verified on a tenant). A query on a document library returns
     /// document sets like files. So to delete one permanently fails the save before anything is sent, unless <see cref="Remove(TEntity, bool, bool)"/> says that it is meant:
-    /// all its files would be lost, and the Item Version says nothing of them. The List Context knows what an item is if a query returned it. Of one that came along with an
-    /// <c>Include</c> it may not, and of one from a form it does not. There, a mapped <c>ContentTypeId</c> tells: it starts with <c>0x0120</c> for both. Without that, the item
-    /// is deleted with all that is in it.
+    /// all its files would be lost, and the Item Version says nothing of them. The List Context knows what an item is if a query returned it. Of any other, such as one from a
+    /// form, one that the application added, or some that came along with an <c>Include</c>, the save asks SharePoint first, in one request for 500 items of a List.
     /// </para>
     /// <para>
     /// The items that point at it through a lookup stay (verified on a tenant), unless the lookup column is set to enforce the relationship,

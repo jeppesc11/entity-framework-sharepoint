@@ -137,21 +137,203 @@ public sealed class RemoveFoldersTests
         Assert.Equal(new WriteRequest.Delete(library.Id, 5, new ItemVersion(3)), Assert.Single(await SentAsync(gateway, context)));
     }
 
-    /// <summary>Item 5 is a document set, but this List Context has not read it, and to ask SharePoint would take a request.</summary>
+    /// <summary>Item 5 is a document set, whatever a form says, and a page in a browser can say anything. So SharePoint is asked, once.</summary>
     [Theory]
     [InlineData(4, "0x0101")]
-    [InlineData(4, Document)]
+    [InlineData(4, null)]
     [InlineData(5, "")]
     [InlineData(5, null)]
-    public async Task A_file_and_an_object_that_does_not_tell_what_it_is_are_deleted_as_before(int id, string? contentType)
+    [InlineData(5, Document)]
+    public async Task Of_an_object_that_was_not_read_SharePoint_is_asked_what_it_is(int id, string? contentType)
     {
         var (gateway, library, context) = Fake();
         await using var _1 = context;
         var posted = new TypedContract { Id = id, Kind = contentType, Version = id == 5 ? 3 : 1 };
-
         context.Typed.Remove(posted, permanently: true);
 
-        Assert.Equal(new WriteRequest.Delete(library.Id, id, new ItemVersion(posted.Version.Value)), Assert.Single(await SentAsync(gateway, context)));
+        if (id == 4)
+        {
+            Assert.Equal(new WriteRequest.Delete(library.Id, 4, new ItemVersion(1)), Assert.Single(await SentAsync(gateway, context)));
+        }
+        else
+        {
+            await AssertRefusedAsync(context, "TypedContract item 5");
+            await AssertRefusedAsync(context, "TypedContract item 5"); // It is known by now.
+            Assert.Empty(gateway.WriteBatches);
+        }
+
+        var view = XElement.Parse(Assert.Single(gateway.CamlRequests).ViewXml);
+        Assert.Equal("RecursiveAll", (string?)view.Attribute("Scope")); // Any other finds no folder.
+        Assert.Equal(["ID"], view.Element("ViewFields")!.Elements().Select(f => (string)f.Attribute("Name")!));
+    }
+
+    [Theory]
+    [InlineData("a removal with recursive")]
+    [InlineData("a removal to the recycle bin")]
+    [InlineData("an update")]
+    public async Task Nothing_is_asked_for_a_change_that_loses_no_file_unmeant(string change)
+    {
+        var (gateway, _, context) = Fake();
+        await using var _1 = context;
+        var posted = new TypedContract { Id = 5, OrderNumber = "6", Version = 3 };
+        switch (change)
+        {
+            case "a removal with recursive":
+                context.Typed.Remove(posted, permanently: true, recursive: true);
+                break;
+            case "a removal to the recycle bin":
+                context.Typed.Remove(posted);
+                break;
+            default:
+                context.Typed.Update(posted, c => c.OrderNumber);
+                break;
+        }
+
+        Assert.Equal(1, await context.SaveChangesAsync());
+        Assert.Empty(gateway.CamlRequests);
+    }
+
+    /// <summary>Half of them are gone by then. SharePoint says so of each that it is told to delete, as before.</summary>
+    [Fact]
+    public async Task Of_many_items_SharePoint_is_asked_in_as_few_requests_as_it_takes_and_of_one_that_is_gone_it_says_so_itself()
+    {
+        var (gateway, library, context) = Fake();
+        await using var _1 = context;
+        for (var id = 101; id <= 700; id++)
+        {
+            library.Row(id, ("FileLeafRef", $"{id}.txt"), ("owshiddenversion", 1));
+        }
+
+        context.Typed.RemoveRange(Enumerable.Range(101, 1200).Select(id => new TypedContract { Id = id, Version = 1 }), permanently: true);
+        var error = await Assert.ThrowsAsync<SaveChangesException>(() => context.SaveChangesAsync());
+
+        Assert.Equal(3, gateway.CamlRequests.Count());
+        Assert.All(error.Changes, change =>
+            Assert.Equal(((TypedContract)change.Entity).Id <= 700 ? ChangeOutcome.Succeeded : ChangeOutcome.Failed, change.Outcome));
+        Assert.Equal([4, 5, 6], library.Rows.Select(row => row.Id));
+    }
+
+    /// <summary>SharePoint gives this List one item on each page, and the folder is on the second.</summary>
+    [Fact]
+    public async Task A_folder_among_items_that_were_not_read_is_found_on_a_later_page_and_none_of_them_is_deleted()
+    {
+        var (gateway, _, context) = Fake();
+        await using var _1 = context;
+        await using var other = new ContractsContext(new ListContextOptions().BindSiteRole("CustomerSite", new Uri(SiteUrl)).UseGateway(gateway.ForAnotherListContext()));
+        var read = await other.Filed.ToListAsync(); // Their versions are known to that List Context alone.
+        Assert.Equal(2, read.Count);
+
+        context.Versioned.RemoveRange([new() { Id = 1, Version = 1 }, new() { Id = 2, Version = 1 }], permanently: true);
+        await AssertRefusedAsync(context, "VersionedFiled item 2");
+
+        Assert.Empty(gateway.WriteBatches);
+    }
+
+    /// <summary>It was added as an item, but the List Context has not read its row, so that costs a request.</summary>
+    [Fact]
+    public async Task An_item_that_was_just_added_is_deleted_after_a_look()
+    {
+        var (gateway, library, context) = Fake();
+        await using var _1 = context;
+        var added = new TypedContract { OrderNumber = "7" };
+        context.Typed.Add(added);
+        await context.SaveChangesAsync();
+
+        context.Typed.Remove(added, permanently: true);
+        Assert.Equal(1, await context.SaveChangesAsync());
+
+        Assert.Single(gateway.CamlRequests);
+        Assert.Equal([4, 5, 6], library.Rows.Select(row => row.Id));
+    }
+
+    /// <summary>That the item is none is still known after an update, and not of the item that the object is given the id of.</summary>
+    [Fact]
+    public async Task What_was_read_of_a_file_holds_after_an_update_and_for_no_other_item()
+    {
+        var (gateway, _, context) = Fake();
+        await using var _1 = context;
+        var file = (await context.Typed.ToListAsync())[0];
+        file.OrderNumber = "6";
+        context.Typed.Update(file, c => c.OrderNumber);
+        await context.SaveChangesAsync();
+        context.Typed.Remove(file, permanently: true);
+        await context.SaveChangesAsync();
+        Assert.Single(gateway.CamlRequests);
+
+        await using var other = new ContractsContext(new ListContextOptions().BindSiteRole("CustomerSite", new Uri(SiteUrl)).UseGateway(gateway.ForAnotherListContext()));
+        other.Typed.Remove(new TypedContract { Id = 6, Version = 1 }, permanently: true);
+        await other.SaveChangesAsync();
+        Assert.Equal(2, gateway.CamlRequests.Count()); // What one List Context has read, another has not.
+    }
+
+    /// <summary>Then nobody knows what the item is, so it is not deleted. The next save asks again.</summary>
+    [Fact]
+    public async Task If_SharePoint_does_not_answer_what_an_item_is_nothing_is_sent_and_the_change_stays()
+    {
+        var (gateway, library, context) = Fake();
+        await using var _1 = context;
+        library.RefusesQuery = _ => new HttpRequestException("No connection.");
+        context.Orders.Add(new Order());
+        context.Typed.Remove(new TypedContract { Id = 4, Version = 1 }, permanently: true);
+
+        var error = await Assert.ThrowsAsync<SaveChangesException>(() => context.SaveChangesAsync());
+        Assert.All(error.Changes, change => Assert.Equal(ChangeOutcome.NotSent, change.Outcome));
+        Assert.Contains("No connection.", error.ToString());
+        Assert.Empty(gateway.WriteBatches);
+
+        library.RefusesQuery = null;
+        Assert.Equal(2, await context.SaveChangesAsync());
+        Assert.Equal([5, 6], library.Rows.Select(row => row.Id));
+    }
+
+    /// <summary>The next save looks the List up again, and does not delete what has the id in the new one.</summary>
+    [Fact]
+    public async Task If_the_List_was_made_again_when_SharePoint_is_asked_nothing_is_sent_and_the_next_save_finds_the_new_one()
+    {
+        var (gateway, library, context) = Fake();
+        await using var _1 = context;
+        library.RefusesQuery = _ =>
+        {
+            gateway.DeleteList(library);
+            gateway.AddList(SiteUrl, "Shared Documents").Column("FileLeafRef", FieldType.File).Column("OrderNumber", FieldType.Text)
+                .WithContentTypes((Document, "Document")).Row(4, ("FileLeafRef", "new.docx"), ("owshiddenversion", 1));
+            return new SharePointListNotFoundException(library.Id, new Uri(SiteUrl));
+        };
+        var file = new TypedContract { Id = 4, Version = 1 };
+        context.Typed.Remove(file, permanently: true);
+
+        var error = await Assert.ThrowsAsync<SaveChangesException>(() => context.SaveChangesAsync());
+        Assert.Equal(ChangeOutcome.NotSent, Assert.Single(error.Changes).Outcome);
+        Assert.Empty(gateway.WriteBatches);
+
+        Assert.True(context.DiscardPendingChange(file));
+        Assert.Equal("new.docx", Assert.Single(await context.Contracts.ToListAsync()).FileName);
+        var added = new TypedContract { OrderNumber = "8" };
+        context.Typed.Add(added);
+        Assert.Equal(1, await context.SaveChangesAsync());
+    }
+
+    /// <summary>As a tenant does: PnP.Core still has the List that is gone, and SharePoint refuses the query itself. It says "List does not exist", but nothing goes by its words.</summary>
+    [Fact]
+    public async Task If_SharePoint_refuses_to_say_what_an_item_is_the_next_save_looks_the_List_up_again()
+    {
+        await using var sharePoint = ReusedConnectionTests.Serving(HttpSharePoint.ForListContexts());
+        sharePoint.Items = """{"_ObjectType_":"SP.ListItem","Id":1,"Title":"A","owshiddenversion":3}""";
+        await using var context = sharePoint.CreateListContext();
+        var note = Assert.Single(await context.Notes.ToListAsync());
+        context.Notes.Remove(note, permanently: true);
+        sharePoint.RefusesQueriesWith = "List does not exist.";
+
+        var error = await Assert.ThrowsAsync<SaveChangesException>(() => context.SaveChangesAsync());
+        Assert.Equal(ChangeOutcome.NotSent, Assert.Single(error.Changes).Outcome);
+        Assert.Contains("List does not exist.", error.ToString());
+        Assert.DoesNotContain(sharePoint.Batched, request => request.Method == "DELETE");
+
+        sharePoint.RefusesQueriesWith = null;
+        sharePoint.Items = """{"_ObjectType_":"SP.ListItem","FileSystemObjectType":0,"Id":1,"Title":"A","owshiddenversion":3}""";
+        sharePoint.Sent.Clear();
+        Assert.Equal(1, await context.SaveChangesAsync());
+        Assert.Equal("_api/web/getlist('/sites/a/Lists/Notes')", sharePoint.Sent.First());
     }
 
     /// <summary>What the List Context has read as a folder is one whichever object names it, and whatever has become of its columns since.</summary>
@@ -235,12 +417,13 @@ public sealed class RemoveFoldersTests
     }
 
     /// <summary>
-    /// SharePoint brings columns of an item that it joins, but not what the item is. Its own row tells, also if that comes on a later page, when the caller has the object already.
+    /// SharePoint brings columns of an item that it joins, but not what the item is. Its own row tells, also if that comes on a later page, when the caller has the object already. If it has
+    /// not come, SharePoint is asked.
     /// </summary>
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task A_folder_that_SharePoint_joined_is_known_only_once_its_own_row_has_come(bool hasCome)
+    public async Task A_folder_that_SharePoint_joined_is_refused_whether_or_not_its_own_row_has_come(bool hasCome)
     {
         var (gateway, _, context) = Fake();
         await using var _1 = context;
@@ -250,16 +433,12 @@ public sealed class RemoveFoldersTests
             folder ??= item.Folder;
         }
 
+        var asked = gateway.CamlRequests.Count();
         context.Filed.Remove(folder!, permanently: true);
 
-        if (hasCome)
-        {
-            await AssertRefusedAsync(context, "Filed item 2");
-        }
-        else
-        {
-            Assert.IsType<WriteRequest.Delete>(Assert.Single(await SentAsync(gateway, context)));
-        }
+        await AssertRefusedAsync(context, "Filed item 2");
+        Assert.Equal(hasCome ? 0 : 1, gateway.CamlRequests.Count() - asked);
+        Assert.Empty(gateway.WriteBatches);
     }
 
     [Fact]
@@ -277,12 +456,12 @@ public sealed class RemoveFoldersTests
         Assert.Equal(3, gateway.Requests.Count); // For the ids of the Lists, the schema of the library, and the query.
     }
 
-    /// <summary>As PnP.Core reads it. SharePoint says it of every item, though no view asks. An answer that did not say it would leave it open.</summary>
+    /// <summary>As PnP.Core reads it. SharePoint says it of every item, though no view asks. If an answer did not, the item would not be deleted.</summary>
     [Theory]
-    [InlineData("\"FileSystemObjectType\":1,", true)]
-    [InlineData("\"FileSystemObjectType\":0,", false)]
-    [InlineData("", false)]
-    public async Task Whether_an_item_is_a_folder_comes_with_SharePoints_answer_to_a_query(string type, bool isFolder)
+    [InlineData("\"FileSystemObjectType\":1,", "it is a folder or a document set")]
+    [InlineData("\"FileSystemObjectType\":0,", null)]
+    [InlineData("", "SharePoint does not say whether it is a folder or a document set")]
+    public async Task Whether_an_item_is_a_folder_comes_with_SharePoints_answer_to_a_query(string type, string? refusal)
     {
         await using var sharePoint = ReusedConnectionTests.Serving(HttpSharePoint.ForListContexts());
         sharePoint.Items = $$"""{"_ObjectType_":"SP.ListItem",{{type}}"Id":1,"Title":"A","owshiddenversion":3}""";
@@ -290,15 +469,19 @@ public sealed class RemoveFoldersTests
         context.Notes.Remove(Assert.Single(await context.Notes.ToListAsync()), permanently: true);
         sharePoint.Sent.Clear();
 
-        if (isFolder)
-        {
-            await AssertRefusedAsync(context, "Note item 1");
-            Assert.Empty(sharePoint.Sent);
-        }
-        else
+        if (refusal is null)
         {
             Assert.Equal(1, await context.SaveChangesAsync());
             Assert.Equal("DELETE", sharePoint.Batched[^1].Method);
+            Assert.Single(sharePoint.Sent);
+        }
+        else
+        {
+            var error = await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync());
+            Assert.Contains(refusal, error.Message);
+            Assert.Contains("permanently: true, recursive: true", error.Message);
+            Assert.DoesNotContain(sharePoint.Batched, request => request.Method == "DELETE");
+            Assert.Equal(type.Length == 0 ? 1 : 0, sharePoint.Sent.Count); // An answer that left it open is asked for once more.
         }
     }
 
@@ -380,12 +563,20 @@ public sealed class RemoveFoldersTests
         public Filed? Folder { get; set; }
     }
 
+    /// <summary>The same with its version.</summary>
+    public sealed class VersionedFiled
+    {
+        public int Id { get; set; }
+        public int? Version { get; set; }
+    }
+
     private sealed class ContractsContext(ListContextOptions options) : ListContext(options)
     {
         public ListSet<Contract> Contracts { get; set; } = null!;
         public ListSet<TypedContract> Typed { get; set; } = null!;
         public ListSet<Order> Orders { get; set; } = null!;
         public ListSet<Filed> Filed { get; set; } = null!;
+        public ListSet<VersionedFiled> Versioned { get; set; } = null!;
 
         protected override void OnModelCreating(ListModelBuilder model)
         {
@@ -399,6 +590,7 @@ public sealed class RemoveFoldersTests
                 .HasMany(o => o.Contracts).ViaLookup("Contracts")
                 .HasOne(o => o.Named).ViaKey(o => o.ContractName, c => c.FileName);
             model.Entity<Filed>().ToList("Lists/Filed").InSiteRole("CustomerSite").Scope(ListScope.ItemsAndFolders).HasOne(f => f.Folder).ViaLookup("Folder");
+            model.Entity<VersionedFiled>().ToList("Lists/Filed").InSiteRole("CustomerSite").HasVersion(f => f.Version);
         }
     }
 }

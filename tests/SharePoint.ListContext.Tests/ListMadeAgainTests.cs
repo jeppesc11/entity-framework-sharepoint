@@ -298,7 +298,7 @@ public sealed class ListMadeAgainTests
     public async Task Only_after_a_change_that_failed_since_the_List_is_gone_is_it_looked_up_again(ChangeKind kind, int status, string code, bool isLookedUp)
     {
         await using var sharePoint = ReusedConnectionTests.Serving(HttpSharePoint.ForListContexts());
-        sharePoint.Items = """{"_ObjectType_":"SP.ListItem","Id":1,"Title":"A","owshiddenversion":3}""";
+        sharePoint.Items = """{"_ObjectType_":"SP.ListItem","FileSystemObjectType":0,"Id":1,"Title":"A","owshiddenversion":3}""";
         await using var context = sharePoint.CreateListContext();
         var note = Assert.Single(await context.Notes.ToListAsync());
         switch (kind)

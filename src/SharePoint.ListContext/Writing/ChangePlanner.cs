@@ -1,7 +1,10 @@
+using PnP.Core;
 using System.Diagnostics;
 using SharePoint.Lists.Gateway;
 using SharePoint.Lists.Metadata;
 using SharePoint.Lists.Modeling;
+using SharePoint.Lists.Planning;
+using SharePoint.Lists.Querying;
 
 namespace SharePoint.Lists.Writing;
 
@@ -67,7 +70,78 @@ internal static class ChangePlanner
         // The process may have known all it needs of a Site. That one is opened too, before another Site is sent anything.
         await AskAsync(() => Task.WhenAll(planned.Select(c => c.Site).Distinct().Select(site => context.Gateway.ConnectAsync(site, cancellationToken))), cancellationToken)
             .ConfigureAwait(false);
+        await ThrowIfFilesLostAsync(context, planned, metadata, cancellationToken).ConfigureAwait(false);
         return planned;
+    }
+
+    /// <summary>
+    /// Asks SharePoint what the items are that are to be deleted for good, if the List Context has not read that they are no folders, such as one that a form names, or that only a Server Join
+    /// has found. That takes one request for 500 of them in a List, and none for an item that a query returned. It comes last, so a save that is refused anyway does not ask.
+    /// </summary>
+    /// <exception cref="InvalidChangeException">One is a folder or a document set, or SharePoint does not tell, and the change does not say that it is meant.</exception>
+    private static async Task ThrowIfFilesLostAsync(
+        ListContext context, IReadOnlyList<PlannedChange> planned, Dictionary<EntityModel, ListMetadata> metadata, CancellationToken cancellationToken)
+    {
+        var unknown = planned
+            .Where(c => c is { Change: { Kind: ChangeKind.Delete, IsRecursive: false }, Request: WriteRequest.Delete delete } &&
+                        !context.ItemVersions.WasReadAsNoFolder(c.Change.Entity, delete.ListId, delete.ItemId))
+            .ToList();
+        foreach (var list in unknown.GroupBy(c => (c.Site, c.Request.ListId)))
+        {
+            var ids = list.ToDictionary(c => ((WriteRequest.Delete)c.Request).ItemId);
+            var model = list.First().Change.Model;
+            foreach (var row in await AskAsync(() => KindsAsync(context, model, metadata[model], ids.Keys, cancellationToken), cancellationToken).ConfigureAwait(false))
+            {
+                if (row.IsFolder is false || !ids.TryGetValue(row.Id, out var change))
+                {
+                    continue;
+                }
+
+                if (row.IsFolder is null)
+                {
+                    throw KindUntold(change.Change, change.Site);
+                }
+
+                context.ItemVersions.RecordFolder(list.Key.ListId, row.Id);
+                throw FilesLost(change.Change, change.Site);
+            }
+        }
+    }
+
+    /// <summary>
+    /// The rows of some items, which say whether each is a folder. One that is gone, or that whoever is signed in may not see, has none, and SharePoint refuses to delete it. If it
+    /// refuses to say, the List may be gone or made again, so the next save looks it up.
+    /// </summary>
+    private static async Task<IReadOnlyList<SharePointRow>> KindsAsync(
+        ListContext context, EntityModel model, ListMetadata metadata, IEnumerable<int> ids, CancellationToken cancellationToken)
+    {
+        var (site, list, schema) = metadata;
+        var fetch = new KeyedFetch(FilterColumn.Id, [new(EntityModel.KeyColumnName)]);
+        var rows = new List<SharePointRow>();
+        foreach (var chunk in ids.Cast<object>().Chunk(fetch.KeysPerRequest))
+        {
+            string? pagingInfo = null;
+            do
+            {
+                CamlQueryPage page;
+                try
+                {
+                    page = await context.Gateway.ExecuteCamlQueryAsync(
+                        new CamlQueryRequest(site, list.Id, fetch.Caml(chunk), pagingInfo, AllowIncrementalResults: false, schema.KnownSince), cancellationToken).ConfigureAwait(false);
+                }
+                catch (Exception error) when (error is SharePointListNotFoundException || (error is PnPException refusal && PnPCoreQueryRefusals.IsRefusal(refusal)))
+                {
+                    context.Metadata.Doubt(model, list.Id);
+                    throw;
+                }
+
+                rows.AddRange(page.Rows);
+                pagingInfo = page.NextPagingInfo;
+            }
+            while (pagingInfo is not null);
+        }
+
+        return rows;
     }
 
     /// <summary>
@@ -219,6 +293,12 @@ internal static class ChangePlanner
         change.Refused(site, propertyName: null,
             "it is a folder or a document set, so all its files would be lost with it, and none of them would be in the recycle bin. " +
             "Remove(entity, permanently: true, recursive: true) deletes it with all that is in it, and Remove(entity) moves all of that to the recycle bin instead.");
+
+    /// <summary>The refusal of a permanent delete of an item that SharePoint has been asked about, and has not said whether it is a folder.</summary>
+    private static InvalidOperationException KindUntold(PendingChange change, Uri site) =>
+        change.Refused(site, propertyName: null,
+            "SharePoint does not say whether it is a folder or a document set, whose files would all be lost with it. " +
+            "Remove(entity, permanently: true, recursive: true) deletes it whatever it is, and Remove(entity) moves it to the recycle bin instead.");
 
     /// <summary>Why an Update or permanent delete is refused whose Item Version is unknown, and where it can have one from.</summary>
     private static string UnknownVersion(PendingChange change)

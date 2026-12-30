@@ -255,7 +255,7 @@ public abstract class ListContext : IDisposable, IAsyncDisposable
     /// is enforced once the kept schema is read again.
     /// </para>
     /// <para>
-    /// If a List was deleted and made again since the library found it, its changes are <see cref="ChangeOutcome.Failed"/>, and the next save goes to the new List, as it does if another List
+    /// If a List was deleted and made again since the library found it, its changes are <see cref="ChangeOutcome.Failed"/>, or <see cref="ChangeOutcome.NotSent"/> if the save had to ask SharePoint for something first, and the next save goes to the new List, as it does if another List
     /// has the title by now that the model names. There the id of an item that was read before may be another item's. So an Update or a Remove of an object that this List Context read or
     /// saved as an item of the List before is refused, also with <c>overwrite: true</c>: discard it with <see cref="DiscardPendingChange"/>, and read the item again. An Add goes to the new List.
     /// </para>

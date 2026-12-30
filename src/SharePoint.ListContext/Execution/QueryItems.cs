@@ -62,8 +62,18 @@ internal sealed class SelectedItems(Selection selection, ItemVersions versions, 
         versions.Record(_entity, item.Instance, site, list, item.Id, version, unread);
     }
 
-    /// <summary>Remembers that an item of a List is a folder.</summary>
-    public void RememberFolder(Guid list, int id) => versions.RecordFolder(list, id);
+    /// <summary>Remembers whether an item of a List is a folder, as its own row says.</summary>
+    public void RememberKind(QueryItem item, Guid list, bool isFolder)
+    {
+        if (isFolder)
+        {
+            versions.RecordFolder(list, item.Id);
+        }
+        else
+        {
+            versions.RecordNoFolder(item.Instance);
+        }
+    }
 
     /// <summary>Remembers the ids an instance's multi-value lookups were read with, unless it is read partly, and so never updated.</summary>
     public void RememberIds(QueryItem item, IReadOnlyList<MultiLookupRelationship> lookups)

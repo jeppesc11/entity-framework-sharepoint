@@ -98,12 +98,28 @@ public sealed class SchemaChangeTests(CrossSites sites, ITestOutputHelper output
         var item = Assert.Single(await context.Items.ToListAsync());
         Assert.Equal("Newer", item.Title);
 
-        // The changes of an item find out as an Add does, each on its own.
-        foreach (var register in new Action<ItRemade>[] { old => context.Items.Update(old), old => context.Items.Remove(old), old => context.Items.Remove(old, permanently: true) })
+        // The changes of an item find out as an Add does, each on its own. Before it is deleted for good, SharePoint is asked whether an item is a folder if it was only added, and
+        // refuses that already.
+        foreach (var (register, isAsked) in new (Action<ItRemade>, bool)[]
+                 {
+                     (old => context.Items.Update(old), false),
+                     (old => context.Items.Remove(old), false),
+                     (old => context.Items.Remove(old, permanently: true), true),
+                 })
         {
             await MakeAsync();
             register(item);
-            AssertSaysThatTheListIsGone(Assert.Single((await Assert.ThrowsAsync<SaveChangesException>(() => context.SaveChangesAsync())).Changes));
+            var failed = await Assert.ThrowsAsync<SaveChangesException>(() => context.SaveChangesAsync());
+            if (isAsked)
+            {
+                output.WriteLine($"SharePoint says what an item of a List that is gone is with {failed.InnerException}");
+                Assert.Equal(ChangeOutcome.NotSent, Assert.Single(failed.Changes).Outcome);
+            }
+            else
+            {
+                AssertSaysThatTheListIsGone(Assert.Single(failed.Changes));
+            }
+
             context.DiscardPendingChange(item);
 
             item = new ItRemade { Title = "Newest" };

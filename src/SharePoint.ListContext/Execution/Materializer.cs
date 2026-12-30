@@ -127,7 +127,7 @@ internal sealed class Materializer
     /// </summary>
     public void FillFollowUp(QueryItem item, SharePointRow row)
     {
-        RememberFolder(row);
+        RememberKind(item, row);
         FillColumns(item, row);
     }
 
@@ -176,7 +176,6 @@ internal sealed class Materializer
     private QueryItem Fill(QueryItem item, SharePointRow row, ItemPage page)
     {
         page.Reach(_navigation, item);
-        RememberFolder(row);
         var version = ItemVersions.Of(row.Values);
         if (!item.IsCallers)
         {
@@ -189,6 +188,7 @@ internal sealed class Materializer
             FillColumns(item, row);
         }
 
+        RememberKind(item, row);
         if (_selection.NavigationIds.Count > 0)
         {
             item.LookupIds = LookupIdsIn(row);
@@ -222,14 +222,14 @@ internal sealed class Materializer
             "holds. Run the query again.");
 
     /// <summary>
-    /// Has the List Context remember that the item of a row is a folder, if it is one. A Server Join does not tell that of an item it finds, so the item's own row does, also if
+    /// Has the List Context remember whether the item of a row is a folder. A Server Join does not tell that of an item it finds, so the item's own row does, also if
     /// the caller has the instance by then.
     /// </summary>
-    private void RememberFolder(SharePointRow row)
+    private void RememberKind(QueryItem item, SharePointRow row)
     {
-        if (row.IsFolder)
+        if (row.IsFolder is { } isFolder)
         {
-            _items.RememberFolder(_list, row.Id);
+            _items.RememberKind(item, _list, isFolder);
         }
     }
 
