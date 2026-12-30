@@ -22,6 +22,10 @@ internal static class InvalidChanges
             {
                 ThrowIfIdSet(change, site);
             }
+            else if (ItemVersions.OtherSiteOf(change.Entity, site) is { } other)
+            {
+                throw OfAnotherSite(change, site, other);
+            }
 
             if (change.WritesColumns)
             {
@@ -70,6 +74,15 @@ internal static class InvalidChanges
             $"the object is a {own.Name}, whose items are in List {own.List} on Site {ownSite}, where an id is that of another item. It belongs to ListSet<{own.Name}>. " +
             "The change stays registered, so call DiscardPendingChange(entity) first, and then register it there. If an item of List " +
             $"{change.Model.List} is meant, register an object of class {change.Model.Name} itself."));
+
+    /// <summary>
+    /// The refusal of a change of an object that is an item on another Site. Lists that are alike have other items under the same ids there, mostly in the same version, so SharePoint would
+    /// make the change to one that nobody meant, without an error. An Add is fine: it makes an item of its own.
+    /// </summary>
+    private static InvalidOperationException OfAnotherSite(PendingChange change, Uri site, Uri other) =>
+        change.Refused(site, propertyName: null,
+            $"the object was read or saved as an item on Site {other}, and its id is that of another item here. To {change.Kind.Verb()} that item, use a List Context for its Site. To " +
+            $"{change.Kind.Verb()} the one here, read it with this List Context, or make a new object with its id.");
 
     /// <summary>
     /// An Update naming a system column, which SharePoint sets itself. A whole Add or Update leaves them out, so an Entity

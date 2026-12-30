@@ -185,7 +185,7 @@ internal sealed class Materializer
                 throw Changed(item);
             }
 
-            _items.Remember(item, _list, version, unread: []); // The query asks for every column that is mapped, whether or not the List is known to have it.
+            _items.Remember(item, _site, _list, version, unread: []); // The query asks for every column that is mapped, whether or not the List is known to have it.
             FillColumns(item, row);
         }
 
@@ -356,7 +356,7 @@ internal sealed class Materializer
         var item = _items.Meet(id, foundBy: join);
 
         // The version read in the same row as the projected columns: never newer than the values it guards.
-        _items.Remember(item, _list, version, _notJoined);
+        _items.Remember(item, _site, _list, version, _notJoined);
         for (var i = 0; i < join.Columns.Count; i++) // Indexed, as in FillColumns: it may run once per row.
         {
             var projected = join.Columns[i];

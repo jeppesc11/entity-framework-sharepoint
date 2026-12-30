@@ -21,6 +21,12 @@ namespace SharePoint.Lists;
 /// </remarks>
 internal sealed class ItemVersions
 {
+    /// <summary>
+    /// The Site of the item that each instance was last read, added or updated as, by whichever List Context of the process. All of them share it, since the one that is given an object from
+    /// another has not met it itself. Every step and save puts in the one <see cref="Uri"/> that it has, so an instance costs no object here.
+    /// </summary>
+    private static readonly ConditionalWeakTable<object, Uri> Sites = new();
+
     private readonly ConditionalWeakTable<object, KnownItem> _items = new();
     private readonly ConditionalWeakTable<object, object> _readPartly = new();
     private readonly ConditionalWeakTable<object, ReadLookups> _readLookups = new();
@@ -62,6 +68,18 @@ internal sealed class ItemVersions
     public bool IsOfAnotherList(object instance, Guid list) => _items.TryGetValue(instance, out var known) && known.List is { } itsOwn && itsOwn != list;
 
     /// <summary>
+    /// The Site of the item that an instance was last read, added or updated as, if that is another than this: its id is that of some other item here. <c>null</c> if it is this one, or if no
+    /// List Context of the process has met the instance, as one that a form brings back.
+    /// </summary>
+    /// <param name="instance">The instance.</param>
+    /// <param name="site">The Site that a change of the instance would go to.</param>
+    public static Uri? OtherSiteOf(object instance, Uri site) => Sites.TryGetValue(instance, out var itsOwn) && !IsSame(itsOwn, site) ? itsOwn : null;
+
+    /// <summary>SharePoint takes the address of a Site in upper and lower case, and an application may write it with a slash at its end.</summary>
+    private static bool IsSame(Uri one, Uri other) =>
+        one == other || string.Equals(one.GetLeftPart(UriPartial.Path).TrimEnd('/'), other.GetLeftPart(UriPartial.Path).TrimEnd('/'), StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
     /// Whether an instance was read without an Optional Column that its List may have: the query went by the columns that the List had before, and did not ask for it. Then an empty property
     /// says nothing of the item.
     /// </summary>
@@ -86,13 +104,15 @@ internal sealed class ItemVersions
     /// </summary>
     /// <param name="entity">The Entity the instance is one of.</param>
     /// <param name="instance">The instance.</param>
+    /// <param name="site">The Site of the Entity's List.</param>
     /// <param name="list">The id that the Entity's List is known by; <c>null</c> if the query has not looked for it.</param>
-    public void RecordMade(EntityModel entity, object instance, Guid? list)
+    public void RecordMade(EntityModel entity, object instance, Uri site, Guid? list)
     {
         RecordReadPartly(instance);
         if (entity.IdOf(instance) is > 0 and var id)
         {
             _items.AddOrUpdate(instance, new KnownItem(list, id, Version: null, Unread: []));
+            Sites.AddOrUpdate(instance, site);
         }
     }
 
@@ -117,15 +137,17 @@ internal sealed class ItemVersions
     /// </summary>
     /// <param name="entity">The Entity the instance is one of.</param>
     /// <param name="instance">The instance.</param>
+    /// <param name="site">The Site of the item's List.</param>
     /// <param name="list">The id of the item's List.</param>
     /// <param name="itemId">The item's id.</param>
     /// <param name="version">The Item Version; <c>null</c> if it is unknown.</param>
     /// <param name="unread">The Optional Columns that it was read without, since the List lacked them as far as was known.</param>
-    public void Record(EntityModel entity, object instance, Guid list, int itemId, ItemVersion? version, IReadOnlyCollection<string> unread)
+    public void Record(EntityModel entity, object instance, Uri site, Guid list, int itemId, ItemVersion? version, IReadOnlyCollection<string> unread)
     {
         ArgumentNullException.ThrowIfNull(instance);
         SetVersion(entity, instance, version);
         _items.AddOrUpdate(instance, new KnownItem(list, itemId, version, unread));
+        Sites.AddOrUpdate(instance, site);
     }
 
     /// <summary>
@@ -134,14 +156,15 @@ internal sealed class ItemVersions
     /// </summary>
     /// <param name="entity">The Entity the instance is one of.</param>
     /// <param name="instance">The instance.</param>
+    /// <param name="site">The Site of the item's List.</param>
     /// <param name="list">The id of the item's List.</param>
     /// <param name="itemId">The item's id.</param>
     /// <param name="version">The Item Version; <c>null</c> after an overwrite, whose answer does not tell.</param>
     /// <param name="written">The internal names of the columns the change wrote.</param>
-    public void RecordSaved(EntityModel entity, object instance, Guid list, int itemId, ItemVersion? version, IReadOnlySet<string> written)
+    public void RecordSaved(EntityModel entity, object instance, Uri site, Guid list, int itemId, ItemVersion? version, IReadOnlySet<string> written)
     {
         IReadOnlyCollection<string> unread = _items.TryGetValue(instance, out var known) && known.Unread.Count > 0 ? known.Unread.Where(column => !written.Contains(column)).ToList() : [];
-        Record(entity, instance, list, itemId, version, unread);
+        Record(entity, instance, site, list, itemId, version, unread);
         if (version is { } saved && ReadOf(entity, instance) is { } read && read.Version.Next == saved)
         {
             _readLookups.AddOrUpdate(instance, read with

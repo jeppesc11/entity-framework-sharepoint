@@ -123,7 +123,7 @@ public sealed class VersionPropertyTests
         await using var context = Context(gateway);
         var task = new VersionedTask { Id = 1, Version = 6 };
 
-        context.ItemVersions.Record(context.Model.GetEntity(typeof(VersionedTask)), task, Guid.Empty, itemId: 1, new ItemVersion(7), unread: []);
+        context.ItemVersions.Record(context.Model.GetEntity(typeof(VersionedTask)), task, new Uri("https://contoso.sharepoint.com"), Guid.Empty, itemId: 1, new ItemVersion(7), unread: []);
 
         Assert.Equal(7, task.Version);
         Assert.True(context.TryGetVersion(task, out var version));

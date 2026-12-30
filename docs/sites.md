@@ -37,9 +37,11 @@ A context is one unit of work, and keeps its Sites. For another Site, create ano
 
 The Sites can be in different tenants too, such as one for each customer: your application then [signs in to each of them](sign-in.md#several-tenants).
 
-**Do not save an order that you read on one Site through a context for another.** There, its id is another order's, and `Remove` would take that one. An update is refused,
-since the context did not read the order, but not if the class has [a property for the version](saving.md#an-edit-form): if both orders have the same version, as new ones
-do, the other one is overwritten.
+**An order that you read on one Site cannot be saved through a context for another.** There, its id is another order's, so `Update` and `Remove` are refused, and nothing is
+sent. To change the other order, read it there, or make a new object with its id. To copy an order, `Add` a new object.
+
+**The library cannot tell where an order comes from that a form or a file has brought back.** That is a new object. Have the Site travel with it, and compare it before you save, or
+you change the order that has the same id on the other Site.
 
 ### Reading many at once
 

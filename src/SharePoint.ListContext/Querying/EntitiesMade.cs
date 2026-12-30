@@ -38,7 +38,7 @@ internal sealed class EntitiesMade(ListContext context) : ExpressionVisitor
         where TEntity : class
     {
         // The query has looked its Lists up by now, so this is the id of the one that it reads. It may be too old in the middle of a run, and is unknown then.
-        context.ItemVersions.RecordMade(entity, made, context.Metadata.KnownIdOf(entity));
+        context.ItemVersions.RecordMade(entity, made, context.SiteFor(entity.SiteRole), context.Metadata.KnownIdOf(entity));
         return made;
     }
 }

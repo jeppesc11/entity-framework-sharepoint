@@ -10,6 +10,7 @@ namespace SharePoint.Lists.Tests;
 public sealed class ChangedIdTests
 {
     private const string SiteUrl = "https://contoso.sharepoint.com/sites/customer-1";
+    private const string OtherSite = "https://contoso.sharepoint.com/sites/customer-2";
 
     [Theory]
     [InlineData("read", false)]
@@ -118,37 +119,103 @@ public sealed class ChangedIdTests
             Assert.Single(gateway.WriteBatches).Requests);
     }
 
-    /// <summary>
-    /// What the guide to several Sites warns of. A List Context for another Site has not read the object, and cannot tell it from one that a form brought
-    /// back: a version property is the application's word for the version of the item there.
-    /// </summary>
+    /// <summary>There, its id is that of another item, which mostly has the same version. The List Context for that Site has not met the object, but another of the process has.</summary>
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task An_object_that_was_read_on_one_Site_is_another_item_on_another(bool hasVersion)
+    [InlineData("read", false)]
+    [InlineData("read", true)]
+    [InlineData("made by a Select", true)]
+    [InlineData("added", true)]
+    [InlineData("updated", true)]
+    [InlineData("overwritten", false)]
+    [InlineData("read and recycled", true)]
+    public async Task An_object_of_one_Site_is_refused_on_another_before_any_request(string before, bool hasVersion)
     {
         var (gateway, _, context) = Fake(hasVersion);
         await using var _1 = context;
-        var job = (await context.Jobs.ToListAsync())[0];
-        const string otherSite = "https://contoso.sharepoint.com/sites/customer-2";
-        var there = gateway.AddList(otherSite, "Lists/Jobs").Column("Title", FieldType.Text).Row(5, ("Title", "Another"), ("owshiddenversion", 1));
-        await using var other = Context(gateway, otherSite, hasVersion);
+        var job = await JobAsync(context, before);
+        job.Version = 1;
+        var there = AddOther(gateway);
+        await using var other = Context(gateway, OtherSite, hasVersion);
+        var asked = gateway.Requests.Count;
 
+        foreach (var (verb, change) in new (string, Action)[]
+                 {
+                     ("update", () => other.Jobs.Update(job)),
+                     ("update", () => other.Jobs.Update(job, j => j.Title, overwrite: true)),
+                     ("recycle", () => other.Jobs.Remove(job)),
+                     ("permanently delete", () => other.Jobs.Remove(job, permanently: true)),
+                 })
+        {
+            change();
+            var error = await Assert.ThrowsAsync<InvalidChangeException>(() => other.SaveChangesAsync());
+
+            Assert.StartsWith($"Cannot {verb} Job item {job.Id} in List Lists/Jobs on Site {OtherSite}: the object was read or saved as an item on Site {SiteUrl}, ", error.Message);
+            Assert.Same(job, error.Entity);
+            Assert.True(other.DiscardPendingChange(job));
+        }
+
+        Assert.Equal(asked, gateway.Requests.Count);
+        Assert.Equal("Another", Assert.Single(there.Rows).Values["Title"]);
+    }
+
+    /// <summary>What the refusal says to do.</summary>
+    [Fact]
+    public async Task An_item_of_the_other_Site_is_changed_by_an_object_of_its_own()
+    {
+        var (gateway, _, context) = Fake(hasVersion: true);
+        await using var _1 = context;
+        var job = (await context.Jobs.ToListAsync())[0];
+        var there = AddOther(gateway);
+        await using var other = Context(gateway, OtherSite, hasVersion: true);
+
+        other.Jobs.Update(new Job { Id = 5, Title = job.Title }, j => j.Title, overwrite: true);
+        await other.SaveChangesAsync();
+        Assert.Equal("Five", Assert.Single(there.Rows).Values["Title"]);
+
+        var read = Assert.Single(await other.Jobs.ToListAsync());
+        read.Title = "Read there";
+        other.Jobs.Update(read);
+        await other.SaveChangesAsync();
+        Assert.Equal("Read there", Assert.Single(there.Rows).Values["Title"]);
+    }
+
+    /// <summary>An Add makes an item of its own, and from then on the object is that one.</summary>
+    [Fact]
+    public async Task An_object_that_is_added_on_another_Site_belongs_there_from_then_on()
+    {
+        var (gateway, _, context) = Fake(hasVersion: true);
+        await using var _1 = context;
+        var job = (await context.Jobs.ToListAsync())[0];
+        AddOther(gateway);
+        await using var other = Context(gateway, OtherSite, hasVersion: true);
+
+        job.Id = 0;
+        other.Jobs.Add(job);
+        await other.SaveChangesAsync();
+        job.Title = "Changed there";
         other.Jobs.Update(job);
-        if (hasVersion)
-        {
-            await other.SaveChangesAsync();
-            Assert.Equal("Five", there.Rows.Single().Values["Title"]);
-        }
-        else
-        {
-            Assert.Contains("its Item Version is unknown", (await Assert.ThrowsAsync<InvalidChangeException>(() => other.SaveChangesAsync())).Message);
-            other.DiscardPendingChange(job);
-        }
+        await other.SaveChangesAsync();
+
+        context.Jobs.Remove(job);
+        Assert.Contains($"as an item on Site {OtherSite}, ", (await Assert.ThrowsAsync<InvalidChangeException>(() => context.SaveChangesAsync())).Message);
+    }
+
+    [Theory]
+    [InlineData(SiteUrl)]
+    [InlineData(SiteUrl + "/")]
+    [InlineData("https://CONTOSO.sharepoint.com/Sites/Customer-1")]
+    public async Task Another_List_Context_for_the_same_Site_saves_it_however_the_address_is_written(string address)
+    {
+        var (gateway, _, context) = Fake(hasVersion: true);
+        await using var _1 = context;
+        var job = (await context.Jobs.ToListAsync())[0];
+        var there = address == SiteUrl ? null : gateway.AddList(address, "Lists/Jobs").Column("Title", FieldType.Text).Row(5, ("Title", "Five"), ("owshiddenversion", 1));
+        await using var other = Context(gateway, address, hasVersion: true);
 
         other.Jobs.Remove(job);
-        await other.SaveChangesAsync();
-        Assert.Empty(there.Rows);
+
+        Assert.Equal(1, await other.SaveChangesAsync());
+        Assert.Empty(there?.Rows ?? []);
     }
 
     /// <summary>It has values of an item, but is none yet.</summary>
@@ -208,6 +275,10 @@ public sealed class ChangedIdTests
             .Row(7, ("Title", "Seven"), ("owshiddenversion", 1));
         return (gateway, list, Context(gateway, SiteUrl, hasVersion));
     }
+
+    /// <summary>The same List on another Site, with another item 5 in the same version.</summary>
+    private static FakeSharePointGateway.FakeList AddOther(FakeSharePointGateway gateway) =>
+        gateway.AddList(OtherSite, "Lists/Jobs").Column("Title", FieldType.Text).Row(5, ("Title", "Another"), ("owshiddenversion", 1));
 
     private static JobsContext Context(FakeSharePointGateway gateway, string site, bool hasVersion)
     {
