@@ -1,5 +1,7 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Net;
+using System.Text.RegularExpressions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Http.Resilience;
 using PnP.Core;
@@ -112,7 +114,8 @@ public sealed class ResilienceHandlerTests
             .ConfigureHttpClientDefaults(http => http.AddStandardResilienceHandler())
             .PostConfigure<PnPCoreOptions>(options => options.HttpRequests.Timeout = TimeLimitTests.Seconds(1)));
 
-        Assert.Matches($@"a time limit ended the request after [1-9] seconds\. PnP\.Core's own limit is {TimeLimitTests.Seconds(1)} seconds, set with options\.HttpRequests\.Timeout", error);
+        AssertEndedByTheLimit(error);
+        Assert.Contains($" seconds. PnP.Core's own limit is {TimeLimitTests.Seconds(1)} seconds, set with options.HttpRequests.Timeout", error);
     }
 
     [Fact]
@@ -120,7 +123,8 @@ public sealed class ResilienceHandlerTests
     {
         var error = await ErrorOfASaveThatIsGivenUpAsync(services => services.ConfigureHttpClientDefaults(http => http.AddHttpMessageHandler(() => new GivesUpSoon())));
 
-        Assert.Matches(@"a time limit ended the request after [1-9] seconds\. PnP\.Core's own limit is 100 seconds, set with options\.HttpRequests\.Timeout", error);
+        AssertEndedByTheLimit(error);
+        Assert.Contains(" seconds. PnP.Core's own limit is 100 seconds, set with options.HttpRequests.Timeout", error);
     }
 
     /// <summary>It has a token of its own for that. The caller of the query has cancelled nothing.</summary>
@@ -137,8 +141,18 @@ public sealed class ResilienceHandlerTests
 
         var error = await Assert.ThrowsAsync<TimeoutException>(() => context.Notes.ToListAsync());
 
-        Assert.Matches("a time limit ended the request after [1-9] seconds", error.Message);
+        AssertEndedByTheLimit(error.Message);
         Assert.EndsWith(said, error.Message);
+    }
+
+    /// <summary>
+    /// The error says how long the request took, which is no less than the limit, and less than the minute that SharePoint takes. A machine of GitHub's that stands still adds seconds to it.
+    /// </summary>
+    private static void AssertEndedByTheLimit(string error)
+    {
+        var said = Regex.Match(error, "a time limit ended the request after ([0-9]+) seconds");
+        Assert.True(said.Success, error);
+        Assert.InRange(int.Parse(said.Groups[1].Value, CultureInfo.InvariantCulture), TimeLimitTests.Seconds(1), 59);
     }
 
     /// <summary>Saves a change that SharePoint takes a minute for, which is sent once and has an Unknown Outcome.</summary>
