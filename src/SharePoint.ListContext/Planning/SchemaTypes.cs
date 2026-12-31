@@ -10,7 +10,7 @@ namespace SharePoint.Lists.Planning;
 /// Types the values a filter compares by the schema of the List it runs on, where the type of a property does not tell: an enum
 /// may map to a Choice or a Text column, an <c>int</c> hold a number or a user id, an <c>IFieldLookupValue</c> be a lookup's or a
 /// person's, a text be what a formula gives, and a day is some instants in the Site's time zone. SharePoint finds nothing for a value typed wrongly, without an error.
-/// The schema is loaded only for these.
+/// The schema is loaded only for these, and to tell whether a column has the choice that it is asked for (<see cref="LackedChoice"/>).
 /// </summary>
 internal static class SchemaTypes
 {
@@ -30,12 +30,13 @@ internal static class SchemaTypes
     /// Whether the query is about to run, which takes the schema anyway. Whoever only asks for the plan of a filter on text may do so without a connection, and gets it as for a line of text.
     /// </param>
     /// <param name="cancellationToken">Cancels loading the schema.</param>
-    public static async Task<Filter> TypeAsync(Filter filter, EntityModel entity, ListContext context, bool isToRun, CancellationToken cancellationToken)
+    /// <returns>The filter, and the List's schema; <c>null</c> if the filter does not take it, or if it is not known.</returns>
+    public static async Task<(Filter Filter, ListSchema? Schema)> TypeAsync(Filter filter, EntityModel entity, ListContext context, bool isToRun, CancellationToken cancellationToken)
     {
         var takesSchema = filter.Columns.Any(c => IsOwnChoice(c) || IsOwnInt(c) || IsOwnDay(c) || IsOwnValue(c));
-        if (!takesSchema && !filter.Columns.Any(IsOwnText))
+        if (!takesSchema && !filter.Columns.Any(IsOwnText) && !filter.Leaves.Any(LackedChoice.MayBeOfOne))
         {
-            return filter;
+            return (filter, null);
         }
 
         ListMetadata list;
@@ -45,7 +46,7 @@ internal static class SchemaTypes
         }
         catch (Exception) when (!takesSchema && !isToRun && !cancellationToken.IsCancellationRequested)
         {
-            return filter;
+            return (filter, null);
         }
 
         var (site, _, schema) = list;
@@ -56,9 +57,10 @@ internal static class SchemaTypes
             filter = filter.MapLeaves(leaf => IsOwnDay(leaf.Column) ? ByInstant(leaf, zone) : leaf);
         }
 
-        return filter.MapLeaves(leaf => Typed(TextOf(leaf.Column, schema), schema.FindColumn(leaf.Column.ColumnName), entity, site) is var column && column.LookupId && !leaf.Column.LookupId
+        var typed = filter.MapLeaves(leaf => Typed(TextOf(leaf.Column, schema), schema.FindColumn(leaf.Column.ColumnName), entity, site) is var column && column.LookupId && !leaf.Column.LookupId
             ? OnUserId(leaf, column)
             : leaf with { Column = column });
+        return (typed, schema);
     }
 
     /// <summary>
@@ -100,7 +102,7 @@ internal static class SchemaTypes
             return column;
         }
 
-        var typed = await TypeAsync(new NullFilter(column, IsNull: false), entity, context, isToRun: true, cancellationToken).ConfigureAwait(false);
+        var (typed, _) = await TypeAsync(new NullFilter(column, IsNull: false), entity, context, isToRun: true, cancellationToken).ConfigureAwait(false);
         return typed.Columns.Single();
     }
 

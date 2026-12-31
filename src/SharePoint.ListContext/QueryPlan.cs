@@ -225,6 +225,9 @@ public abstract class QueryPlanStep
     /// </summary>
     internal IReadOnlyList<string> ShownApart { get; init; } = [];
 
+    /// <summary>The choice columns that the step's filter asks for none of the choices of; empty also where their List's columns are not known.</summary>
+    internal IReadOnlyList<LackedChoice> LackedChoices { get; init; } = [];
+
     /// <summary>The columns fetched by the ids of each page's items, in groups of those that one request takes.</summary>
     internal IEnumerable<IReadOnlyList<string>> FetchedApart => ShownApart.Concat(LookupSplit?.Apart ?? []).Chunk(LookupColumnThreshold.Limit);
 
@@ -278,6 +281,8 @@ public abstract class QueryPlanStep
               $"{(ShownApart.Count == 1 ? "it shows" : "they show")} is fetched by ID once its items are known, per chunk of at most {Planning.KeyedFetch.ChunkSize} items"
             : string.Empty) +
         (Remark is { } remark ? $"{Environment.NewLine}   {remark}" : string.Empty) +
+        string.Concat(LackedChoices.Select(lacked =>
+            $"{Environment.NewLine}   Filter: {lacked.Property} is compared with no choice that column '{lacked.ColumnName}' has. Those are: {string.Join(", ", lacked.Choices)}")) +
         $"{Environment.NewLine}   Incremental results: {(AllowIncrementalResults ? "allowed" : "not allowed")}" +
         $"{Environment.NewLine}   {Caml}";
 

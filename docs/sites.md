@@ -26,7 +26,8 @@ await using var swedish = factory.Create(sites => sites.BindSiteRole("Sales", sw
 
 - **The address of each List**, such as `Lists/Orders`. For the library that a Site comes with, that depends on [the language of the Site](files.md#the-columns-of-files).
 - **The internal names of its columns**, such as `Due_x0020_Date`.
-- **The choices that your code names.** Where `Planned` is called `Planlagt`, a filter on `"Planned"` finds nothing, without an error.
+- **The choices that your code names.** Where `Planned` is called `Planlagt`, a filter on `"Planned"` finds nothing, without an error. The log
+  [warns of it](production.md#of-a-query) once such a query has run.
 
 [`ValidateModelAsync`](#sites-that-are-not-quite-alike) finds a difference in the first two, but not in the choices: compare those yourself. Lists that were made by hand often
 differ. If yours do, see [Lists that are called something else](#lists-that-are-called-something-else).
@@ -210,7 +211,8 @@ public sealed class SalesSites(IListContextFactory<SalesContext> scaffolded, ILi
 
 - **Do not map by something that the constructor is given, such as the customer.** `OnModelCreating` runs once for each class, and not for each context. All customers would get
   the model of the first, without an error. Each way that the Lists can differ needs a class of its own.
-- A class cannot make up for other choices. Give the Lists the same ones, or have your code compare with what that Site calls them.
+- A class cannot make up for other choices. Give the Lists the same ones, or have your code compare with what that Site calls them. A filter may ask for both
+  names, as in `o.Stage == "Planned" || o.Stage == "Planlagt"`.
 
 ## Relating Lists on different Sites
 

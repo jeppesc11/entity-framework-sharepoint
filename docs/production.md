@@ -107,9 +107,10 @@ A query on List Lists/Orders on Site https://contoso.sharepoint.com/sites/sales-
 - **The time is how long your code waited**, also for the Site to open, and [while SharePoint was busy](#when-sharepoint-is-busy). What your code does between two items of
   `AsAsyncEnumerable` is not in it.
 - The List and the Site are those that the query starts from, also if it fails on another.
-- Three more lines at `Warning` tell of an order that [SharePoint will refuse](querying.md#an-order-past-5000-items) once the List has grown, of an item whose
-  [key](scaffolding.md#your-own-code) has a character that no query can carry, and of a calculated column whose formula fails, with how many items it fails for and the first of
-  them.
+- Four more lines at `Warning` tell of an order that [SharePoint will refuse](querying.md#an-order-past-5000-items) once the List has grown, of an item whose
+  [key](scaffolding.md#your-own-code) has a character that no query can carry, of a calculated column whose formula fails, with how many items it fails for and the first of
+  them, and of a filter on a choice [that the column does not have](sites.md#one-model-many-sites), if the query found nothing. That one has the choices of the column, and comes
+  once for each List and property while your application runs.
 - A query that is [refused](querying.md#the-limits) before anything is sent logs nothing. One that is refused later, since it found
   [too many related items](querying.md#in-order-with-many-related-items), is an `Error` with the type `NotSupportedException`.
 

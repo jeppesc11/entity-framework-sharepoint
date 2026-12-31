@@ -184,13 +184,13 @@ internal sealed partial class QueryPlanner
     {
         var (relationship, referenced) = (walk.Relationship, walk.Relationship.Referenced);
         Unreferencing(relationship, walk.Filter); // Refuses what it can tell without the columns, before their List is asked for them.
-        var asked = await TypeAsync(walk.Filter, referenced).ConfigureAwait(false);
+        var (asked, lacked) = await TypeAsync(walk.Filter, referenced).ConfigureAwait(false);
         var walkCaml = CamlView.Of(
             relationship is LookupRelationship ? CamlScope.ItemsAndFolders : CamlScope.Of(referenced),
             [new(EntityModel.KeyColumnName), new(relationship.ReferencedColumn)],
             asked.MapColumns(column => column == HeldId ? FilterColumn.Id : column));
         var filteredOn = asked.Columns.Select(column => column.ColumnName).ToHashSet(StringComparer.Ordinal);
-        var walkStep = new ReverseWalkStep(relationship, _context.SiteFor(referenced.SiteRole), walkCaml, filteredOn, _allowIncrementalResults);
+        var walkStep = new ReverseWalkStep(relationship, _context.SiteFor(referenced.SiteRole), walkCaml, filteredOn, _allowIncrementalResults) { LackedChoices = lacked };
 
         // The column of the Referencing List that holds the keys the walk collects.
         var key = relationship switch

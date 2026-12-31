@@ -11,7 +11,7 @@ namespace SharePoint.Lists.Planning;
 /// Turns a <see cref="LogicalQuery"/> into a <see cref="QueryPlan"/>, from the model, the Site bindings and, where the
 /// strategy or the CAML depends on column types, the List schemas in the process-wide metadata cache. It never fetches
 /// items, and it loads metadata only where it needs it: a query on one List alone sends no request to plan, unless it
-/// filters on an enum property, whose column may be a Choice or a Text column, or is ordered, and the List Context has a connection.
+/// filters on an enum property, whose column may be a Choice or a Text column, or on a text, or is ordered, and the List Context has a connection.
 /// </summary>
 /// <remarks>
 /// The include tree is split into Server Join segments: a segment is the List a step reads and the chain of Lookup
@@ -116,9 +116,8 @@ internal sealed partial class QueryPlanner
     private async Task<QueryStep> QueryStepAsync(Segment segment)
     {
         var (remaining, walk) = await SplitOffReverseWalkAsync().ConfigureAwait(false);
-        var filter = remaining is null
-            ? null
-            : await ResolveRelatedColumnsAsync(await TypeAsync(remaining, _query.Root).ConfigureAwait(false), segment).ConfigureAwait(false);
+        var (own, lacked) = remaining is null ? (null, []) : await TypeAsync(remaining, _query.Root).ConfigureAwait(false);
+        var filter = own is null ? null : await ResolveRelatedColumnsAsync(own, segment).ConfigureAwait(false);
         var requests = walk is null
             ? RequestsFor(filter, segment.Joins)
             : await RequestsAfterAsync(walk, filter, segment).ConfigureAwait(false);
@@ -127,6 +126,7 @@ internal sealed partial class QueryPlanner
             RowLimit = _query.RowLimit,
             Joins = segment.Joins,
             Selection = _query.Selection,
+            LackedChoices = lacked,
             ShownApart = filter is null ? [] : ShownApart(filter),
             RefusedOrder = _orderedSchema is null
                 ? null
@@ -182,7 +182,12 @@ internal sealed partial class QueryPlanner
         return within;
     }
 
-    private Task<Filter> TypeAsync(Filter filter, EntityModel entity) => SchemaTypes.TypeAsync(filter, entity, _context, _isToRun, _cancellationToken);
+    /// <summary>A filter on an Entity's own List, typed by its schema, and the columns that it asks for no choice of.</summary>
+    private async Task<(Filter Filter, IReadOnlyList<LackedChoice> Lacked)> TypeAsync(Filter filter, EntityModel entity)
+    {
+        var (typed, schema) = await SchemaTypes.TypeAsync(filter, entity, _context, _isToRun, _cancellationToken).ConfigureAwait(false);
+        return (typed, schema is null ? [] : LackedChoice.In(typed, entity, schema));
+    }
 
     /// <summary>
     /// The <c>Select</c> selector as a delegate over the materialized root item, the ids its lookups hold and where the navigations lead that only the

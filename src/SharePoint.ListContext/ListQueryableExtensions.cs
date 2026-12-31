@@ -445,8 +445,8 @@ public static class ListQueryableExtensions
     /// SharePoint: it may connect to the query's Sites and load List ids and schemas, through the same process-wide cache
     /// queries use, but it never fetches items. Steps whose size depends on the data, such as a follow-up fetch, report
     /// their chunk count, and the plan its expected request count, as determined at run time. Its text says whether SharePoint
-    /// will refuse the query's order once the List has more than 5,000 items. If the Site cannot be reached, or in a test without a
-    /// connection, it says nothing of the order, an order that only the List's columns tell is refused gives a plan, and a text is taken for that of an ordinary
+    /// will refuse the query's order once the List has more than 5,000 items, and whether a filter asks for a choice that its column
+    /// does not have. If the Site cannot be reached, or in a test without a connection, it says nothing of either, an order that only the List's columns tell is refused gives a plan, and a text is taken for that of an ordinary
     /// column, though a calculated one may be asked for numbers too.
     /// </summary>
     /// <param name="source">The query.</param>

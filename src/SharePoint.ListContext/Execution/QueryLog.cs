@@ -8,7 +8,8 @@ namespace SharePoint.Lists.Execution;
 /// <summary>
 /// What a query writes to the log once it has run, however its run ended. At Information level that is a line with the requests it took, what
 /// SharePoint joined in them, and what the library fetched or filtered separately, with why (ADR 0008). At Debug level it is the Query Plan, which
-/// alone has the values that the query filters on. A query whose order SharePoint will refuse once its List has grown is warned of once (<see cref="OrderWarnings"/>).
+/// alone has the values that the query filters on. A query whose order SharePoint will refuse once its List has grown is
+/// warned of once (<see cref="GivenWarnings"/>), and so is one that finds nothing and asks for a choice that its column does not have.
 /// </summary>
 /// <param name="context">The List Context that the query runs in.</param>
 /// <param name="root">The Entity that it starts from, whose List and Site the line names.</param>
@@ -16,6 +17,9 @@ internal sealed class QueryLog(ListContext context, EntityModel root)
 {
     /// <summary>The part of the guide to querying that says what helps a query on a large List.</summary>
     internal const string LargeLists = "https://github.com/jeppesc11/sharepoint-listcontext/blob/main/docs/querying.md#large-lists";
+
+    /// <summary>The part of the guide to several Sites that says what they must have alike.</summary>
+    internal const string OtherChoices = "https://github.com/jeppesc11/sharepoint-listcontext/blob/main/docs/sites.md#one-model-many-sites";
 
     /// <summary>
     /// How many items a List may have before the log warns of an order that SharePoint refuses past 5,000: half of those. Most Lists never have so many, and a warning
@@ -53,11 +57,20 @@ internal sealed class QueryLog(ListContext context, EntityModel root)
         new EventId(13, "LeftQuery"),
         "A query on List {List} on Site {Site} was left half-way after {ElapsedMilliseconds} ms. Requests sent: {Requests}. Items until then: {Items}.");
 
+    private static readonly EventId OrderNotForLongId = new(21, "OrderNotForLong");
+
+    private static readonly EventId NoSuchChoiceId = new(23, "NoSuchChoice");
+
     private static readonly Action<ILogger, string, Uri, string, string, int, string, Exception?> OrderNotForLong = LoggerMessage.Define<string, Uri, string, string, int, string>(
         LogLevel.Warning,
-        new EventId(21, "OrderNotForLong"),
+        OrderNotForLongId,
         "A query on List {List} on Site {Site} is ordered by {Properties}. SharePoint refuses that once the List has more than 5,000 items, since {Why}. The List has {Items}. {Instead} See " +
         LargeLists);
+
+    private static readonly Action<ILogger, string, string, string, Uri, string, Exception?> NoSuchChoice = LoggerMessage.Define<string, string, string, Uri, string>(
+        LogLevel.Warning,
+        NoSuchChoiceId,
+        "A query found nothing. Its filter on {Property} asks for no choice that column '{Column}' of List {List} on Site {Site} has. Those are: {Choices}. See " + OtherChoices);
 
     private readonly ILogger _logger = context.QueryLogger;
 
@@ -82,6 +95,12 @@ internal sealed class QueryLog(ListContext context, EntityModel root)
         if (plan?.Query?.RefusedOrder is { ItemCount: > ManyItems } order)
         {
             WarnOf(order);
+        }
+
+        // One that finds items may well ask for a choice that was taken off the column, which they still hold.
+        if (end is QueryEnd.Ran { Items: 0 } && plan is not null)
+        {
+            WarnOfChoices(plan);
         }
 
         if (plan is not null && _logger.IsEnabled(LogLevel.Debug))
@@ -122,9 +141,26 @@ internal sealed class QueryLog(ListContext context, EntityModel root)
     private void WarnOf(RefusedOrder order)
     {
         var site = context.SiteFor(root.SiteRole);
-        if (_logger.IsEnabled(LogLevel.Warning) && OrderWarnings.For(context.Metadata.Scope).IsFirst(site, root.List, order.By))
+        if (_logger.IsEnabled(LogLevel.Warning) && GivenWarnings.For(context.Metadata.Scope).IsFirst(OrderNotForLongId, site, root.List, order.By))
         {
             OrderNotForLong(_logger, root.List.ToString(), site, order.By, order.Why, order.ItemCount, order.Instead, null);
+        }
+    }
+
+    /// <summary>Warns once of each column that a filter asks for no choice of, on whichever List a step filters.</summary>
+    private void WarnOfChoices(QueryPlan plan)
+    {
+        if (!_logger.IsEnabled(LogLevel.Warning))
+        {
+            return;
+        }
+
+        foreach (var (step, lacked) in plan.Steps.SelectMany(step => step.LackedChoices.Select(lacked => (step, lacked))))
+        {
+            if (GivenWarnings.For(context.Metadata.Scope).IsFirst(NoSuchChoiceId, step.Site, step.Entity.List, lacked.Property))
+            {
+                NoSuchChoice(_logger, lacked.Property, lacked.ColumnName, step.List, step.Site, string.Join(", ", lacked.Choices), null);
+            }
         }
     }
 

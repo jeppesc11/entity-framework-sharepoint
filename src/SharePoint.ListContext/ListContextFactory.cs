@@ -60,8 +60,8 @@ internal sealed class ListContextFactory<TContext>(
     }
 
     /// <summary>
-    /// Resolved only when a List Context first connects to a Site, so a query that takes no schema can be planned without PnP.Core. One that is ordered would use the schema
-    /// to say whether SharePoint will refuse the order, and is planned without it all the same.
+    /// Resolved only when a List Context first connects to a Site, so a query that takes no schema can be planned without PnP.Core. One that is ordered or
+    /// filters on a text would use the schema to say what is wrong with the order or the choice asked for, and is planned without it all the same.
     /// </summary>
     private static IPnPContextFactory PnPContextFactory(IServiceProvider scope) =>
         scope.GetService<IPnPContextFactory>()
